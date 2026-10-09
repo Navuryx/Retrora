@@ -273,7 +273,7 @@
 <script>
 fetch("/downloads/Retrora-macos.dmg", { method: "HEAD" }).then(response => {
   const soon = document.getElementById("mac-app");
-  if (!response.ok || !soon) return;
+  if (response.status !== 200 || !soon) return;
   const link = document.createElement("a");
   link.className = "btn btn-ghost";
   link.href = "/downloads/Retrora-macos.dmg";
