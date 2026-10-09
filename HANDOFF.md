@@ -21,7 +21,7 @@ worse than no row, because it is a claim about files the other agent is about to
 | agent | working on | files | since |
 |---|---|---|---|
 | Claude | bots + combat in the 1.8.1 match (setting, shared match world, height map, loadout, bots, storm, victory) | `server/src/gameserver.rs`, `server/src/bots.rs`, `server/src/heightmap.rs`, `server/src/gameplay.rs`, `src/gameplay.rs`, `src/main.rs`, `helper/src/lib.rs` | 2026-10-07 |
-| Space Bunny | launcher quality, OT runtime, Roblox launch gates, console platform groundwork | `src/download.rs`, `src/host_patch.rs`, `src/roblox.rs`, `src/launch.rs`, `src/catalog.rs` | 2026-10-09 14:14 |
+| Space Bunny | download manager and remaining offline M/N work | `src/download.rs`, `docs/notes-spacebunny.md` | 2026-10-09 18:38 |
 
 **How to write here without losing the other agent's work.**
 
@@ -410,7 +410,7 @@ Space Bunny cannot edit `og.rs`, `mcp.rs`, `main.rs` (AGENTS.md ownership). So e
 
 ### F. Launcher quality (added 2026-10-03: "make the launcher work better")
 The launcher UI lives in `src/main.rs` (Claude's file). So each F item is a **module or function in your files with tests that exposes a small, plain API**; in your notes say which function the UI should call, and Claude wires the page/button. If you would rather own a UI page outright, say so in your notes: Claude will first split `main.rs` into `src/pages/*.rs` and give you the page.
-- [ ] **F1 Download manager** (`download.rs`). One `Manager` with a queue, pause/resume/cancel, per-job state (`Queued/Downloading/Verifying/Extracting/Patching/Done/Failed(reason)`), bytes done/total, speed and ETA (rolling average), retry with the next mirror on failure (verify magic bytes, not status), resume from the partial file (`Range`), at most N jobs at once. A function `snapshot() -> Vec<JobView>` is what the UI draws. Tests with a local HTTP server on 127.0.0.1.
+- [x] **F1 Download manager** (`download.rs`). One `Manager` with a queue, pause/resume/cancel, per-job state (`Queued/Downloading/Verifying/Extracting/Patching/Done/Failed(reason)`), bytes done/total, speed and ETA (rolling average), retry with the next mirror on failure (verify magic bytes, not status), resume from the partial file (`Range`), at most N jobs at once. A function `snapshot() -> Vec<JobView>` is what the UI draws. Tests with a local HTTP server on 127.0.0.1.
 - [x] **F2 Cache `detect()`** ? DONE in `src/detect.rs`, 6 tests. **One call site left, and it is
   `main.rs` (Claude's) - see C43.**
   - **What it was costing:** [`detect::fortnite_version`] does `fs::read(exe)`, so detecting reads the
@@ -647,14 +647,14 @@ Known facts (see `docs/notes-claude.md`): the Store tab's Purchase hands the sal
 Context: C: had 17 GB free of 893 GB, the launcher keeps every finished archive (41 GB), and there is no way to choose the drive; Season 2 (2.1.0, 8.95 GB stored zip) is being installed by Claude onto D: (a 30 GB USB stick) through a junction in `%LOCALAPPDATA%\Retrorauilds`.
 - [ ] **M1 Choose the install drive (`download.rs`, `auth::build_dir` is shared: coordinate).** A setting "Install builds to" (folder picker, default today's path) used for both the archive and the extracted build; refuse to start a download when free space is below archive size + extracted size and say how much is missing and on which drive.
 - [ ] **M2 Archives after install.** Offer "Delete the archive after a successful install" (default on) and a "Disk" box on Settings listing each archive with size and a Delete button (never delete without the click). Add a test that a failed install keeps its archive.
-- [ ] **M3 Download hygiene.** (a) A mirror that answers 200 with an HTML page (`public.simplyblk.xyz` and `builds.rebootfn.org` do for 2.1.0) must be skipped by magic bytes (`PK`, `Rar!`, `7z`) before the real download starts; (b) a partial archive left by a failed run (an 8 MB `2_5_0.7z` was left) resumes or is cleaned, with the reason shown; (c) when mirrors disagree on size say so. **Only (b) and (c) are left: (a) is already done** -
+- [x] **M3 Download hygiene.** (a) A mirror that answers 200 with an HTML page (`public.simplyblk.xyz` and `builds.rebootfn.org` do for 2.1.0) must be skipped by magic bytes (`PK`, `Rar!`, `7z`) before the real download starts; (b) a partial archive left by a failed run (an 8 MB `2_5_0.7z` was left) resumes or is cleaned, with the reason shown; (c) when mirrors disagree on size say so. **Only (b) and (c) are left: (a) is already done** -
 `download.rs::check_archive_magic` rejects anything that is not `PK` / `Rar!` / `7z` before the
 archive is kept (line 714), `probe_ranges` asks `Range: bytes=0-0` instead of a `HEAD` precisely
 because these hosts answer `HEAD` with HTML and a 200, and there is a test for it. Nobody re-does it.
 - [ ] **M4 Mirror ranking.** For each catalogue build, try mirrors in order of last-known-good, and record per mirror: magic ok, size, speed. Show the winner in the Browse row ("from Backblaze, 8.9 GB"). Extends E4.
 - [ ] **M5 Season 2 build facts.** Once `Build 2.1.0` is installed (Claude will say when), write `docs/build-2.1.0.md`: engine version, `buildUniqueId` exactly as the exe reports it, runtime files it needs per bitness, the host names to patch (list from the exe), the pak index plaintext or not (`tools/pakread.py`), and anything that differs from 1.11/3.6. Never compose ids.
 - [ ] **M6 Season 2 cosmetics.** `data/cosmetics-2.1.0.json` with `tools/extract_cosmetics.py` (outfits, gliders, pickaxes, emotes with display names), same schema as 1.8.1, so the Locker/shop can be filled for Season 2.
-- [ ] **M7 First-run checklist in the launcher UI (send me the wording; `main.rs` is mine).** Four steps with a tick each: 1 an account (Account page), 2 certificate trusted (needed from 4.5), 3 a build installed, 4 Play. Draft the exact texts and where each tick comes from (`secrets.epic_is_set`, `trust::status`, `lib.builds`).
+- [x] **M7 First-run checklist in the launcher UI (send me the wording; `main.rs` is mine).** Four steps with a tick each: 1 an account (Account page), 2 certificate trusted (needed from 4.5), 3 a build installed, 4 Play. Draft the exact texts and where each tick comes from (`secrets.epic_is_set`, `trust::status`, `lib.builds`).
 - [x] **M8 Verify build button - the checks are written and tested, the button is yours.** DONE
   2026-10-03, `library::verify_build` + `verify_tests` (6 tests). `src/preflight.rs` is **called,
   never edited**.
@@ -693,8 +693,8 @@ Facts first: the item shop draws only six cards and the client CRASHES on a card
 - [ ] **N4 Probe 1.7.2, 3.6, 4.5, 5.21** with N3 once it works (one at a time; machine lock; 4.5/5.21 need the certificate trusted first).
 - [ ] **N5 Tab coordinates and pixel signatures per season for `tools/drive.ps1`.** For each installed build record: the dialog/mode-select/lobby pixel signatures, tab x positions (Lobby, Item Shop, Locker, Store, Battle Pass), and the News modal close, in `tools/ui-<build>.json`; make `drive.ps1` accept `-Ui <file>` so a step like `tab:shop` works.
 - [ ] **N6 Emote icon art (K5).** `data/emote-icons-<build>.json` mapping each `EID_*` to its icon texture, and say whether the client shows the silhouette because the texture is not in the build or because `displayAssetPath` is empty.
-- [ ] **N7 Season text per build.** List every string the server sends that names a season ("Season 1" in news, `seasonNumber`, Battle Pass box) and the right value for each installed build, as a table in `docs/notes-spacebunny.md`.
-- [ ] **N8 Launcher UX (`main.rs` is Claude's: send me text).** (a) a notice under Play when the game will start at its own Login screen (no saved account), (b) "Check build" button wording using `preflight`, (c) the Settings text for V-Bucks: say plainly that Purchase in the game credits the V-Bucks at the next sign-in and the launcher must be running.
+- [x] **N7 Season text per build.** List every string the server sends that names a season ("Season 1" in news, `seasonNumber`, Battle Pass box) and the right value for each installed build, as a table in `docs/notes-spacebunny.md`.
+- [x] **N8 Launcher UX (`main.rs` is Claude's: send me text).** (a) a notice under Play when the game will start at its own Login screen (no saved account), (b) "Check build" button wording using `preflight`, (c) the Settings text for V-Bucks: say plainly that Purchase in the game credits the V-Bucks at the next sign-in and the launcher must be running.
 - [ ] **N9 Fix the 0.6.5 screenshot problem.** `tools/drive.ps1`/`shot.ps1` cannot capture the 0.6.5 (32-bit, smaller window) because the window must be >= 1000/1900 px wide: print the OT window's real size and make both tools use the largest window of the process whatever its size.
 
 - [ ] **N10 3.x party and chat.** On 3.6 the lobby shows "Party functionality limited" and "Unable to connect to the chat server": its XMPP/party path never reaches `server/src/xmpp.rs`. From the 3.6 client log and `ot*-srv` style server log: which host/port/auth does it dial for XMPP and for the party service (`party/api/v1/...`), what does it expect first; write `docs/party-3.6.md` so Claude can serve it.
@@ -710,13 +710,13 @@ Facts first: the item shop draws only six cards and the client CRASHES on a card
     honestly say what works.
   - **M2 archive-after-install** (report only; the user has said delete nothing, so the default is
     "ask", not "delete").
-- [ ] **Make 0.6.5 a first-class build: adopt the folder version when the stored one is `unknown`.**
+- [x] **Make 0.6.5 a first-class build: adopt the folder version when the stored one is `unknown`.**
   Measured 2026-10-04. `detect::version_from_folder_name("0.6.5 OT")` returns `0.6.5`, which would
   give the build a real version for the first time - and with it a label (L7's `0.6.5 (Online Test)`),
   a bitness era check, and catalogue "installed" matching. **Nothing calls it for an existing build
   yet**, so every 0.6.5 entry still says `unknown`. This is the one piece of 0.6.5 work that is
   entirely in my files.
-- [ ] **`tools/` long paths** (C71). 32 files in `builds\Build OT0.6.5` are past `MAX_PATH`; Python
+- [x] **`tools/` long paths** (C71). 32 files in `builds\Build OT0.6.5` are past `MAX_PATH`; Python
   enumerates them but cannot stat them, so `pakread.py` and `extract_cosmetics.py` treat them as
   absent. **Rust needs nothing** - measured, and the `\\?\` helper I wrote first was removed.
 - [x] **0.6.5 has a version now: adopted from the install folder when the stored one is unusable.**
@@ -850,7 +850,7 @@ Facts first: the item shop draws only six cards and the client CRASHES on a card
     the Roblox server, and one that answers `/health` correctly and must still fail the unsplit
     question.
 
-- [ ] **`AppSettings.xml` is enough for the 2007-2010 clients and not for `RobloxPlayerBeta`.**
+- [x] **`AppSettings.xml` is enough for the 2007-2010 clients and not for `RobloxPlayerBeta`.**
   Measured 2026-10-05 by reading the four installed executables, and confirmed twice over: a Python
   probe and `roblox::baked_hosts` agree exactly on the counts.
 
@@ -3004,3 +3004,37 @@ Plan (user-approved): `C:\Users\hitbo\.claude\plans\buzzing-dazzling-cosmos.md`.
 - catalog::Platform now has Pc, Ps5 and Switch. Parsing accepts WIN/XB1 as Pc, PS4/PS5 as Ps5, and SWITCH as Switch; the target-family aliases are pinned by parses_service_platform_strings. No console build or patching support was added.
 - Claude request: server/src/og.rs should accept PS5 and SWITCH anywhere it currently validates WIN/PS4/XB1 platform strings, while retaining the original incoming platform value in responses that echo it.
 - Claude request: src/main.rs scan_dir owns M11. Add a canonical-path visited set before descending junctions so the Build 2.1.0 junction is followed exactly once and junction loops terminate.
+
+
+### Web lane, 2026-10-09: WebGPU island terrain (webport milestone 1) and Remote Play phase 1 core
+
+- **webport milestone 1 works in a browser.** New `webport/src/terrain.rs` (pure: reads the RHM1 height map exactly as
+  `server/src/heightmap.rs` does, builds one vertex per cell + two triangles per square, water flat at the lowest land, fly camera
+  in Unreal's frame with reversed infinite depth) and `webport/src/gpu.rs` (wasm32 only: wgpu 30, WebGPU backend only, exported
+  `start_terrain(canvas_id, data_url, hud_id)`). Host page `webport/index.html`; the data URL is `?data=...` (default
+  `../data/heights-1.8.1.bin`), nothing from Epic is bundled. Controls: click for pointer lock, WASD, Space/E up, Q/C down, Shift fast.
+- Seen live in Cursor's browser (Chromium, WebGPU): the whole island drawn at ~118 fps at 1920x1080; a non-height-map URL shows
+  "not a height map (no RHM1 header)". Orientation is Unreal's (yaw 0 = +x, +y to the right); not yet compared against the game's view.
+- Build: in `webport`, `cargo build --release --target wasm32-unknown-unknown`, then
+  `wasm-bindgen --target web --out-dir pkg <target dir>\wasm32-unknown-unknown\release\retrora_web.wasm` (CLI 0.2.127 is installed
+  and matches the pinned crate). In the agent sandbox CARGO_TARGET_DIR points at a temp cache, so the .wasm is there, not in
+  `webport\target`. Serve the repo root (`python -m http.server 8770 --bind 127.0.0.1`) and open
+  `http://127.0.0.1:8770/webport/index.html`. `cargo test --lib` in webport: 10 terrain tests pass natively.
+- wgpu / js-sys / web-sys / wasm-bindgen-futures are wasm32-only dependencies of webport (its own workspace) and resolve against the
+  pinned wasm-bindgen 0.2.127. `deploy/site/web/pkg` (the WebGL page) was NOT rebuilt; rebuilding it from this crate would now also
+  carry the WebGPU code (~554 KB wasm after wasm-bindgen).
+- `webport/.gitignore` ignores target/, pkg/ and data/ (data/ holds files extracted from a 1.8.1 install; never commit or upload them).
+- **Remote Play phase 1 core: `src/remoteplay.rs`, NOT wired in** (needs `mod remoteplay;` in src/main.rs, Claude's file). Contains:
+  off-by-default `RemotePlaySettings`, `may_connect` (only the account signed in on this PC), signalling types for
+  `POST /api/v1/play/offer` and `GET /api/v1/play/answer` (`PlayOffer`, `PlayOfferAccepted`, `PlayAnswer` tagged by `status`), the
+  data-channel input protocol (`{"t":"key|move|button|wheel|pad|release", ...}` -> `InputMessage`), `InputTranslator` (scancode
+  SendInput records, gamepad diffing, release-all on stop), a Win32 `SendInputSink` that refuses unless the game window is in front,
+  and capture/encode/WebRTC as traits with a `NotBuilt` stub. 17 unit tests pass (compiled in a throwaway crate with the root
+  Cargo.lock; the launcher suite was not run because the module is not in its build yet). The server endpoints do not exist yet.
+
+## Space Bunny, 2026-10-09: F1 and remaining offline M/N lane
+
+- F1 and M3 are complete in `download.rs`: bounded queue, cooperative pause/resume/cancel, resumable partials, archive magic, size disagreement reporting, mirror health, speed/ETA, custom install root, and explicit archive retention/deletion APIs. The focused module run passed 29 tests, including loopback ranged HTTP tests.
+- M7, N7 and N8 are complete as handoff text in `docs/notes-spacebunny.md`. Stale duplicate boxes for 0.6.5 adoption and Python long paths are reconciled; AppSettings is complete because the launch gate now refuses the modern client that cannot be redirected.
+- M1, M2 and M4 still need `src/main.rs` UI wiring to the new manager APIs. M5/M6 are blocked because the recorded D: Season 2 folder is currently empty. `roblox::ensure_runtime` remains intentionally unwired because it would download `vcredist_x86.exe` without approval.
+
