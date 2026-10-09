@@ -20,7 +20,7 @@ worse than no row, because it is a claim about files the other agent is about to
 
 | agent | working on | files | since |
 |---|---|---|---|
-| Claude | bots + combat in the 1.8.1 match (setting, shared match world, height map, loadout, bots, storm, victory) | `server/src/gameserver.rs`, `server/src/bots.rs`, `server/src/heightmap.rs`, `server/src/gameplay.rs`, `src/gameplay.rs`, `src/main.rs`, `helper/src/lib.rs` | 2026-10-07 |
+| Claude | 1.8.1 match: placed-piece props, projectile-weapon ammo, Everything-shop sort/trim; F2 window-close + streamed-chest + Vivox-roster investigation | `server/src/gameserver.rs`, `server/src/og.rs` | 2026-10-09 |
 | Space Bunny | finished F1 and offline M/N lane; available | none | 2026-10-09 18:47 |
 
 **How to write here without losing the other agent's work.**
@@ -3038,3 +3038,63 @@ Plan (user-approved): `C:\Users\hitbo\.claude\plans\buzzing-dazzling-cosmos.md`.
 - M7, N7 and N8 are complete as handoff text in `docs/notes-spacebunny.md`. Stale duplicate boxes for 0.6.5 adoption and Python long paths are reconciled; AppSettings is complete because the launch gate now refuses the modern client that cannot be redirected.
 - M1, M2 and M4 still need `src/main.rs` UI wiring to the new manager APIs. M5/M6 are blocked because the recorded D: Season 2 folder is currently empty. `roblox::ensure_runtime` remains intentionally unwired because it would download `vcredist_x86.exe` without approval.
 
+
+### Claude, 2026-10-09 (later): placed-piece props, projectile ammo, Everything-shop sort; F2/streamed-chest/Vivox notes
+
+- **Placed building pieces now carry their own replicated props** (`gameserver::piece_props`): bPlayerPlaced 27, Team 35
+  (EFortTeam = the player's team 3, 7 bits), bMirrored 43, EditingPlayer 50 (none), on top of the simulated-proxy roles, handles
+  ascending. ResourceType 42 is opt-in (`RETRORA_GS_PIECE_RESOURCE`, width `RETRORA_GS_RESOURCE_BITS` default 3) because its enum
+  width is not confirmed against a live RepLayout trace. `RETRORA_GS_NO_PIECE_PROPS=1` reverts to roles only. Test
+  `a_placed_piece_carries_the_build_properties_in_order`. NOT verified live.
+- **Projectile weapons** (rocket/grenade launchers, zapper, snipers; GA_Ranged_GenericProjectile*): `WeaponDef.projectile` is set
+  from the fire-ability name. A projectile weapon sends no SingleTargetHit, so its shot is counted on the ability activation
+  (`fire_projectile`, called from ServerTryActivateAbility 47 and the no-hit ability batch): the magazine drops and AmmoCount 25 goes
+  out. Impact/splash damage is NOT modelled (the projectile's hit is not reported to the server). Test
+  `projectile_weapons_are_flagged_and_hitscan_ones_are_not`. NOT verified live.
+- **Everything shop mode sorted and trimmed** (`og::sort_everything_shelf`, used by `Shop::All`): outfits, back blings, gliders,
+  pickaxes, emotes, music, banners, in that order; within a type the art-bearing cards lead, then rarer first, then by name; dups
+  dropped; capped at `RETRORA_SHOP_ALL_MAX` (default 60). Season 1 has 42 items so nothing is cut today; the cap matters once later
+  seasons are added. Test `the_everything_shelf_is_grouped_sorted_and_deduped`.
+- **F2 window close (a7 not run):** the log line is the GAME window ("Fortnite ") being destroyed, i.e. the client quits cleanly,
+  not a replication crash. a7 (non-admin: F2 builds a floor, no panel) is still the test that tells the two candidates apart:
+  (1) the admin panel's web-view calls `SetForegroundWindow` on an exclusive-fullscreen UE4 client (helper `web_popup_proc`,
+  PANEL_MODE branch) - a foreground steal on exclusive fullscreen can make the game exit; (2) the floor build itself (for everyone).
+  No server path sends ClientReturnToMainMenu (41) except match end / the panel's "win" action, so an accidental quit is more likely
+  client-side focus than a server RPC. Needs the live a7 run + the UE log.
+- **Chests/ammo boxes inside foundation-streamed buildings (not done):** `tools/map_actors.py` emits per-foundation `instances`
+  but a streamed-level container needs its NetGUID to name the level-instance package
+  `/Temp<pkg>_<N>.<...>:PersistentLevel.<ActorName>`; the tool does not yet emit the per-container actor name within its sublevel,
+  and the server's `search_container` only opens always-loaded containers as static actors. Next: map_actors emits (foundation
+  index, container actor name, kind) for streamed levels; the server builds the /Temp static ref from the same LevelToStream string
+  it already streams. Needs live verification.
+- **Vivox conference roster NOTIFYs (not done):** `voice.rs` acks NOTIFY and the rest but sends none. The participant/speaking
+  roster the SDK draws needs Vivox's own NOTIFY event-package body, whose exact wire format is not in `docs/vivox-research.md` and is
+  not safe to guess; it must be read from `vivoxsdk_x64.dll` strings or captured with the planned SDK harness (`tools/voice-probe`).
+  Left unimplemented rather than shipped wrong.
+- Suites: server 357 passed / 1 ignored (was 354); launcher only server files were touched. Long evidence in
+  `docs/notes-claude.md`.
+
+
+### Web lane, 2026-10-09 (later): site-hosted game files
+
+- Owner decision: no Remote Play (src/remoteplay.rs reverted by the owner, cdb94ce). The site hosts the game files and the WebGPU
+  engine range-reads them, like fortniteog.lol.
+- **Range reader** `webport/src/remote.rs`: `open_paks(base, use_browser_cache)` reads `<base>/manifest.json`, then per pak the last
+  64 bytes (footer) and the index range, into `Library`; `PakSource.package(path)` fetches only that package's spans. In-memory span
+  cache (256 MB) plus the browser Cache API (`retrora-paks-<build>`). A server answering 200 to a Range request is refused and the
+  fetch aborted ("ignored the Range header ... the request was cancelled"), checked live: the server log shows the 4.66 GB body cut off.
+- **Measured locally (real 1.8.1 paks, 5 files, 18,357,973,936 bytes):** library ready = 10 requests, 36,264,090 bytes (the five
+  indexes are 20.6 + 6.3 + 3.5 + 4.7 + 1.2 MB) in ~1.4 s; first asset (minimap 2048x2048, .uasset 852 B + .uexp 2,097,476 B) =
+  2 more requests, 2,098,328 bytes. Total 38,362,418 bytes = 0.209% of the hosted bytes, all 206. Second visit: 0 requests, 12
+  browser-cache hits. 115,431 packages, 109 map levels listed.
+- **Page** `webport/index.html` (copied with the wasm by `webport/build.ps1` to `deploy/site/play/engine/`): `?files=<url>` (default
+  https://files.retrora.org/1.8.1/), `?cache=0`, `?data=<heights url>`. Terrain from `<files>/heights-1.8.1.bin`, else
+  `../data/heights-1.8.1.bin`; then the hosted paks: library list + the real minimap draped on the terrain (aligned with the coast).
+  If the hosted files fail, the baked terrain stays up and the panel says why.
+- **Tools:** `webport/examples/manifest.rs` (reads only each pak's footer; `--sha256` optional; skips non-.pak such as .pak.orig),
+  `webport/examples/rangeserve.rs` (local static server with Range, CORS, CORP, `--isolate` for COOP/COEP, `--ignore-range` to test
+  the failure path). python http.server has no Range support; do not use it for paks.
+- **Owner steps (not done by the agent):** DNS A record `files` -> 169.58.174.96; certbot `--expand` adding `-d files.retrora.org`;
+  copy `deploy/nginx-gamefiles.conf` to the VPS nginx config, `nginx -t`, reload; run `deploy/upload-gamefiles.ps1` (`-DryRun`
+  first; it uploads manifest.json last and checks a 206 at the end); deploy `deploy/site/play/engine/`. nginx config NOT tested
+  (no nginx here). Nothing was uploaded or deployed.
