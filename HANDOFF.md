@@ -3147,3 +3147,62 @@ real `target\`; lock acquired per build and released by cycle.ps1):
 - **Not done (needs interactive gameplay or a multi-session trace the login gate cannot drive):** place-a-floor
   screenshot for the building-piece props, the a7 non-admin F2 window-close isolation, the 1.7.2 helper net-trace +
   RepLayout dump + per-build handle tables, and the 0.6.5 STW profile run.
+
+## Certificate without a prompt (2026-10-09, cert agent)
+
+The launcher no longer runs certutil and never touches the Windows certificate store. `auto_trust` is gone,
+`session::ensure_certificate` only waits for `og-server.crt`, and `trust.rs` can only find and remove old Retrora
+certificates (`O=Retrora, CN=127.0.0.1`) left by earlier versions (Account page: "Remove from Windows", shown only
+while one is there).
+
+**Mechanism.** 4.5 and 5.21 (UE 4.20, OpenSSL 1.0.2h, libcurl bVerifyPeer=true) import `CertOpenSystemStoreW` and
+`CertEnumCertificatesInStore` from CRYPT32 and build their root list from Windows' ROOT store. 1.7.2, 1.8.1, 1.11 and
+3.6 do not import them. The helper (`helper/`, installed as `xinput1_3.dll`) now hooks the exe's import of
+`CertOpenSystemStoreW` in `DllMain`; for "ROOT" it returns a collection store holding a memory copy of Windows' roots
+plus `%APPDATA%\Retrora\og-certs\og-server.crt` (or `RETRORA_CONFIG_DIR`). Windows' own copy of the current Retrora
+certificate is left out of the copy, so the trust comes only from the helper. When the hook installs, the helper skips
+all 1.8.1 features (they are for 1.8.1 only). `session::install_helper` now also installs it into 4.x+ builds;
+preflight passes the certificate check when the helper is in place.
+
+**Must be a collection store.** UE parses each root with `d2i_X509(.., &ctx->pbCertEncoded, ..)`, which moves the
+pointer inside the context. A bare memory store frees that moved pointer: 4.5 crashed at SSL init with 0xC0000374.
+Collection contexts are links and do not own the bytes, as with Windows' own system store.
+
+**Evidence (RETRORA_ENDPOINT=127.0.0.1:8443, Retrora cert still in CurrentUser\Root but excluded by the helper):**
+- 4.5 with `RETRORA_NO_CERT_TRUST=1` (control): 3x "SSL certificate problem", "Client auth request failed",
+  "Enumeration of hotfix files failed", aborted login: true.
+- 4.5 normal: 0 libcurl errors, hotfix DefaultGame.ini and DefaultEngine.ini downloaded from 127.0.0.1:8444, lobby map
+  loaded. Then a server answer issue (versioncheck payload) and "No Autologin".
+- 5.21 normal: 0 SSL/libcurl errors, no client auth failure; our server answers 401 token_verification_failed on
+  versioncheck and the hotfix list (server lane).
+
+Not this task: the default hosted endpoint is written into 4.5 as `eu.retrora` (host_patch lane). The hosted server's
+certificate is not covered by the helper (it reads the local og-server.crt).
+
+## 2026-10-09: RetroraSetup.exe, a branded Windows installer (installer/ crate)
+
+Owner asked for "a setup thing". Built installer/, a standalone crate (own [workspace] and Cargo.lock, not a
+workspace member) that produces RetroraSetup.exe: an eframe window with no Windows frame, the launcher palette
+(src/theme.rs is reused via #[path]), ssets/logo.png decoded at build time, ssets/icon.ico and an asInvoker
+manifest embedded with rc.exe. Pages: Welcome, Options (folder, default %LOCALAPPDATA%\Programs\Retrora, Browse,
+Desktop / Start menu / Launch checkboxes), progress, Finished (Launch / Close). --uninstall shows a confirm page.
+
+- Build: 	ools\build-installer.ps1 (release launcher + helper, then the installer with them embedded) writes
+  dist\RetroraSetup.exe. -SkipLauncherBuild reuses the last release build. Set CARGO_TARGET_DIR per crate: the
+  sandbox points it at a shared cache that other agents lock.
+- Payload: Retrora.exe and the helper as etrora-helper.dll (the first name session::helper_dll looks for; it
+  also keeps a xinput1_3.dll out of the launcher folder). etrora-server.exe is NOT included: the launcher
+  defaults to the hosted services, so it is only needed for RETRORA_ENDPOINT=127.0.0.1 and the admin tab.
+  Retrora-windows.zip (with the server) is still on the VPS, just no longer linked.
+- Registry: HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Retrora with the standard values plus
+  RetroraFiles and RetroraShortcuts (REG_MULTI_SZ). Uninstall removes only those files, the shortcuts it made and
+  the key; it removes the folder only if empty. %APPDATA%\Retrora and %LOCALAPPDATA%\Retrora only with a tick.
+- Upgrade: processes whose image path is inside the install folder are found by path; the user is asked, then
+  WM_CLOSE, then TerminateProcess by PID. Never by image name.
+- The uninstaller copies itself to %TEMP%\RetroraUninstall-<pid>.exe, reruns from there, and deletes that copy
+  after exit. Silent mode: --silent [--dir X --no-desktop --no-start-menu --no-launch], --uninstall --silent.
+- Tests: cargo test --manifest-path installer\Cargo.toml (24). Real run in %TEMP%\retrora-install-test: install,
+  upgrade over a running process, GUI uninstall, silent install and uninstall; no files, keys or shortcuts left.
+- Live: https://retrora.org/downloads/RetroraSetup.exe (38,220,288 bytes, sha256 5b687a9d...). Home page links
+  changed in deploy/site/index.html and on the VPS (backup /root/site-backup-<stamp>/).
+- Not signed: SmartScreen will warn on first run until there is a code-signing certificate (owner decision).
