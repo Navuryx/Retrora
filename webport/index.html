@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Retrora Web - Island terrain (WebGPU)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d1426; color: #e8eefc; font: 14px/1.4 system-ui, sans-serif; overflow: hidden; }
+  #view { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+  .panel { position: fixed; left: 12px; padding: 8px 12px; background: rgba(13, 20, 38, 0.78); border-radius: 8px; }
+  #hud { top: 12px; font-family: ui-monospace, Consolas, monospace; }
+  #help { bottom: 12px; }
+  #status { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; }
+  #status.hidden { display: none; }
+  kbd { background: #24304f; border-radius: 4px; padding: 1px 6px; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud" class="panel">loading</div>
+<div id="help" class="panel">Click to look with the mouse. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly, <kbd>Space</kbd>/<kbd>E</kbd> up, <kbd>Q</kbd>/<kbd>C</kbd> down, <kbd>Shift</kbd> fast, <kbd>Esc</kbd> release the mouse.</div>
+<div id="status">Loading the island...</div>
+<script type="module">
+import init, { start_terrain } from "./pkg/retrora_web.js";
+
+const status = document.getElementById("status");
+const params = new URLSearchParams(location.search);
+const dataUrl = params.get("data") || "../data/heights-1.8.1.bin";
+
+function fail(message) {
+  status.textContent = message;
+  status.classList.remove("hidden");
+}
+
+if (!navigator.gpu) {
+  fail("This browser has no WebGPU. Use a current Chrome, Edge or Safari, or enable WebGPU in its settings.");
+} else {
+  try {
+    await init();
+    await start_terrain("view", dataUrl, "hud");
+    status.classList.add("hidden");
+  } catch (e) {
+    fail("Could not show the island from " + dataUrl + ": " + (e && e.message ? e.message : e));
+  }
+}
+</script>
+</body>
+</html>

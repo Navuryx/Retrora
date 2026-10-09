@@ -1,0 +1,28 @@
+[package]
+name = "retrora-web"
+version = "0.1.0"
+edition = "2021"
+description = "Retrora's browser version: reads a 1.8.1 build's paks in the page (the player's own files) and bakes what WebGL draws."
+license = "MIT"
+
+# Its own workspace: built for wasm32 on its own, never part of the launcher or server builds.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "=0.2.127"
+miniz_oxide = "0.8"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["std", "webgpu", "wgsl"] }
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "Response", "KeyboardEvent", "MouseEvent", "Navigator", "Event", "EventTarget", "Node"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
