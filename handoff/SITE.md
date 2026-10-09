@@ -44,6 +44,11 @@ Usernames: 3 to 24 letters, digits, dash or underscore. Passwords: at least 8 ch
 - nginx: `/etc/nginx/conf.d/retrora-acme.conf` (backups `/root/retrora-acme.conf.bak-*`). In the `retrora.org` 443
   block: gzip for wasm, js, css, json, svg; `/play/pkg*` cached for a year as immutable (files are versioned with
   `?v=<hash>`); everything else `no-cache`; `/gamefiles/` only serves `manifest.json`, `*.pak` and `*.bin` names.
+  `/downloads/Retrora-macos.dmg` answers 204 until the file exists (the home page shows the Mac button only on 200),
+  `site.webmanifest` is served as `application/manifest+json`, and `*.bak` / `*.bak-<digits>` files return 404.
+- `www.retrora.org`: its own 443 block 301-redirects to `https://retrora.org$request_uri`. The `retrora.org` cert
+  (certbot webroot `/var/www/vps-acme`) covers `retrora.org`, `www`, `admin` and `api`; www is also in the port-80
+  ACME block. Without a www block and SAN, Cloudflare (Full strict) shows error 526.
 - Backups made by deploys: `/root/play-backup-<timestamp>`, `/root/site-backup-<timestamp>`.
 - Cloudflare passes Range requests straight through (`cf-cache-status: DYNAMIC`). A range costs about 1.7 s round trip
   from the owner's machine.
