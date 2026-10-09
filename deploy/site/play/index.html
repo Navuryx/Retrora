@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Retrora Play · Fortnite 1.8.1 in your browser</title>
+<meta name="description" content="Sign in and play Fortnite 1.8.1 in your browser. Retrora loads the game files for you.">
+<meta name="theme-color" content="#070814">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+:root{--bg:#05060c;--panel:#0d101d;--panel2:#13172a;--line:#252b46;--text:#f4f5ff;--muted:#979eb9;--blue:#5575ff;--purple:#9c63ff;--good:#42d69a;--warn:#f1b75b;--bad:#ff6078}
+*{box-sizing:border-box}
+html,body{min-height:100%;margin:0;background:var(--bg);color:var(--text);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+body{background:radial-gradient(circle at 75% -10%,rgba(70,86,219,.25),transparent 42%),radial-gradient(circle at -10% 90%,rgba(120,50,210,.17),transparent 35%),var(--bg)}
+button,input{font:inherit}button{cursor:pointer}.hidden{display:none!important}
+.shell{width:min(1080px,100%);min-height:100vh;margin:auto;padding:22px clamp(16px,4vw,42px) 36px;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:18px;margin-bottom:22px}
+.brand{display:flex;align-items:center;gap:11px;color:var(--text);text-decoration:none;font-weight:800;letter-spacing:.16em}
+.brand img{width:34px;height:34px;border-radius:50%}
+.version{padding:5px 10px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:.78rem}
+.header-status{margin-left:auto;display:flex;align-items:center;gap:9px;color:var(--muted);font-size:.88rem}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--warn)}
+.stage{flex:1;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(320px,.9fr);border:1px solid var(--line);border-radius:20px;background:linear-gradient(145deg,#11172b,#080a12 65%);overflow:hidden}
+.intro{display:flex;flex-direction:column;justify-content:center;padding:clamp(34px,7vw,82px)}
+.kicker{color:var(--purple);font-size:.76rem;font-weight:800;letter-spacing:.2em;text-transform:uppercase}
+.intro h1{margin:14px 0 18px;font-size:clamp(2.4rem,5.5vw,5rem);line-height:.95;letter-spacing:-.05em}
+.intro p{max-width:50ch;margin:0;color:var(--muted);font-size:1.05rem}
+.facts{display:flex;flex-wrap:wrap;gap:12px 26px;margin-top:28px;color:#c7cbe0;font-size:.88rem}
+.side{display:flex;align-items:center;padding:clamp(24px,5vw,60px)}
+.card{width:100%;padding:28px;border:1px solid var(--line);border-radius:16px;background:rgba(11,14,26,.84)}
+.card h2{margin:0 0 5px;font-size:1.45rem}.card>p{margin:0 0 22px;color:var(--muted);font-size:.92rem}
+.field{margin:0 0 15px}.field label{display:block;margin-bottom:7px;color:#c7cbe0;font-size:.84rem;font-weight:650}
+.field input{width:100%;padding:12px 13px;border:1px solid var(--line);border-radius:9px;outline:0;background:#070913;color:var(--text)}
+.field input:focus{border-color:var(--blue)}
+.check{display:flex;align-items:center;gap:9px;margin:4px 0 16px;color:#c7cbe0;font-size:.88rem}
+.primary,.secondary{width:100%;min-height:45px;border-radius:9px;font-weight:750}
+.primary{border:0;background:linear-gradient(135deg,var(--blue),#734ce3);color:#fff}
+.primary:disabled{cursor:wait;opacity:.62}
+.secondary{border:1px solid var(--line);background:var(--panel2);color:var(--text);margin-top:10px}
+.message{min-height:24px;margin:13px 0 0;color:var(--bad);font-size:.86rem}
+.who{font-size:1.2rem;font-weight:750;margin:0 0 4px}
+.note{margin:0 0 18px;color:var(--muted);font-size:.88rem}
+.footer{display:flex;justify-content:space-between;gap:18px;margin-top:17px;color:#69708b;font-size:.78rem}.footer a{color:#9299b5}
+@media(max-width:820px){.stage{grid-template-columns:1fr}.intro{padding:40px 26px 20px}.side{padding:16px 22px 30px}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <a class="brand" href="/"><img src="/logo.png" alt="">RETRORA</a>
+    <span class="version">FORTNITE 1.8.1</span>
+    <span class="header-status"><i class="dot" id="server-dot"></i><span id="server-label">Checking server</span></span>
+  </header>
+  <main class="stage">
+    <section class="intro">
+      <span class="kicker">Play in browser</span>
+      <h1>Season 1, right here.</h1>
+      <p>Sign in with your Retrora account and drop in. The game files load from Retrora as you play and stay in your browser's cache, so the next visit starts faster. Nothing to install.</p>
+      <div class="facts"><span>Same account as the launcher</span><span>Stays logged in</span><span>Chrome, Edge or Brave with WebGPU</span></div>
+    </section>
+    <section class="side">
+      <form class="card" id="login-form">
+        <h2>Sign in to play</h2>
+        <p>Use your Retrora account. No account yet? <a href="/portal/">Sign up</a>.</p>
+        <div class="field"><label for="username">Username</label><input id="username" name="username" autocomplete="username" maxlength="36" required></div>
+        <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" minlength="8" required></div>
+        <label class="check"><input type="checkbox" id="remember" checked>Keep me logged in on this browser</label>
+        <button class="primary" id="login-button" type="submit">Sign in and play</button>
+        <div class="message" id="login-message" role="alert" aria-live="polite"></div>
+      </form>
+      <div class="card hidden" id="ready">
+        <p class="who" id="who">Player</p>
+        <p class="note" id="ready-note">Loading Fortnite 1.8.1</p>
+        <button class="primary" id="play-button" type="button">Play now</button>
+        <button class="secondary" id="sign-out" type="button">Sign out</button>
+      </div>
+    </section>
+  </main>
+  <div class="footer"><a href="/">Back to Retrora</a><span>Unofficial and unaffiliated with Epic Games.</span></div>
+</div>
+<script>
+const API = "https://api.retrora.org";
+const ENGINE = "/play/engine/";
+const GAME_FILES = "https://retrora.org/gamefiles/1.8.1/";
+const $ = (id) => document.getElementById(id);
+
+function storeFor(remember) { return remember ? localStorage : sessionStorage; }
+function read(key) {
+  try { return localStorage.getItem(key) || sessionStorage.getItem(key); } catch (e) { return null; }
+}
+function keep(session, fallbackName, remember) {
+  const target = storeFor(remember);
+  try {
+    target.setItem("retrora.access", session.access);
+    if (session.refresh) target.setItem("retrora.refresh", session.refresh);
+    target.setItem("retrora.user", session.username || fallbackName);
+  } catch (e) {}
+}
+function forget() {
+  for (const s of [localStorage, sessionStorage]) {
+    try { s.removeItem("retrora.access"); s.removeItem("retrora.refresh"); s.removeItem("retrora.user"); } catch (e) {}
+  }
+}
+function remembered() {
+  try { return localStorage.getItem("retrora.refresh") !== null || localStorage.getItem("retrora.access") !== null; } catch (e) { return false; }
+}
+
+async function call(path, options) {
+  const response = await fetch(API + path, options);
+  let body = {};
+  try { body = await response.json(); } catch (e) {}
+  if (!response.ok) throw new Error((body.error && body.error.message) || body.message || "The Retrora service answered " + response.status + ".");
+  return body;
+}
+
+async function me(token) {
+  return call("/api/v1/me", { headers: { authorization: "Bearer " + token } });
+}
+
+async function renew() {
+  const refresh = read("retrora.refresh");
+  if (!refresh) throw new Error("No saved login.");
+  const session = await call("/api/v1/auth/refresh", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ refresh }),
+  });
+  keep(session, read("retrora.user"), remembered());
+  return session.access;
+}
+
+async function checkHealth() {
+  try {
+    await call("/health");
+    $("server-dot").style.background = "var(--good)";
+    $("server-label").textContent = "Server online";
+  } catch (e) {
+    $("server-dot").style.background = "var(--bad)";
+    $("server-label").textContent = "Server unavailable";
+  }
+}
+
+function webgpuMissing() { return !("gpu" in navigator); }
+
+function launch() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has("files")) params.set("files", GAME_FILES);
+  location.assign(ENGINE + "?" + params.toString());
+}
+
+function showReady(name) {
+  $("who").textContent = "Signed in as " + name;
+  $("login-form").classList.add("hidden");
+  $("ready").classList.remove("hidden");
+  if (webgpuMissing()) {
+    $("ready-note").textContent = "This browser has no WebGPU. Use the latest Chrome, Edge or Brave on a desktop or laptop.";
+    return;
+  }
+  $("ready-note").textContent = "Loading Fortnite 1.8.1";
+  launch();
+}
+
+function showSignIn() {
+  $("ready").classList.add("hidden");
+  $("login-form").classList.remove("hidden");
+}
+
+$("login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $("login-button");
+  const username = $("username").value.trim();
+  const password = $("password").value;
+  button.disabled = true;
+  button.textContent = "Signing in";
+  $("login-message").textContent = "";
+  try {
+    const session = await call("/api/v1/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    forget();
+    keep(session, username, $("remember").checked);
+    $("password").value = "";
+    showReady(session.username || username);
+  } catch (error) {
+    $("login-message").textContent = error.message || "Could not reach the Retrora service.";
+  } finally {
+    button.disabled = false;
+    button.textContent = "Sign in and play";
+  }
+});
+
+$("play-button").addEventListener("click", launch);
+$("sign-out").addEventListener("click", () => { forget(); showSignIn(); });
+
+checkHealth();
+(async () => {
+  const token = read("retrora.access");
+  if (!token && !read("retrora.refresh")) return showSignIn();
+  try {
+    const profile = await me(token);
+    showReady(profile.username || read("retrora.user") || "Player");
+  } catch (e) {
+    try {
+      const fresh = await renew();
+      const profile = await me(fresh);
+      showReady(profile.username || read("retrora.user") || "Player");
+    } catch (again) {
+      forget();
+      showSignIn();
+    }
+  }
+})();
+</script>
+</body>
+</html>
