@@ -159,12 +159,13 @@
   <p>Fortnite Chapter 1 through one launcher and one account, with early Roblox coming in 2027. Sign in, reach the lobby, open the Locker, use the shop and play a Season 1 match against bots.</p>
   <div class="cta">
     <a class="btn btn-primary" href="/downloads/Retrora.exe" download>Download for Windows</a>
-    <a class="btn btn-ghost" href="/downloads/Retrora-linux-x86_64" download>Download for Linux</a>
-    <span class="btn btn-ghost btn-soon" title="No Xbox build yet">Xbox: coming soon</span>
+    <a class="btn btn-ghost" href="/downloads/Retrora-linux-x86_64.tar.gz" download title="64-bit Linux with glibc 2.38 or newer, for example Ubuntu 24.04, Debian 13, Fedora 39 or Arch. Unpack it and run install.sh">Download for Linux</a>
+    <a class="btn btn-ghost" href="/portal/" title="Open retrora.org in Microsoft Edge on your Xbox, sign in and play Season 1 in the browser. Use a USB keyboard and mouse; controller support is not done yet">Xbox: play in Edge</a>
     <span class="btn btn-ghost btn-soon" title="No PlayStation build yet">PS4 / PS5 / PS5 Pro: coming soon</span>
     <span class="btn btn-ghost btn-soon" title="No Switch build yet">Switch: coming soon</span>
     <span class="btn btn-ghost btn-soon" title="No Android build yet">Android: coming soon</span>
-    <span class="btn btn-ghost btn-soon" title="No macOS build yet">Mac: coming soon</span>
+    <a class="btn btn-ghost" href="/portal/" title="Play Season 1 in Safari, Chrome or Edge on your Mac">Mac: play in browser</a>
+    <span class="btn btn-ghost btn-soon" id="mac-app" title="No macOS app yet">Mac app: coming soon</span>
     <span class="btn btn-ghost btn-soon" title="No iOS build yet">iOS: coming soon</span>
     <a class="btn btn-primary" href="/portal/">Play now</a>
     <a class="btn btn-ghost" href="#status">See what works</a>
@@ -173,7 +174,7 @@
   </div>
   <div class="meta">
     <span><b>Server</b>Europe</span>
-    <span><b>Platform</b>Windows 10 / 11, Linux (Xbox planned)</span>
+    <span><b>Platform</b>Windows 10 / 11 and Linux; Mac and Xbox in the browser</span>
     <span><b>Install</b>None, one file</span>
     <span><b>Game files</b>Downloaded from public archives, never from us</span>
   </div>
@@ -247,7 +248,7 @@
     <h2>Installing</h2>
     <p class="lead"></p>
     <ol class="steps">
-      <li><b>Download the launcher</b><span>One file: <code>Retrora.exe</code> on Windows, <code>Retrora-linux-x86_64</code> on Linux (<code>chmod +x</code> it first; the games themselves are Windows programs, so on Linux they run through Wine or Proton). Nothing is installed.</span></li>
+      <li><b>Download the launcher</b><span>One file: <code>Retrora.exe</code> on Windows, <code>Retrora-linux-x86_64.tar.gz</code> on Linux (unpack it and run <code>install.sh</code> to add it to your applications menu; the games themselves are Windows programs, so on Linux they run through Wine or Proton). On a Mac or an Xbox, press Play now and play Season 1 in the browser.</span></li>
       <li><b>Create an account</b><span>A username and a password. The first account on a fresh server becomes its admin.</span></li>
       <li><b>Pick a build and press Play</b><span>The launcher downloads it, points it at the server and starts it.</span></li>
       <li><b>First run: press Enter once</b><span>Season 1 shows an empty agreement panel. Enter dismisses it.</span></li>
@@ -269,5 +270,17 @@
 
 <footer><div class="wrap"><span>Retrora by Navuryx. Unofficial and unaffiliated.</span><a href="https://discord.gg/XUMyeP5P8Y" target="_blank" rel="noopener">Discord</a><span class="sep">Not associated with Epic Games.</span></div></footer>
 
+<script>
+fetch("/downloads/Retrora-macos.dmg", { method: "HEAD" }).then(response => {
+  const soon = document.getElementById("mac-app");
+  if (!response.ok || !soon) return;
+  const link = document.createElement("a");
+  link.className = "btn btn-ghost";
+  link.href = "/downloads/Retrora-macos.dmg";
+  link.setAttribute("download", "");
+  link.textContent = "Download for Mac";
+  soon.replaceWith(link);
+}).catch(() => {});
+</script>
 </body>
 </html>
