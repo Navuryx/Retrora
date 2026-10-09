@@ -28,7 +28,7 @@
   #who a { color: #9fb4ff; margin-left: 8px; }
   .touch #help { display: none; }
   .touch #files { width: auto; top: auto; bottom: 12px; left: 50%; right: auto; transform: translateX(-50%); }
-  .touch #files > :not(#who) { display: none; }
+  .touch #files > :not(#who) { display: none !important; }
   .touch #who { margin: 0; }
   .touch #hud { right: 12px; font-size: 10px; }
   #stick, #knob { position: fixed; border-radius: 50%; pointer-events: none; display: none; }
@@ -37,6 +37,11 @@
   #lift { position: fixed; right: 16px; bottom: 16px; display: none; flex-direction: column; gap: 12px; }
   #lift button { width: 64px; height: 64px; border-radius: 50%; border: 0; background: rgba(13, 20, 38, 0.7); color: #e8eefc; font-size: 15px; touch-action: none; }
   .touch #lift { display: flex; }
+  #match { display: none; bottom: 12px; right: 12px; width: 280px; font-size: 12px; }
+  #match.on { display: block; }
+  #match h2 { margin: 0 0 4px; font-size: 14px; }
+  #feed div { color: #ffd59b; }
+  .touch #match { bottom: auto; top: 64px; width: 220px; }
 </style>
 </head>
 <body>
@@ -44,6 +49,7 @@
 <div id="hud" class="panel">loading</div>
 <div id="help" class="panel">Click to look with the mouse. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly, <kbd>Space</kbd>/<kbd>E</kbd> up, <kbd>Q</kbd>/<kbd>C</kbd> down, <kbd>Shift</kbd> fast, <kbd>Esc</kbd> release the mouse.</div>
 <div id="files" class="panel"><div id="who"><span id="account">Checking your sign-in...</span> <a id="sign-out" href="/portal/">Sign out</a></div><h2>Hosted game files</h2><div id="summary">connecting...</div><div id="metrics"></div><canvas id="thumb"></canvas><div id="log"></div></div>
+<div id="match" class="panel"><h2>Match</h2><div id="match-state">connecting...</div><div id="feed"></div></div>
 <div id="stick"></div><div id="knob"></div>
 <div id="lift"><button id="up">Up</button><button id="down">Down</button></div>
 <div id="status">Loading the island...</div>
@@ -130,7 +136,8 @@ const budgetMb = Number(params.get("budget") || 1536);
 const radius = Number(params.get("radius") || 40000);
 const touch = params.get("touch") === "1" || (params.get("touch") !== "0" && matchMedia("(pointer: coarse)").matches);
 const terrainUrls = [params.get("data") || new URL("heights-1.8.1.bin", new URL(files, location.href)).href];
-const state = { view: null, source: null, firstAsset: null, error: null, stats: null };
+const bridgeUrl = /^wss?:\/\//.test(params.get("bridge") || "") ? params.get("bridge") : null;
+const state = { view: null, source: null, firstAsset: null, error: null, stats: null, match: null };
 window.retrora = state;
 
 function fail(message) {
@@ -188,6 +195,42 @@ function showMetrics() {
   }
   if (performance.memory) lines.push(`JS heap ${mb(performance.memory.usedJSHeapSize)}`);
   $("metrics").textContent = lines.join("\n");
+}
+
+function showMatch() {
+  const m = JSON.parse(state.view.bridge_status());
+  state.match = m;
+  if (!m) return;
+  const lines = [m.state === "open" ? `${m.players_left} players left, ${m.visible_actors} in view` : `bridge ${m.state}`];
+  if (m.storm) {
+    const what = m.storm.shrinking ? "storm closing" : "storm waits";
+    lines.push(`phase ${m.storm.phase + 1}: ${what}, ${Math.ceil(m.storm.ends_in)} s, radius ${Math.round(m.storm.radius)}`);
+  }
+  if (m.error || m.reason) lines.push(m.error || m.reason);
+  $("match-state").textContent = lines.join("\n");
+  $("match-state").style.whiteSpace = "pre-line";
+  $("feed").replaceChildren(...m.feed.map((text) => {
+    const line = document.createElement("div");
+    line.textContent = text;
+    return line;
+  }));
+}
+
+function trustedBridge(url) {
+  const host = new URL(url).hostname;
+  return host === location.hostname || host === "retrora.org" || host.endsWith(".retrora.org");
+}
+
+function joinMatch(view, user) {
+  $("match").classList.add("on");
+  try {
+    const token = trustedBridge(bridgeUrl) ? readKey("retrora.access") || "" : "";
+    view.connect_bridge(bridgeUrl, token, user);
+    log(`match bridge: ${bridgeUrl}`, "ok");
+    setInterval(showMatch, 250);
+  } catch (e) {
+    $("match-state").textContent = "Could not join: " + (e && e.message ? e.message : e);
+  }
 }
 
 async function startTerrainWith(gl) {
@@ -314,6 +357,7 @@ try {
   state.view = await startTerrain();
   startCamera(state.view);
   if (touch) wireTouch(state.view);
+  if (bridgeUrl) joinMatch(state.view, user === "local test" ? "Tester" : user);
   $("status").classList.add("hidden");
   setInterval(showMetrics, 500);
 } catch (e) {

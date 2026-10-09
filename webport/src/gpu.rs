@@ -1,3 +1,5 @@
+use crate::bridge;
+use crate::link::{self, Link};
 use crate::remote::PakSource;
 use crate::stream::Config;
 use crate::terrain::{is_fly_key, Camera, FlyInput, HeightMap, Mesh, VERTEX_SIZE};
@@ -459,12 +461,15 @@ fn request_frame(window: &web_sys::Window, callback: &Closure<dyn FnMut(f64)>) {
 const PUMP_EVERY: u64 = 6;
 const REBUILD_EVERY: u64 = 10;
 const MIB: f64 = 1_048_576.0;
+const WALL_DEPTH: f32 = 5_000.0;
 
 struct App {
     renderer: Renderer,
     map: HeightMap,
     camera: Camera,
     live: Option<Rc<RefCell<Live>>>,
+    link: Option<Link>,
+    visible_actors: usize,
     frames: u64,
     fps: f32,
 }
@@ -482,6 +487,7 @@ impl App {
             self.fps = self.fps * 0.9 + (1.0 / dt) * 0.1;
         }
         self.frames += 1;
+        self.step_link();
         let Some(live) = self.live.clone() else { return };
         let r = &mut self.renderer;
         if self.frames % PUMP_EVERY == 0 {
@@ -493,6 +499,20 @@ impl App {
             r.layer.set_world(&r.device, &r.queue, &list.instances, list.draws);
             r.triangles = list.triangles;
         }
+    }
+
+    fn step_link(&mut self) {
+        let Some(link) = self.link.as_mut() else { return };
+        link.send_move(self.camera.position, self.camera.yaw, self.camera.pitch);
+        let game = link.game.borrow();
+        let actors = game.snapshots.sample(link::seconds());
+        let (instances, draws) = bridge::actor_instances(&actors, &game.items, game.you);
+        self.visible_actors = actors.iter().filter(|a| a.alive && Some(a.id) != game.you).count();
+        let r = &mut self.renderer;
+        r.layer.set_actors(&r.device, &r.queue, &instances, draws);
+        let (wall, draws) = bridge::wall_instances(game.storm.as_ref(), r.sea_level - WALL_DEPTH);
+        r.layer.set_translucent(&r.device, &r.queue, &wall, draws);
+        r.storm = game.storm.filter(|s| s.radius > 0.0).map(|s| [s.center[0], s.center[1], s.radius, 1.0]).unwrap_or([0.0; 4]);
     }
 
     fn stats(&self) -> String {
@@ -536,6 +556,10 @@ impl App {
                 l.streamer.config.budget as f64 / MIB,
                 self.renderer.triangles as f64 / 1e6
             ));
+        }
+        if let Some(link) = &self.link {
+            let g = link.game.borrow();
+            text.push_str(&format!("  |  match: {} in view, {} left", self.visible_actors, g.players_left));
         }
         text
     }
@@ -598,6 +622,32 @@ impl TerrainView {
         }
     }
 
+    pub fn connect_bridge(&self, url: &str, token: &str, name: &str) -> Result<(), JsValue> {
+        let link = Link::connect(url, token, name)?;
+        let mut app = self.app.borrow_mut();
+        if let Some(old) = app.link.take() {
+            old.close();
+        }
+        let r = &mut app.renderer;
+        let (vertices, indices) = bridge::box_mesh();
+        r.layer.add_mesh(&r.device, bridge::BOX_MESH, &vertices, &indices);
+        let (vertices, indices) = bridge::wall_mesh();
+        r.layer.add_mesh(&r.device, bridge::WALL_MESH, &vertices, &indices);
+        app.link = Some(link);
+        Ok(())
+    }
+
+    pub fn leave_bridge(&self) {
+        if let Some(link) = self.app.borrow_mut().link.take() {
+            link.close();
+        }
+    }
+
+    pub fn bridge_status(&self) -> String {
+        let app = self.app.borrow();
+        app.link.as_ref().map(|l| l.status_json(app.visible_actors)).unwrap_or_else(|| "null".into())
+    }
+
     pub fn set_storm(&self, x: f32, y: f32, radius: f32) {
         let on = radius.is_finite() && radius > 0.0;
         self.app.borrow_mut().renderer.storm = if on { [x, y, radius, 1.0] } else { [0.0; 4] };
@@ -618,7 +668,7 @@ pub async fn start_terrain(canvas_id: String, data_url: String, hud_id: Option<S
     let map = HeightMap::parse(&fetch_bytes(&data_url).await?).map_err(js_error)?;
     let renderer = Renderer::new(canvas.clone(), &map, force_gl).await?;
     let camera = Camera::overlooking(&map);
-    let app = Rc::new(RefCell::new(App { renderer, map, camera, live: None, frames: 0, fps: 0.0 }));
+    let app = Rc::new(RefCell::new(App { renderer, map, camera, live: None, link: None, visible_actors: 0, frames: 0, fps: 0.0 }));
     let controls = Rc::new(RefCell::new(Controls::default()));
     wire_controls(&window, &document, &canvas, &controls)?;
 

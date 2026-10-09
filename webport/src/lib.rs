@@ -7,6 +7,7 @@
 //! 3. `Island::add_level(umap, uexp, ubulk)` for each landscape level, then `island.bake(step)` the height grid.
 //! 4. `texture_rgba(uasset, uexp, ubulk)` decodes the minimap.
 
+pub mod bridge;
 pub mod island;
 pub mod mesh;
 pub mod pak;
@@ -19,6 +20,8 @@ pub mod terrain;
 
 #[cfg(target_arch = "wasm32")]
 mod gpu;
+#[cfg(target_arch = "wasm32")]
+mod link;
 #[cfg(target_arch = "wasm32")]
 mod world;
 

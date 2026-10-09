@@ -1,0 +1,384 @@
+use crate::mesh::Mesh;
+use crate::stream::{pack_vertices, Draw};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, VecDeque};
+
+pub const PROTOCOL: u32 = 1;
+pub const INTERPOLATION_DELAY: f64 = 0.25;
+pub const MOVE_INTERVAL: f64 = 0.1;
+pub const BOX_MESH: u32 = u32::MAX - 1;
+pub const WALL_MESH: u32 = u32::MAX - 2;
+pub const WALL_HEIGHT: f32 = 80_000.0;
+const WALL_SEGMENTS: u32 = 128;
+const KEEP_SECONDS: f64 = 2.0;
+const PAWN_SIZE: [f32; 3] = [70.0, 70.0, 180.0];
+const PAWN_HALF_HEIGHT: f32 = 90.0;
+const PLAYER_TINT: [f32; 4] = [0.25, 0.55, 1.0, 1.0];
+const BOT_TINT: [f32; 4] = [1.0, 0.55, 0.15, 1.0];
+const CHEST_TINT: [f32; 4] = [0.95, 0.75, 0.2, 1.0];
+const OPENED_TINT: [f32; 4] = [0.45, 0.4, 0.3, 1.0];
+const PICKUP_TINT: [f32; 4] = [0.3, 0.95, 0.85, 1.0];
+const AMMO_TINT: [f32; 4] = [0.4, 0.75, 0.3, 1.0];
+const WALL_TINT: [f32; 4] = [0.6, 0.3, 1.0, 0.38];
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ClientMessage {
+    Join { protocol: u32, token: String, name: String, build: String },
+    Move { seq: u32, pos: [f32; 3], yaw: f32, pitch: f32 },
+    Leave,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ActorKind {
+    Player,
+    Bot,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Actor {
+    pub id: u32,
+    pub kind: ActorKind,
+    pub name: String,
+    pub pos: [f32; 3],
+    pub yaw: f32,
+    pub health: f32,
+    pub shield: f32,
+    pub alive: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct StormView {
+    pub center: [f32; 2],
+    pub radius: f32,
+    pub next_center: [f32; 2],
+    pub next_radius: f32,
+    pub phase: u32,
+    pub shrinking: bool,
+    pub ends_in: f32,
+    pub damage: f32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemKind {
+    Chest,
+    AmmoBox,
+    Pickup,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Item {
+    pub id: u32,
+    pub kind: ItemKind,
+    pub pos: [f32; 3],
+    #[serde(default)]
+    pub asset: String,
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default)]
+    pub opened: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Cause {
+    Player,
+    Bot,
+    Storm,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ServerMessage {
+    Welcome { protocol: u32, you: u32, match_id: String, tick_ms: u32, spawn: [f32; 3] },
+    State { tick: u64, time: f64, actors: Vec<Actor>, storm: Option<StormView>, players_left: u32 },
+    Items { items: Vec<Item> },
+    Eliminated { victim: u32, by: Option<u32>, cause: Cause },
+    End { winner: Option<u32> },
+    Error { reason: String },
+}
+
+pub fn encode<T: Serialize>(message: &T) -> String {
+    serde_json::to_string(message).unwrap_or_default()
+}
+
+pub fn decode_server(text: &str) -> Result<ServerMessage, String> {
+    serde_json::from_str(text).map_err(|e| format!("unreadable bridge message: {e}"))
+}
+
+pub fn decode_client(text: &str) -> Result<ClientMessage, String> {
+    serde_json::from_str(text).map_err(|e| format!("unreadable client message: {e}"))
+}
+
+#[derive(Default)]
+pub struct Snapshots {
+    frames: VecDeque<(f64, Vec<Actor>)>,
+    offset: Option<f64>,
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn lerp_yaw(a: f32, b: f32, t: f32) -> f32 {
+    let delta = ((b - a + 540.0).rem_euclid(360.0)) - 180.0;
+    a + delta * t
+}
+
+fn blend(a: &Actor, b: &Actor, t: f32) -> Actor {
+    Actor {
+        pos: [lerp(a.pos[0], b.pos[0], t), lerp(a.pos[1], b.pos[1], t), lerp(a.pos[2], b.pos[2], t)],
+        yaw: lerp_yaw(a.yaw, b.yaw, t),
+        ..b.clone()
+    }
+}
+
+impl Snapshots {
+    pub fn push(&mut self, server_time: f64, local_time: f64, actors: Vec<Actor>) {
+        if self.frames.back().is_some_and(|(t, _)| server_time <= *t) {
+            return;
+        }
+        let measured = server_time - local_time;
+        self.offset = Some(match self.offset {
+            Some(o) if (measured - o).abs() < 1.0 => o * 0.9 + measured * 0.1,
+            _ => measured,
+        });
+        self.frames.push_back((server_time, actors));
+        while self.frames.front().is_some_and(|(t, _)| server_time - *t > KEEP_SECONDS) {
+            self.frames.pop_front();
+        }
+    }
+
+    pub fn latest(&self) -> Option<&[Actor]> {
+        self.frames.back().map(|(_, a)| a.as_slice())
+    }
+
+    pub fn sample(&self, local_time: f64) -> Vec<Actor> {
+        let Some(offset) = self.offset else { return Vec::new() };
+        let t = local_time + offset - INTERPOLATION_DELAY;
+        let Some(after) = self.frames.iter().position(|(time, _)| *time > t) else {
+            return self.latest().map(|a| a.to_vec()).unwrap_or_default();
+        };
+        if after == 0 {
+            return self.frames[0].1.clone();
+        }
+        let (ta, a) = &self.frames[after - 1];
+        let (tb, b) = &self.frames[after];
+        let f = (((t - ta) / (tb - ta)) as f32).clamp(0.0, 1.0);
+        let before: HashMap<u32, &Actor> = a.iter().map(|x| (x.id, x)).collect();
+        b.iter().map(|x| before.get(&x.id).map(|p| blend(p, x, f)).unwrap_or_else(|| x.clone())).collect()
+    }
+}
+
+#[derive(Default)]
+pub struct Match {
+    pub you: Option<u32>,
+    pub match_id: String,
+    pub spawn: Option<[f32; 3]>,
+    pub snapshots: Snapshots,
+    pub storm: Option<StormView>,
+    pub players_left: u32,
+    pub items: Vec<Item>,
+    pub feed: VecDeque<String>,
+    pub ended: Option<Option<u32>>,
+    pub error: Option<String>,
+    pub messages: u64,
+    names: HashMap<u32, String>,
+}
+
+const FEED_LENGTH: usize = 6;
+
+impl Match {
+    pub fn name_of(&self, id: u32) -> String {
+        self.names.get(&id).cloned().unwrap_or_else(|| format!("#{id}"))
+    }
+
+    pub fn apply(&mut self, message: ServerMessage, local_time: f64) {
+        self.messages += 1;
+        match message {
+            ServerMessage::Welcome { protocol, you, match_id, spawn, .. } => {
+                if protocol != PROTOCOL {
+                    self.error = Some(format!("the bridge speaks protocol {protocol}, this page speaks {PROTOCOL}"));
+                }
+                self.you = Some(you);
+                self.match_id = match_id;
+                self.spawn = Some(spawn);
+            }
+            ServerMessage::State { time, actors, storm, players_left, .. } => {
+                for a in &actors {
+                    self.names.insert(a.id, a.name.clone());
+                }
+                self.snapshots.push(time, local_time, actors);
+                self.storm = storm;
+                self.players_left = players_left;
+            }
+            ServerMessage::Items { items } => self.items = items,
+            ServerMessage::Eliminated { victim, by, cause } => {
+                let line = match (by, cause) {
+                    (_, Cause::Storm) => format!("{} was lost in the storm", self.name_of(victim)),
+                    (Some(killer), _) => format!("{} eliminated {}", self.name_of(killer), self.name_of(victim)),
+                    (None, _) => format!("{} was eliminated", self.name_of(victim)),
+                };
+                self.feed.push_back(line);
+                while self.feed.len() > FEED_LENGTH {
+                    self.feed.pop_front();
+                }
+            }
+            ServerMessage::End { winner } => self.ended = Some(winner),
+            ServerMessage::Error { reason } => self.error = Some(reason),
+        }
+    }
+}
+
+fn push_instance(out: &mut Vec<f32>, yaw_degrees: f32, size: [f32; 3], at: [f32; 3], tint: [f32; 4]) {
+    let (s, c) = yaw_degrees.to_radians().sin_cos();
+    out.extend_from_slice(&[c * size[0], s * size[0], 0.0, -s * size[1], c * size[1], 0.0, 0.0, 0.0, size[2], at[0], at[1], at[2]]);
+    out.extend_from_slice(&tint);
+}
+
+fn single_draw(mesh: u32, index_count: u32, instance_count: u32) -> Vec<Draw> {
+    if instance_count == 0 {
+        return Vec::new();
+    }
+    vec![Draw { mesh, first_index: 0, index_count, texture: None, first_instance: 0, instance_count }]
+}
+
+pub fn actor_instances(actors: &[Actor], items: &[Item], you: Option<u32>) -> (Vec<f32>, Vec<Draw>) {
+    let mut out = Vec::new();
+    for a in actors.iter().filter(|a| a.alive && Some(a.id) != you) {
+        let tint = if a.kind == ActorKind::Bot { BOT_TINT } else { PLAYER_TINT };
+        push_instance(&mut out, a.yaw, PAWN_SIZE, [a.pos[0], a.pos[1], a.pos[2] - PAWN_HALF_HEIGHT], tint);
+    }
+    for i in items {
+        let (size, tint) = match (i.kind, i.opened) {
+            (ItemKind::Chest, false) => ([90.0, 60.0, 60.0], CHEST_TINT),
+            (ItemKind::Chest, true) | (ItemKind::AmmoBox, true) => ([80.0, 50.0, 30.0], OPENED_TINT),
+            (ItemKind::AmmoBox, false) => ([70.0, 45.0, 40.0], AMMO_TINT),
+            (ItemKind::Pickup, _) => ([40.0, 40.0, 40.0], PICKUP_TINT),
+        };
+        push_instance(&mut out, 0.0, size, i.pos, tint);
+    }
+    let count = (out.len() / crate::stream::INSTANCE_FLOATS) as u32;
+    (out, single_draw(BOX_MESH, 36, count))
+}
+
+pub fn wall_instances(storm: Option<&StormView>, floor: f32) -> (Vec<f32>, Vec<Draw>) {
+    let mut out = Vec::new();
+    if let Some(s) = storm.filter(|s| s.radius > 0.0) {
+        push_instance(&mut out, 0.0, [s.radius, s.radius, WALL_HEIGHT], [s.center[0], s.center[1], floor], WALL_TINT);
+    }
+    let count = (out.len() / crate::stream::INSTANCE_FLOATS) as u32;
+    (out, single_draw(WALL_MESH, WALL_SEGMENTS * 6, count))
+}
+
+fn mesh_from(positions: Vec<f32>, normals: Vec<f32>, indices: Vec<u32>) -> (Vec<u8>, Vec<u32>) {
+    let uvs = vec![0.0; positions.len() / 3 * 2];
+    let mesh = Mesh { positions, normals, uvs, indices, sections: Vec::new(), materials: Vec::new(), material_paths: Vec::new() };
+    (pack_vertices(&mesh), mesh.indices)
+}
+
+pub fn box_mesh() -> (Vec<u8>, Vec<u32>) {
+    let faces: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
+        ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+        ([-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]),
+        ([0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        ([0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+    ];
+    let (mut positions, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+    for (n, u, v) in faces {
+        let base = (positions.len() / 3) as u32;
+        for (su, sv) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
+            let p = [0.5 * n[0] + su * u[0] + sv * v[0], 0.5 * n[1] + su * u[1] + sv * v[1], 0.5 * n[2] + su * u[2] + sv * v[2] + 0.5];
+            positions.extend_from_slice(&p);
+            normals.extend_from_slice(&n);
+        }
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    mesh_from(positions, normals, indices)
+}
+
+pub fn wall_mesh() -> (Vec<u8>, Vec<u32>) {
+    let (mut positions, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+    for k in 0..=WALL_SEGMENTS {
+        let (s, c) = (k as f32 / WALL_SEGMENTS as f32 * std::f32::consts::TAU).sin_cos();
+        for z in [0.0, 1.0] {
+            positions.extend_from_slice(&[c, s, z]);
+            normals.extend_from_slice(&[-c, -s, 0.0]);
+        }
+    }
+    for k in 0..WALL_SEGMENTS {
+        let a = k * 2;
+        indices.extend_from_slice(&[a, a + 2, a + 3, a, a + 3, a + 1]);
+    }
+    mesh_from(positions, normals, indices)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn actor(id: u32, x: f32, yaw: f32) -> Actor {
+        Actor { id, kind: ActorKind::Bot, name: format!("Bot {id:02}"), pos: [x, 0.0, 100.0], yaw, health: 100.0, shield: 0.0, alive: true }
+    }
+
+    #[test]
+    fn messages_use_a_tag_and_snake_case() {
+        let join = ClientMessage::Join { protocol: PROTOCOL, token: "abc".into(), name: "Sam".into(), build: "1.8.1".into() };
+        let text = encode(&join);
+        assert!(text.starts_with("{\"t\":\"join\""), "{text}");
+        assert_eq!(decode_client(&text).unwrap(), join);
+        let state = ServerMessage::State { tick: 3, time: 1.5, actors: vec![actor(1, 0.0, 0.0)], storm: None, players_left: 1 };
+        assert_eq!(decode_server(&encode(&state)).unwrap(), state);
+        let item: Item = serde_json::from_str(r#"{"id":4,"kind":"ammo_box","pos":[1,2,3]}"#).unwrap();
+        assert_eq!((item.kind, item.count, item.opened), (ItemKind::AmmoBox, 0, false));
+        assert!(decode_server("{\"t\":\"nope\"}").is_err());
+    }
+
+    #[test]
+    fn snapshots_interpolate_behind_the_newest_state() {
+        let mut s = Snapshots::default();
+        s.push(10.0, 100.0, vec![actor(1, 0.0, 350.0)]);
+        s.push(10.5, 100.5, vec![actor(1, 1000.0, 10.0), actor(2, 50.0, 0.0)]);
+        let now = s.sample(100.5);
+        assert_eq!(now.len(), 2);
+        assert!((now[0].pos[0] - 500.0).abs() < 1.0, "{:?}", now[0].pos);
+        assert!((now[0].yaw - 360.0).abs() < 0.5 || now[0].yaw.abs() < 0.5, "{}", now[0].yaw);
+        assert_eq!(now[1].pos[0], 50.0);
+        assert_eq!(s.sample(200.0)[0].pos[0], 1000.0);
+        assert_eq!(s.sample(0.0)[0].pos[0], 0.0);
+        s.push(10.2, 100.6, vec![]);
+        assert_eq!(s.latest().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_match_keeps_a_kill_feed_and_skips_your_own_pawn() {
+        let mut m = Match::default();
+        m.apply(ServerMessage::Welcome { protocol: PROTOCOL, you: 7, match_id: "m".into(), tick_ms: 100, spawn: [0.0; 3] }, 0.0);
+        let mut me = actor(7, 0.0, 0.0);
+        me.kind = ActorKind::Player;
+        m.apply(ServerMessage::State { tick: 1, time: 1.0, actors: vec![actor(1, 0.0, 0.0), me], storm: None, players_left: 2 }, 0.0);
+        m.apply(ServerMessage::Eliminated { victim: 1, by: Some(7), cause: Cause::Player }, 0.0);
+        m.apply(ServerMessage::Eliminated { victim: 3, by: None, cause: Cause::Storm }, 0.0);
+        assert_eq!(m.feed, ["Bot 07 eliminated Bot 01", "#3 was lost in the storm"]);
+        let (instances, draws) = actor_instances(m.snapshots.latest().unwrap(), &[], m.you);
+        assert_eq!(instances.len(), crate::stream::INSTANCE_FLOATS);
+        assert_eq!(draws[0].instance_count, 1);
+        let storm = StormView { center: [0.0; 2], radius: 5000.0, next_center: [0.0; 2], next_radius: 2000.0, phase: 1, shrinking: true, ends_in: 9.0, damage: 1.0 };
+        let (wall, draws) = wall_instances(Some(&storm), -1000.0);
+        assert_eq!((wall[0], wall[11], draws[0].index_count), (5000.0, -1000.0, WALL_SEGMENTS * 6));
+        assert!(wall_instances(None, 0.0).1.is_empty());
+    }
+
+    #[test]
+    fn generated_meshes_are_whole() {
+        let (v, i) = box_mesh();
+        assert_eq!((v.len() / crate::stream::VERTEX_BYTES, i.len()), (24, 36));
+        let (v, i) = wall_mesh();
+        assert_eq!(v.len() / crate::stream::VERTEX_BYTES, (WALL_SEGMENTS as usize + 1) * 2);
+        assert!(i.iter().all(|&k| (k as usize) < v.len() / crate::stream::VERTEX_BYTES));
+    }
+}
