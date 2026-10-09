@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<!--
+  The Retrora site. Served by the launcher on 127.0.0.1:8080 and published through the tunnel.
+  The status list is deliberately blunt: a page that implies a playable match wastes an evening.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retrora | OG Fortnite and Roblox</title>
+<meta name="description" content="Retrora is a launcher and server for the early games. Sign in, reach the lobby, open the Locker. Servers in Europe.">
+<meta property="og:title" content="Retrora | OG Fortnite and Roblox">
+<meta property="og:description" content="A launcher and server for the early games.">
+<style>
+  :root {
+    --bg:       #05060a;
+    --panel:    #0b0d15;
+    --panel-2:  #10131e;
+    --line:     #1c2030;
+    --blue:     #2347d9;
+    --blue-hi:  #5a7bff;
+    --purple:   #6b2fd0;
+    --purple-hi:#a078f0;
+    --text:     #e9ebf5;
+    --dim:      #9aa0b8;
+    --faint:    #636984;
+    --ok:       #3ec28f;
+    --bad:      #e0536a;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.65 "Segoe UI", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--blue-hi); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1000px; margin: 0 auto; padding: 0 24px; }
+
+  header { position: sticky; top: 0; z-index: 10; background: rgba(5,6,10,.92); border-bottom: 1px solid var(--line); backdrop-filter: blur(10px); }
+  .bar { display: flex; align-items: center; height: 64px; gap: 28px; }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .2em; font-size: 15px; color: var(--text); }
+  .logo i { width: 10px; height: 22px; background: linear-gradient(180deg, var(--blue), var(--purple)); display: block; transform: skewX(-12deg); }
+  nav { display: flex; gap: 26px; margin-left: auto; }
+  nav a { color: var(--dim); font-size: 14px; }
+  nav a:hover { color: var(--text); text-decoration: none; }
+  .navbtn { background: var(--blue); color: #fff; padding: 8px 16px; border-radius: 4px; font-size: 14px; font-weight: 600; }
+  .navbtn:hover { background: #2d55f0; text-decoration: none; }
+
+  .hero { padding: 96px 0 72px; border-bottom: 1px solid var(--line);
+    background: radial-gradient(ellipse 60% 90% at 85% 0%, rgba(35,71,217,.16), transparent 70%),
+                radial-gradient(ellipse 40% 70% at 100% 100%, rgba(107,47,208,.14), transparent 70%); }
+  .eyebrow { font-size: 12px; letter-spacing: .22em; text-transform: uppercase; color: var(--purple-hi); font-weight: 600; margin-bottom: 18px; }
+  .hero h1 { font-size: clamp(36px, 6vw, 60px); line-height: 1.05; letter-spacing: -.025em; margin: 0 0 20px; font-weight: 700; max-width: 14ch; }
+  .hero p { color: var(--dim); font-size: 18px; max-width: 56ch; margin: 0 0 32px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; }
+  .btn { display: inline-block; padding: 13px 24px; border-radius: 4px; font-weight: 600; font-size: 15px; border: 1px solid transparent; }
+  .btn:hover { text-decoration: none; }
+  .btn-primary { background: var(--blue); color: #fff; }
+  .btn-primary:hover { background: #2d55f0; }
+  .btn-ghost { border-color: var(--line); color: var(--text); background: var(--panel); }
+  .btn-ghost:hover { border-color: var(--purple); }
+  .btn-soon { opacity: .55; cursor: default; }
+  .btn-soon:hover { border-color: var(--line); }
+  .meta { display: flex; flex-wrap: wrap; gap: 28px; margin-top: 44px; color: var(--faint); font-size: 13px; }
+  .meta b { color: var(--text); font-weight: 600; margin-right: 6px; }
+
+  section { padding: 64px 0; border-bottom: 1px solid var(--line); }
+  h2 { font-size: 28px; letter-spacing: -.015em; margin: 0 0 8px; }
+  .lead { color: var(--dim); max-width: 62ch; margin: 0 0 32px; }
+
+  .servers { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+  .server { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 22px; display: flex; align-items: center; gap: 16px; }
+  .server .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 4px rgba(62,194,143,.15); flex: none; }
+  .server .name { font-weight: 600; font-size: 18px; }
+  .server .sub { color: var(--faint); font-size: 13px; }
+  .server .tag { margin-left: auto; }
+
+  .rows { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .row { display: grid; grid-template-columns: 1fr auto; gap: 18px; align-items: center; padding: 16px 22px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  .row .why { color: var(--faint); font-size: 13.5px; }
+  .tag { font-size: 12px; font-weight: 600; padding: 4px 11px; border-radius: 3px; white-space: nowrap; }
+  .tag-yes  { background: rgba(62,194,143,.12); color: var(--ok); }
+  .tag-no   { background: rgba(224,83,106,.12); color: var(--bad); }
+  .tag-part { background: rgba(160,120,240,.14); color: var(--purple-hi); }
+  .callout { margin-top: 22px; padding: 18px 22px; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--purple); border-radius: 4px; color: var(--dim); font-size: 15px; }
+  .callout b { color: var(--text); }
+
+  .two { display: grid; gap: 40px; grid-template-columns: 1fr 1fr; align-items: start; }
+  .check { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 24px; }
+  .check label { display: block; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--faint); margin-bottom: 8px; }
+  .check input { width: 100%; background: var(--bg); border: 1px solid var(--line); color: var(--text); padding: 12px 14px; border-radius: 4px; font: inherit; }
+  .check input:focus { outline: none; border-color: var(--blue); }
+  #result { min-height: 76px; margin-top: 14px; font-size: 14px; color: var(--dim); }
+  #result .state { font-weight: 600; }
+  #result .ok { color: var(--ok); } #result .bad { color: var(--bad); }
+  #result code { display: block; margin-top: 6px; }
+  code { background: var(--panel-2); border: 1px solid var(--line); border-radius: 3px; padding: 2px 7px; font: 13px Consolas, monospace; color: var(--purple-hi); }
+
+  ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: s; }
+  ol.steps li { counter-increment: s; position: relative; padding: 0 0 22px 48px; }
+  ol.steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 30px; height: 30px; border: 1px solid var(--blue); color: var(--blue-hi); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; border-radius: 3px; }
+  ol.steps b { display: block; }
+  ol.steps span { color: var(--dim); font-size: 15px; }
+
+  .cards { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 22px; }
+  .card .ver { font-weight: 700; font-size: 19px; }
+  .card .cl { color: var(--faint); font-size: 13px; }
+  .card p { color: var(--dim); font-size: 14.5px; margin: 12px 0 0; }
+
+  footer { padding: 32px 0 48px; color: var(--faint); font-size: 13px; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 14px; }
+  footer .sep { margin-left: auto; }
+  @media (max-width: 760px) { nav a:not(.navbtn) { display: none; } .two { grid-template-columns: 1fr; gap: 28px; } .row { grid-template-columns: 1fr; } .hero { padding: 64px 0 48px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <span class="logo"><svg class="mark" viewBox="0 0 256 256" width="30" height="30" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2347d9"/><stop offset="1" stop-color="#6b2fd0"/></linearGradient></defs><rect width="256" height="256" rx="58" fill="url(#g)"/><g fill="none" stroke="#F2F0FF" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"><polyline points="57,178 57,78 95,78 111,90 111,114 95,126 57,126"/><polyline points="87,126 115,178"/><polyline points="143,178 143,78 199,178 199,78"/></g></svg>RETRORA</span>
+    <nav>
+      <a href="#servers">Servers</a>
+      <a href="#status">Status</a>
+      <a href="#options">Options</a>
+      <a href="#account">Account</a>
+      <a href="#builds">Builds</a>
+      <a class="navbtn" href="/downloads/Retrora.exe">Download</a>
+    </nav>
+  </div>
+</header>
+
+<div class="hero"><div class="wrap">
+  <div class="eyebrow">Launcher &amp; server</div>
+  <h1>The early games, back online.</h1>
+  <p>Fortnite Chapter 1 and early Roblox, through one launcher and one account. Sign in, reach the lobby, open the Locker, use the shop.</p>
+  <div class="cta">
+    <a class="btn btn-primary" href="/downloads/Retrora.exe" download>Download for Windows</a>
+    <a class="btn btn-ghost" href="/downloads/Retrora-linux-x86_64" download>Download for Linux</a>
+    <span class="btn btn-ghost btn-soon" title="No Xbox build yet">Xbox: coming soon</span>
+    <a class="btn btn-ghost" href="#status">See what works</a>
+  </div>
+  <div class="meta">
+    <span><b>Server</b>Europe</span>
+    <span><b>Platform</b>Windows 10 / 11, Linux (Xbox planned)</span>
+    <span><b>Install</b>None, one file</span>
+    <span><b>Game files</b>Downloaded from public archives, never from us</span>
+  </div>
+</div></div>
+
+<div class="wrap">
+  <section id="servers">
+    <h2>Servers</h2>
+    <p class="lead">Pick a region in the launcher. The connection is set up for you; there is nothing to type and no files to edit.</p>
+    <div class="servers">
+      <div class="server"><span class="dot"></span><div><div class="name">Europe</div><div class="sub">Account, lobby, shop, chat</div></div><span class="tag tag-yes">Online</span></div>
+    </div>
+  </section>
+
+  <section id="status">
+    <h2>Status</h2>
+    <p class="lead">What you can do today, stated plainly.</p>
+    <div class="rows">
+      <div class="row"><div><div>Sign in and lobby</div><div class="why">Name, party, mode select, tabs</div></div><span class="tag tag-yes">Works</span></div>
+      <div class="row"><div><div>Locker, shop and banners</div><div class="why">Items rotate daily and weekly</div></div><span class="tag tag-yes">Works</span></div>
+      <div class="row"><div><div>Chat, friends and parties</div><div class="why">Text only</div></div><span class="tag tag-yes">Works</span></div>
+      <div class="row"><div><div>Settings and Winterfest</div><div class="why">Cosmetics, shop, V-Bucks, battle pass, event gifts</div></div><span class="tag tag-yes">Works</span></div>
+      <div class="row"><div><div>Matchmaking queue</div><div class="why">The queue opens and assigns a session</div></div><span class="tag tag-part">Partly</span></div>
+      <div class="row"><div><div>Playing a match</div><div class="why">In development; needs a game host, which is being built</div></div><span class="tag tag-part">In progress</span></div>
+      <div class="row"><div><div>Voice chat</div><div class="why">The service it used no longer exists</div></div><span class="tag tag-no">Unavailable</span></div>
+    </div>
+    <div class="callout"><b>About matches.</b> These builds ship only the client; Epic never published the dedicated server. Retrora is working on using the client itself as the host. Until two players have been confirmed in one world, matches are not listed as working.</div>
+  </section>
+
+  <section id="options">
+    <h2>Make it yours</h2>
+    <p class="lead">Settings in the launcher change how the game behaves for you. They apply the next time the game loads your profile.</p>
+    <div class="cards">
+      <div class="card"><div class="ver">Cosmetics</div><div class="cl">Season only, or everything</div><p>Keep it original, or unlock every outfit, glider, tool and emote from every season.</p></div>
+      <div class="card"><div class="ver">Shop &amp; V-Bucks</div><div class="cl">Rotating or full</div><p>A shop that rotates daily and weekly, or every item at once. Earn V-Bucks, never run out, or pick an amount.</p></div>
+      <div class="card"><div class="ver">Battle pass</div><div class="cl">Levels or unlocked</div><p>Level by level, fully unlocked, or start at a level you choose.</p></div>
+      <div class="card"><div class="ver">Winterfest</div><div class="cl">14 gifts</div><p>Every gift on day one, or a set number each day from a start date you pick.</p></div>
+    </div>
+  </section>
+
+  <section id="account">
+    <div class="two">
+      <div>
+        <h2>One account, two addresses</h2>
+        <p class="lead">Sign in with either form. They are the same account.</p>
+        <p><code>yourname@retrora.local</code> <code>yourname@retrora.org</code></p>
+        <p class="lead" style="margin-top:18px">Usernames are 3&ndash;24 characters: letters, digits, dash or underscore. The launcher tells you if a name is free while you type.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="install">
+    <h2>Installing</h2>
+    <p class="lead"></p>
+    <ol class="steps">
+      <li><b>Download the launcher</b><span>One file: <code>Retrora.exe</code> on Windows, <code>Retrora-linux-x86_64</code> on Linux (<code>chmod +x</code> it first; the games themselves are Windows programs, so on Linux they run through Wine or Proton). Nothing is installed.</span></li>
+      <li><b>Create an account</b><span>A username and a password. The first account on a fresh server becomes its admin.</span></li>
+      <li><b>Pick a build and press Play</b><span>The launcher downloads it, points it at the server and starts it.</span></li>
+      <li><b>First run: press Enter once</b><span>Season 1 shows an empty agreement panel. Enter dismisses it.</span></li>
+    </ol>
+  </section>
+
+  <section id="builds">
+    <h2>Builds</h2>
+    <p class="lead"></p>
+    <div class="cards">
+      <div class="card"><div class="ver">0.6.5</div><div class="cl">Online Test &middot; Save the World</div><p>Signs in and reaches the home base with your heroes and V-Bucks. Play stays locked until its tutorial has a game session to run in.</p></div>
+      <div class="card"><div class="ver">1.7.2</div><div class="cl">Chapter 1 &middot; Season 1</div><p>The reference build. Fully supported up to the match.</p></div>
+      <div class="card"><div class="ver">1.8.1, 1.11, 3.6</div><div class="cl">Seasons 1 to 3</div><p>Checked on 4 October: each signs in and reaches the lobby with no crash. Matches need a game server, which is not built yet. Later seasons are brought up in order.</p></div>
+      <div class="card"><div class="ver">Roblox</div><div class="cl">Early builds</div><p>Listed in the launcher and being brought up. Same server, same account.</p></div>
+    </div>
+  </section>
+</div>
+
+<footer><div class="wrap"><span>Retrora by Navuryx. Unofficial and unaffiliated.</span><span class="sep">Not associated with Epic Games.</span></div></footer>
+
+</body>
+</html>
