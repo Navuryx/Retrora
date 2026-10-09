@@ -13,9 +13,12 @@ struct Frame {
     eye: vec4<f32>,
     sun: vec4<f32>,
     params: vec4<f32>,
+    overlay: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var overlay_texture: texture_2d<f32>;
+@group(0) @binding(2) var overlay_sampler: sampler;
 
 struct Out {
     @builtin(position) clip: vec4<f32>,
@@ -44,6 +47,10 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
     if (i.water > 0.5) {
         base = vec3<f32>(0.10, 0.32, 0.55);
     }
+    let uv = (i.world.xy - frame.overlay.xy) / frame.overlay.z;
+    let map = textureSample(overlay_texture, overlay_sampler, uv).rgb;
+    let inside = frame.overlay.w * step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+    base = mix(base, map, inside);
     let light = 0.35 + 0.65 * max(dot(n, frame.sun.xyz), 0.0);
     let dist = distance(i.world, frame.eye.xyz);
     let fog = 1.0 - exp(-dist / frame.params.y);
@@ -54,7 +61,8 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
 
 const SKY: wgpu::Color = wgpu::Color { r: 0.62, g: 0.78, b: 0.95, a: 1.0 };
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const UNIFORM_SIZE: u64 = 112;
+const UNIFORM_SIZE: u64 = 128;
+const MAX_OVERLAY_SIDE: u32 = 8192;
 const FOG_DISTANCE: f32 = 120_000.0;
 
 struct Renderer {
@@ -64,7 +72,10 @@ struct Renderer {
     config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
     bind_group: wgpu::BindGroup,
+    overlay: [f32; 4],
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
@@ -105,6 +116,39 @@ fn depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureVi
             view_formats: &[],
         })
         .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn upload_texture(device: &wgpu::Device, queue: &wgpu::Queue, rgba: &[u8], width: u32, height: u32) -> wgpu::TextureView {
+    let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("overlay"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        rgba,
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * width), rows_per_image: Some(height) },
+        size,
+    );
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn frame_bind_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, uniform: &wgpu::Buffer, texture: &wgpu::TextureView, sampler: &wgpu::Sampler) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("frame"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(texture) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
+        ],
+    })
 }
 
 fn canvas_size(canvas: &web_sys::HtmlCanvasElement) -> (u32, u32) {
@@ -158,18 +202,39 @@ impl Renderer {
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("frame"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
-                count: None,
-            }],
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
         });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("frame"),
-            layout: &layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("overlay"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
         });
+        let blank = upload_texture(&device, &queue, &[255, 255, 255, 255], 1, 1);
+        let bind_group = frame_bind_group(&device, &layout, &uniform, &blank, &sampler);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("terrain"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("terrain"),
@@ -212,13 +277,32 @@ impl Renderer {
             config,
             pipeline,
             uniform,
+            layout,
+            sampler,
             bind_group,
+            overlay: [0.0, 0.0, 1.0, 0.0],
             vertices,
             indices,
             index_count: mesh.indices.len() as u32,
             depth,
             sea_level: map.sea_level(),
         })
+    }
+
+    fn set_overlay(&mut self, rgba: &[u8], width: u32, height: u32, rect: [f32; 3]) -> Result<(), String> {
+        if !(1..=MAX_OVERLAY_SIDE).contains(&width) || !(1..=MAX_OVERLAY_SIDE).contains(&height) {
+            return Err(format!("overlay of {width} x {height} is outside 1..{MAX_OVERLAY_SIDE}"));
+        }
+        if rgba.len() != (width * height * 4) as usize {
+            return Err(format!("overlay has {} bytes, {width} x {height} RGBA needs {}", rgba.len(), width * height * 4));
+        }
+        if !(rect[2] > 0.0) {
+            return Err("overlay size must be positive".into());
+        }
+        let view = upload_texture(&self.device, &self.queue, rgba, width, height);
+        self.bind_group = frame_bind_group(&self.device, &self.layout, &self.uniform, &view, &self.sampler);
+        self.overlay = [rect[0], rect[1], rect[2], 1.0];
+        Ok(())
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -249,7 +333,7 @@ impl Renderer {
             FOG_DISTANCE,
             0.0,
             0.0,
-        ]);
+        ]).chain(self.overlay);
         for v in values {
             uniform.extend_from_slice(&v.to_le_bytes());
         }
@@ -329,7 +413,19 @@ fn request_frame(window: &web_sys::Window, callback: &Closure<dyn FnMut(f64)>) {
 }
 
 #[wasm_bindgen]
-pub async fn start_terrain(canvas_id: String, data_url: String, hud_id: Option<String>) -> Result<(), JsValue> {
+pub struct TerrainView {
+    renderer: Rc<RefCell<Renderer>>,
+}
+
+#[wasm_bindgen]
+impl TerrainView {
+    pub fn set_overlay(&self, rgba: &[u8], width: u32, height: u32, x0: f32, y0: f32, size: f32) -> Result<(), JsValue> {
+        self.renderer.borrow_mut().set_overlay(rgba, width, height, [x0, y0, size]).map_err(js_error)
+    }
+}
+
+#[wasm_bindgen]
+pub async fn start_terrain(canvas_id: String, data_url: String, hud_id: Option<String>) -> Result<TerrainView, JsValue> {
     let window = web_sys::window().ok_or_else(|| js_error("no window"))?;
     let document = window.document().ok_or_else(|| js_error("no document"))?;
     let canvas: web_sys::HtmlCanvasElement = document
@@ -345,6 +441,7 @@ pub async fn start_terrain(canvas_id: String, data_url: String, hud_id: Option<S
     let controls = Rc::new(RefCell::new(Controls::default()));
     wire_controls(&window, &document, &canvas, &controls)?;
 
+    let view = TerrainView { renderer: renderer.clone() };
     let frame: Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>> = Rc::new(RefCell::new(None));
     let next = frame.clone();
     let loop_window = window.clone();
@@ -384,5 +481,5 @@ pub async fn start_terrain(canvas_id: String, data_url: String, hud_id: Option<S
     if let Some(cb) = frame.borrow().as_ref() {
         request_frame(&window, cb);
     }
-    Ok(())
+    Ok(view)
 }

@@ -11,6 +11,7 @@ pub mod island;
 pub mod mesh;
 pub mod pak;
 pub mod package;
+pub mod remote;
 pub mod scene;
 pub mod skeletal;
 pub mod terrain;
@@ -144,16 +145,7 @@ impl Library {
     /// Adds pak `id`'s index (ids must be added in order 0, 1, 2...). Returns how many files it has.
     pub fn add_pak(&mut self, index: &[u8], version: u32) -> Result<usize, JsError> {
         let (_, entries) = pak::parse_index(index, version).map_err(|e| JsError::new(&e))?;
-        let id = self.paks.len();
-        for (k, e) in entries.iter().enumerate() {
-            let low = e.name.to_ascii_lowercase();
-            let Some(rest) = low.strip_prefix("fortnitegame/content/") else { continue };
-            let Some((stem, ext)) = rest.rsplit_once('.') else { continue };
-            self.files.entry(format!("/game/{stem}")).or_default().insert(ext.to_string(), (id, k));
-        }
-        let n = entries.len();
-        self.paks.push((version, entries));
-        Ok(n)
+        Ok(self.add_entries(version, entries))
     }
 
     /// The packages under `prefix` (lowercase "/game/..."), with a .umap.
@@ -176,6 +168,40 @@ impl Library {
         let &(id, k) = self.files.get(&package.to_ascii_lowercase()).and_then(|m| m.get(ext)).ok_or_else(|| JsError::new("no such file"))?;
         let (v, entries) = &self.paks[id];
         pak::extract(*v, &entries[k], raw).ok_or_else(|| JsError::new(&format!("could not unpack {package}.{ext}")))
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+impl Library {
+    pub(crate) fn add_entries(&mut self, version: u32, entries: Vec<pak::Entry>) -> usize {
+        let id = self.paks.len();
+        for (k, e) in entries.iter().enumerate() {
+            let low = e.name.to_ascii_lowercase();
+            let Some(rest) = low.strip_prefix("fortnitegame/content/") else { continue };
+            let Some((stem, ext)) = rest.rsplit_once('.') else { continue };
+            self.files.entry(format!("/game/{stem}")).or_default().insert(ext.to_string(), (id, k));
+        }
+        let n = entries.len();
+        self.paks.push((version, entries));
+        n
+    }
+
+    pub(crate) fn entry(&self, package: &str, ext: &str) -> Option<(usize, u32, &pak::Entry)> {
+        let &(id, k) = self.files.get(&package.to_ascii_lowercase()).and_then(|m| m.get(ext))?;
+        let (v, entries) = &self.paks[id];
+        Some((id, *v, &entries[k]))
+    }
+
+    pub(crate) fn package_count(&self) -> usize {
+        self.files.len()
+    }
+
+    pub(crate) fn packages(&self, prefix: &str, limit: usize) -> Vec<String> {
+        let p = prefix.to_ascii_lowercase();
+        let mut out: Vec<String> = self.files.keys().filter(|k| k.starts_with(&p)).cloned().collect();
+        out.sort();
+        out.truncate(limit);
+        out
     }
 }
 
