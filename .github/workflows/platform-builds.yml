@@ -1,0 +1,87 @@
+name: Platform builds
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release --locked -p retrora
+      - name: Package
+        run: |
+          set -e
+          dir=Retrora-linux-x86_64
+          mkdir -p "$dir"
+          install -m 755 target/release/retrora "$dir/retrora"
+          strip "$dir/retrora"
+          install -m 644 deploy/site/icon-512.png "$dir/retrora.png"
+          install -m 644 packaging/linux/retrora.desktop "$dir/retrora.desktop"
+          install -m 755 packaging/linux/install.sh "$dir/install.sh"
+          install -m 755 packaging/linux/uninstall.sh "$dir/uninstall.sh"
+          tar --owner=0 --group=0 -czf "$dir.tar.gz" "$dir"
+          cp "$dir/retrora" Retrora-linux-x86_64-bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            Retrora-linux-x86_64.tar.gz
+            Retrora-linux-x86_64-bin
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build
+        run: |
+          cargo build --release --locked -p retrora --target aarch64-apple-darwin
+          cargo build --release --locked -p retrora --target x86_64-apple-darwin
+      - name: Bundle
+        run: |
+          set -e
+          app=dist/Retrora.app
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          lipo -create -output "$app/Contents/MacOS/retrora" \
+            target/aarch64-apple-darwin/release/retrora \
+            target/x86_64-apple-darwin/release/retrora
+          cp packaging/macos/Info.plist "$app/Contents/Info.plist"
+          mkdir retrora.iconset
+          for size in 16 32 128 256 512; do
+            sips -z $size $size assets/logo-official-1024.png --out "retrora.iconset/icon_${size}x${size}.png"
+            sips -z $((size * 2)) $((size * 2)) assets/logo-official-1024.png --out "retrora.iconset/icon_${size}x${size}@2x.png"
+          done
+          iconutil -c icns retrora.iconset -o "$app/Contents/Resources/retrora.icns"
+          codesign --force --deep --sign - "$app"
+          ln -s /Applications dist/Applications
+          hdiutil create -volname Retrora -srcfolder dist -ov -format UDZO Retrora-macos.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: Retrora-macos.dmg
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv Retrora-linux-x86_64-bin Retrora-linux-x86_64
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes \
+            Retrora-linux-x86_64.tar.gz Retrora-linux-x86_64 Retrora-macos.dmg

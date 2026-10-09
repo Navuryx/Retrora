@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Retrora
+GenericName=Game launcher
+Comment=Launcher and server for the early Fortnite builds
+Exec=retrora
+Icon=retrora
+Terminal=false
+Categories=Game;
+StartupWMClass=Retrora
