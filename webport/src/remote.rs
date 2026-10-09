@@ -5,6 +5,7 @@ pub const MANIFEST_NAME: &str = "manifest.json";
 pub const TAIL_BYTES: u64 = 64;
 pub const MEMORY_CACHE_BYTES: usize = 256 << 20;
 pub const MAX_NAME_CHARS: usize = 128;
+pub const LOG_LIMIT: usize = 400;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ManifestFile {
@@ -164,6 +165,16 @@ impl SpanCache {
     pub fn used(&self) -> usize {
         self.used
     }
+
+    pub fn set_budget(&mut self, budget: usize) {
+        self.budget = budget;
+        while self.used > self.budget {
+            let Some(oldest) = self.order.pop_front() else { break };
+            if let Some(old) = self.spans.remove(&oldest) {
+                self.used -= old.len();
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -176,6 +187,8 @@ pub struct Stats {
 
 #[cfg(target_arch = "wasm32")]
 pub use web::{open_paks, PakSource};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web::{cache_used, fetch_request, fetched, set_cache_budget, Shared};
 
 #[cfg(target_arch = "wasm32")]
 mod web {
@@ -187,7 +200,7 @@ mod web {
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
 
-    struct State {
+    pub(crate) struct State {
         base: String,
         manifest: Manifest,
         pak_files: Vec<usize>,
@@ -284,6 +297,9 @@ mod web {
             s.stats.requests += 1;
             s.stats.bytes += len;
             let name = s.manifest.files[file].name.clone();
+            if s.log.len() >= LOG_LIMIT {
+                s.log.drain(..LOG_LIMIT / 2);
+            }
             s.log.push(format!("{status} {name} {} ({len} bytes) {what}", range_header(start, len)));
             s.cache.put(file, start, bytes.clone());
         }
@@ -301,7 +317,64 @@ mod web {
 
     #[wasm_bindgen]
     pub struct PakSource {
-        state: Rc<RefCell<State>>,
+        pub(crate) state: Rc<RefCell<State>>,
+    }
+
+    pub(crate) type Shared = Rc<RefCell<State>>;
+
+    pub(crate) fn set_cache_budget(state: &Shared, budget: usize) {
+        state.borrow_mut().cache.set_budget(budget);
+    }
+
+    pub(crate) fn cache_used(state: &Shared) -> usize {
+        state.borrow().cache.used()
+    }
+
+    pub(crate) fn fetched(state: &Shared) -> Stats {
+        state.borrow().stats
+    }
+
+    async fn whole_parts(state: &Shared, path: &str, body: bool, bulk: bool) -> Result<Option<[Vec<u8>; 3]>, String> {
+        let parts = {
+            let s = state.borrow();
+            s.library.package_parts(path, body, bulk).into_iter().map(|(slot, id, version, entry)| (slot, s.pak_files[id], version, entry)).collect::<Vec<_>>()
+        };
+        if parts.is_empty() {
+            return Ok(None);
+        }
+        let mut out: [Vec<u8>; 3] = Default::default();
+        for (slot, file, version, entry) in parts {
+            let (start, len) = pak::span(version, &entry);
+            let raw = read_span(state, file, start, len, &entry.name).await?;
+            out[slot] = pak::extract(version, &entry, &raw).ok_or_else(|| format!("could not unpack {}", entry.name))?;
+        }
+        Ok(Some(out))
+    }
+
+    async fn level_package(state: &Shared, path: &str) -> Result<Option<crate::package::Package>, String> {
+        let Some([header, _, _]) = whole_parts(state, path, false, false).await? else { return Ok(None) };
+        let Some(outline) = crate::package::Package::parse(header.clone(), Vec::new(), Vec::new()) else { return Ok(None) };
+        let wanted = crate::stream::level_ranges(&outline);
+        let found = {
+            let s = state.borrow();
+            s.library.sparse_parts(path, "uexp", &wanted).map(|(id, size, runs)| (s.pak_files[id], size, runs))
+        };
+        let Some((file, size, runs)) = found else { return Ok(None) };
+        let mut uexp = vec![0u8; size];
+        for run in &runs {
+            let raw = read_span(state, file, run.file_start, run.file_len, &format!("{path} exports")).await?;
+            pak::fill_run(run, &raw, &mut uexp).ok_or_else(|| format!("could not unpack the exports of {path}"))?;
+        }
+        Ok(crate::package::Package::parse(header, uexp, Vec::new()))
+    }
+
+    pub(crate) async fn fetch_request(state: &Shared, request: &crate::stream::Request) -> Result<Option<crate::package::Package>, String> {
+        use crate::stream::Kind;
+        if request.kind == Kind::Level {
+            return level_package(state, &request.path).await;
+        }
+        let Some([header, uexp, ubulk]) = whole_parts(state, &request.path, request.kind.needs_body(), request.bulk).await? else { return Ok(None) };
+        Ok(crate::package::Package::parse(header, uexp, ubulk))
     }
 
     #[wasm_bindgen]

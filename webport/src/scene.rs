@@ -68,6 +68,13 @@ struct Placed {
     at: Xform,
 }
 
+#[derive(Clone, Debug)]
+pub struct Resolved {
+    pub mesh: String,
+    pub skin: Option<String>,
+    pub at: Xform,
+}
+
 #[derive(Default)]
 pub struct Scene {
     loaded: HashSet<String>,
@@ -91,10 +98,13 @@ pub struct Scene {
 /// The largest side a texture is kept at (a mip that size or smaller is decoded).
 pub const TEXTURE_MAX: usize = 128;
 
-/// A texture package's picture (BC1, BC3 and BGRA8 are decoded; normal maps and others are not needed).
 fn decode_texture(pkg: &Package) -> Option<(u32, u32, Vec<u8>)> {
+    decode_texture_max(pkg, TEXTURE_MAX)
+}
+
+pub fn decode_texture_max(pkg: &Package, max_side: usize) -> Option<(u32, u32, Vec<u8>)> {
     let k = pkg.exports.iter().position(|e| pkg.class_name(e) == "Texture2D")?;
-    let (format, w, h, data) = island::texture_mip(pkg, k, TEXTURE_MAX)?;
+    let (format, w, h, data) = island::texture_mip(pkg, k, max_side)?;
     if w < 4 || h < 4 {
         return None;
     }
@@ -353,6 +363,40 @@ impl Scene {
 
     fn texture_of(&self, path: Option<String>) -> i32 {
         path.and_then(|t| self.texture_ids.get(&package_of(&t).to_ascii_lowercase()).copied().flatten()).map(|i| i as i32).unwrap_or(-1)
+    }
+
+    pub fn pending_levels(&self) -> Vec<(String, Vec<[f32; 3]>)> {
+        self.levels
+            .iter()
+            .filter(|(k, _)| !self.loaded.contains(*k))
+            .map(|(k, v)| (k.clone(), v.iter().map(|x| [x[9], x[10], x[11]]).collect()))
+            .collect()
+    }
+
+    pub fn take_resolved(&mut self) -> (Vec<Resolved>, Vec<(String, [f32; 3])>) {
+        let placed = std::mem::take(&mut self.placed);
+        let (mut done, mut need, mut waiting) = (Vec::new(), Vec::new(), Vec::new());
+        for p in placed {
+            let mesh = match (&p.mesh, &p.class) {
+                (Some(m), _) => Ok(Some(m.clone())),
+                (None, Some(c)) => self.class_mesh(c),
+                _ => Ok(None),
+            };
+            match mesh {
+                Ok(Some(m)) => done.push(Resolved {
+                    mesh: package_of(&m).to_ascii_lowercase(),
+                    skin: p.skin.as_ref().map(|s| package_of(s).to_ascii_lowercase()),
+                    at: p.at,
+                }),
+                Ok(None) => {}
+                Err(pkg) => {
+                    need.push((pkg, [p.at[9], p.at[10], p.at[11]]));
+                    waiting.push(p);
+                }
+            }
+        }
+        self.placed = waiting;
+        (done, need)
     }
 
     pub fn finish(&mut self) -> usize {

@@ -14,10 +14,13 @@ pub mod package;
 pub mod remote;
 pub mod scene;
 pub mod skeletal;
+pub mod stream;
 pub mod terrain;
 
 #[cfg(target_arch = "wasm32")]
 mod gpu;
+#[cfg(target_arch = "wasm32")]
+mod world;
 
 use wasm_bindgen::prelude::*;
 
@@ -173,7 +176,7 @@ impl Library {
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 impl Library {
-    pub(crate) fn add_entries(&mut self, version: u32, entries: Vec<pak::Entry>) -> usize {
+    pub fn add_entries(&mut self, version: u32, entries: Vec<pak::Entry>) -> usize {
         let id = self.paks.len();
         for (k, e) in entries.iter().enumerate() {
             let low = e.name.to_ascii_lowercase();
@@ -186,13 +189,26 @@ impl Library {
         n
     }
 
-    pub(crate) fn entry(&self, package: &str, ext: &str) -> Option<(usize, u32, &pak::Entry)> {
+    pub fn package_parts(&self, package: &str, with_body: bool, with_bulk: bool) -> Vec<(usize, usize, u32, pak::Entry)> {
+        let exts = [("umap", 0, true), ("uasset", 0, true), ("uexp", 1, with_body), ("ubulk", 2, with_body && with_bulk)];
+        exts.iter()
+            .filter(|e| e.2)
+            .filter_map(|&(ext, slot, _)| self.entry(package, ext).map(|(id, version, entry)| (slot, id, version, entry.clone())))
+            .collect()
+    }
+
+    pub fn sparse_parts(&self, package: &str, ext: &str, wanted: &[(u64, u64)]) -> Option<(usize, usize, Vec<pak::Run>)> {
+        let (id, version, entry) = self.entry(package, ext)?;
+        Some((id, entry.usize as usize, pak::sparse_runs(version, entry, wanted)?))
+    }
+
+    pub fn entry(&self, package: &str, ext: &str) -> Option<(usize, u32, &pak::Entry)> {
         let &(id, k) = self.files.get(&package.to_ascii_lowercase()).and_then(|m| m.get(ext))?;
         let (v, entries) = &self.paks[id];
         Some((id, *v, &entries[k]))
     }
 
-    pub(crate) fn package_count(&self) -> usize {
+    pub fn package_count(&self) -> usize {
         self.files.len()
     }
 

@@ -49,7 +49,7 @@ fn resolve(mounts: &[(String, PathBuf)], url_path: &str) -> Option<PathBuf> {
             continue;
         }
         let Some(rest) = path.strip_prefix(prefix.as_str()) else { continue };
-        let rest = if rest.is_empty() { "index.html" } else { rest };
+        let rest = if rest.is_empty() || rest.ends_with('/') { format!("{rest}index.html") } else { rest.to_string() };
         if rest.split('/').any(|s| s.is_empty() || s == "." || s == ".." || s.contains('\\') || s.contains(':')) {
             return None;
         }

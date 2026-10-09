@@ -157,3 +157,119 @@ pub fn extract(version: u32, e: &Entry, raw: &[u8]) -> Option<Vec<u8>> {
     out.truncate(e.usize as usize);
     Some(out)
 }
+
+pub const COMPRESSION_BLOCK: u64 = 65_536;
+const MERGE_GAP: u64 = 32_768;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run {
+    pub file_start: u64,
+    pub file_len: u64,
+    pub out_start: u64,
+    pub blocks: Vec<(u64, u64)>,
+}
+
+fn merge(mut ranges: Vec<(u64, u64)>, gap: u64) -> Vec<(u64, u64)> {
+    ranges.retain(|r| r.1 > r.0);
+    ranges.sort_unstable();
+    let mut out: Vec<(u64, u64)> = Vec::new();
+    for (a, b) in ranges {
+        match out.last_mut() {
+            Some(last) if a <= last.1 + gap => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
+pub fn sparse_runs(version: u32, e: &Entry, wanted: &[(u64, u64)]) -> Option<Vec<Run>> {
+    let clipped: Vec<(u64, u64)> = wanted.iter().map(|&(a, b)| (a.min(e.usize), b.min(e.usize))).collect();
+    let hdr = header_len(version, e);
+    if e.method == 0 {
+        let data = e.offset + hdr;
+        return Some(merge(clipped, MERGE_GAP).into_iter().map(|(a, b)| Run { file_start: data + a, file_len: b - a, out_start: a, blocks: Vec::new() }).collect());
+    }
+    let n = e.blocks.len() as u64;
+    if n == 0 || e.usize > n * COMPRESSION_BLOCK || e.usize <= (n - 1) * COMPRESSION_BLOCK {
+        return None;
+    }
+    let base = match e.blocks[0].0 {
+        b if b == hdr => e.offset,
+        0 => e.offset + hdr,
+        _ => return None,
+    };
+    let block_ranges: Vec<(u64, u64)> = clipped.iter().filter(|r| r.1 > r.0).map(|&(a, b)| (a / COMPRESSION_BLOCK, (b - 1) / COMPRESSION_BLOCK + 1)).collect();
+    let runs = merge(block_ranges, 0)
+        .into_iter()
+        .map(|(first, end)| {
+            let blocks = &e.blocks[first as usize..end as usize];
+            let start = blocks[0].0;
+            Run {
+                file_start: base + start,
+                file_len: blocks[blocks.len() - 1].1 - start,
+                out_start: first * COMPRESSION_BLOCK,
+                blocks: blocks.iter().map(|&(s, t)| (s - start, t - start)).collect(),
+            }
+        })
+        .collect();
+    Some(runs)
+}
+
+pub fn fill_run(run: &Run, raw: &[u8], out: &mut [u8]) -> Option<()> {
+    if run.blocks.is_empty() {
+        let at = run.out_start as usize;
+        out.get_mut(at..at + raw.len())?.copy_from_slice(raw);
+        return Some(());
+    }
+    let mut at = run.out_start as usize;
+    for &(s, t) in &run.blocks {
+        let data = miniz_oxide::inflate::decompress_to_vec_zlib(raw.get(s as usize..t as usize)?).ok()?;
+        let end = (at + data.len()).min(out.len());
+        out.get_mut(at..end)?.copy_from_slice(&data[..end - at]);
+        at = end;
+    }
+    Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_entries_read_only_the_wanted_ranges_merging_close_ones() {
+        let e = Entry { name: "x".into(), offset: 1000, csize: 500_000, usize: 500_000, method: 0, blocks: vec![] };
+        let hdr = header_len(3, &e);
+        let runs = sparse_runs(3, &e, &[(100, 200), (300, 400), (200_000, 210_000), (499_990, 600_000)]).unwrap();
+        assert_eq!(runs.len(), 3);
+        assert_eq!((runs[0].file_start, runs[0].file_len, runs[0].out_start), (1000 + hdr + 100, 300, 100));
+        assert_eq!(runs[2].file_len, 10);
+        let mut out = vec![0u8; 500_000];
+        fill_run(&runs[0], &[7u8; 300], &mut out).unwrap();
+        assert!(out[100..400].iter().all(|&b| b == 7) && out[99] == 0 && out[400] == 0);
+    }
+
+    #[test]
+    fn compressed_entries_read_whole_blocks_and_inflate_them_in_place() {
+        let block = |fill: u8| miniz_oxide::deflate::compress_to_vec_zlib(&vec![fill; COMPRESSION_BLOCK as usize], 6);
+        let parts = [block(1), block(2), miniz_oxide::deflate::compress_to_vec_zlib(&[3u8; 100], 6)];
+        let mut e = Entry { name: "x".into(), offset: 5000, csize: 0, usize: 2 * COMPRESSION_BLOCK + 100, method: 1, blocks: vec![] };
+        e.blocks = vec![(0, 0); 3];
+        let hdr = header_len(3, &e);
+        let mut file = Vec::new();
+        let mut at = hdr;
+        for (k, p) in parts.iter().enumerate() {
+            e.blocks[k] = (at, at + p.len() as u64);
+            at += p.len() as u64;
+            file.extend_from_slice(p);
+        }
+        let runs = sparse_runs(3, &e, &[(COMPRESSION_BLOCK + 10, COMPRESSION_BLOCK + 20), (2 * COMPRESSION_BLOCK + 5, 2 * COMPRESSION_BLOCK + 6)]).unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].out_start, COMPRESSION_BLOCK);
+        assert_eq!(runs[0].file_start, 5000 + e.blocks[1].0);
+        let raw = &file[(e.blocks[1].0 - hdr) as usize..(e.blocks[2].1 - hdr) as usize];
+        assert_eq!(raw.len() as u64, runs[0].file_len);
+        let mut out = vec![0u8; e.usize as usize];
+        fill_run(&runs[0], raw, &mut out).unwrap();
+        assert_eq!((out[0], out[COMPRESSION_BLOCK as usize + 1], out[2 * COMPRESSION_BLOCK as usize + 99]), (0, 2, 3));
+    }
+}

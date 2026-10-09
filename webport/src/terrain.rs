@@ -38,6 +38,15 @@ impl HeightMap {
         self.ground[(iy * self.nx + ix) as usize]
     }
 
+    pub fn ground_at(&self, x: f32, y: f32) -> Option<f32> {
+        let fx = ((x - self.min_x) / self.step).round();
+        let fy = ((y - self.min_y) / self.step).round();
+        if !(fx >= 0.0 && fy >= 0.0 && fx < self.nx as f32 && fy < self.ny as f32) {
+            return None;
+        }
+        self.at(fx as u32, fy as u32)
+    }
+
     pub fn sea_level(&self) -> f32 {
         self.ground.iter().flatten().copied().fold(f32::MAX, f32::min).min(0.0)
     }
@@ -257,6 +266,10 @@ mod tests {
         assert_eq!(m.at(0, 1), Some(40.0));
         assert_eq!(m.sea_level(), 0.0);
         assert_eq!(m.highest(), 60.0);
+        assert_eq!(m.ground_at(-1000.0 + 480.0, 2000.0 + 10.0), Some(20.0));
+        assert_eq!(m.ground_at(-1000.0, 2000.0 + 500.0), Some(40.0));
+        assert_eq!(m.ground_at(-2000.0, 2000.0), None);
+        assert_eq!(m.ground_at(-1000.0, 9000.0), None);
     }
 
     #[test]

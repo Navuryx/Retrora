@@ -1,4 +1,7 @@
+use crate::remote::PakSource;
+use crate::stream::Config;
 use crate::terrain::{is_fly_key, Camera, FlyInput, HeightMap, Mesh, VERTEX_SIZE};
+use crate::world::{self, Live, MeshLayer, UPLOAD_BYTES_PER_FRAME};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -14,6 +17,7 @@ struct Frame {
     sun: vec4<f32>,
     params: vec4<f32>,
     overlay: vec4<f32>,
+    storm: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -52,16 +56,19 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
     let inside = frame.overlay.w * step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
     base = mix(base, map, inside);
     let light = 0.35 + 0.65 * max(dot(n, frame.sun.xyz), 0.0);
+    var color = base * light;
+    let outside = frame.storm.w * step(frame.storm.z, distance(i.world.xy, frame.storm.xy));
+    color = mix(color, color * vec3<f32>(0.55, 0.35, 0.85), outside * 0.6);
     let dist = distance(i.world, frame.eye.xyz);
     let fog = 1.0 - exp(-dist / frame.params.y);
     let sky = vec3<f32>(0.62, 0.78, 0.95);
-    return vec4<f32>(mix(base * light, sky, fog * 0.85), 1.0);
+    return vec4<f32>(mix(color, sky, fog * 0.85), 1.0);
 }
 "#;
 
 const SKY: wgpu::Color = wgpu::Color { r: 0.62, g: 0.78, b: 0.95, a: 1.0 };
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const UNIFORM_SIZE: u64 = 128;
+const UNIFORM_SIZE: u64 = 144;
 const MAX_OVERLAY_SIDE: u32 = 8192;
 const FOG_DISTANCE: f32 = 120_000.0;
 
@@ -81,12 +88,47 @@ struct Renderer {
     index_count: u32,
     depth: wgpu::TextureView,
     sea_level: f32,
+    storm: [f32; 4],
+    layer: MeshLayer,
+    backend: &'static str,
+    first_frame_at: Option<f64>,
+    triangles: u64,
 }
 
 #[derive(Default)]
 struct Controls {
     held: HashSet<String>,
     look: (f32, f32),
+    stick: (f32, f32),
+    lift: f32,
+}
+
+async fn open_gpu(canvas: web_sys::HtmlCanvasElement, force_gl: bool) -> Result<(wgpu::Surface<'static>, wgpu::Adapter, &'static str), JsValue> {
+    let options = |surface| wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: surface,
+        force_fallback_adapter: false,
+        apply_limit_buckets: false,
+    };
+    let has_webgpu = web_sys::window().map(|w| js_sys::Reflect::has(&w.navigator(), &JsValue::from_str("gpu")).unwrap_or(false)).unwrap_or(false);
+    if has_webgpu && !force_gl {
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        descriptor.backends = wgpu::Backends::BROWSER_WEBGPU;
+        let instance = wgpu::Instance::new(descriptor);
+        if let Ok(adapter) = instance.request_adapter(&options(None)).await {
+            let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas)).map_err(js_error)?;
+            return Ok((surface, adapter, "webgpu"));
+        }
+    }
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = wgpu::Backends::GL;
+    let instance = wgpu::Instance::new(descriptor);
+    let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas)).map_err(js_error)?;
+    let adapter = instance
+        .request_adapter(&options(Some(&surface)))
+        .await
+        .map_err(|e| js_error(format!("this browser has neither WebGPU nor WebGL2: {e}")))?;
+    Ok((surface, adapter, "webgl2"))
 }
 
 fn js_error(text: impl std::fmt::Display) -> JsValue {
@@ -159,23 +201,11 @@ fn canvas_size(canvas: &web_sys::HtmlCanvasElement) -> (u32, u32) {
 }
 
 impl Renderer {
-    async fn new(canvas: web_sys::HtmlCanvasElement, map: &HeightMap) -> Result<Renderer, JsValue> {
+    async fn new(canvas: web_sys::HtmlCanvasElement, map: &HeightMap, force_gl: bool) -> Result<Renderer, JsValue> {
         let (width, height) = canvas_size(&canvas);
         canvas.set_width(width);
         canvas.set_height(height);
-        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-        descriptor.backends = wgpu::Backends::BROWSER_WEBGPU;
-        let instance = wgpu::Instance::new(descriptor);
-        let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas)).map_err(js_error)?;
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-                apply_limit_buckets: false,
-            })
-            .await
-            .map_err(|e| js_error(format!("this browser has no WebGPU adapter: {e}")))?;
+        let (surface, adapter, backend) = open_gpu(canvas, force_gl).await?;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor { label: Some("retrora-web"), required_limits: adapter.limits(), ..Default::default() })
             .await
@@ -270,6 +300,7 @@ impl Renderer {
             cache: None,
         });
         let depth = depth_view(&device, width, height);
+        let layer = MeshLayer::new(&device, &queue, &layout, config.format, DEPTH_FORMAT);
         Ok(Renderer {
             surface,
             device,
@@ -286,7 +317,16 @@ impl Renderer {
             index_count: mesh.indices.len() as u32,
             depth,
             sea_level: map.sea_level(),
+            storm: [0.0; 4],
+            layer,
+            backend,
+            first_frame_at: None,
+            triangles: 0,
         })
+    }
+
+    fn terrain_bytes(&self) -> u64 {
+        self.vertices.size() + self.indices.size()
     }
 
     fn set_overlay(&mut self, rgba: &[u8], width: u32, height: u32, rect: [f32; 3]) -> Result<(), String> {
@@ -333,7 +373,7 @@ impl Renderer {
             FOG_DISTANCE,
             0.0,
             0.0,
-        ]).chain(self.overlay);
+        ]).chain(self.overlay).chain(self.storm);
         for v in values {
             uniform.extend_from_slice(&v.to_le_bytes());
         }
@@ -362,9 +402,13 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.vertices.slice(..));
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..self.index_count, 0, 0..1);
+            self.layer.draw(&mut pass, &self.bind_group);
         }
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
+        if self.first_frame_at.is_none() {
+            self.first_frame_at = Some(world::now());
+        }
     }
 }
 
@@ -412,20 +456,156 @@ fn request_frame(window: &web_sys::Window, callback: &Closure<dyn FnMut(f64)>) {
     let _ = window.request_animation_frame(callback.as_ref().unchecked_ref());
 }
 
+const PUMP_EVERY: u64 = 6;
+const REBUILD_EVERY: u64 = 10;
+const MIB: f64 = 1_048_576.0;
+
+struct App {
+    renderer: Renderer,
+    map: HeightMap,
+    camera: Camera,
+    live: Option<Rc<RefCell<Live>>>,
+    frames: u64,
+    fps: f32,
+}
+
+impl App {
+    fn step(&mut self, controls: &mut Controls, dt: f32) {
+        let (dx, dy) = std::mem::take(&mut controls.look);
+        self.camera.look(dx, dy);
+        let mut input = FlyInput::from_keys(|code| controls.held.contains(code));
+        input.forward = (input.forward - controls.stick.1).clamp(-1.0, 1.0);
+        input.right = (input.right + controls.stick.0).clamp(-1.0, 1.0);
+        input.up = (input.up + controls.lift).clamp(-1.0, 1.0);
+        self.camera.fly(input, dt);
+        if dt > 0.0 {
+            self.fps = self.fps * 0.9 + (1.0 / dt) * 0.1;
+        }
+        self.frames += 1;
+        let Some(live) = self.live.clone() else { return };
+        let r = &mut self.renderer;
+        if self.frames % PUMP_EVERY == 0 {
+            world::pump(&live, self.camera.position, r.terrain_bytes());
+        }
+        let applied = r.layer.apply(&r.device, &r.queue, &mut live.borrow_mut().jobs, UPLOAD_BYTES_PER_FRAME);
+        if applied > 0 || self.frames % REBUILD_EVERY == 0 {
+            let list = live.borrow().streamer.draw_list(self.camera.position, self.camera.forward());
+            r.layer.set_world(&r.device, &r.queue, &list.instances, list.draws);
+            r.triangles = list.triangles;
+        }
+    }
+
+    fn stats(&self) -> String {
+        let cam = &self.camera;
+        let ms = |t: Option<f64>| t.map(|t| format!("{t:.0}")).unwrap_or_else(|| "null".into());
+        let world = self.live.as_ref().map(|l| world::stats_json(&l.borrow(), &self.renderer.layer, self.renderer.triangles)).unwrap_or_else(|| "null".into());
+        format!(
+            "{{\"backend\":\"{}\",\"first_frame_ms\":{},\"fps\":{:.1},\"frames\":{},\"camera\":[{:.0},{:.0},{:.0},{:.1},{:.1}],\"terrain_bytes\":{},\"world\":{}}}",
+            self.renderer.backend,
+            ms(self.renderer.first_frame_at),
+            self.fps,
+            self.frames,
+            cam.position[0],
+            cam.position[1],
+            cam.position[2],
+            cam.yaw,
+            cam.pitch,
+            self.renderer.terrain_bytes(),
+            world
+        )
+    }
+
+    fn hud(&self) -> String {
+        let cam = &self.camera;
+        let mut text = format!(
+            "{}  x {:.0}  y {:.0}  z {:.0}  yaw {:.0}  pitch {:.0}  {:.0} fps",
+            self.renderer.backend, cam.position[0], cam.position[1], cam.position[2], cam.yaw, cam.pitch, self.fps
+        );
+        if let Some(live) = &self.live {
+            let l = live.borrow();
+            let c = l.streamer.counts();
+            let fetched = crate::remote::fetched(&l.source);
+            text.push_str(&format!(
+                "  |  meshes {}/{}  textures {}/{}  {:.0} MB fetched  {:.0}/{:.0} MB used  {:.1}M tris",
+                c[0],
+                c[1],
+                c[2],
+                c[3],
+                fetched.bytes as f64 / MIB,
+                l.streamer.memory().total() as f64 / MIB,
+                l.streamer.config.budget as f64 / MIB,
+                self.renderer.triangles as f64 / 1e6
+            ));
+        }
+        text
+    }
+}
+
 #[wasm_bindgen]
 pub struct TerrainView {
-    renderer: Rc<RefCell<Renderer>>,
+    app: Rc<RefCell<App>>,
+    controls: Rc<RefCell<Controls>>,
 }
 
 #[wasm_bindgen]
 impl TerrainView {
     pub fn set_overlay(&self, rgba: &[u8], width: u32, height: u32, x0: f32, y0: f32, size: f32) -> Result<(), JsValue> {
-        self.renderer.borrow_mut().set_overlay(rgba, width, height, [x0, y0, size]).map_err(js_error)
+        self.app.borrow_mut().renderer.set_overlay(rgba, width, height, [x0, y0, size]).map_err(js_error)
+    }
+
+    pub fn stream(&self, source: &PakSource, budget_mb: f64, radius: f32) -> Result<(), JsValue> {
+        if !(budget_mb >= 64.0) || !(radius >= 1_000.0) {
+            return Err(js_error("the budget must be at least 64 MB and the radius at least 1000 units"));
+        }
+        let config = Config { budget: (budget_mb * MIB) as u64, radius };
+        self.app.borrow_mut().live = Some(Rc::new(RefCell::new(Live::new(source.state.clone(), config, world::now()))));
+        Ok(())
+    }
+
+    pub fn stats(&self) -> String {
+        self.app.borrow().stats()
+    }
+
+    pub fn backend(&self) -> String {
+        self.app.borrow().renderer.backend.to_string()
+    }
+
+    pub fn set_camera(&self, x: f32, y: f32, z: f32, yaw: f32, pitch: f32) {
+        let mut app = self.app.borrow_mut();
+        app.camera.position = [x, y, z];
+        app.camera.yaw = yaw;
+        app.camera.pitch = pitch.clamp(-89.0, 89.0);
+    }
+
+    pub fn ground(&self, x: f32, y: f32) -> f32 {
+        self.app.borrow().map.ground_at(x, y).unwrap_or(f32::NAN)
+    }
+
+    pub fn set_lift(&self, v: f32) {
+        self.controls.borrow_mut().lift = if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
+    }
+
+    pub fn set_stick(&self, x: f32, y: f32) {
+        let clamp = |v: f32| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
+        self.controls.borrow_mut().stick = (clamp(x), clamp(y));
+    }
+
+    pub fn look(&self, dx: f32, dy: f32) {
+        if dx.is_finite() && dy.is_finite() {
+            let mut c = self.controls.borrow_mut();
+            c.look.0 += dx;
+            c.look.1 += dy;
+        }
+    }
+
+    pub fn set_storm(&self, x: f32, y: f32, radius: f32) {
+        let on = radius.is_finite() && radius > 0.0;
+        self.app.borrow_mut().renderer.storm = if on { [x, y, radius, 1.0] } else { [0.0; 4] };
     }
 }
 
 #[wasm_bindgen]
-pub async fn start_terrain(canvas_id: String, data_url: String, hud_id: Option<String>) -> Result<TerrainView, JsValue> {
+pub async fn start_terrain(canvas_id: String, data_url: String, hud_id: Option<String>, force_gl: bool) -> Result<TerrainView, JsValue> {
     let window = web_sys::window().ok_or_else(|| js_error("no window"))?;
     let document = window.document().ok_or_else(|| js_error("no document"))?;
     let canvas: web_sys::HtmlCanvasElement = document
@@ -436,43 +616,32 @@ pub async fn start_terrain(canvas_id: String, data_url: String, hud_id: Option<S
     let hud = hud_id.and_then(|id| document.get_element_by_id(&id));
 
     let map = HeightMap::parse(&fetch_bytes(&data_url).await?).map_err(js_error)?;
-    let renderer = Rc::new(RefCell::new(Renderer::new(canvas.clone(), &map).await?));
-    let camera = Rc::new(RefCell::new(Camera::overlooking(&map)));
+    let renderer = Renderer::new(canvas.clone(), &map, force_gl).await?;
+    let camera = Camera::overlooking(&map);
+    let app = Rc::new(RefCell::new(App { renderer, map, camera, live: None, frames: 0, fps: 0.0 }));
     let controls = Rc::new(RefCell::new(Controls::default()));
     wire_controls(&window, &document, &canvas, &controls)?;
 
-    let view = TerrainView { renderer: renderer.clone() };
+    let view = TerrainView { app: app.clone(), controls: controls.clone() };
     let frame: Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>> = Rc::new(RefCell::new(None));
     let next = frame.clone();
     let loop_window = window.clone();
     let mut last = None::<f64>;
-    let mut frames = 0u32;
     *frame.borrow_mut() = Some(Closure::new(move |now: f64| {
         let dt = last.map(|t| ((now - t) / 1000.0) as f32).unwrap_or(0.0);
         last = Some(now);
-        {
-            let mut cam = camera.borrow_mut();
-            let mut c = controls.borrow_mut();
-            let (dx, dy) = std::mem::take(&mut c.look);
-            cam.look(dx, dy);
-            cam.fly(FlyInput::from_keys(|code| c.held.contains(code)), dt);
-        }
         let (w, h) = canvas_size(&canvas);
         if (w, h) != (canvas.width(), canvas.height()) {
             canvas.set_width(w);
             canvas.set_height(h);
         }
-        let mut r = renderer.borrow_mut();
-        r.resize(w, h);
-        r.draw(&camera.borrow());
-        frames += 1;
-        if let (Some(hud), true) = (&hud, frames % 15 == 0) {
-            let cam = camera.borrow();
-            let fps = if dt > 0.0 { 1.0 / dt } else { 0.0 };
-            hud.set_text_content(Some(&format!(
-                "x {:.0}  y {:.0}  z {:.0}  yaw {:.0}  pitch {:.0}  {:.0} fps",
-                cam.position[0], cam.position[1], cam.position[2], cam.yaw, cam.pitch, fps
-            )));
+        let mut a = app.borrow_mut();
+        a.step(&mut controls.borrow_mut(), dt);
+        let App { renderer, camera, .. } = &mut *a;
+        renderer.resize(w, h);
+        renderer.draw(camera);
+        if let (Some(hud), true) = (&hud, a.frames % 15 == 0) {
+            hud.set_text_content(Some(&a.hud()));
         }
         if let Some(cb) = next.borrow().as_ref() {
             request_frame(&loop_window, cb);

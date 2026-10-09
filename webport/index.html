@@ -2,42 +2,135 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Retrora Web - Island (WebGPU)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Retrora | Fortnite 1.8.1 in your browser</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="modulepreload" href="./pkg/retrora_web.js?v=__BUILD__">
+<link rel="preload" as="fetch" crossorigin href="./pkg/retrora_web_bg.wasm?v=__BUILD__">
 <style>
-  html, body { margin: 0; height: 100%; background: #0d1426; color: #e8eefc; font: 14px/1.4 system-ui, sans-serif; overflow: hidden; }
-  #view { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+  html, body { margin: 0; height: 100%; background: #0d1426; color: #e8eefc; font: 14px/1.4 system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; }
+  #view { display: block; width: 100vw; height: 100vh; cursor: crosshair; touch-action: none; }
   .panel { position: fixed; padding: 8px 12px; background: rgba(13, 20, 38, 0.82); border-radius: 8px; }
-  #hud { top: 12px; left: 12px; font-family: ui-monospace, Consolas, monospace; }
+  #hud { top: 12px; left: 12px; right: 420px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
   #help { bottom: 12px; left: 12px; }
   #files { top: 12px; right: 12px; width: 380px; max-height: calc(100vh - 48px); overflow: auto; font-size: 12px; }
   #files h2 { margin: 0 0 6px; font-size: 14px; }
   #files .bad { color: #ff9b9b; }
   #files .ok { color: #9bffb4; }
+  #files.collapsed #log, #files.collapsed #thumb { display: none; }
+  #metrics { font-family: ui-monospace, Consolas, monospace; white-space: pre; margin: 6px 0; }
   #log { font-family: ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
-  #thumb { display: none; width: 100%; margin-top: 8px; border-radius: 4px; image-rendering: auto; }
+  #thumb { display: none; width: 100%; margin-top: 8px; border-radius: 4px; }
   #status { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; pointer-events: none; }
   #status.hidden { display: none; }
   kbd { background: #24304f; border-radius: 4px; padding: 1px 6px; }
+  #who { margin-bottom: 8px; }
+  #who a { color: #9fb4ff; margin-left: 8px; }
+  .touch #help { display: none; }
+  .touch #files { width: auto; top: auto; bottom: 12px; left: 50%; right: auto; transform: translateX(-50%); }
+  .touch #files > :not(#who) { display: none; }
+  .touch #who { margin: 0; }
+  .touch #hud { right: 12px; font-size: 10px; }
+  #stick, #knob { position: fixed; border-radius: 50%; pointer-events: none; display: none; }
+  #stick { width: 120px; height: 120px; margin: -60px 0 0 -60px; border: 2px solid rgba(232, 238, 252, 0.5); background: rgba(13, 20, 38, 0.35); }
+  #knob { width: 48px; height: 48px; margin: -24px 0 0 -24px; background: rgba(232, 238, 252, 0.7); }
+  #lift { position: fixed; right: 16px; bottom: 16px; display: none; flex-direction: column; gap: 12px; }
+  #lift button { width: 64px; height: 64px; border-radius: 50%; border: 0; background: rgba(13, 20, 38, 0.7); color: #e8eefc; font-size: 15px; touch-action: none; }
+  .touch #lift { display: flex; }
 </style>
 </head>
 <body>
 <canvas id="view"></canvas>
 <div id="hud" class="panel">loading</div>
 <div id="help" class="panel">Click to look with the mouse. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly, <kbd>Space</kbd>/<kbd>E</kbd> up, <kbd>Q</kbd>/<kbd>C</kbd> down, <kbd>Shift</kbd> fast, <kbd>Esc</kbd> release the mouse.</div>
-<div id="files" class="panel"><h2>Hosted game files</h2><div id="summary">connecting...</div><canvas id="thumb"></canvas><div id="log"></div></div>
+<div id="files" class="panel"><div id="who"><span id="account">Checking your sign-in...</span> <a id="sign-out" href="/portal/">Sign out</a></div><h2>Hosted game files</h2><div id="summary">connecting...</div><div id="metrics"></div><canvas id="thumb"></canvas><div id="log"></div></div>
+<div id="stick"></div><div id="knob"></div>
+<div id="lift"><button id="up">Up</button><button id="down">Down</button></div>
 <div id="status">Loading the island...</div>
 <script type="module">
-import init, { start_terrain, open_paks, texture_rgba_max } from "./pkg/retrora_web.js";
+let engine = null;
+
+const BUILD = "__BUILD__";
+const API = "https://api.retrora.org";
+const KEYS = ["retrora.access", "retrora.refresh", "retrora.user"];
+
+async function loadEngine(gl) {
+  const folder = gl ? "./pkg-gl/" : "./pkg/";
+  const module = await import(`${folder}retrora_web.js?v=${BUILD}`);
+  await module.default({ module_or_path: new URL(`${folder}retrora_web_bg.wasm?v=${BUILD}`, location.href) });
+  return module;
+}
+
+function readKey(key) {
+  try { return localStorage.getItem(key) || sessionStorage.getItem(key); } catch (e) { return null; }
+}
+
+function forget() {
+  for (const store of [localStorage, sessionStorage]) {
+    try { for (const key of KEYS) store.removeItem(key); } catch (e) {}
+  }
+}
+
+function toPortal() {
+  location.replace("/portal/?next=" + encodeURIComponent(location.pathname + location.search));
+}
+
+async function me(access) {
+  const response = await fetch(API + "/api/v1/me", { headers: { authorization: "Bearer " + access } });
+  if (!response.ok) throw new Error("me " + response.status);
+  return response.json();
+}
+
+async function refreshed(refresh) {
+  const response = await fetch(API + "/api/v1/auth/refresh", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ refresh }),
+  });
+  if (!response.ok) throw new Error("refresh " + response.status);
+  const session = await response.json();
+  if (!session.access) throw new Error("refresh gave no access token");
+  localStorage.setItem("retrora.access", session.access);
+  if (session.refresh) localStorage.setItem("retrora.refresh", session.refresh);
+  localStorage.setItem("retrora.user", session.username || readKey("retrora.user") || "Player");
+  return session.access;
+}
+
+async function signedIn() {
+  const local = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+  if (local && new URLSearchParams(location.search).get("auth") === "0") return "local test";
+  const access = readKey("retrora.access");
+  const refresh = readKey("retrora.refresh");
+  if (!access && !refresh) return null;
+  try {
+    if (access) {
+      const profile = await me(access);
+      return profile.username || readKey("retrora.user") || "Player";
+    }
+  } catch (e) {}
+  try {
+    const profile = await me(await refreshed(refresh));
+    return profile.username || readKey("retrora.user") || "Player";
+  } catch (e) {
+    forget();
+    return null;
+  }
+}
 
 const MAP = { x0: -92000, y0: -119500, size: 229000 };
 const MINIMAP = "/game/athena/hud/minimap/minimapathena";
+const START = [-1500, 1500, 1800, 10, -10];
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const files = params.get("files") || "https://files.retrora.org/1.8.1/";
+const files = params.get("files") || "/gamefiles/1.8.1/";
 const useCache = params.get("cache") !== "0";
-const terrainUrls = params.get("data") ? [params.get("data")] : [new URL("heights-1.8.1.bin", new URL(files, location.href)).href, "../data/heights-1.8.1.bin"];
-const state = { view: null, source: null, firstAsset: null, error: null };
+const forceGl = params.get("gl") === "1";
+const streamWorld = params.get("world") !== "0";
+const budgetMb = Number(params.get("budget") || 1536);
+const radius = Number(params.get("radius") || 40000);
+const touch = params.get("touch") === "1" || (params.get("touch") !== "0" && matchMedia("(pointer: coarse)").matches);
+const terrainUrls = [params.get("data") || new URL("heights-1.8.1.bin", new URL(files, location.href)).href];
+const state = { view: null, source: null, firstAsset: null, error: null, stats: null };
 window.retrora = state;
 
 function fail(message) {
@@ -50,10 +143,15 @@ function log(text, kind) {
   line.textContent = text;
   if (kind) line.className = kind;
   $("log").appendChild(line);
+  while ($("log").childElementCount > 200) $("log").firstChild.remove();
 }
 
 function mb(bytes) {
   return (bytes / 1048576).toFixed(bytes < 10485760 ? 2 : 0) + " MB";
+}
+
+function seconds(ms) {
+  return ms == null ? "-" : (ms / 1000).toFixed(2) + " s";
 }
 
 function flushLog(source) {
@@ -66,36 +164,62 @@ function summary(source, extra) {
     + `Fetched ${mb(bytes)} in ${requests} range requests (${memoryHits} memory hits, ${storedHits} browser-cache hits).` + (extra ? " " + extra : "");
 }
 
-async function startTerrain() {
+function startCamera(view) {
+  const at = (params.get("at") || "").split(",").map(Number);
+  const [x, y, height, yaw, pitch] = at.length >= 2 && at.every(Number.isFinite) ? [...at, ...START.slice(at.length)] : START;
+  const ground = view.ground(x, y);
+  view.set_camera(x, y, (Number.isFinite(ground) ? ground : 0) + height, yaw, pitch);
+}
+
+function showMetrics() {
+  if (!state.view) return;
+  const s = JSON.parse(state.view.stats());
+  state.stats = s;
+  const w = s.world;
+  const lines = [`renderer ${s.backend}, first frame ${seconds(s.first_frame_ms)} after navigation, ${s.fps.toFixed(0)} fps`];
+  if (w) {
+    lines.push(`first mesh ${seconds(w.first_mesh_ms)}, settled ${seconds(w.settled_ms)}`);
+    lines.push(`fetched ${mb(w.fetched_bytes)} in ${w.requests} requests, ${w.in_flight} in flight`);
+    lines.push(`memory ${mb(w.used_bytes)} of ${mb(w.budget_bytes)} budget`);
+    lines.push(`  meshes ${mb(w.mesh_bytes)}  textures ${mb(w.texture_bytes)}  other ${mb(w.placement_bytes + w.extra_bytes)}`);
+    lines.push(`meshes ${w.meshes_ready}/${w.meshes_known}  textures ${w.textures_ready}/${w.textures_known}  placed ${w.placements}`);
+    lines.push(`${w.draws} draws, ${(w.triangles / 1e6).toFixed(2)}M triangles, ${w.evictions} evicted`);
+    for (const e of w.errors) lines.push("error: " + e);
+  }
+  if (performance.memory) lines.push(`JS heap ${mb(performance.memory.usedJSHeapSize)}`);
+  $("metrics").textContent = lines.join("\n");
+}
+
+async function startTerrainWith(gl) {
+  engine = await loadEngine(gl);
   let lastError = null;
   for (const url of terrainUrls) {
     try {
-      const view = await start_terrain("view", url, "hud");
-      log(`terrain: ${url}`, "ok");
+      const view = await engine.start_terrain("view", url, "hud", gl);
+      log(`terrain: ${url} (${view.backend()})`, "ok");
       return view;
     } catch (e) {
       lastError = e;
-      log(`terrain: ${url} unavailable (${e && e.message ? e.message : e})`, "bad");
+      log(`terrain: ${url} with ${gl ? "WebGL2" : "WebGPU"}: ${e && e.message ? e.message : e}`, "bad");
     }
   }
   throw lastError;
 }
 
-async function loadHostedFiles(view) {
-  const started = performance.now();
-  const source = await open_paks(files, useCache);
-  state.source = source;
-  flushLog(source);
-  log(`library ready in ${Math.round(performance.now() - started)} ms`, "ok");
-  const maps = source.maps("/game/athena/maps/");
-  log(`${maps.length} map levels under /game/athena/maps/, e.g.:`);
-  for (const m of maps.slice(0, 6)) log("  " + m);
-  summary(source);
+async function startTerrain() {
+  if (forceGl || !navigator.gpu) return startTerrainWith(true);
+  try {
+    return await startTerrainWith(false);
+  } catch (e) {
+    if (!String(e && e.message ? e.message : e).includes("neither WebGPU nor WebGL2")) throw e;
+    return startTerrainWith(true);
+  }
+}
 
-  const before = source.stats()[1];
+async function loadMinimap(view, source) {
   const [header, uexp, ubulk] = await source.package(MINIMAP);
   if (!header.length) throw new Error(`${MINIMAP} is not in the hosted paks`);
-  const texture = texture_rgba_max(header, uexp, ubulk, 2048);
+  const texture = engine.texture_rgba_max(header, uexp, ubulk, 2048);
   const dv = new DataView(texture.buffer, texture.byteOffset, 8);
   const w = dv.getUint32(0, true), h = dv.getUint32(4, true);
   const pixels = texture.subarray(8);
@@ -104,32 +228,105 @@ async function loadHostedFiles(view) {
   thumb.width = w; thumb.height = h;
   thumb.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(pixels), w, h), 0, 0);
   thumb.style.display = "block";
-  flushLog(source);
-  const after = source.stats()[1];
-  state.firstAsset = { path: MINIMAP, width: w, height: h, assetBytes: after - before, totalFetched: after, hosted: source.total_bytes() };
-  log(`minimap ${w} x ${h} from the hosted paks: ${mb(after - before)} for the texture, ${mb(after)} fetched in total`, "ok");
-  summary(source, `First asset shown after ${(100 * after / source.total_bytes()).toFixed(3)}% of the hosted bytes.`);
+  state.firstAsset = { path: MINIMAP, width: w, height: h, totalFetched: source.stats()[1], hosted: source.total_bytes() };
+  log(`minimap ${w} x ${h} from the hosted paks`, "ok");
 }
 
-if (!navigator.gpu) {
-  fail("This browser has no WebGPU. Use a current Chrome, Edge or Safari, or enable WebGPU in its settings.");
-} else {
-  try {
-    await init();
-    state.view = await startTerrain();
-    $("status").classList.add("hidden");
-  } catch (e) {
-    fail("Could not show the island: " + (e && e.message ? e.message : e));
+async function loadHostedFiles(view) {
+  const started = performance.now();
+  const source = await engine.open_paks(files, useCache);
+  state.source = source;
+  flushLog(source);
+  log(`library ready in ${Math.round(performance.now() - started)} ms`, "ok");
+  summary(source);
+  if (streamWorld) {
+    view.stream(source, budgetMb, radius);
+    log(`streaming the island within ${radius} units, budget ${budgetMb} MB`, "ok");
   }
-  if (state.view) {
-    try {
-      await loadHostedFiles(state.view);
-    } catch (e) {
-      state.error = String(e && e.message ? e.message : e);
-      if (state.source) flushLog(state.source);
-      log("hosted files: " + state.error, "bad");
-      $("summary").textContent = `Could not use the hosted files at ${files}; showing the baked terrain only.`;
+  await loadMinimap(view, source);
+  summary(source);
+  setInterval(() => { flushLog(source); summary(source); }, 2000);
+}
+
+function wireTouch(view) {
+  document.body.classList.add("touch");
+  const stick = $("stick"), knob = $("knob");
+  const RANGE = 60;
+  let stickId = null, lookId = null, origin = null, last = null;
+  const place = (el, x, y) => { el.style.left = x + "px"; el.style.top = y + "px"; };
+  const canvas = $("view");
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse") return;
+    canvas.setPointerCapture(e.pointerId);
+    if (e.clientX < innerWidth / 2 && stickId === null) {
+      stickId = e.pointerId;
+      origin = [e.clientX, e.clientY];
+      place(stick, ...origin); place(knob, ...origin);
+      stick.style.display = knob.style.display = "block";
+    } else if (lookId === null) {
+      lookId = e.pointerId;
+      last = [e.clientX, e.clientY];
     }
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (e.pointerId === stickId) {
+      let dx = e.clientX - origin[0], dy = e.clientY - origin[1];
+      const len = Math.hypot(dx, dy);
+      if (len > RANGE) { dx *= RANGE / len; dy *= RANGE / len; }
+      place(knob, origin[0] + dx, origin[1] + dy);
+      view.set_stick(dx / RANGE, dy / RANGE);
+    } else if (e.pointerId === lookId) {
+      view.look((e.clientX - last[0]) * 1.4, (e.clientY - last[1]) * 1.4);
+      last = [e.clientX, e.clientY];
+    }
+  });
+  const release = (e) => {
+    if (e.pointerId === stickId) {
+      stickId = null;
+      view.set_stick(0, 0);
+      stick.style.display = knob.style.display = "none";
+    }
+    if (e.pointerId === lookId) lookId = null;
+  };
+  canvas.addEventListener("pointerup", release);
+  canvas.addEventListener("pointercancel", release);
+  for (const [id, value] of [["up", 1], ["down", -1]]) {
+    $(id).addEventListener("pointerdown", (e) => { e.preventDefault(); view.set_lift(value); });
+    for (const end of ["pointerup", "pointercancel", "pointerleave"]) $(id).addEventListener(end, () => view.set_lift(0));
+  }
+}
+
+$("files").querySelector("h2").addEventListener("click", () => $("files").classList.toggle("collapsed"));
+
+const user = await signedIn();
+if (user === null) {
+  toPortal();
+  throw new Error("not signed in");
+}
+$("account").textContent = `Signed in as ${user}`;
+$("sign-out").addEventListener("click", (e) => {
+  e.preventDefault();
+  forget();
+  location.assign("/portal/");
+});
+
+try {
+  state.view = await startTerrain();
+  startCamera(state.view);
+  if (touch) wireTouch(state.view);
+  $("status").classList.add("hidden");
+  setInterval(showMetrics, 500);
+} catch (e) {
+  fail("Could not show the island: " + (e && e.message ? e.message : e));
+}
+if (state.view) {
+  try {
+    await loadHostedFiles(state.view);
+  } catch (e) {
+    state.error = String(e && e.message ? e.message : e);
+    if (state.source) flushLog(state.source);
+    log("hosted files: " + state.error, "bad");
+    $("summary").textContent = `Could not use the hosted files at ${files}; showing the baked terrain only.`;
   }
 }
 </script>
