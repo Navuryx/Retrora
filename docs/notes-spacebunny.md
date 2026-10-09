@@ -2671,3 +2671,44 @@ The Roblox port contract was already correct and remains covered: unsplit client
 OT runtime evidence is read-only. host_patch::runtime_32bit_tests ran seven tests successfully, including a_donor_handed_over_as_its_executable_still_supplies_the_files and the_online_test_build_gets_all_six_files_from_a_32_bit_donor. The ignored real-install probe found XAudio2_7.dll, X3DAudio1_7.dll, XAPOFX1_5.dll, xinput1_3.dll, MSVCP120.dll and MSVCR120.dll beside the donor executable. No installed build was changed.
 
 Platform groundwork is catalog-only. Platform has Pc, Ps5 and Switch; parse maps WIN and XB1 to the PC-compatible target family, PS4 and PS5 to the PlayStation target family, and SWITCH to Switch. parses_service_platform_strings covers all five service strings and an unsupported value. Server acceptance still belongs in server/src/og.rs.
+
+## 2026-10-09 - download manager, disk APIs, first-run text and season wording
+
+`download::Manager` is the UI-neutral F1 API. `enqueue`, `pause`, `resume`, `cancel`, `snapshot` and `take_result` own a bounded queue; `JobView` carries the required states, bytes, rolling speed, ETA, winner and per-mirror health. Downloads use `<archive>.part`, resume with `Range`, keep an interrupted partial with a reason, discard it when a mirror reports a different size, verify archive magic, and try the next mirror. `Manager::with_options` puts both `downloads/` and extracted builds under the chosen install root. The default retention is `Keep`, matching the user's instruction that nothing is deleted without consent. `archives` lists complete archives, and only the explicit `delete_archive` call removes one. `DeleteAfterSuccess` never removes an archive after a failed install.
+
+Tests using a loopback ranged HTTP server: `a_managed_download_resumes_its_partial_file`, `mirrors_that_disagree_on_size_are_reported`, `pause_and_cancel_are_cooperative`, `failed_installs_never_delete_the_archive`, and `archives_are_only_deleted_by_the_explicit_action`. The focused module run passed 29 tests.
+
+Claude wiring still needed in `main.rs`: keep one `download::Manager`; draw `snapshot()`; feed the folder picker to `Manager::with_options`; use `archives()` for the Disk box and call `delete_archive()` only from the confirmed Delete action; show `winner`, mirror size and speed in Browse. M1, M2 and M4 remain open until that UI exists.
+
+M7 exact first-run copy and ticks:
+
+1. `Create an account` / `Open Account and save the account you want to play as.` Tick from `self.secrets.epic_is_set()`.
+2. `Trust the server certificate` / `Required for Fortnite 4.5 and newer.` Tick only when `trust::status(...) == Trust::Trusted`.
+3. `Install a build` / `Choose a version in Browse, then install it.` Tick from `!self.lib.builds.is_empty()`.
+4. `Ready to Play` / `Select an installed build, then press Play.` Tick when the selected library row passes the existing Play/preflight gate; do not invent a persisted "played once" flag.
+
+N8 exact launcher copy:
+
+- Under Play with no account: `No account is selected. Play opens Account first; save or select one to sign in automatically.` The older proposed wording that the game opens its own Login screen is stale; `App::play` now opens Account instead.
+- Library action: `Check build`. Result lead-ins: `Ready`, `Needs attention`, or `Cannot start`, followed by `Verify::one_line`.
+- V-Bucks setting: `Purchases made inside the game credit V-Bucks at your next sign-in. Keep Retrora running while you make the purchase.`
+
+N7 season strings and correct values:
+
+| installed build | news body should say | calendar `seasonNumber` / `seasonTemplateId` | Battle Pass box |
+|---|---|---|---|
+| OT 0.6.5 | `Online Test` (do not call it a season) | 1 / `AthenaSeason:athenaseason1` only as the legacy fallback | not present |
+| 1.7.2 | `Season 1` for the client-era label | 1 / `AthenaSeason:athenaseason1` | not present |
+| 1.8.1 | `Season 1` | 1 / `AthenaSeason:athenaseason1` | `SEASON 1` |
+| 1.11 | `Season 1` | 1 / `AthenaSeason:athenaseason1` | `SEASON 1` |
+| 2.1.0 | `Season 2` | 2 / `AthenaSeason:athenaseason2` | `SEASON 2` |
+| 3.6 | `Season 3` | 3 / `AthenaSeason:athenaseason3` | `SEASON 3` |
+| 4.5 | `Season 4` | 4 / `AthenaSeason:athenaseason4` | `SEASON 4` |
+| 5.21 | `Season 5` | 5 / `AthenaSeason:athenaseason5` | `SEASON 5` |
+
+Current evidence: `calendar_timeline` already derives the numeric season and template from the active build. `NEWS[0]` still hard-codes `Season 1`, so it is wrong for 2.1.0 and newer and semantically wrong for OT. The 2.1.0 live note records the client box as `SEASON 1`, also wrong. Correcting server news and any profile field that drives the client box belongs to Claude's `server/src/og.rs` / `server/src/mcp.rs` lane.
+
+The recorded Season 2 location is presently empty: both `%LOCALAPPDATA%\Retrora\builds\Build 2.1.0` and `D:\Retrora\Build 2.1.0` exist, but D: lists no children and no executable or pak can be found through the junction. M5/M6 cannot be regenerated from local bytes. M12 mirror sizes require network ranged requests, which this run was explicitly not allowed to perform.
+
+The stale unchecked 0.6.5 adoption item is ticked because the later completed entry already proves `Library::adopt_folder_versions` with six tests. The Python long-path item is ticked after all seven `LongPaths` tests passed. The AppSettings item is ticked because the launch gate now makes the measured distinction actionable: legacy flavours are redirected and `RobloxPlayerBeta.exe` is refused before it can reach Roblox. `ensure_runtime` stays open because wiring it downloads `vcredist_x86.exe` and no approval was given.
+
