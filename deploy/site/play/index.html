@@ -2,216 +2,333 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Retrora Play · Fortnite 1.8.1 in your browser</title>
-<meta name="description" content="Sign in and play Fortnite 1.8.1 in your browser. Retrora loads the game files for you.">
-<meta name="theme-color" content="#070814">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Retrora | Fortnite 1.8.1 in your browser</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="modulepreload" href="./pkg/retrora_web.js?v=a7da15cc74d5">
+<link rel="preload" as="fetch" crossorigin href="./pkg/retrora_web_bg.wasm?v=a7da15cc74d5">
 <style>
-:root{--bg:#05060c;--panel:#0d101d;--panel2:#13172a;--line:#252b46;--text:#f4f5ff;--muted:#979eb9;--blue:#5575ff;--purple:#9c63ff;--good:#42d69a;--warn:#f1b75b;--bad:#ff6078}
-*{box-sizing:border-box}
-html,body{min-height:100%;margin:0;background:var(--bg);color:var(--text);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
-body{background:radial-gradient(circle at 75% -10%,rgba(70,86,219,.25),transparent 42%),radial-gradient(circle at -10% 90%,rgba(120,50,210,.17),transparent 35%),var(--bg)}
-button,input{font:inherit}button{cursor:pointer}.hidden{display:none!important}
-.shell{width:min(1080px,100%);min-height:100vh;margin:auto;padding:22px clamp(16px,4vw,42px) 36px;display:flex;flex-direction:column}
-header{display:flex;align-items:center;gap:18px;margin-bottom:22px}
-.brand{display:flex;align-items:center;gap:11px;color:var(--text);text-decoration:none;font-weight:800;letter-spacing:.16em}
-.brand img{width:34px;height:34px;border-radius:50%}
-.version{padding:5px 10px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:.78rem}
-.header-status{margin-left:auto;display:flex;align-items:center;gap:9px;color:var(--muted);font-size:.88rem}
-.dot{width:9px;height:9px;border-radius:50%;background:var(--warn)}
-.stage{flex:1;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(320px,.9fr);border:1px solid var(--line);border-radius:20px;background:linear-gradient(145deg,#11172b,#080a12 65%);overflow:hidden}
-.intro{display:flex;flex-direction:column;justify-content:center;padding:clamp(34px,7vw,82px)}
-.kicker{color:var(--purple);font-size:.76rem;font-weight:800;letter-spacing:.2em;text-transform:uppercase}
-.intro h1{margin:14px 0 18px;font-size:clamp(2.4rem,5.5vw,5rem);line-height:.95;letter-spacing:-.05em}
-.intro p{max-width:50ch;margin:0;color:var(--muted);font-size:1.05rem}
-.facts{display:flex;flex-wrap:wrap;gap:12px 26px;margin-top:28px;color:#c7cbe0;font-size:.88rem}
-.side{display:flex;align-items:center;padding:clamp(24px,5vw,60px)}
-.card{width:100%;padding:28px;border:1px solid var(--line);border-radius:16px;background:rgba(11,14,26,.84)}
-.card h2{margin:0 0 5px;font-size:1.45rem}.card>p{margin:0 0 22px;color:var(--muted);font-size:.92rem}
-.field{margin:0 0 15px}.field label{display:block;margin-bottom:7px;color:#c7cbe0;font-size:.84rem;font-weight:650}
-.field input{width:100%;padding:12px 13px;border:1px solid var(--line);border-radius:9px;outline:0;background:#070913;color:var(--text)}
-.field input:focus{border-color:var(--blue)}
-.check{display:flex;align-items:center;gap:9px;margin:4px 0 16px;color:#c7cbe0;font-size:.88rem}
-.primary,.secondary{width:100%;min-height:45px;border-radius:9px;font-weight:750}
-.primary{border:0;background:linear-gradient(135deg,var(--blue),#734ce3);color:#fff}
-.primary:disabled{cursor:wait;opacity:.62}
-.secondary{border:1px solid var(--line);background:var(--panel2);color:var(--text);margin-top:10px}
-.message{min-height:24px;margin:13px 0 0;color:var(--bad);font-size:.86rem}
-.who{font-size:1.2rem;font-weight:750;margin:0 0 4px}
-.note{margin:0 0 18px;color:var(--muted);font-size:.88rem}
-.footer{display:flex;justify-content:space-between;gap:18px;margin-top:17px;color:#69708b;font-size:.78rem}.footer a{color:#9299b5}
-@media(max-width:820px){.stage{grid-template-columns:1fr}.intro{padding:40px 26px 20px}.side{padding:16px 22px 30px}}
+  html, body { margin: 0; height: 100%; background: #0d1426; color: #e8eefc; font: 14px/1.4 system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; }
+  #view { display: block; width: 100vw; height: 100vh; cursor: crosshair; touch-action: none; }
+  .panel { position: fixed; padding: 8px 12px; background: rgba(13, 20, 38, 0.82); border-radius: 8px; }
+  #hud { top: 12px; left: 12px; right: 420px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  #help { bottom: 12px; left: 12px; }
+  #files { top: 12px; right: 12px; width: 380px; max-height: calc(100vh - 48px); overflow: auto; font-size: 12px; }
+  #files h2 { margin: 0 0 6px; font-size: 14px; }
+  #files .bad { color: #ff9b9b; }
+  #files .ok { color: #9bffb4; }
+  #files.collapsed #log, #files.collapsed #thumb { display: none; }
+  #metrics { font-family: ui-monospace, Consolas, monospace; white-space: pre; margin: 6px 0; }
+  #log { font-family: ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+  #thumb { display: none; width: 100%; margin-top: 8px; border-radius: 4px; }
+  #status { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; pointer-events: none; }
+  #status.hidden { display: none; }
+  kbd { background: #24304f; border-radius: 4px; padding: 1px 6px; }
+  #who { margin-bottom: 8px; }
+  #who a { color: #9fb4ff; margin-left: 8px; }
+  .touch #help { display: none; }
+  .touch #files { width: auto; top: auto; bottom: 12px; left: 50%; right: auto; transform: translateX(-50%); }
+  .touch #files > :not(#who) { display: none; }
+  .touch #who { margin: 0; }
+  .touch #hud { right: 12px; font-size: 10px; }
+  #stick, #knob { position: fixed; border-radius: 50%; pointer-events: none; display: none; }
+  #stick { width: 120px; height: 120px; margin: -60px 0 0 -60px; border: 2px solid rgba(232, 238, 252, 0.5); background: rgba(13, 20, 38, 0.35); }
+  #knob { width: 48px; height: 48px; margin: -24px 0 0 -24px; background: rgba(232, 238, 252, 0.7); }
+  #lift { position: fixed; right: 16px; bottom: 16px; display: none; flex-direction: column; gap: 12px; }
+  #lift button { width: 64px; height: 64px; border-radius: 50%; border: 0; background: rgba(13, 20, 38, 0.7); color: #e8eefc; font-size: 15px; touch-action: none; }
+  .touch #lift { display: flex; }
 </style>
 </head>
 <body>
-<div class="shell">
-  <header>
-    <a class="brand" href="/"><img src="/logo.png" alt="">RETRORA</a>
-    <span class="version">FORTNITE 1.8.1</span>
-    <span class="header-status"><i class="dot" id="server-dot"></i><span id="server-label">Checking server</span></span>
-  </header>
-  <main class="stage">
-    <section class="intro">
-      <span class="kicker">Play in browser</span>
-      <h1>Season 1, right here.</h1>
-      <p>Sign in with your Retrora account and drop in. The game files load from Retrora as you play and stay in your browser's cache, so the next visit starts faster. Nothing to install.</p>
-      <div class="facts"><span>Same account as the launcher</span><span>Stays logged in</span><span>Chrome, Edge or Brave with WebGPU</span></div>
-    </section>
-    <section class="side">
-      <form class="card" id="login-form">
-        <h2>Sign in to play</h2>
-        <p>Use your Retrora account. No account yet? <a href="/portal/">Sign up</a>.</p>
-        <div class="field"><label for="username">Username</label><input id="username" name="username" autocomplete="username" maxlength="36" required></div>
-        <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" minlength="8" required></div>
-        <label class="check"><input type="checkbox" id="remember" checked>Keep me logged in on this browser</label>
-        <button class="primary" id="login-button" type="submit">Sign in and play</button>
-        <div class="message" id="login-message" role="alert" aria-live="polite"></div>
-      </form>
-      <div class="card hidden" id="ready">
-        <p class="who" id="who">Player</p>
-        <p class="note" id="ready-note">Loading Fortnite 1.8.1</p>
-        <button class="primary" id="play-button" type="button">Play now</button>
-        <button class="secondary" id="sign-out" type="button">Sign out</button>
-      </div>
-    </section>
-  </main>
-  <div class="footer"><a href="/">Back to Retrora</a><span>Unofficial and unaffiliated with Epic Games.</span></div>
-</div>
-<script>
-const API = "https://api.retrora.org";
-const ENGINE = "/play/engine/";
-const GAME_FILES = "https://retrora.org/gamefiles/1.8.1/";
-const $ = (id) => document.getElementById(id);
+<canvas id="view"></canvas>
+<div id="hud" class="panel">loading</div>
+<div id="help" class="panel">Click to look with the mouse. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly, <kbd>Space</kbd>/<kbd>E</kbd> up, <kbd>Q</kbd>/<kbd>C</kbd> down, <kbd>Shift</kbd> fast, <kbd>Esc</kbd> release the mouse.</div>
+<div id="files" class="panel"><div id="who"><span id="account">Checking your sign-in...</span> <a id="sign-out" href="/portal/">Sign out</a></div><h2>Hosted game files</h2><div id="summary">connecting...</div><div id="metrics"></div><canvas id="thumb"></canvas><div id="log"></div></div>
+<div id="stick"></div><div id="knob"></div>
+<div id="lift"><button id="up">Up</button><button id="down">Down</button></div>
+<div id="status">Loading the island...</div>
+<script type="module">
+let engine = null;
 
-function storeFor(remember) { return remember ? localStorage : sessionStorage; }
-function read(key) {
+const BUILD = "a7da15cc74d5";
+const API = "https://api.retrora.org";
+const KEYS = ["retrora.access", "retrora.refresh", "retrora.user"];
+
+async function loadEngine(gl) {
+  const folder = gl ? "./pkg-gl/" : "./pkg/";
+  const module = await import(`${folder}retrora_web.js?v=${BUILD}`);
+  await module.default({ module_or_path: new URL(`${folder}retrora_web_bg.wasm?v=${BUILD}`, location.href) });
+  return module;
+}
+
+function readKey(key) {
   try { return localStorage.getItem(key) || sessionStorage.getItem(key); } catch (e) { return null; }
 }
-function keep(session, fallbackName, remember) {
-  const target = storeFor(remember);
-  try {
-    target.setItem("retrora.access", session.access);
-    if (session.refresh) target.setItem("retrora.refresh", session.refresh);
-    target.setItem("retrora.user", session.username || fallbackName);
-  } catch (e) {}
-}
+
 function forget() {
-  for (const s of [localStorage, sessionStorage]) {
-    try { s.removeItem("retrora.access"); s.removeItem("retrora.refresh"); s.removeItem("retrora.user"); } catch (e) {}
+  for (const store of [localStorage, sessionStorage]) {
+    try { for (const key of KEYS) store.removeItem(key); } catch (e) {}
   }
 }
-function remembered() {
-  try { return localStorage.getItem("retrora.refresh") !== null || localStorage.getItem("retrora.access") !== null; } catch (e) { return false; }
+
+function toPortal() {
+  location.replace("/portal/?next=" + encodeURIComponent(location.pathname + location.search));
 }
 
-async function call(path, options) {
-  const response = await fetch(API + path, options);
-  let body = {};
-  try { body = await response.json(); } catch (e) {}
-  if (!response.ok) throw new Error((body.error && body.error.message) || body.message || "The Retrora service answered " + response.status + ".");
-  return body;
+async function me(access) {
+  const response = await fetch(API + "/api/v1/me", { headers: { authorization: "Bearer " + access } });
+  if (!response.ok) throw new Error("me " + response.status);
+  return response.json();
 }
 
-async function me(token) {
-  return call("/api/v1/me", { headers: { authorization: "Bearer " + token } });
-}
-
-async function renew() {
-  const refresh = read("retrora.refresh");
-  if (!refresh) throw new Error("No saved login.");
-  const session = await call("/api/v1/auth/refresh", {
+async function refreshed(refresh) {
+  const response = await fetch(API + "/api/v1/auth/refresh", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ refresh }),
   });
-  keep(session, read("retrora.user"), remembered());
+  if (!response.ok) throw new Error("refresh " + response.status);
+  const session = await response.json();
+  if (!session.access) throw new Error("refresh gave no access token");
+  localStorage.setItem("retrora.access", session.access);
+  if (session.refresh) localStorage.setItem("retrora.refresh", session.refresh);
+  localStorage.setItem("retrora.user", session.username || readKey("retrora.user") || "Player");
   return session.access;
 }
 
-async function checkHealth() {
+async function signedIn() {
+  const local = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+  if (local && new URLSearchParams(location.search).get("auth") === "0") return "local test";
+  const access = readKey("retrora.access");
+  const refresh = readKey("retrora.refresh");
+  if (!access && !refresh) return null;
   try {
-    await call("/health");
-    $("server-dot").style.background = "var(--good)";
-    $("server-label").textContent = "Server online";
+    if (access) {
+      const profile = await me(access);
+      return profile.username || readKey("retrora.user") || "Player";
+    }
+  } catch (e) {}
+  try {
+    const profile = await me(await refreshed(refresh));
+    return profile.username || readKey("retrora.user") || "Player";
   } catch (e) {
-    $("server-dot").style.background = "var(--bad)";
-    $("server-label").textContent = "Server unavailable";
-  }
-}
-
-function webgpuMissing() { return !("gpu" in navigator); }
-
-function launch() {
-  const params = new URLSearchParams(location.search);
-  if (!params.has("files")) params.set("files", GAME_FILES);
-  location.assign(ENGINE + "?" + params.toString());
-}
-
-function showReady(name) {
-  $("who").textContent = "Signed in as " + name;
-  $("login-form").classList.add("hidden");
-  $("ready").classList.remove("hidden");
-  if (webgpuMissing()) {
-    $("ready-note").textContent = "This browser has no WebGPU. Use the latest Chrome, Edge or Brave on a desktop or laptop.";
-    return;
-  }
-  $("ready-note").textContent = "Loading Fortnite 1.8.1";
-  launch();
-}
-
-function showSignIn() {
-  $("ready").classList.add("hidden");
-  $("login-form").classList.remove("hidden");
-}
-
-$("login-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const button = $("login-button");
-  const username = $("username").value.trim();
-  const password = $("password").value;
-  button.disabled = true;
-  button.textContent = "Signing in";
-  $("login-message").textContent = "";
-  try {
-    const session = await call("/api/v1/auth/login", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ username, password }),
-    });
     forget();
-    keep(session, username, $("remember").checked);
-    $("password").value = "";
-    showReady(session.username || username);
-  } catch (error) {
-    $("login-message").textContent = error.message || "Could not reach the Retrora service.";
-  } finally {
-    button.disabled = false;
-    button.textContent = "Sign in and play";
+    return null;
   }
-});
+}
 
-$("play-button").addEventListener("click", launch);
-$("sign-out").addEventListener("click", () => { forget(); showSignIn(); });
+const MAP = { x0: -92000, y0: -119500, size: 229000 };
+const MINIMAP = "/game/athena/hud/minimap/minimapathena";
+const START = [-1500, 1500, 1800, 10, -10];
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const files = params.get("files") || "/gamefiles/1.8.1/";
+const useCache = params.get("cache") !== "0";
+const forceGl = params.get("gl") === "1";
+const streamWorld = params.get("world") !== "0";
+const budgetMb = Number(params.get("budget") || 1536);
+const radius = Number(params.get("radius") || 40000);
+const touch = params.get("touch") === "1" || (params.get("touch") !== "0" && matchMedia("(pointer: coarse)").matches);
+const terrainUrls = [params.get("data") || new URL("heights-1.8.1.bin", new URL(files, location.href)).href];
+const state = { view: null, source: null, firstAsset: null, error: null, stats: null };
+window.retrora = state;
 
-checkHealth();
-(async () => {
-  const token = read("retrora.access");
-  if (!token && !read("retrora.refresh")) return showSignIn();
-  try {
-    const profile = await me(token);
-    showReady(profile.username || read("retrora.user") || "Player");
-  } catch (e) {
+function fail(message) {
+  $("status").textContent = message;
+  $("status").classList.remove("hidden");
+}
+
+function log(text, kind) {
+  const line = document.createElement("div");
+  line.textContent = text;
+  if (kind) line.className = kind;
+  $("log").appendChild(line);
+  while ($("log").childElementCount > 200) $("log").firstChild.remove();
+}
+
+function mb(bytes) {
+  return (bytes / 1048576).toFixed(bytes < 10485760 ? 2 : 0) + " MB";
+}
+
+function seconds(ms) {
+  return ms == null ? "-" : (ms / 1000).toFixed(2) + " s";
+}
+
+function flushLog(source) {
+  for (const line of source.take_log()) log(line);
+}
+
+function summary(source, extra) {
+  const [requests, bytes, memoryHits, storedHits] = source.stats();
+  $("summary").textContent = `Build ${source.build()}: ${source.pak_count()} paks, ${source.package_count()} packages, ${mb(source.total_bytes())} hosted. `
+    + `Fetched ${mb(bytes)} in ${requests} range requests (${memoryHits} memory hits, ${storedHits} browser-cache hits).` + (extra ? " " + extra : "");
+}
+
+function startCamera(view) {
+  const at = (params.get("at") || "").split(",").map(Number);
+  const [x, y, height, yaw, pitch] = at.length >= 2 && at.every(Number.isFinite) ? [...at, ...START.slice(at.length)] : START;
+  const ground = view.ground(x, y);
+  view.set_camera(x, y, (Number.isFinite(ground) ? ground : 0) + height, yaw, pitch);
+}
+
+function showMetrics() {
+  if (!state.view) return;
+  const s = JSON.parse(state.view.stats());
+  state.stats = s;
+  const w = s.world;
+  const lines = [`renderer ${s.backend}, first frame ${seconds(s.first_frame_ms)} after navigation, ${s.fps.toFixed(0)} fps`];
+  if (w) {
+    lines.push(`first mesh ${seconds(w.first_mesh_ms)}, settled ${seconds(w.settled_ms)}`);
+    lines.push(`fetched ${mb(w.fetched_bytes)} in ${w.requests} requests, ${w.in_flight} in flight`);
+    lines.push(`memory ${mb(w.used_bytes)} of ${mb(w.budget_bytes)} budget`);
+    lines.push(`  meshes ${mb(w.mesh_bytes)}  textures ${mb(w.texture_bytes)}  other ${mb(w.placement_bytes + w.extra_bytes)}`);
+    lines.push(`meshes ${w.meshes_ready}/${w.meshes_known}  textures ${w.textures_ready}/${w.textures_known}  placed ${w.placements}`);
+    lines.push(`${w.draws} draws, ${(w.triangles / 1e6).toFixed(2)}M triangles, ${w.evictions} evicted`);
+    for (const e of w.errors) lines.push("error: " + e);
+  }
+  if (performance.memory) lines.push(`JS heap ${mb(performance.memory.usedJSHeapSize)}`);
+  $("metrics").textContent = lines.join("\n");
+}
+
+async function startTerrainWith(gl) {
+  engine = await loadEngine(gl);
+  let lastError = null;
+  for (const url of terrainUrls) {
     try {
-      const fresh = await renew();
-      const profile = await me(fresh);
-      showReady(profile.username || read("retrora.user") || "Player");
-    } catch (again) {
-      forget();
-      showSignIn();
+      const view = await engine.start_terrain("view", url, "hud", gl);
+      log(`terrain: ${url} (${view.backend()})`, "ok");
+      return view;
+    } catch (e) {
+      lastError = e;
+      log(`terrain: ${url} with ${gl ? "WebGL2" : "WebGPU"}: ${e && e.message ? e.message : e}`, "bad");
     }
   }
-})();
+  throw lastError;
+}
+
+async function startTerrain() {
+  if (forceGl || !navigator.gpu) return startTerrainWith(true);
+  try {
+    return await startTerrainWith(false);
+  } catch (e) {
+    if (!String(e && e.message ? e.message : e).includes("neither WebGPU nor WebGL2")) throw e;
+    return startTerrainWith(true);
+  }
+}
+
+async function loadMinimap(view, source) {
+  const [header, uexp, ubulk] = await source.package(MINIMAP);
+  if (!header.length) throw new Error(`${MINIMAP} is not in the hosted paks`);
+  const texture = engine.texture_rgba_max(header, uexp, ubulk, 2048);
+  const dv = new DataView(texture.buffer, texture.byteOffset, 8);
+  const w = dv.getUint32(0, true), h = dv.getUint32(4, true);
+  const pixels = texture.subarray(8);
+  view.set_overlay(pixels, w, h, MAP.x0, MAP.y0, MAP.size);
+  const thumb = $("thumb");
+  thumb.width = w; thumb.height = h;
+  thumb.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(pixels), w, h), 0, 0);
+  thumb.style.display = "block";
+  state.firstAsset = { path: MINIMAP, width: w, height: h, totalFetched: source.stats()[1], hosted: source.total_bytes() };
+  log(`minimap ${w} x ${h} from the hosted paks`, "ok");
+}
+
+async function loadHostedFiles(view) {
+  const started = performance.now();
+  const source = await engine.open_paks(files, useCache);
+  state.source = source;
+  flushLog(source);
+  log(`library ready in ${Math.round(performance.now() - started)} ms`, "ok");
+  summary(source);
+  if (streamWorld) {
+    view.stream(source, budgetMb, radius);
+    log(`streaming the island within ${radius} units, budget ${budgetMb} MB`, "ok");
+  }
+  await loadMinimap(view, source);
+  summary(source);
+  setInterval(() => { flushLog(source); summary(source); }, 2000);
+}
+
+function wireTouch(view) {
+  document.body.classList.add("touch");
+  const stick = $("stick"), knob = $("knob");
+  const RANGE = 60;
+  let stickId = null, lookId = null, origin = null, last = null;
+  const place = (el, x, y) => { el.style.left = x + "px"; el.style.top = y + "px"; };
+  const canvas = $("view");
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse") return;
+    canvas.setPointerCapture(e.pointerId);
+    if (e.clientX < innerWidth / 2 && stickId === null) {
+      stickId = e.pointerId;
+      origin = [e.clientX, e.clientY];
+      place(stick, ...origin); place(knob, ...origin);
+      stick.style.display = knob.style.display = "block";
+    } else if (lookId === null) {
+      lookId = e.pointerId;
+      last = [e.clientX, e.clientY];
+    }
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (e.pointerId === stickId) {
+      let dx = e.clientX - origin[0], dy = e.clientY - origin[1];
+      const len = Math.hypot(dx, dy);
+      if (len > RANGE) { dx *= RANGE / len; dy *= RANGE / len; }
+      place(knob, origin[0] + dx, origin[1] + dy);
+      view.set_stick(dx / RANGE, dy / RANGE);
+    } else if (e.pointerId === lookId) {
+      view.look((e.clientX - last[0]) * 1.4, (e.clientY - last[1]) * 1.4);
+      last = [e.clientX, e.clientY];
+    }
+  });
+  const release = (e) => {
+    if (e.pointerId === stickId) {
+      stickId = null;
+      view.set_stick(0, 0);
+      stick.style.display = knob.style.display = "none";
+    }
+    if (e.pointerId === lookId) lookId = null;
+  };
+  canvas.addEventListener("pointerup", release);
+  canvas.addEventListener("pointercancel", release);
+  for (const [id, value] of [["up", 1], ["down", -1]]) {
+    $(id).addEventListener("pointerdown", (e) => { e.preventDefault(); view.set_lift(value); });
+    for (const end of ["pointerup", "pointercancel", "pointerleave"]) $(id).addEventListener(end, () => view.set_lift(0));
+  }
+}
+
+$("files").querySelector("h2").addEventListener("click", () => $("files").classList.toggle("collapsed"));
+
+const user = await signedIn();
+if (user === null) {
+  toPortal();
+  throw new Error("not signed in");
+}
+$("account").textContent = `Signed in as ${user}`;
+$("sign-out").addEventListener("click", (e) => {
+  e.preventDefault();
+  forget();
+  location.assign("/portal/");
+});
+
+try {
+  state.view = await startTerrain();
+  startCamera(state.view);
+  if (touch) wireTouch(state.view);
+  $("status").classList.add("hidden");
+  setInterval(showMetrics, 500);
+} catch (e) {
+  fail("Could not show the island: " + (e && e.message ? e.message : e));
+}
+if (state.view) {
+  try {
+    await loadHostedFiles(state.view);
+  } catch (e) {
+    state.error = String(e && e.message ? e.message : e);
+    if (state.source) flushLog(state.source);
+    log("hosted files: " + state.error, "bad");
+    $("summary").textContent = `Could not use the hosted files at ${files}; showing the baked terrain only.`;
+  }
+}
 </script>
 </body>
 </html>
