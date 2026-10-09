@@ -3098,3 +3098,52 @@ Plan (user-approved): `C:\Users\hitbo\.claude\plans\buzzing-dazzling-cosmos.md`.
   copy `deploy/nginx-gamefiles.conf` to the VPS nginx config, `nginx -t`, reload; run `deploy/upload-gamefiles.ps1` (`-DryRun`
   first; it uploads manifest.json last and checks a 206 at the end); deploy `deploy/site/play/engine/`. nginx config NOT tested
   (no nginx here). Nothing was uploaded or deployed.
+
+---
+
+## Claude 2026-10-09: cross-lane requests (A1/A2/A3) and a live sweep
+
+Offline, with tests, committed (my files only, no push):
+
+- **A1 og.rs platform strings** (commit fbf7d61): `platform_of` now maps `PS5` -> `PS5` and `SWITCH`/`NX` -> `Switch`
+  alongside WIN/PS4/XB1, matching the new `Platform` enum in `src/catalog.rs`. Test
+  `a_grant_names_the_platform_the_client_compares` extended with PS5/XB1/switch/SWITCH rows. `try_play_on_platform`
+  already answers plain `true` for every platform, so no change there.
+- **A2 scan dedup** (commit e302a85): `ScanBudget` grew a `visited_paths` set of canonicalised paths; `scan_dir`
+  inserts the canonical path first and returns early if already seen, so a junction or symlink that points back into
+  the tree is followed once, never looped. Test `the_scan_follows_a_junction_once` builds a real `mklink /J` loop and
+  asserts only the three real directories are visited.
+- **A3 download manager wiring** (commit e302a85): the Browse page now drives `download::Manager` instead of the old
+  one-shot `download::install`. `start_download` enqueues; `pump_downloads` folds finished jobs into the library and
+  still runs `session::patch_after_install` so a managed install is host-patched exactly as the old path was (the
+  manager's own pipeline only validates bitness, it does not patch). Each catalogue row shows live state plus
+  Pause/Resume/Cancel/Retry; a Downloads box on the same page carries the keep-archive toggle and the on-disk archive
+  list with Delete. Keep-archive is persisted in `<data>/downloads.json`; because `Manager` fixes retention at
+  construction, toggling it rebuilds the manager. Tests `the_keep_archive_choice_reads_back_from_its_document` and
+  `the_keep_archive_choice_picks_the_retention`.
+
+Suites after the above: launcher 479 passed / 0 failed / 25 ignored; server 357 passed / 0 failed / 1 ignored.
+
+Live sweep (`tools\sweep.ps1 -Builds 1.7.2,1.8.1,1.11,3.6,4.5 -Watch 90`, debug server + release probe built into the
+real `target\`; lock acquired per build and released by cycle.ps1):
+
+| build | aborted login | lobby map | AV | log lines |
+|---|---|---|---|---|
+| 1.7.2 | true | loaded | 0 | 104 |
+| 1.8.1 | true | loaded | 0 | 115 |
+| 1.11  | true | loaded | 0 | 110 |
+| 3.6   | true | loaded | 0 | 296 |
+| 4.5   | false | loaded | 0 | 236 |
+
+- **No crashes anywhere** (0 EXCEPTION_ACCESS_VIOLATION on all five) and the lobby map loads on all five, so host
+  patching works across the set: the 401 comes from OUR server, not Epic's 1015.
+- The four `aborted login: true` rows are all `errorcode=18031 invalid_account_credentials` (LoginResult=13), i.e. the
+  server DB password for the test account does not match what the launcher sends on this machine. This is the state
+  already written up above (HitBoyXx23 / Admin!2026 refused): an account-state issue, reproducible, independent of the
+  A1/A2/A3 changes (none touch auth). Fixing it needs the owner's real password via `retrora-server set-password`.
+  Setting `RETRORA_TEST_PASSWORD=Admin!2026` makes it worse, since that password is refused; cleared it and the saved
+  login still fails the same way, so it is the stored password, not the env. 4.5 reached the lobby with a clean login
+  (likely a cached token).
+- **Not done (needs interactive gameplay or a multi-session trace the login gate cannot drive):** place-a-floor
+  screenshot for the building-piece props, the a7 non-admin F2 window-close isolation, the 1.7.2 helper net-trace +
+  RepLayout dump + per-build handle tables, and the 0.6.5 STW profile run.
