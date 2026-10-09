@@ -3594,8 +3594,10 @@ fn platform_of(given: &str) -> &'static str {
         "LINUX" => "Linux",
         "IOS" => "IOS",
         "ANDROID" => "Android",
-        "XBOX" | "XSX" | "XONE" => "XboxOne",
-        "PS4" | "PS5" => "PS4",
+        "XB1" | "XBOX" | "XSX" | "XONE" => "XboxOne",
+        "PS4" => "PS4",
+        "PS5" => "PS5",
+        "SWITCH" | "NX" => "Switch",
         _ => "Windows",
     }
 }
@@ -9058,7 +9060,8 @@ mod tests {
         // agree with what the client considers itself on each of the launchers.
         for (given, expected) in [
             ("win", "Windows"), ("WINDOWS", "Windows"), ("mac", "Mac"),
-            ("PS4", "PS4"), ("xsx", "XboxOne"), ("", "Windows"),
+            ("PS4", "PS4"), ("PS5", "PS5"), ("xsx", "XboxOne"), ("XB1", "XboxOne"),
+            ("switch", "Switch"), ("SWITCH", "Switch"), ("", "Windows"),
         ] {
             assert_eq!(platform_of(given), expected, "{given} was not understood");
         }
