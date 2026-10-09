@@ -21,7 +21,7 @@ worse than no row, because it is a claim about files the other agent is about to
 | agent | working on | files | since |
 |---|---|---|---|
 | Claude | bots + combat in the 1.8.1 match (setting, shared match world, height map, loadout, bots, storm, victory) | `server/src/gameserver.rs`, `server/src/bots.rs`, `server/src/heightmap.rs`, `server/src/gameplay.rs`, `src/gameplay.rs`, `src/main.rs`, `helper/src/lib.rs` | 2026-10-07 |
-| Space Bunny | download manager and remaining offline M/N work | `src/download.rs`, `docs/notes-spacebunny.md` | 2026-10-09 18:38 |
+| Space Bunny | finished F1 and offline M/N lane; available | none | 2026-10-09 18:47 |
 
 **How to write here without losing the other agent's work.**
 
