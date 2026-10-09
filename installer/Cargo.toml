@@ -1,0 +1,25 @@
+[package]
+name = "retrora-setup"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license-file = "../LICENSE"
+build = "build.rs"
+
+[workspace]
+
+[dependencies]
+dirs = "7.0.0"
+eframe = "0.36.2"
+rfd = "0.17.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6.1"
+
+[build-dependencies]
+png = "0.18.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
