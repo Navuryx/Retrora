@@ -175,16 +175,8 @@ function store(key, value) {
 function load(key) {
   try { return localStorage.getItem(key); } catch (e) { return null; }
 }
-function nextPath() {
-  const next = new URLSearchParams(location.search).get("next");
-  if (!next || !next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return null;
-  return next;
-}
-function goNext(always) {
-  const next = nextPath() || (always ? "/play/" : null);
-  if (!next) return false;
-  location.replace(next);
-  return true;
+function wantsLogin() {
+  return new URLSearchParams(location.search).has("login");
 }
 function keep(session, fallbackName) {
   store("retrora.access", session.access);
@@ -255,7 +247,6 @@ $("auth-form").addEventListener("submit", async (event) => {
     keep(session, username);
     $("password").value = "";
     $("confirm").value = "";
-    if (goNext(true)) return;
     showSignedIn(session.username || username);
   } catch (e) {
     say(e.message || "Could not reach the Retrora service. Try again in a moment.", "bad");
@@ -314,16 +305,14 @@ function showSignedIn(name) {
 
 (async () => {
   const token = load("retrora.access");
-  if (!token && !load("retrora.refresh")) return setMode(nextPath() ? "login" : "signup");
+  if (!token && !load("retrora.refresh")) return setMode(wantsLogin() ? "login" : "signup");
   try {
     const me = await call("/api/v1/me", { headers: { authorization: "Bearer " + token } });
-    if (goNext(false)) return;
     showSignedIn(me.username || load("retrora.user") || "Player");
   } catch (e) {
     try {
       const fresh = await renew();
       const me = await call("/api/v1/me", { headers: { authorization: "Bearer " + fresh } });
-      if (goNext(false)) return;
       showSignedIn(me.username || load("retrora.user") || "Player");
     } catch (again) {
       forget();
