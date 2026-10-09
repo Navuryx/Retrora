@@ -127,9 +127,6 @@ struct App {
     admin: AdminState,
     /// What the certificate-trust check last found, and whether a check or install is running.
     trust: std::sync::Arc<std::sync::Mutex<TrustUi>>,
-    /// When the automatic certificate setup last looked, and whether it has already asked Windows once.
-    trust_checked: Option<std::time::Instant>,
-    trust_asked: bool,
     /// The custom V-Bucks amount as typed, so a half-typed number is not rewritten under the cursor.
     custom_vbucks_text: String,
     /// The "report a player" form on the Online page.
@@ -321,8 +318,6 @@ impl App {
             bots: gameplay::bots(),
             admin: AdminState { allowed: admin_allowed, ..AdminState::default() },
             trust: Default::default(),
-            trust_checked: None,
-            trust_asked: false,
             custom_vbucks_text: gameplay::load().custom_vbucks.to_string(),
             report_target: String::new(),
             report_reason: String::new(),
@@ -906,7 +901,6 @@ fn scan_dir(dir: &Path, depth: u32, budget: &mut ScanBudget, found: &mut Vec<Pat
 impl eframe::App for App {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_launch();
-        self.auto_trust(root.ctx());
         if self.launching.is_some() {
             root.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
@@ -2316,34 +2310,6 @@ impl App {
         }
     }
 
-    /// Gets Retrora's certificate trusted without the player doing anything: looks every few seconds until
-    /// the game services have made the certificate, then installs it once (Windows may show its own
-    /// prompt). It only touches the player's own certificate store. If the install is refused it is not
-    /// retried until the launcher restarts.
-    fn auto_trust(&mut self, ctx: &egui::Context) {
-        let (state, busy) = {
-            let t = lock_trust(&self.trust);
-            (t.state.clone(), t.busy)
-        };
-        if busy {
-            return;
-        }
-        let due = self.trust_checked.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(5));
-        match state {
-            Some(trust::Trust::Trusted) => {}
-            Some(trust::Trust::NotTrusted) if !self.trust_asked => {
-                self.trust_asked = true;
-                self.run_trust_job(ctx, trust::install);
-            }
-            Some(trust::Trust::NotTrusted) => {}
-            _ if due => {
-                self.trust_checked = Some(std::time::Instant::now());
-                self.run_trust_job(ctx, |_, _| Ok(()));
-            }
-            _ => {}
-        }
-    }
-
     /// Runs a certificate-trust job off the UI thread (Windows may be waiting on the player's
     /// answer to its own prompt) and records the outcome for the next frame.
     fn run_trust_job(&self, ctx: &egui::Context, job: fn(&dyn trust::Runner, &std::path::Path) -> Result<(), String>) {
@@ -2372,11 +2338,11 @@ impl App {
         });
     }
 
-    /// Whether Retrora's certificate is trusted, with the two buttons. Never acts by itself: the
-    /// install is a security setting, so it waits for the click and Windows asks again.
+    /// How Retrora's certificate is trusted. Nothing is added to Windows; the only button removes a copy an
+    /// earlier Retrora put in the player's own certificate store.
     fn trust_section(&mut self, ui: &mut egui::Ui) {
         ui.label(heading("Certificate"));
-        ui.label(theme::muted("Needed by Season 4 and later. Retrora asks Windows once; it only touches your own certificate store."));
+        ui.label(theme::muted("Season 4 and later trust Retrora's certificate inside the game. Nothing is added to Windows."));
         let (state, busy, message) = {
             let t = lock_trust(&self.trust);
             (t.state.clone(), t.busy, t.message.clone())
@@ -2385,31 +2351,18 @@ impl App {
         if state.is_none() && !busy {
             self.run_trust_job(&ctx, |_, _| Ok(()));
         }
-        let line = match &state {
-            None => "Checking…".to_string(),
-            Some(trust::Trust::Trusted) => "Trusted".to_string(),
-            Some(trust::Trust::NotTrusted) => "Not trusted".to_string(),
-            Some(trust::Trust::NoCertificate) => "The game services have not created the certificate yet.".to_string(),
-            Some(trust::Trust::Unknown(why)) => format!("Could not check: {why}"),
-        };
-        let colour = if matches!(state, Some(trust::Trust::Trusted)) { theme::OK } else { theme::ROYAL_PURPLE_BRIGHT };
-        ui.label(RichText::new(line).color(colour));
+        let leftover = matches!(state, Some(trust::Trust::Trusted));
+        if leftover {
+            ui.label(RichText::new("An earlier version of Retrora added its certificate to Windows. It is no longer needed.").color(theme::ROYAL_PURPLE_BRIGHT));
+        } else if let Some(trust::Trust::Unknown(why)) = &state {
+            ui.label(theme::muted(format!("Could not check Windows' certificate store: {why}")));
+        }
         if !message.is_empty() {
             ui.label(theme::muted(message));
         }
-        ui.horizontal(|ui| {
-            let can_install = !busy && matches!(state, Some(trust::Trust::NotTrusted));
-            if theme::add_enabled_primary("Set up automatically", can_install, ui).clicked() {
-                self.run_trust_job(&ctx, trust::install);
-            }
-            let can_remove = !busy && matches!(state, Some(trust::Trust::Trusted));
-            if ui.add_enabled(can_remove, theme::secondary("Remove")).clicked() {
-                self.run_trust_job(&ctx, trust::remove);
-            }
-            if ui.add_enabled(!busy, theme::secondary("Check again")).clicked() {
-                self.run_trust_job(&ctx, |_, _| Ok(()));
-            }
-        });
+        if leftover && ui.add_enabled(!busy, theme::secondary("Remove from Windows")).clicked() {
+            self.run_trust_job(&ctx, trust::remove);
+        }
     }
 
     /// The game signs in with an address and password; both come from the one sign-in: the address is
