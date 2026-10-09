@@ -511,9 +511,44 @@ impl Streamer {
             }
         }
         out.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-        out.truncate(max);
+        let out = self.share_slots(out, max);
         for r in &out {
             self.mark_busy(r);
+        }
+        out
+    }
+
+    fn is_scene(kind: Kind) -> bool {
+        matches!(kind, Kind::Level | Kind::Class)
+    }
+
+    fn busy_counts(&self) -> (usize, usize) {
+        let scene = self.map_levels.iter().filter(|l| l.1 == Load::Busy).count() + self.levels_busy.len() + self.classes_busy.len();
+        let lookups = self.materials.values().chain(self.skins.values()).filter(|l| **l == Lookup::Busy).count();
+        let assets = self.meshes.iter().filter(|m| m.load == Load::Busy).count() + self.textures.iter().filter(|t| t.load == Load::Busy).count() + lookups;
+        (scene, assets)
+    }
+
+    fn share_slots(&self, sorted: Vec<Request>, max: usize) -> Vec<Request> {
+        let (mut scene_busy, mut asset_busy) = self.busy_counts();
+        let (scene, assets): (Vec<Request>, Vec<Request>) = sorted.into_iter().partition(|r| Self::is_scene(r.kind));
+        let mut scene = scene.into_iter().peekable();
+        let mut assets = assets.into_iter().peekable();
+        let mut out = Vec::new();
+        while out.len() < max {
+            let take_asset = match (scene.peek(), assets.peek()) {
+                (None, None) => break,
+                (None, Some(_)) => true,
+                (Some(_), None) => false,
+                (Some(_), Some(_)) => asset_busy <= scene_busy,
+            };
+            if take_asset {
+                out.extend(assets.next());
+                asset_busy += 1;
+            } else {
+                out.extend(scene.next());
+                scene_busy += 1;
+            }
         }
         out
     }
@@ -772,6 +807,21 @@ mod tests {
         s.failed(&second[0]);
         assert_eq!(s.counts()[5], 2);
         assert!(s.plan([0.0; 3], 8).is_empty());
+    }
+
+    #[test]
+    fn pending_levels_do_not_starve_meshes() {
+        let mut s = Streamer::new(Config::default());
+        s.set_map_levels(&["/Game/A", "/Game/B", "/Game/C", "/Game/D"]);
+        let mesh = placed_mesh(&mut s, "/game/near", [100.0, 0.0, 0.0], 1_000);
+        s.meshes[mesh].load = Load::Idle;
+        let first = s.plan([0.0; 3], 2);
+        assert_eq!(first.iter().filter(|r| r.kind == Kind::Level).count(), 1);
+        assert_eq!(first.iter().filter(|r| r.kind == Kind::Mesh).count(), 1);
+        assert_eq!(s.meshes[mesh].load, Load::Busy);
+        let rest = s.plan([0.0; 3], 8);
+        assert_eq!(rest.len(), 3);
+        assert!(rest.iter().all(|r| r.kind == Kind::Level));
     }
 
     fn placed_mesh(s: &mut Streamer, path: &str, at: [f32; 3], bytes: u64) -> usize {

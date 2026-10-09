@@ -326,7 +326,7 @@ impl MeshLayer {
     }
 }
 
-pub(crate) const MAX_IN_FLIGHT: usize = 8;
+pub(crate) const MAX_IN_FLIGHT: usize = 24;
 
 pub(crate) struct Live {
     pub streamer: Streamer,
@@ -338,6 +338,8 @@ pub(crate) struct Live {
     pub settled_at: Option<f64>,
     pub errors: Vec<String>,
     pub dirty: bool,
+    camera: [f32; 3],
+    terrain_bytes: u64,
 }
 
 impl Live {
@@ -353,6 +355,8 @@ impl Live {
             settled_at: None,
             errors: Vec::new(),
             dirty: true,
+            camera: [0.0; 3],
+            terrain_bytes: 0,
         }
     }
 }
@@ -364,28 +368,34 @@ pub(crate) fn now() -> f64 {
 async fn fetch_one(live: Rc<RefCell<Live>>, request: Request) {
     let source = live.borrow().source.clone();
     let result = remote::fetch_request(&source, &request).await;
-    let mut l = live.borrow_mut();
-    l.in_flight = l.in_flight.saturating_sub(1);
-    match result {
-        Ok(pkg) => l.streamer.add(&request, pkg.as_ref()),
-        Err(e) => {
-            if l.errors.len() < 20 {
-                l.errors.push(e);
+    let (camera, terrain_bytes) = {
+        let mut l = live.borrow_mut();
+        l.in_flight = l.in_flight.saturating_sub(1);
+        match result {
+            Ok(pkg) => l.streamer.add(&request, pkg.as_ref()),
+            Err(e) => {
+                if l.errors.len() < 20 {
+                    l.errors.push(e);
+                }
+                l.streamer.failed(&request);
             }
-            l.streamer.failed(&request);
         }
-    }
-    let jobs = l.streamer.take_jobs();
-    if jobs.iter().any(|j| matches!(j, Job::Mesh { .. })) && l.first_mesh_at.is_none() {
-        l.first_mesh_at = Some(now());
-    }
-    l.jobs.extend(jobs);
-    l.dirty = true;
+        let jobs = l.streamer.take_jobs();
+        if jobs.iter().any(|j| matches!(j, Job::Mesh { .. })) && l.first_mesh_at.is_none() {
+            l.first_mesh_at = Some(now());
+        }
+        l.jobs.extend(jobs);
+        l.dirty = true;
+        (l.camera, l.terrain_bytes)
+    };
+    pump(&live, camera, terrain_bytes);
 }
 
 pub(crate) fn pump(live: &Rc<RefCell<Live>>, camera: [f32; 3], extra_bytes: u64) {
     let requests = {
         let mut l = live.borrow_mut();
+        l.camera = camera;
+        l.terrain_bytes = extra_bytes;
         l.streamer.extra_bytes = extra_bytes + remote::cache_used(&l.source) as u64;
         let free = MAX_IN_FLIGHT.saturating_sub(l.in_flight);
         let requests = if free > 0 { l.streamer.plan(camera, free) } else { Vec::new() };

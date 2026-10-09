@@ -195,10 +195,37 @@ mod web {
     use super::*;
     use crate::{pak, Library};
     use std::cell::RefCell;
+    use std::future::{poll_fn, Future};
+    use std::pin::Pin;
     use std::rc::Rc;
+    use std::task::Poll;
     use wasm_bindgen::prelude::*;
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
+
+    type Pending<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
+
+    async fn join_all<T>(mut futures: Vec<Pending<'_, T>>) -> Vec<T> {
+        let mut results: Vec<Option<T>> = futures.iter().map(|_| None).collect();
+        poll_fn(|cx| {
+            let mut waiting = false;
+            for (future, result) in futures.iter_mut().zip(results.iter_mut()) {
+                if result.is_none() {
+                    match future.as_mut().poll(cx) {
+                        Poll::Ready(value) => *result = Some(value),
+                        Poll::Pending => waiting = true,
+                    }
+                }
+            }
+            if waiting {
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })
+        .await;
+        results.into_iter().flatten().collect()
+    }
 
     pub(crate) struct State {
         base: String,
@@ -256,6 +283,31 @@ mod web {
         Ok((response.status(), bytes))
     }
 
+    const FETCH_ATTEMPTS: i32 = 3;
+
+    async fn sleep(ms: i32) {
+        let promise = js_sys::Promise::new(&mut |resolve, _| {
+            let scheduled = window().ok().and_then(|w| w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms).ok());
+            if scheduled.is_none() {
+                let _ = resolve.call0(&JsValue::NULL);
+            }
+        });
+        let _ = JsFuture::from(promise).await;
+    }
+
+    async fn fetch_range_retrying(url: &str, start: u64, len: u64, file_size: u64) -> Result<(u16, Vec<u8>), String> {
+        let mut attempt = 1;
+        loop {
+            match fetch_range(url, start, len, file_size).await {
+                Err(_) if attempt < FETCH_ATTEMPTS => {
+                    sleep(500 * attempt).await;
+                    attempt += 1;
+                }
+                result => return result,
+            }
+        }
+    }
+
     async fn stored(store: &web_sys::Cache, key: &str, len: u64) -> Option<Vec<u8>> {
         let found = JsFuture::from(store.match_with_str(key)).await.ok()?;
         let response: web_sys::Response = found.dyn_into().ok()?;
@@ -291,7 +343,7 @@ mod web {
                 return Ok(bytes);
             }
         }
-        let (status, bytes) = fetch_range(&url, start, len, size).await?;
+        let (status, bytes) = fetch_range_retrying(&url, start, len, size).await?;
         {
             let mut s = state.borrow_mut();
             s.stats.requests += 1;
@@ -342,11 +394,21 @@ mod web {
         if parts.is_empty() {
             return Ok(None);
         }
+        let reads: Vec<Pending<'_, Result<(usize, Vec<u8>), String>>> = parts
+            .into_iter()
+            .map(|(slot, file, version, entry)| -> Pending<'_, _> {
+                Box::pin(async move {
+                    let (start, len) = pak::span(version, &entry);
+                    let raw = read_span(state, file, start, len, &entry.name).await?;
+                    let bytes = pak::extract(version, &entry, &raw).ok_or_else(|| format!("could not unpack {}", entry.name))?;
+                    Ok((slot, bytes))
+                })
+            })
+            .collect();
         let mut out: [Vec<u8>; 3] = Default::default();
-        for (slot, file, version, entry) in parts {
-            let (start, len) = pak::span(version, &entry);
-            let raw = read_span(state, file, start, len, &entry.name).await?;
-            out[slot] = pak::extract(version, &entry, &raw).ok_or_else(|| format!("could not unpack {}", entry.name))?;
+        for read in join_all(reads).await {
+            let (slot, bytes) = read?;
+            out[slot] = bytes;
         }
         Ok(Some(out))
     }
@@ -360,10 +422,11 @@ mod web {
             s.library.sparse_parts(path, "uexp", &wanted).map(|(id, size, runs)| (s.pak_files[id], size, runs))
         };
         let Some((file, size, runs)) = found else { return Ok(None) };
+        let what = format!("{path} exports");
+        let reads: Vec<Pending<'_, Result<Vec<u8>, String>>> = runs.iter().map(|run| -> Pending<'_, _> { Box::pin(read_span(state, file, run.file_start, run.file_len, &what)) }).collect();
         let mut uexp = vec![0u8; size];
-        for run in &runs {
-            let raw = read_span(state, file, run.file_start, run.file_len, &format!("{path} exports")).await?;
-            pak::fill_run(run, &raw, &mut uexp).ok_or_else(|| format!("could not unpack the exports of {path}"))?;
+        for (run, raw) in runs.iter().zip(join_all(reads).await) {
+            pak::fill_run(run, &raw?, &mut uexp).ok_or_else(|| format!("could not unpack the exports of {path}"))?;
         }
         Ok(crate::package::Package::parse(header, uexp, Vec::new()))
     }
@@ -375,6 +438,20 @@ mod web {
         }
         let Some([header, uexp, ubulk]) = whole_parts(state, &request.path, request.kind.needs_body(), request.bulk).await? else { return Ok(None) };
         Ok(crate::package::Package::parse(header, uexp, ubulk))
+    }
+
+    async fn read_pak_index(state: &Shared, file: usize) -> Result<Result<(u32, Vec<pak::Entry>), String>, String> {
+        let (name, size) = {
+            let s = state.borrow();
+            (s.manifest.files[file].name.clone(), s.manifest.files[file].size)
+        };
+        let (tail_start, tail_len) = tail_span(size);
+        let tail = read_span(state, file, tail_start, tail_len, "footer").await?;
+        let Some((version, offset, index_len)) = pak::footer(&tail) else {
+            return Ok(Err(format!("{name}: no pak footer")));
+        };
+        let index = read_span(state, file, offset, index_len, "index").await?;
+        Ok(pak::parse_index(&index, version).map(|(_, entries)| (version, entries)).map_err(|e| format!("{name}: {e}")))
     }
 
     #[wasm_bindgen]
@@ -393,26 +470,17 @@ mod web {
             log: Vec::new(),
             store,
         }));
+        let indexes: Vec<Pending<'_, Result<Result<(u32, Vec<pak::Entry>), String>, String>>> =
+            (0..count).map(|file| -> Pending<'_, _> { Box::pin(read_pak_index(&state, file)) }).collect();
         let mut problems = Vec::new();
-        for file in 0..count {
-            let (name, size) = {
-                let s = state.borrow();
-                (s.manifest.files[file].name.clone(), s.manifest.files[file].size)
-            };
-            let (tail_start, tail_len) = tail_span(size);
-            let tail = read_span(&state, file, tail_start, tail_len, "footer").await.map_err(js)?;
-            let Some((version, offset, index_len)) = pak::footer(&tail) else {
-                problems.push(format!("{name}: no pak footer"));
-                continue;
-            };
-            let index = read_span(&state, file, offset, index_len, "index").await.map_err(js)?;
-            match pak::parse_index(&index, version) {
-                Ok((_, entries)) => {
+        for (file, index) in join_all(indexes).await.into_iter().enumerate() {
+            match index.map_err(js)? {
+                Ok((version, entries)) => {
                     let mut s = state.borrow_mut();
                     s.library.add_entries(version, entries);
                     s.pak_files.push(file);
                 }
-                Err(e) => problems.push(format!("{name}: {e}")),
+                Err(problem) => problems.push(problem),
             }
         }
         if state.borrow().pak_files.is_empty() {
