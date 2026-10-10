@@ -141,6 +141,15 @@ pub struct SkelMesh {
     pub skin_weights: Vec<u8>,
 }
 
+impl SkelMesh {
+    /// LOD 0 in its reference pose, as a plain mesh the streamer draws like any static one.
+    pub fn into_static(self) -> crate::mesh::Mesh {
+        let sections = self.sections.iter().map(|s| crate::mesh::Section { material: s.material as i32, first_index: s.base_index, triangles: s.triangles }).collect();
+        let materials = vec![-1; self.material_paths.len()];
+        crate::mesh::Mesh { positions: self.positions, normals: self.normals, uvs: self.uvs, indices: self.indices, sections, materials, material_paths: self.material_paths }
+    }
+}
+
 pub fn read(pkg: &Package) -> Option<SkelMesh> {
     let e = pkg.exports.iter().find(|e| pkg.class_name(e) == "SkeletalMesh")?;
     let data = pkg.export_bytes(e);

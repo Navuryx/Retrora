@@ -184,23 +184,76 @@ fn single_draw(mesh: u32, index_count: u32, instance_count: u32) -> Vec<Draw> {
     vec![Draw { mesh, first_index: 0, index_count, texture: None, first_instance: 0, instance_count }]
 }
 
+// The build's own meshes for what the match moves around (packages, lowercase).
+pub const BODY: &str = "/game/athena/heroes/meshes/bodies/sk_m_med_soldier_04_ath";
+pub const HEAD: &str = "/game/athena/heroes/meshes/heads/sk_m_med_head_01_ath";
+pub const CHEST: &str = "/game/environments/props/boxes/meshes/treasurechestloottier1";
+pub const CHEST_SEARCHED: &str = "/game/environments/props/boxes/meshes/treasurechestloottier1_searched";
+pub const AMMO: &str = "/game/environments/props/boxes/meshes/ammocrate_closed";
+pub const AMMO_SEARCHED: &str = "/game/environments/props/boxes/meshes/ammocrate_searched";
+pub const BUS: [&str; 3] = [
+    "/game/athena/aircraft/meshes/vehicle_athena_bus",
+    "/game/athena/aircraft/meshes/vehicle_athena_bus_apparatus",
+    "/game/athena/aircraft/meshes/vehicle_athena_bus_balloon_full",
+];
+pub const PROPS: [&str; 9] = [BODY, HEAD, CHEST, CHEST_SEARCHED, AMMO, AMMO_SEARCHED, BUS[0], BUS[1], BUS[2]];
+/// The character meshes face +Y; a pawn's yaw is along +X.
+pub const CHARACTER_YAW: f32 = -90.0;
+const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+pub const BUS_BOX: [f32; 3] = [1_100.0, 380.0, 420.0];
+const BUS_TINT: [f32; 4] = [0.2, 0.45, 1.0, 1.0];
+
+/// Where a loaded prop's draws come from: `(mesh package, first instance, instance count)`.
+pub type Props<'a> = &'a dyn Fn(&str, u32, u32) -> Option<Vec<Draw>>;
+
+/// One group of things drawn with the same meshes (`paths`) at `places` (yaw, position); a box of `size` and `tint` until
+/// every one of those meshes has loaded.
+fn place(out: &mut Vec<f32>, draws: &mut Vec<Draw>, props: Props, paths: &[&str], places: &[(f32, [f32; 3])], size: [f32; 3], tint: [f32; 4], mesh_yaw: f32) {
+    if places.is_empty() {
+        return;
+    }
+    let first = (out.len() / crate::stream::INSTANCE_FLOATS) as u32;
+    let n = places.len() as u32;
+    let found: Option<Vec<Draw>> = if paths.is_empty() { None } else { paths.iter().map(|p| props(p, first, n)).collect::<Option<Vec<_>>>().map(|d| d.concat()) };
+    match found {
+        Some(real) => {
+            for (yaw, at) in places {
+                push_instance(out, yaw + mesh_yaw, [1.0, 1.0, 1.0], *at, WHITE);
+            }
+            draws.extend(real);
+        }
+        None => {
+            for (yaw, at) in places {
+                push_instance(out, *yaw, size, *at, tint);
+            }
+            draws.push(Draw { mesh: BOX_MESH, first_index: 0, index_count: 36, texture: None, first_instance: first, instance_count: n });
+        }
+    }
+}
+
+/// Everyone, every chest, ammo box and dropped weapon, and the bus: the build's meshes where loaded, boxes until then.
+pub fn prop_scene(actors: &[Actor], items: &[Item], skip: Option<u32>, bus: Option<([f32; 3], f32)>, props: Props) -> (Vec<f32>, Vec<Draw>) {
+    let (mut out, mut draws) = (Vec::new(), Vec::new());
+    let feet = |a: &Actor| [a.pos[0], a.pos[1], a.pos[2] - PAWN_HALF_HEIGHT];
+    let pawns: Vec<(f32, [f32; 3])> = actors.iter().filter(|a| a.alive && Some(a.id) != skip).map(|a| (a.yaw, feet(a))).collect();
+    let tint = if actors.iter().any(|a| a.kind == ActorKind::Player && Some(a.id) != skip) { PLAYER_TINT } else { BOT_TINT };
+    place(&mut out, &mut draws, props, &[BODY, HEAD], &pawns, PAWN_SIZE, tint, CHARACTER_YAW);
+    let at = |kind: ItemKind, opened: bool| -> Vec<(f32, [f32; 3])> { items.iter().filter(|i| i.kind == kind && i.opened == opened).map(|i| (0.0, i.pos)).collect() };
+    place(&mut out, &mut draws, props, &[CHEST], &at(ItemKind::Chest, false), [90.0, 60.0, 60.0], CHEST_TINT, 0.0);
+    place(&mut out, &mut draws, props, &[CHEST_SEARCHED], &at(ItemKind::Chest, true), [80.0, 50.0, 30.0], OPENED_TINT, 0.0);
+    place(&mut out, &mut draws, props, &[AMMO], &at(ItemKind::AmmoBox, false), [70.0, 45.0, 40.0], AMMO_TINT, 0.0);
+    place(&mut out, &mut draws, props, &[AMMO_SEARCHED], &at(ItemKind::AmmoBox, true), [80.0, 50.0, 30.0], OPENED_TINT, 0.0);
+    let pickups: Vec<(f32, [f32; 3])> = items.iter().filter(|i| i.kind == ItemKind::Pickup).map(|i| (0.0, i.pos)).collect();
+    place(&mut out, &mut draws, props, &[], &pickups, [40.0, 40.0, 40.0], PICKUP_TINT, 0.0);
+    if let Some((pos, yaw)) = bus {
+        place(&mut out, &mut draws, props, &BUS, &[(yaw, pos)], BUS_BOX, BUS_TINT, 0.0);
+    }
+    (out, draws)
+}
+
+/// The same as `prop_scene` with every prop still a box.
 pub fn actor_instances(actors: &[Actor], items: &[Item], you: Option<u32>) -> (Vec<f32>, Vec<Draw>) {
-    let mut out = Vec::new();
-    for a in actors.iter().filter(|a| a.alive && Some(a.id) != you) {
-        let tint = if a.kind == ActorKind::Bot { BOT_TINT } else { PLAYER_TINT };
-        push_instance(&mut out, a.yaw, PAWN_SIZE, [a.pos[0], a.pos[1], a.pos[2] - PAWN_HALF_HEIGHT], tint);
-    }
-    for i in items {
-        let (size, tint) = match (i.kind, i.opened) {
-            (ItemKind::Chest, false) => ([90.0, 60.0, 60.0], CHEST_TINT),
-            (ItemKind::Chest, true) | (ItemKind::AmmoBox, true) => ([80.0, 50.0, 30.0], OPENED_TINT),
-            (ItemKind::AmmoBox, false) => ([70.0, 45.0, 40.0], AMMO_TINT),
-            (ItemKind::Pickup, _) => ([40.0, 40.0, 40.0], PICKUP_TINT),
-        };
-        push_instance(&mut out, 0.0, size, i.pos, tint);
-    }
-    let count = (out.len() / crate::stream::INSTANCE_FLOATS) as u32;
-    (out, box_draws(count))
+    prop_scene(actors, items, you, None, &|_, _, _| None)
 }
 
 pub fn box_draws(instance_count: u32) -> Vec<Draw> {

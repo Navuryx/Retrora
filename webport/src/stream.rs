@@ -168,6 +168,8 @@ struct MeshEntry {
     placements: Vec<Xform>,
     skins: Vec<Option<String>>,
     overrides: Vec<usize>,
+    /// Loaded and kept with no placements of its own: a prop the match draws where it wants (the bus, chests, pawns).
+    pinned: bool,
     load: Load,
     nearest: f32,
     radius: f32,
@@ -417,6 +419,9 @@ impl Streamer {
     }
 
     fn override_sets_of(m: &MeshEntry) -> Vec<usize> {
+        if m.overrides.is_empty() {
+            return vec![0];
+        }
         let mut sets = m.overrides.clone();
         sets.sort_unstable();
         sets.dedup();
@@ -469,6 +474,10 @@ impl Streamer {
     fn refresh_distances(&mut self) {
         let camera = self.camera;
         for m in &mut self.meshes {
+            if m.pinned {
+                m.nearest = 0.0;
+                continue;
+            }
             m.nearest = m.placements.iter().map(|x| distance(origin(x), camera) - m.radius * largest_scale(x)).fold(f32::INFINITY, f32::min).max(0.0);
         }
         for t in &mut self.textures {
@@ -717,6 +726,7 @@ impl Streamer {
                         placements: Vec::new(),
                         skins: Vec::new(),
                         overrides: Vec::new(),
+                        pinned: false,
                         load: Load::Idle,
                         nearest: f32::INFINITY,
                         radius: 0.0,
@@ -741,7 +751,7 @@ impl Streamer {
 
     fn add_mesh(&mut self, path: &str, pkg: Option<&Package>) {
         let Some(&id) = self.mesh_ids.get(path) else { return };
-        let Some(m) = pkg.and_then(mesh::read) else {
+        let Some(m) = pkg.and_then(|p| mesh::read(p).or_else(|| crate::skeletal::read(p).map(crate::skeletal::SkelMesh::into_static))) else {
             self.meshes[id].load = Load::Missing;
             return;
         };
@@ -789,6 +799,37 @@ impl Streamer {
             }
             None => self.textures[id].load = Load::Missing,
         }
+    }
+
+    /// Loads `path` (a mesh package, lowercase) and keeps it for `prop_draws`.
+    pub fn pin(&mut self, path: &str) {
+        let key = path.to_ascii_lowercase();
+        let id = match self.mesh_ids.get(&key) {
+            Some(&id) => id,
+            None => {
+                self.meshes.push(MeshEntry { path: key.clone(), placements: Vec::new(), skins: Vec::new(), overrides: Vec::new(), pinned: true, load: Load::Idle, nearest: 0.0, radius: 0.0, bytes: 0, sections: Vec::new() });
+                self.mesh_ids.insert(key, self.meshes.len() - 1);
+                return;
+            }
+        };
+        self.meshes[id].pinned = true;
+    }
+
+    /// The draws of pinned mesh `path` over `instance_count` instances from `first_instance`, once it has loaded.
+    /// Sections whose material is an invisible placeholder are left out.
+    pub fn prop_draws(&self, path: &str, first_instance: u32, instance_count: u32) -> Option<Vec<Draw>> {
+        let id = *self.mesh_ids.get(path)?;
+        let m = &self.meshes[id];
+        if m.load != Load::Ready {
+            return None;
+        }
+        Some(
+            m.sections
+                .iter()
+                .filter(|s| !s.material.as_deref().is_some_and(|p| p.contains("invisible")))
+                .map(|s| Draw { mesh: id as u32, first_index: s.first[0], index_count: s.count[0], texture: self.ready_texture(self.surface_texture(self.section_material(s, 0))), first_instance, instance_count })
+                .collect(),
+        )
     }
 
     pub fn draw_list(&self, camera: [f32; 3], forward: [f32; 3]) -> DrawList {
@@ -913,6 +954,7 @@ mod tests {
             placements: vec![x],
             skins: vec![None],
             overrides: vec![0],
+            pinned: false,
             load: Load::Ready,
             nearest: 0.0,
             radius: 100.0,
@@ -940,6 +982,27 @@ mod tests {
         let jobs = s.take_jobs();
         assert!(jobs.iter().any(|j| matches!(j, Job::DropMesh(id) if *id as usize == far)));
         assert!(s.plan([0.0; 3], 8).iter().all(|r| r.path != "/game/far"));
+    }
+
+    #[test]
+    fn a_pinned_prop_loads_with_no_placements_stays_and_draws_where_asked() {
+        let mut s = Streamer::new(Config { budget: 100, radius: 10_000.0 });
+        s.set_map_levels(&[]);
+        s.pin("/Game/Athena/Aircraft/Meshes/Vehicle_Athena_Bus");
+        let wanted = s.plan([90_000.0, 0.0, 0.0], 8);
+        assert_eq!(wanted.len(), 1);
+        assert_eq!((wanted[0].kind, wanted[0].path.as_str()), (Kind::Mesh, "/game/athena/aircraft/meshes/vehicle_athena_bus"));
+        assert!(s.prop_draws("/game/athena/aircraft/meshes/vehicle_athena_bus", 0, 1).is_none(), "nothing to draw before it loads");
+        let id = s.mesh_ids["/game/athena/aircraft/meshes/vehicle_athena_bus"];
+        s.meshes[id].load = Load::Ready;
+        s.meshes[id].bytes = 10;
+        s.meshes[id].sections = vec![Section { first: [0, 0], count: [6, 6], slot: 0, material: None }, Section { first: [6, 6], count: [3, 3], slot: 1, material: Some("/game/athena/m_athena_invisiblegrenades".into()) }];
+        s.plan([90_000.0, 0.0, 0.0], 8);
+        assert_eq!(s.meshes[id].load, Load::Ready, "never evicted for being far away");
+        let draws = s.prop_draws("/game/athena/aircraft/meshes/vehicle_athena_bus", 4, 2).unwrap();
+        assert_eq!(draws.len(), 1, "the invisible slot is left out");
+        assert_eq!((draws[0].first_instance, draws[0].instance_count, draws[0].index_count), (4, 2, 6));
+        assert!(s.draw_list([0.0; 3], [1.0, 0.0, 0.0]).draws.is_empty(), "a prop has no placements of its own");
     }
 
     #[test]

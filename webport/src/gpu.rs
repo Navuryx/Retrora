@@ -616,7 +616,8 @@ impl App {
             game.frame(&Self::merged(controls, &pad, input), dt, fov);
         }
         self.camera = game.camera(fov);
-        let (instances, draws) = game.instances();
+        let live = self.live.clone();
+        let (instances, draws) = game.instances(&|p, first, n| live.as_ref().and_then(|l| l.borrow().streamer.prop_draws(p, first, n)));
         let storm = game.storm();
         self.draw_match(&instances, draws, storm);
     }
@@ -630,7 +631,8 @@ impl App {
         online.invert_y = self.invert_y;
         online.frame(&input, dt, fov, link::seconds());
         self.camera = online.camera(fov);
-        let (instances, draws) = online.instances();
+        let live = self.live.clone();
+        let (instances, draws) = online.instances(&|p, first, n| live.as_ref().and_then(|l| l.borrow().streamer.prop_draws(p, first, n)));
         let storm = online.storm();
         self.draw_match(&instances, draws, storm);
     }
@@ -702,7 +704,8 @@ impl App {
             link.send(&bridge::ClientMessage::Move { seq: self.frames as u32, pos: c.position, yaw: c.yaw, pitch: c.pitch });
         }
         let actors = self.watch.snapshots.sample(now);
-        let (instances, draws) = bridge::actor_instances(&actors, &self.watch.items, self.watch.you);
+        let live = self.live.clone();
+        let (instances, draws) = bridge::prop_scene(&actors, &self.watch.items, self.watch.you, None, &|p, first, n| live.as_ref().and_then(|l| l.borrow().streamer.prop_draws(p, first, n)));
         self.visible_actors = actors.iter().filter(|a| a.alive && Some(a.id) != self.watch.you).count();
         let storm = self.watch.storm.filter(|s| s.radius > 0.0);
         self.draw_match(&instances, draws, storm);
@@ -775,7 +778,12 @@ impl TerrainView {
             return Err(js_error("the budget must be at least 64 MB and the radius at least 1000 units"));
         }
         let config = Config { budget: (budget_mb * MIB) as u64, radius };
-        self.app.borrow_mut().live = Some(Rc::new(RefCell::new(Live::new(source.state.clone(), config, world::now()))));
+        let live = Live::new(source.state.clone(), config, world::now());
+        let live = Rc::new(RefCell::new(live));
+        for path in bridge::PROPS {
+            live.borrow_mut().streamer.pin(path);
+        }
+        self.app.borrow_mut().live = Some(live);
         Ok(())
     }
 

@@ -20,8 +20,6 @@ const HIT_MARKER_SECONDS: f64 = 0.25;
 const HURT_SECONDS: f64 = 0.5;
 const TOAST_SECONDS: f64 = 3.0;
 const TOASTS: usize = 4;
-const BUS_SIZE: [f32; 3] = [1_100.0, 380.0, 420.0];
-const BUS_TINT: [f32; 4] = [0.2, 0.45, 1.0, 1.0];
 
 pub struct Online {
     pub you: Player,
@@ -318,16 +316,17 @@ impl Online {
         self.feed.storm
     }
 
-    pub fn instances(&self) -> (Vec<f32>, Vec<Draw>) {
-        let actors = self.feed.snapshots.sample(self.now);
-        let (mut out, _) = bridge::actor_instances(&actors, &self.feed.items, self.feed.you);
-        if let (Some(bus), Some(t)) = (self.feed.bus, self.server_time()) {
-            if t < bus.depart_at + bus.duration {
-                bridge::push_instance(&mut out, bus.yaw(), BUS_SIZE, bus.at(t), BUS_TINT);
-            }
+    /// Everyone as the server last showed them, except you: you are drawn where you are here, so your own pawn never lags.
+    pub fn instances(&self, props: bridge::Props) -> (Vec<f32>, Vec<Draw>) {
+        let mut actors: Vec<Actor> = self.feed.snapshots.sample(self.now).into_iter().filter(|a| Some(a.id) != self.feed.you).collect();
+        if self.welcomed() && self.you.phase != Phase::Bus {
+            actors.push(self.you.actor(ActorKind::Player));
         }
-        let count = (out.len() / crate::stream::INSTANCE_FLOATS) as u32;
-        (out, bridge::box_draws(count))
+        let bus = match (self.feed.bus, self.server_time()) {
+            (Some(b), Some(t)) if t < b.depart_at + b.duration => Some((b.at(t), b.yaw())),
+            _ => None,
+        };
+        bridge::prop_scene(&actors, &self.feed.items, None, bus, props)
     }
 
     pub fn hud_json(&self) -> String {

@@ -11,8 +11,6 @@ const HIT_MARKER_SECONDS: f32 = 0.25;
 const HURT_SECONDS: f32 = 0.5;
 const TOAST_SECONDS: f32 = 3.0;
 const TOASTS: usize = 4;
-const BUS_SIZE: [f32; 3] = [1_100.0, 380.0, 420.0];
-const BUS_TINT: [f32; 4] = [0.2, 0.45, 1.0, 1.0];
 
 const GAME_KEYS: [&str; 22] = [
     "KeyW", "KeyA", "KeyS", "KeyD", "KeyE", "KeyR", "KeyF", "KeyC", "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5",
@@ -214,14 +212,10 @@ impl Game {
         self.feed.storm
     }
 
-    pub fn instances(&self) -> (Vec<f32>, Vec<Draw>) {
+    pub fn instances(&self, props: bridge::Props) -> (Vec<f32>, Vec<Draw>) {
         let actors = self.feed.snapshots.latest().unwrap_or(&[]);
-        let (mut out, _) = bridge::actor_instances(actors, &self.feed.items, None);
-        if !self.solo.bus.done() {
-            bridge::push_instance(&mut out, self.solo.bus.yaw(), BUS_SIZE, self.solo.bus.pos(), BUS_TINT);
-        }
-        let count = (out.len() / crate::stream::INSTANCE_FLOATS) as u32;
-        (out, bridge::box_draws(count))
+        let bus = (!self.solo.bus.done()).then(|| (self.solo.bus.pos(), self.solo.bus.yaw()));
+        bridge::prop_scene(actors, &self.feed.items, None, bus, props)
     }
 
     pub fn debug_json(&self) -> String {
@@ -398,7 +392,7 @@ mod tests {
     fn the_bus_and_your_pawn_are_drawn() {
         let mut g = game();
         g.frame(&FrameInput::default(), 0.1, 80.0);
-        let (instances, draws) = g.instances();
+        let (instances, draws) = g.instances(&|_, _, _| None);
         assert_eq!(draws.len(), 1);
         assert_eq!(draws[0].instance_count as usize, instances.len() / crate::stream::INSTANCE_FLOATS);
         assert!(draws[0].instance_count >= 1);
