@@ -246,8 +246,8 @@
 <section id="modes" class="screen hidden">
   <div class="wordmark"></div>
   <div class="tiles">
-    <button class="tile" id="mode-br" data-first><span class="label"><span class="name">Battle Royale</span><span class="sub">100 player PvP. Drop in, loot up, be the last one standing.</span></span></button>
-    <button class="tile" id="mode-stw"><span class="ribbon">Coming soon</span><span class="label"><span class="name">Save the World</span><span class="sub">Co-op PvE. Not in the browser yet.</span></span></button>
+    <button class="tile" id="mode-br" data-first><span class="label"><span class="name">Battle Royale</span><span class="sub">Last One Standing Wins</span></span></button>
+    <button class="tile" id="mode-stw"><span class="ribbon">Coming soon</span><span class="label"><span class="name">Save the World</span><span class="sub">Fight back against the Storm.</span></span></button>
   </div>
   <div class="modes-foot"><span id="modes-user"></span><button class="link" id="modes-signout">Sign out</button></div>
 </section>
@@ -702,7 +702,7 @@ function wireFrontEnd() {
 
 function signedIn() {
   $("pl-sub").textContent = matchUrl ? "Online with other players when a match is open, else against bots" : "Against bots (no match server on this page)";
-  $("modes-user").textContent = `Signed in as ${auth.user}`;
+  $("modes-user").textContent = `Signed in as: ${auth.user}`;
   $("lobby-name").textContent = auth.user;
   $("admin-who").textContent = `${auth.user} (admin)`;
   show("modes");

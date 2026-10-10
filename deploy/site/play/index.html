@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Retrora | Fortnite 1.8.1 in your browser</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<link rel="modulepreload" href="./pkg/retrora_web.js?v=ddfcaece73e9">
-<link rel="modulepreload" href="./frontend.js?v=ddfcaece73e9">
-<link rel="preload" as="fetch" crossorigin href="./pkg/retrora_web_bg.wasm?v=ddfcaece73e9">
+<link rel="modulepreload" href="./pkg/retrora_web.js?v=2981d4a854c6">
+<link rel="modulepreload" href="./frontend.js?v=2981d4a854c6">
+<link rel="preload" as="fetch" crossorigin href="./pkg/retrora_web_bg.wasm?v=2981d4a854c6">
 <style>
   :root {
     --blue: #0b1c4d; --blue2: #13308a; --panel: rgba(9, 22, 64, 0.88); --line: rgba(120, 170, 255, 0.35);
@@ -246,8 +246,8 @@
 <section id="modes" class="screen hidden">
   <div class="wordmark"></div>
   <div class="tiles">
-    <button class="tile" id="mode-br" data-first><span class="label"><span class="name">Battle Royale</span><span class="sub">100 player PvP. Drop in, loot up, be the last one standing.</span></span></button>
-    <button class="tile" id="mode-stw"><span class="ribbon">Coming soon</span><span class="label"><span class="name">Save the World</span><span class="sub">Co-op PvE. Not in the browser yet.</span></span></button>
+    <button class="tile" id="mode-br" data-first><span class="label"><span class="name">Battle Royale</span><span class="sub">Last One Standing Wins</span></span></button>
+    <button class="tile" id="mode-stw"><span class="ribbon">Coming soon</span><span class="label"><span class="name">Save the World</span><span class="sub">Fight back against the Storm.</span></span></button>
   </div>
   <div class="modes-foot"><span id="modes-user"></span><button class="link" id="modes-signout">Sign out</button></div>
 </section>
@@ -333,9 +333,9 @@
 </section>
 
 <script type="module">
-import * as fe from "./frontend.js?v=ddfcaece73e9";
+import * as fe from "./frontend.js?v=2981d4a854c6";
 
-const BUILD = "ddfcaece73e9";
+const BUILD = "2981d4a854c6";
 // The build's minimap, north up: across is world +Y from yLeft, down is world -X from xTop (fitted to the coastline).
 const MAP = { xTop: 161600, yLeft: -157300, size: 258400 };
 const MINIMAP = "/game/athena/hud/minimap/minimapathena";
@@ -702,7 +702,7 @@ function wireFrontEnd() {
 
 function signedIn() {
   $("pl-sub").textContent = matchUrl ? "Online with other players when a match is open, else against bots" : "Against bots (no match server on this page)";
-  $("modes-user").textContent = `Signed in as ${auth.user}`;
+  $("modes-user").textContent = `Signed in as: ${auth.user}`;
   $("lobby-name").textContent = auth.user;
   $("admin-who").textContent = `${auth.user} (admin)`;
   show("modes");
