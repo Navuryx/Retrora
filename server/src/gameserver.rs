@@ -2432,8 +2432,8 @@ const WORLD_TIME_AT_JOIN: f32 = 120.0;
 /// The battle bus: where it starts, how fast it flies (units per second) and for how long. It flies along +X over
 /// the middle of the island.
 /// The bus's cruise height and speed (the route itself is random per match: `BusPath::random`).
-const BUS_HEIGHT: f32 = 20_000.0;
-const BUS_SPEED: f32 = 4_000.0;
+pub(crate) const BUS_HEIGHT: f32 = 20_000.0;
+pub(crate) const BUS_SPEED: f32 = 4_000.0;
 /// How far above the aircraft's origin the riding pawn sits, so the camera is not inside the bus.
 const BUS_RIDER_HEIGHT: f32 = 0.0;
 /// How far below the bus the carried pawn rides, so the camera sits under it and sees it.
@@ -2458,7 +2458,7 @@ const GLIDER_LATEST: f32 = 20.0;
 const LANDED_MAX_ABOVE_TERRAIN: f32 = 3_000.0;
 
 /// The baked 1.8.1 height map, loaded once for the process (None when it cannot be found).
-fn island_map() -> Option<&'static super::heightmap::HeightMap> {
+pub(crate) fn island_map() -> Option<&'static super::heightmap::HeightMap> {
     static MAP: std::sync::OnceLock<Option<super::heightmap::HeightMap>> = std::sync::OnceLock::new();
     MAP.get_or_init(|| super::heightmap::HeightMap::load("1.8.1").ok()).as_ref()
 }
@@ -4299,7 +4299,7 @@ fn bot_outfit_table() -> Vec<BotOutfit> {
 }
 
 /// The ground bots walk on: the baked height map, or a flat square for testing (`RETRORA_GS_FLAT_GROUND=z[,cx,cy,half]`).
-fn bot_ground() -> Result<Box<dyn super::bots::Ground>, String> {
+pub(crate) fn bot_ground() -> Result<Box<dyn super::bots::Ground + Send>, String> {
     Ok(match std::env::var("RETRORA_GS_FLAT_GROUND").ok().and_then(|v| super::heightmap::FlatGround::parse(&v)) {
         Some(flat) => Box::new(flat),
         None => Box::new(super::heightmap::HeightMap::load("1.8.1")?),
@@ -4540,7 +4540,7 @@ pub struct BotMatch {
 }
 
 /// The island as one circle: the middle of the land and a radius that takes in nearly all of it.
-fn island_zone(ground: &dyn super::bots::Ground, rng: &mut super::bots::Rng) -> super::bots::Zone {
+pub(crate) fn island_zone(ground: &dyn super::bots::Ground, rng: &mut super::bots::Rng) -> super::bots::Zone {
     let points: Vec<(f32, f32)> = (0..400).map(|_| ground.random_land(rng)).collect();
     let n = points.len() as f32;
     let center = (points.iter().map(|p| p.0).sum::<f32>() / n, points.iter().map(|p| p.1).sum::<f32>() / n);
@@ -4658,7 +4658,7 @@ impl Conn {
         };
         // `RETRORA_GS_BOTS_PASSIVE=1` (test runs): bots never notice the player.
         let passive = std::env::var("RETRORA_GS_BOTS_PASSIVE").as_deref() == Ok("1");
-        let player = Player { pos: (me.0, me.1, me.2 - CAPSULE_HALF_HEIGHT), alive: m.dead_at.is_none(), targetable: self.skydive_ended && !passive };
+        let player = Player { id: 0, pos: (me.0, me.1, me.2 - CAPSULE_HALF_HEIGHT), alive: m.dead_at.is_none(), targetable: self.skydive_ended && !passive };
         let dt = (elapsed - m.last_tick).clamp(0.0, 1.0);
         m.last_tick = elapsed;
         // The storm: bots walk into its circle once it has formed, and anyone caught outside it is hurt once a second.
@@ -4709,7 +4709,7 @@ impl Conn {
             m.storm_sent = Some(storm.phase);
             println!("[storm] client told: phase {} circle {:.0} -> {:.0}", storm.phase + 1, last.radius, next.radius);
         }
-        let mut events = m.bots.tick(elapsed, dt, &m.bus, m.ground.as_ref(), Some(player), m.zone);
+        let mut events = m.bots.tick(elapsed, dt, &m.bus, m.ground.as_ref(), &[player], m.zone);
         // The player's shots: a hit on a bot's pawn (by its guid) damages that bot. The rifle's damage per bullet; the client decided the
         // hit with its own trace, and the server only checks that the bot is alive and near where the client says it hit.
         for shot in std::mem::take(&mut self.shots) {
@@ -4728,7 +4728,7 @@ impl Conn {
                 .map(|h| h.def.damage * shot.hits.clamp(1, h.def.pellets.max(1)) as f32)
                 .unwrap_or(if shot.handle == PICKAXE_ABILITY_HANDLE { PICKAXE_DAMAGE } else { super::bots::ASSAULT_RIFLE.damage });
             println!("[shot] you hit {} for {damage:.0}", bot.name);
-            if let Some(e) = m.bots.damage(id, damage, Killer::Player) {
+            if let Some(e) = m.bots.damage(id, damage, Killer::Player(0)) {
                 events.push(e);
             }
         }
@@ -4737,13 +4737,13 @@ impl Conn {
         let test_at = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<f32>().ok()).filter(|t| elapsed >= *t);
         if test_at("RETRORA_GS_TEST_DEATH_AT").is_some() && m.dead_at.is_none() && self.skydive_ended {
             if let Some(bot) = m.bots.bots.iter().find(|b| b.alive()).map(|b| b.id) {
-                events.push(Event::ShotPlayer { bot, damage: 1_000.0 });
+                events.push(Event::ShotPlayer { bot, player: 0, damage: 1_000.0 });
             }
         }
         if (test_at("RETRORA_GS_TEST_VICTORY_AT").is_some() || std::mem::take(&mut self.admin_win)) && m.won_at.is_none() && m.dead_at.is_none() && self.skydive_ended {
             let alive: Vec<u32> = m.bots.bots.iter().filter(|b| b.alive()).map(|b| b.id).collect();
             for id in alive {
-                events.extend(m.bots.damage(id, 10_000.0, Killer::Player));
+                events.extend(m.bots.damage(id, 10_000.0, Killer::Player(0)));
             }
         }
         if std::mem::take(&mut self.admin_heal) {
@@ -4758,13 +4758,13 @@ impl Conn {
             events.extend(m.bots.storm_damage(storm.zone, storm.damage, step));
             // The player is hurt by the storm only where they can see it (the storm wall is not replicated yet): `RETRORA_GS_STORM_HURTS=1`.
             if std::env::var("RETRORA_GS_STORM_HURTS").as_deref() != Ok("0") && m.dead_at.is_none() && self.skydive_ended && !storm.zone.contains(me.0, me.1) {
-                events.push(super::bots::Event::ShotPlayer { bot: 0, damage: storm.damage * step });
+                events.push(super::bots::Event::ShotPlayer { bot: 0, player: 0, damage: storm.damage * step });
             }
         }
         let name = |m: &BotMatch, id: u32| m.bots.get(id).map(|b| b.name.clone()).unwrap_or_default();
         for e in events {
             match e {
-                Event::ShotPlayer { bot, damage } if damage > 0.0 && m.dead_at.is_none() && !self.god => {
+                Event::ShotPlayer { bot, damage, .. } if damage > 0.0 && m.dead_at.is_none() && !self.god => {
                     let (h, s) = super::bots::apply_damage(m.health, m.shield, damage);
                     m.health = h;
                     m.shield = s;
@@ -4834,12 +4834,12 @@ impl Conn {
                 }
                 Event::Eliminated { victim, by } => {
                     let killer = match by {
-                        Killer::Player => PLAYER_NAME.to_string(),
+                        Killer::Player(_) => PLAYER_NAME.to_string(),
                         Killer::Bot(k) => name(&m, k),
                         Killer::Storm => "the storm".to_string(),
                     };
                     println!("[bots] {} eliminated by {killer} ({} left)", name(&m, victim), m.bots.alive());
-                    if matches!(by, Killer::Player) && athena_player_state() {
+                    if matches!(by, Killer::Player(_)) && athena_player_state() {
                         m.kills += 1;
                         let seq = self.next_seq(4);
                         out.push(update_bunch(seq, 4, &[(PS_KILL_SCORE, int32(m.kills as i32))]));
@@ -5362,6 +5362,9 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let socket = UdpSocket::bind(("0.0.0.0", port))?;
     socket.set_read_timeout(Some(std::time::Duration::from_millis(500)))?;
     serve_admin_control();
+    if std::env::var("RETRORA_GS_WEB").as_deref() != Ok("0") {
+        super::webmatch::serve(std::env::var("RETRORA_GS_WEB_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(7790));
+    }
     println!("game server (capture mode) listening on UDP {port}; every datagram is printed and appended to gameserver-capture.txt");
     let mut log = std::fs::OpenOptions::new().create(true).append(true).open("gameserver-capture.txt")?;
     let mut buf = vec![0u8; 65536];
