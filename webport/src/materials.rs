@@ -118,11 +118,23 @@ fn read_base(pkg: &Package, props: &Props) -> MaterialInfo {
     MaterialInfo { parent: None, diffuse: diffuse.map(|t| lower(t)), mask: None, masked: Some(masked), water }
 }
 
+/// An instance whose own export was not read (too big to fetch): its parent and diffuse guessed from what it imports.
+fn from_imports(pkg: &Package) -> MaterialInfo {
+    let imported = |classes: &[&str]| (0..pkg.imports.len()).filter(|&k| classes.contains(&pkg.imports[k].class_name.as_str())).map(|k| pkg.import_path(-(k as i32) - 1)).collect::<Vec<_>>();
+    let parent = imported(&["Material", "MaterialInstanceConstant"]).first().map(|p| lower(p));
+    let textures = imported(&["Texture2D"]);
+    let name = |t: &String| t.rsplit(['.', '/']).next().unwrap_or("").to_string();
+    let diffuse = textures.iter().find(|t| diffuse_by_name(&name(t)) && !is_data_texture(t)).map(|t| lower(t));
+    MaterialInfo { parent, diffuse, mask: None, masked: None, water: false }
+}
+
 pub fn read(pkg: &Package) -> Option<MaterialInfo> {
     let instance = |c: &str| matches!(c, "MaterialInstanceConstant" | "LandscapeMaterialInstanceConstant");
     if let Some(e) = pkg.exports.iter().find(|e| instance(pkg.class_name(e))) {
-        let (props, _) = pkg.properties(pkg.export_bytes(e))?;
-        return Some(read_instance(pkg, &props));
+        return Some(match pkg.properties(pkg.export_bytes(e)) {
+            Some((props, _)) => read_instance(pkg, &props),
+            None => from_imports(pkg),
+        });
     }
     let e = pkg.exports.iter().find(|e| pkg.class_name(e) == "Material")?;
     let (props, _) = pkg.properties(pkg.export_bytes(e)).unwrap_or_default();

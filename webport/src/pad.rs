@@ -51,6 +51,7 @@ pub struct PadFrame {
 
 #[derive(Clone, Debug, Default)]
 pub struct Pad {
+    primed: bool,
     was: [bool; BUTTONS],
     x_held: Option<f32>,
     x_used: bool,
@@ -89,8 +90,17 @@ impl Pad {
         for (i, d) in down.iter_mut().enumerate() {
             *d = buttons.get(i).is_some_and(|v| v.is_finite() && *v >= PRESSED);
         }
-        let edge = |i: usize| down[i] && !self.was[i];
         let mut out = PadFrame::default();
+        // The first frame only learns what is already held, so the A that pressed READY UP does not also jump.
+        if !self.primed {
+            self.primed = true;
+            self.was = down;
+            if down[X] {
+                self.x_held = Some(HOLD_TO_USE);
+                self.x_used = true;
+            }
+        }
+        let edge = |i: usize| down[i] && !self.was[i];
 
         let (mx, my) = shape(axis(0), axis(1), settings.deadzone, false);
         let (dx, dy) = (down[RIGHT] as i32 - down[LEFT] as i32, down[DOWN] as i32 - down[UP] as i32);
@@ -173,6 +183,24 @@ mod tests {
         (0..BUTTONS).map(|i| if on.contains(&i) { 1.0 } else { 0.0 }).collect()
     }
 
+    /// A pad that has seen one empty frame, as it has by the time anyone presses anything in a match.
+    fn ready() -> Pad {
+        let mut pad = Pad::new();
+        pad.frame(&[], &buttons(&[]), 0.0, &PadSettings::default());
+        pad
+    }
+
+    #[test]
+    fn a_button_already_held_when_play_starts_is_not_a_press() {
+        let s = PadSettings::default();
+        let mut pad = Pad::new();
+        let f = pad.frame(&[], &buttons(&[A, X]), 0.016, &s);
+        assert!(f.pressed.is_empty());
+        assert!(pad.frame(&[], &buttons(&[A, X]), 0.016, &s).pressed.is_empty());
+        assert!(pad.frame(&[], &buttons(&[]), 0.016, &s).pressed.is_empty(), "letting go of that X does not reload");
+        assert_eq!(pad.frame(&[], &buttons(&[A]), 0.016, &s).pressed, vec!["Space"]);
+    }
+
     #[test]
     fn small_stick_movements_are_ignored_and_the_rest_starts_from_zero() {
         assert_eq!(shape(0.1, 0.05, 0.15, false), (0.0, 0.0));
@@ -188,7 +216,7 @@ mod tests {
 
     #[test]
     fn the_sticks_move_and_turn_and_buttons_press_once() {
-        let mut pad = Pad::new();
+        let mut pad = ready();
         let s = PadSettings::default();
         let f = pad.frame(&[0.0, -1.0, 1.0, 0.0], &buttons(&[A, RT]), 0.016, &s);
         assert!(f.stick.1 < -0.99, "pushing up moves forward (negative y, like the touch stick)");
@@ -207,12 +235,12 @@ mod tests {
     #[test]
     fn x_tapped_reloads_and_x_held_uses() {
         let s = PadSettings::default();
-        let mut pad = Pad::new();
+        let mut pad = ready();
         assert!(pad.frame(&[], &buttons(&[X]), 0.05, &s).pressed.is_empty());
         let up = pad.frame(&[], &buttons(&[]), 0.05, &s);
         assert_eq!(up.pressed, vec!["KeyR"]);
 
-        let mut pad = Pad::new();
+        let mut pad = ready();
         let mut used = 0;
         for _ in 0..10 {
             used += pad.frame(&[], &buttons(&[X]), 0.05, &s).pressed.iter().filter(|c| **c == "KeyE").count();
@@ -224,7 +252,7 @@ mod tests {
     #[test]
     fn l3_sprints_until_the_stick_is_let_go() {
         let s = PadSettings::default();
-        let mut pad = Pad::new();
+        let mut pad = ready();
         assert!(pad.frame(&[0.0, -1.0], &buttons(&[L3]), 0.016, &s).held.contains(&"ShiftLeft"));
         assert!(pad.frame(&[0.0, -1.0], &buttons(&[]), 0.016, &s).held.contains(&"ShiftLeft"));
         assert!(!pad.frame(&[0.0, 0.0], &buttons(&[]), 0.016, &s).held.contains(&"ShiftLeft"));
@@ -233,13 +261,13 @@ mod tests {
 
     #[test]
     fn invert_and_sensitivity_change_the_turn_and_the_d_pad_walks() {
-        let mut pad = Pad::new();
+        let mut pad = ready();
         let s = PadSettings { sensitivity: 2.0, invert_y: true, deadzone: 0.15 };
         let f = pad.frame(&[0.0, 0.0, 0.0, 1.0], &buttons(&[UP]), 0.01, &s);
         assert!(f.look.1 < 0.0);
-        let plain = Pad::new().frame(&[0.0, 0.0, 0.0, 1.0], &buttons(&[]), 0.01, &PadSettings::default());
+        let plain = ready().frame(&[0.0, 0.0, 0.0, 1.0], &buttons(&[]), 0.01, &PadSettings::default());
         assert!((f.look.1.abs() - 2.0 * plain.look.1).abs() < 1e-3);
         assert_eq!(f.stick, (0.0, -1.0));
-        assert!(f.aim == false && Pad::new().frame(&[], &buttons(&[LT]), 0.01, &s).aim);
+        assert!(f.aim == false && ready().frame(&[], &buttons(&[LT]), 0.01, &s).aim);
     }
 }

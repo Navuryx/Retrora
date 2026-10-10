@@ -433,7 +433,8 @@ mod web {
 
     pub(crate) async fn fetch_request(state: &Shared, request: &crate::stream::Request) -> Result<Option<crate::package::Package>, String> {
         use crate::stream::Kind;
-        if request.kind == Kind::Level {
+        // A level's or a material's small exports only: a material's body is mostly compiled shaders it does not need here.
+        if matches!(request.kind, Kind::Level | Kind::Material) {
             return level_package(state, &request.path).await;
         }
         let Some([header, uexp, ubulk]) = whole_parts(state, &request.path, request.kind.needs_body(), request.bulk).await? else { return Ok(None) };

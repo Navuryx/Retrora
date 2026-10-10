@@ -35,7 +35,14 @@ foreach ($build in $builds) {
     }
 }
 Copy-Item -Force (Join-Path $repo "data\map-actors-1.8.1.json") (Join-Path $Out "map-actors-1.8.1.json")
-$version = (Get-FileHash -Algorithm SHA256 (Join-Path $webport "pkg\retrora_web_bg.wasm")).Hash.Substring(0, 12).ToLowerInvariant()
-$page = [System.IO.File]::ReadAllText((Join-Path $webport "index.html")).Replace("__BUILD__", $version)
-[System.IO.File]::WriteAllText((Join-Path $Out "index.html"), $page, (New-Object System.Text.UTF8Encoding $false))
+# The version covers both engines and the page files, so a change to any of them gets past the browser cache.
+$stamped = @("index.html", "frontend.js")
+$parts = @((Join-Path $webport "pkg\retrora_web_bg.wasm"), (Join-Path $webport "pkg-gl\retrora_web_bg.wasm")) + ($stamped | ForEach-Object { Join-Path $webport $_ })
+$joined = ($parts | ForEach-Object { (Get-FileHash -Algorithm SHA256 $_).Hash }) -join ""
+$sha = [System.Security.Cryptography.SHA256]::Create()
+$version = (-join ($sha.ComputeHash([System.Text.Encoding]::ASCII.GetBytes($joined)) | ForEach-Object { $_.ToString("x2") })).Substring(0, 12)
+foreach ($name in $stamped) {
+    $text = [System.IO.File]::ReadAllText((Join-Path $webport $name)).Replace("__BUILD__", $version)
+    [System.IO.File]::WriteAllText((Join-Path $Out $name), $text, (New-Object System.Text.UTF8Encoding $false))
+}
 Write-Host "Page and both engines (WebGPU, WebGL2) written to $Out, build $version"

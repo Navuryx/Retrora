@@ -6,110 +6,197 @@
 <title>Retrora | Fortnite 1.8.1 in your browser</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="modulepreload" href="./pkg/retrora_web.js?v=__BUILD__">
+<link rel="modulepreload" href="./frontend.js?v=__BUILD__">
 <link rel="preload" as="fetch" crossorigin href="./pkg/retrora_web_bg.wasm?v=__BUILD__">
 <style>
-  html, body { margin: 0; height: 100%; background: #0d1426; color: #e8eefc; font: 14px/1.4 system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; }
+  :root {
+    --blue: #0b1c4d; --blue2: #13308a; --panel: rgba(9, 22, 64, 0.88); --line: rgba(120, 170, 255, 0.35);
+    --yellow: #fff04a; --yellow2: #ffd800; --text: #eef3ff; --dim: #9fb1dc; --bad: #ff8a8a;
+    --big: "Burbank Big", Impact, "Arial Narrow", system-ui, sans-serif; --small: "Burbank Small", system-ui, sans-serif;
+  }
+  html, body { margin: 0; height: 100%; background: var(--blue); color: var(--text); font: 15px/1.4 var(--small); overflow: hidden; overscroll-behavior: none; }
+  button, input, select { font-family: inherit; }
   #view { display: block; width: 100vw; height: 100vh; cursor: crosshair; touch-action: none; }
+  .hidden { display: none !important; }
   .panel { position: fixed; padding: 8px 12px; background: rgba(13, 20, 38, 0.82); border-radius: 8px; }
-  #hud { top: 12px; left: 12px; right: 420px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; z-index: 30; }
-  #files { z-index: 30; top: 12px; right: 12px; width: 380px; max-height: calc(100vh - 48px); overflow: auto; font-size: 12px; }
+  body:not(.debug) #hud, body:not(.debug) #files, body:not(.debug) #match { display: none; }
+  #hud { top: 12px; left: 12px; right: 420px; font: 12px ui-monospace, Consolas, monospace; z-index: 60; }
+  #files { z-index: 60; top: 12px; right: 12px; width: 380px; max-height: calc(100vh - 48px); overflow: auto; font-size: 12px; }
   #files h2 { margin: 0 0 6px; font-size: 14px; }
-  #files .bad { color: #ff9b9b; }
+  #files .bad { color: var(--bad); }
   #files .ok { color: #9bffb4; }
-  #files.collapsed #log, #files.collapsed #thumb { display: none; }
-  #metrics { font-family: ui-monospace, Consolas, monospace; white-space: pre; margin: 6px 0; }
-  #log { font-family: ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+  #metrics, #log { font: 12px ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; margin: 6px 0; }
   #thumb { display: none; width: 100%; margin-top: 8px; border-radius: 4px; }
-  kbd { background: #24304f; border-radius: 4px; padding: 1px 6px; }
-  #who { margin-bottom: 8px; }
-  #who a { color: #9fb4ff; margin-left: 8px; }
-  .touch #files { width: auto; top: auto; bottom: 12px; left: 50%; right: auto; transform: translateX(-50%); }
-  .touch #files > :not(#who) { display: none !important; }
-  .touch #who { margin: 0; }
-  .touch #hud { right: 12px; font-size: 10px; }
+  #match { z-index: 60; bottom: 12px; left: 12px; width: 280px; font-size: 12px; white-space: pre-line; }
+  kbd { display: inline-block; min-width: 1.2em; padding: 1px 6px; border-radius: 4px; background: #fff; color: #10162a; font: 700 13px var(--small); text-align: center; }
+
+  /* Full-screen screens and overlays. */
+  .screen { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  .overlay { z-index: 40; background: rgba(3, 8, 24, 0.72); }
+  .art-bg { background: var(--blue) center / cover no-repeat; }
+  .art-loading #boot, .art-loading #matchload { background-image: var(--art-loading); }
+  h1, h2, .big-type { font-family: var(--big); font-weight: 900; text-transform: uppercase; letter-spacing: 0.5px; margin: 0; }
+  .card { min-width: 320px; max-width: min(460px, 92vw); padding: 26px 30px; background: linear-gradient(180deg, #1a3a99 0%, #0d2368 100%); border: 2px solid var(--line); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55); text-align: left; }
+  .card h2 { font-size: 34px; margin-bottom: 14px; }
+  .card p { color: var(--dim); margin: 0 0 18px; }
+  .yellow { display: block; width: 100%; padding: 12px 24px; border: 0; background: var(--yellow); color: #111; font: 900 24px var(--big); text-transform: uppercase; cursor: pointer; clip-path: polygon(0 0, 100% 0, 97% 100%, 3% 100%); }
+  .yellow:hover, .yellow:focus { background: var(--yellow2); }
+  .yellow:disabled { opacity: 0.6; cursor: default; }
+  .link { background: none; border: 0; color: var(--dim); font: 700 14px var(--small); cursor: pointer; text-decoration: underline; padding: 6px 2px; }
+  .item { padding: 12px 20px; font: 900 20px var(--big); text-transform: uppercase; color: var(--text); background: rgba(255, 255, 255, 0.07); border: 2px solid rgba(255, 255, 255, 0.16); cursor: pointer; text-align: center; }
+  .item:hover, .item:focus { background: rgba(255, 240, 74, 0.16); border-color: var(--yellow); }
+  .item.on { border-color: #7cf29a; color: #7cf29a; }
+  :focus { outline: none; }
+  :focus-visible, .pad :focus { outline: 3px solid var(--yellow); outline-offset: 3px; }
+  .wordmark { width: min(440px, 70vw); aspect-ratio: 4 / 1; background: var(--art-wordmark) center / contain no-repeat; }
+  html:not(.art-wordmark) .wordmark::after { content: "FORTNITE"; display: block; font: 900 74px var(--big); letter-spacing: 2px; }
+
+  /* Loading screens: the build's own picture, a tip and a bar along the bottom. */
+  .load-foot { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 40px 26px; background: linear-gradient(0deg, rgba(4, 10, 30, 0.9), rgba(4, 10, 30, 0)); text-align: left; }
+  .load-foot .tip { font: 700 16px var(--small); color: var(--dim); margin-bottom: 10px; min-height: 22px; }
+  .load-foot .bar { height: 10px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
+  .load-foot .fill { width: 0; height: 100%; background: var(--yellow); transition: width 0.4s; }
+  .load-foot .status { margin-top: 8px; font: 900 22px var(--big); text-transform: uppercase; }
+  #boot .wordmark { position: absolute; top: 32px; left: 40px; width: 260px; }
+  .load-title { position: absolute; left: 6vw; top: 30vh; text-align: left; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.35); }
+  .load-title h1 { font-size: clamp(40px, 6vw, 88px); line-height: 0.95; }
+  .load-title div { font: 900 clamp(22px, 2.6vw, 36px) var(--big); color: var(--yellow); text-transform: uppercase; }
+
+  /* Sign in. */
+  #login { background: var(--blue) center / cover no-repeat; }
+  .art-br #login { background-image: linear-gradient(rgba(5, 12, 40, 0.55), rgba(5, 12, 40, 0.75)), var(--art-br); }
+  #login .wordmark { margin-bottom: 18px; }
+  #login label { display: block; margin: 10px 0 4px; font: 900 15px var(--big); color: var(--dim); text-transform: uppercase; letter-spacing: 1px; }
+  #login input { width: 100%; box-sizing: border-box; padding: 11px 12px; border: 2px solid var(--line); background: rgba(0, 0, 0, 0.35); color: var(--text); font: 700 17px var(--small); }
+  #login input:focus { border-color: var(--yellow); }
+  #l-error { min-height: 22px; margin: 10px 0; color: var(--bad); font-weight: 700; }
+  #login .links { display: flex; justify-content: space-between; margin-top: 12px; }
+
+  /* Choose a mode. */
+  #modes { background: radial-gradient(circle at 50% 30%, #1f4fc4 0%, #0a1a4a 70%); justify-content: flex-start; padding-top: 4vh; box-sizing: border-box; }
+  #modes .wordmark { width: min(360px, 60vw); margin-bottom: 3vh; }
+  .tiles { display: flex; gap: 3vw; justify-content: center; width: 92vw; flex-wrap: wrap; }
+  .tile { position: relative; width: min(560px, 44vw); aspect-ratio: 16 / 10; padding: 0; border: 4px solid rgba(255, 255, 255, 0.25); background: #10285f center / cover no-repeat; color: var(--text); cursor: pointer; overflow: hidden; text-align: left; transition: transform 0.15s, border-color 0.15s; }
+  .tile:hover, .tile:focus { transform: scale(1.025); border-color: var(--yellow); outline: none; }
+  .art-br #mode-br { background-image: var(--art-br); }
+  .art-stw #mode-stw { background-image: var(--art-stw); }
+  .tile .label { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 18px; background: linear-gradient(0deg, rgba(4, 10, 30, 0.92), rgba(4, 10, 30, 0)); }
+  .tile .name { display: block; font: 900 clamp(26px, 3.2vw, 46px) var(--big); text-transform: uppercase; }
+  .tile .sub { display: block; color: var(--dim); font-weight: 700; }
+  .tile .ribbon { position: absolute; top: 16px; right: -46px; transform: rotate(35deg); padding: 6px 54px; background: var(--yellow); color: #111; font: 900 16px var(--big); text-transform: uppercase; }
+  #mode-stw { filter: saturate(0.75); }
+  .modes-foot { margin-top: 3vh; display: flex; gap: 18px; align-items: center; color: var(--dim); font-weight: 700; }
+
+  /* Lobby: the island behind, the bar on top, the playlist and READY UP. */
+  #lobby { background: linear-gradient(180deg, rgba(8, 24, 80, 0.55) 0%, rgba(8, 24, 80, 0) 30%, rgba(8, 24, 80, 0) 60%, rgba(4, 10, 34, 0.75) 100%); justify-content: space-between; align-items: stretch; text-align: left; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; padding: 10px 24px; background: linear-gradient(180deg, rgba(10, 30, 95, 0.95), rgba(10, 30, 95, 0.6)); }
+  .tabs { display: flex; gap: 6px; }
+  .tab { padding: 8px 16px; border: 0; border-bottom: 4px solid transparent; background: none; color: var(--text); font: 900 24px var(--big); text-transform: uppercase; cursor: pointer; opacity: 0.75; }
+  .tab.on, .tab:hover, .tab:focus { opacity: 1; border-bottom-color: var(--yellow); }
+  .top-right { display: flex; align-items: center; gap: 14px; }
+  .chip { padding: 4px 12px; background: rgba(255, 255, 255, 0.12); font: 900 16px var(--big); text-transform: uppercase; }
+  .icon { width: 44px; height: 40px; border: 2px solid rgba(255, 255, 255, 0.3); background: rgba(0, 0, 0, 0.25); color: var(--text); font-size: 22px; cursor: pointer; }
+  .lobby-body { flex: 1; position: relative; }
+  .plate { position: absolute; left: 50%; bottom: 8vh; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 6px 18px 6px 6px; background: var(--panel); border: 2px solid var(--line); font: 900 24px var(--big); text-transform: uppercase; }
+  .plate .lvl { display: inline-grid; place-items: center; width: 38px; height: 38px; background: var(--yellow); color: #111; font-size: 22px; }
+  .playlist { position: absolute; right: 32px; bottom: 150px; width: 300px; padding: 12px 16px; background: var(--panel); border: 2px solid var(--line); }
+  .playlist .k { color: var(--dim); font: 900 14px var(--big); letter-spacing: 1px; }
+  .playlist .v { font: 900 34px var(--big); text-transform: uppercase; }
+  .playlist .s { color: var(--dim); font-weight: 700; font-size: 13px; }
+  #ready { position: absolute; right: 32px; bottom: 56px; width: 332px; font-size: 40px; padding: 14px; }
+  #ready.cancel { background: #e9eefc; }
+  .mm { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); min-width: 340px; padding: 10px 20px; background: var(--panel); border: 2px solid var(--yellow); text-align: center; }
+  .mm .t { font: 900 20px var(--big); color: var(--yellow); text-transform: uppercase; }
+  .mm .s { font: 700 16px var(--small); }
+  .tabpanel-other { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .lobby-foot { display: flex; justify-content: space-between; align-items: center; padding: 8px 24px; color: var(--dim); font-weight: 700; font-size: 13px; }
+
+  /* The match HUD. */
+  #game-hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; font-weight: 700; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); }
+  #storm-tint { position: fixed; inset: 0; background: rgba(120, 60, 200, 0.22); }
+  #hurt { position: fixed; inset: 0; background: radial-gradient(circle, transparent 55%, rgba(220, 30, 30, 0.45) 100%); }
+  #crosshair { position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; }
+  #crosshair::before, #crosshair::after { content: ""; position: absolute; background: rgba(255, 255, 255, 0.9); box-shadow: 0 0 2px #000; }
+  #crosshair::before { left: 10px; top: 0; width: 2px; height: 22px; }
+  #crosshair::after { left: 0; top: 10px; width: 22px; height: 2px; }
+  #crosshair.hit::before, #crosshair.hit::after { background: #ff4d4d; transform: rotate(45deg); }
+  #prompt { position: fixed; left: 50%; top: calc(50% + 48px); transform: translateX(-50%); padding: 6px 14px; background: rgba(13, 20, 38, 0.7); font-size: 16px; }
+  #prompt kbd { margin-right: 8px; }
+  #minimap-box { position: fixed; top: 16px; right: 16px; width: 200px; transition: all 0.2s; }
+  #minimap { width: 100%; aspect-ratio: 1; border: 3px solid rgba(255, 255, 255, 0.85); background: #1b3a5c; display: block; }
+  #minimap-box.big { top: 50%; right: 50%; width: min(80vh, 80vw); transform: translate(50%, -50%); }
+  #info { display: flex; justify-content: space-between; margin-top: 6px; font: 900 18px var(--big); }
+  #storm-line { margin-top: 2px; font-size: 14px; text-align: right; }
+  #feed { position: fixed; top: 16px; left: 16px; width: 380px; font-size: 14px; }
+  #feed div { margin-bottom: 3px; padding: 3px 8px; background: rgba(13, 20, 38, 0.55); width: fit-content; }
+  #toasts { position: fixed; left: 16px; bottom: 120px; font-size: 15px; color: #b2f2bb; }
+  #cheat-line { position: fixed; left: 16px; bottom: 96px; font-size: 13px; color: var(--yellow); }
+  #vitals { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); width: min(420px, 60vw); }
+  .meter { position: relative; height: 20px; margin-top: 5px; background: rgba(13, 20, 38, 0.65); overflow: hidden; }
+  .meter span { position: absolute; inset: 0 auto 0 0; }
+  .meter b { position: relative; padding-left: 8px; font: 900 16px/20px var(--big); }
+  #shield-fill { background: #4dabf7; }
+  #health-fill { background: #51cf66; }
+  #weapons { position: fixed; right: 16px; bottom: 18px; text-align: right; }
+  #ammo { font: 900 30px var(--big); margin-bottom: 4px; }
+  #ammo small { font-size: 18px; color: var(--dim); }
+  #slots { display: flex; gap: 6px; pointer-events: auto; }
+  #slots div { width: 64px; height: 52px; padding: 4px; box-sizing: border-box; background: rgba(13, 20, 38, 0.6); border: 2px solid rgba(255, 255, 255, 0.25); font-size: 10px; line-height: 1.15; text-align: left; overflow: hidden; }
+  #slots div.on { border-color: var(--yellow); background: rgba(255, 240, 74, 0.18); }
+  #slots div i { display: block; font-style: normal; color: var(--dim); }
+
+  /* Esc menu, admin panel, end of match. */
+  .menu-box { min-width: 340px; display: flex; flex-direction: column; gap: 10px; }
+  .menu-box h2 { font-size: 42px; margin: 0 0 12px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 0; text-align: left; font-weight: 700; }
+  .row input[type=range] { width: 170px; }
+  .row select { background: #13245a; color: var(--text); border: 1px solid #3a4a75; padding: 4px; }
+  .controls { text-align: left; line-height: 2.1; font-weight: 700; }
+  .controls h3 { margin: 10px 0 0; font: 900 20px var(--big); color: var(--yellow); text-transform: uppercase; }
+  #admin { justify-content: flex-start; align-items: flex-end; background: none; pointer-events: none; }
+  #admin .card { pointer-events: auto; margin: 70px 18px 0 0; max-height: calc(100vh - 100px); overflow: auto; width: 340px; padding: 18px 20px; }
+  #admin h3 { margin: 12px 0 6px; font: 900 16px var(--big); color: #b79cff; letter-spacing: 1px; }
+  #admin .item { width: 100%; margin: 3px 0; font-size: 17px; padding: 8px 12px; text-align: left; }
+  #admin .who { color: var(--dim); font-weight: 700; }
+  #admin .said { min-height: 20px; margin-top: 8px; color: #7cf29a; font-weight: 700; }
+  #end h1 { font-size: 64px; }
+  #end h1.win { color: var(--yellow); }
+  #end p { margin: 8px 0 28px; font-size: 20px; color: var(--dim); font-weight: 700; }
+  #end .menu-box { flex-direction: row; justify-content: center; }
+  #end .yellow { width: auto; }
+
+  /* Touch. */
   #stick, #knob { position: fixed; border-radius: 50%; pointer-events: none; display: none; }
   #stick { width: 120px; height: 120px; margin: -60px 0 0 -60px; border: 2px solid rgba(232, 238, 252, 0.5); background: rgba(13, 20, 38, 0.35); }
   #knob { width: 48px; height: 48px; margin: -24px 0 0 -24px; background: rgba(232, 238, 252, 0.7); }
   #lift { position: fixed; right: 16px; bottom: 16px; display: none; flex-direction: column; gap: 12px; }
   #lift button { width: 64px; height: 64px; border-radius: 50%; border: 0; background: rgba(13, 20, 38, 0.7); color: #e8eefc; font-size: 15px; touch-action: none; }
   .touch.fly #lift { display: flex; }
-  #match { display: none; bottom: 12px; right: 12px; width: 280px; font-size: 12px; }
-  #match.on { display: block; }
-  #match h2 { margin: 0 0 4px; font-size: 14px; }
-  #match-feed div { color: #ffd59b; }
-  .touch #match { bottom: auto; top: 64px; width: 220px; }
-  body:not(.debug) #hud, body:not(.debug) #files { display: none; }
-  .hidden { display: none !important; }
-  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; z-index: 20; }
-  #loading { background: radial-gradient(circle at 50% 35%, #23365f 0%, #0d1426 70%); }
-  #loading h1 { margin: 0; font-size: 56px; letter-spacing: 6px; font-weight: 900; color: #fff; text-shadow: 0 4px 0 #3b5bdb; }
-  #loading .sub { margin: 4px 0 36px; color: #9fb4ff; font-size: 16px; letter-spacing: 2px; }
-  #bar { width: min(520px, 80vw); height: 14px; border-radius: 7px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
-  #bar-fill { width: 0; height: 100%; background: linear-gradient(90deg, #4dabf7, #b197fc); transition: width 0.4s; }
-  #load-text { margin-top: 12px; min-height: 20px; color: #c9d4f2; }
-  #drop { margin-top: 28px; }
-  .big { padding: 14px 44px; font: 800 20px system-ui, sans-serif; letter-spacing: 1px; text-transform: uppercase; color: #10162a; background: #ffd43b; border: 0; border-radius: 8px; cursor: pointer; }
-  .big:hover { background: #ffe066; }
-  #game-hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; font-weight: 700; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); }
-  #storm-tint { position: fixed; inset: 0; background: rgba(120, 60, 200, 0.22); pointer-events: none; }
-  #hurt { position: fixed; inset: 0; background: radial-gradient(circle, transparent 55%, rgba(220, 30, 30, 0.45) 100%); pointer-events: none; }
-  #crosshair { position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; }
-  #crosshair::before, #crosshair::after { content: ""; position: absolute; background: rgba(255, 255, 255, 0.9); box-shadow: 0 0 2px #000; }
-  #crosshair::before { left: 10px; top: 0; width: 2px; height: 22px; }
-  #crosshair::after { left: 0; top: 10px; width: 22px; height: 2px; }
-  #crosshair.hit::before, #crosshair.hit::after { background: #ff4d4d; transform: rotate(45deg); }
-  #prompt { position: fixed; left: 50%; top: calc(50% + 48px); transform: translateX(-50%); padding: 6px 14px; background: rgba(13, 20, 38, 0.7); border-radius: 6px; font-size: 15px; }
-  #prompt kbd { margin-right: 8px; background: #fff; color: #10162a; }
-  #minimap-box { position: fixed; top: 16px; right: 16px; width: 200px; }
-  #minimap { width: 200px; height: 200px; border: 3px solid rgba(255, 255, 255, 0.85); border-radius: 6px; background: #1b3a5c; display: block; }
-  #info { display: flex; justify-content: space-between; margin-top: 6px; font-size: 14px; }
-  #storm-line { margin-top: 2px; font-size: 13px; color: #fff; text-align: right; }
-  #feed { position: fixed; top: 16px; left: 16px; width: 360px; font-size: 13px; }
-  #feed div { margin-bottom: 3px; padding: 3px 8px; background: rgba(13, 20, 38, 0.55); border-radius: 4px; width: fit-content; }
-  #toasts { position: fixed; left: 16px; bottom: 120px; font-size: 14px; color: #b2f2bb; }
-  #vitals { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); width: min(420px, 60vw); }
-  .bar { position: relative; height: 18px; margin-top: 5px; background: rgba(13, 20, 38, 0.65); border-radius: 3px; overflow: hidden; }
-  .bar span { position: absolute; inset: 0 auto 0 0; }
-  .bar b { position: relative; padding-left: 8px; font-size: 13px; line-height: 18px; }
-  #shield-fill { background: #4dabf7; }
-  #health-fill { background: #51cf66; }
-  #weapons { position: fixed; right: 16px; bottom: 18px; text-align: right; }
-  #ammo { font-size: 26px; margin-bottom: 4px; }
-  #ammo small { font-size: 15px; color: #c9d4f2; }
-  #slots { display: flex; gap: 6px; pointer-events: auto; }
-  #slots div { width: 64px; height: 50px; padding: 4px; box-sizing: border-box; background: rgba(13, 20, 38, 0.6); border: 2px solid rgba(255, 255, 255, 0.25); border-radius: 5px; font-size: 10px; line-height: 1.15; text-align: left; overflow: hidden; }
-  #slots div.on { border-color: #ffd43b; background: rgba(255, 212, 59, 0.18); }
-  #slots div i { display: block; font-style: normal; color: #9fb4ff; }
-  #menu, #end { background: rgba(8, 12, 24, 0.78); }
-  .menu-box { min-width: 300px; display: flex; flex-direction: column; gap: 10px; }
-  .menu-box h2 { margin: 0 0 12px; font-size: 30px; letter-spacing: 3px; text-transform: uppercase; }
-  .item { padding: 12px 20px; font: 700 16px system-ui, sans-serif; color: #e8eefc; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 6px; cursor: pointer; text-align: center; }
-  .item:hover { background: rgba(255, 255, 255, 0.16); }
-  .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 0; text-align: left; }
-  .row input[type=range] { width: 160px; }
-  .row select { background: #1b2540; color: #e8eefc; border: 1px solid #3a4a75; border-radius: 4px; padding: 4px; }
-  #controls-list { text-align: left; line-height: 2; }
-  #end h1 { margin: 0; font-size: 52px; font-weight: 900; letter-spacing: 2px; }
-  #end h1.win { color: #ffd43b; }
-  #end p { margin: 8px 0 28px; font-size: 18px; color: #c9d4f2; }
-  #end .menu-box { flex-direction: row; justify-content: center; }
   #touch-buttons { position: fixed; right: 18px; bottom: 120px; display: none; flex-wrap: wrap; width: 170px; gap: 12px; justify-content: flex-end; z-index: 6; }
   .touch #touch-buttons.on { display: flex; }
-  #touch-buttons button, #menu-button { width: 72px; height: 72px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.4); background: rgba(13, 20, 38, 0.55); color: #fff; font: 700 13px system-ui, sans-serif; touch-action: none; }
+  #touch-buttons button, #menu-button { width: 72px; height: 72px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.4); background: rgba(13, 20, 38, 0.55); color: #fff; font: 700 13px var(--small); touch-action: none; }
   #touch-buttons #t-fire { width: 96px; height: 96px; background: rgba(220, 50, 50, 0.55); }
   #menu-button { position: fixed; left: 12px; top: 12px; width: 56px; height: 40px; border-radius: 8px; display: none; z-index: 6; }
   .touch #menu-button.on { display: block; }
   .touch #weapons { bottom: 12px; }
   .touch #feed { top: 60px; }
-  .touch #minimap-box { width: 140px; }
-  .touch #minimap { width: 140px; height: 140px; }
+  .touch #minimap-box:not(.big) { width: 140px; }
+
+  @media (max-width: 760px) {
+    .tile { width: 92vw; }
+    .tab { font-size: 18px; padding: 6px 8px; }
+    .playlist { right: 12px; left: 12px; width: auto; bottom: 140px; }
+    #ready { right: 12px; left: 12px; width: auto; }
+    .plate { bottom: 230px; }
+  }
 </style>
 </head>
 <body>
 <canvas id="view"></canvas>
 <div id="hud" class="panel">loading</div>
-<div id="files" class="panel"><div id="who"><span id="account">Checking your sign-in...</span> <a id="sign-out" href="/portal/">Sign out</a></div><h2>Hosted game files</h2><div id="summary">connecting...</div><div id="metrics"></div><canvas id="thumb"></canvas><div id="log"></div></div>
-<div id="match" class="panel"><h2>Match</h2><div id="match-state">connecting...</div><div id="match-feed"></div></div>
+<div id="files" class="panel"><h2>Hosted game files</h2><div id="summary">connecting...</div><div id="metrics"></div><canvas id="thumb"></canvas><div id="log"></div></div>
+<div id="match" class="panel"></div>
+
 <div id="game-hud" class="hidden">
   <div id="storm-tint" class="hidden"></div>
   <div id="hurt" class="hidden"></div>
@@ -117,111 +204,145 @@
   <div id="prompt" class="hidden"></div>
   <div id="feed"></div>
   <div id="toasts"></div>
-  <div id="minimap-box"><canvas id="minimap" width="400" height="400"></canvas><div id="info"><span id="left"></span><span id="kills"></span></div><div id="storm-line"></div></div>
-  <div id="vitals"><div class="bar"><span id="shield-fill"></span><b id="shield-text"></b></div><div class="bar"><span id="health-fill"></span><b id="health-text"></b></div></div>
+  <div id="cheat-line"></div>
+  <div id="minimap-box"><canvas id="minimap" width="512" height="512"></canvas><div id="info"><span id="left"></span><span id="kills"></span></div><div id="storm-line"></div></div>
+  <div id="vitals"><div class="meter"><span id="shield-fill"></span><b id="shield-text"></b></div><div class="meter"><span id="health-fill"></span><b id="health-text"></b></div></div>
   <div id="weapons"><div id="ammo"></div><div id="slots"></div></div>
 </div>
 <div id="stick"></div><div id="knob"></div>
 <div id="lift"><button id="up">Up</button><button id="down">Down</button></div>
 <div id="touch-buttons"><button id="t-reload">Reload</button><button id="t-use">Use</button><button id="t-jump">Jump</button><button id="t-fire">Fire</button></div>
 <button id="menu-button">Menu</button>
-<div id="loading" class="screen">
-  <h1>RETRORA</h1>
-  <div class="sub">FORTNITE 1.8.1 BATTLE ROYALE</div>
-  <div id="bar"><div id="bar-fill"></div></div>
-  <div id="load-text">Checking your sign-in</div>
-  <button id="drop" class="big hidden">Click to drop</button>
-</div>
-<div id="menu" class="screen hidden">
-  <div id="menu-main" class="menu-box"><h2>Paused</h2><button class="item" id="m-resume">Resume</button><button class="item" id="m-settings">Settings</button><button class="item" id="m-controls">Controls</button><button class="item" id="m-leave">Leave match</button><button class="item" id="m-signout">Sign out</button></div>
-  <div id="menu-settings" class="menu-box hidden"><h2>Settings</h2>
-    <label class="row">Mouse sensitivity <input id="s-sens" type="range" min="0.2" max="3" step="0.05"></label>
-    <label class="row">Invert Y <input id="s-invert" type="checkbox"></label>
+
+<section id="boot" class="screen art-bg">
+  <div class="wordmark"></div>
+  <div class="load-title"><h1>Battle<br>Royale</h1><div>Season 1</div></div>
+  <div class="load-foot"><div class="tip" id="boot-tip"></div><div class="bar"><div class="fill" id="boot-fill"></div></div><div class="status" id="boot-text">Starting</div></div>
+</section>
+
+<section id="login" class="screen hidden">
+  <div class="wordmark"></div>
+  <form class="card" id="login-form" novalidate>
+    <h2>Sign in</h2>
+    <label for="l-user">Retrora username</label><input id="l-user" autocomplete="username" autocapitalize="off" spellcheck="false" data-first>
+    <label for="l-pass">Password</label><input id="l-pass" type="password" autocomplete="current-password">
+    <div id="l-error"></div>
+    <button class="yellow" id="l-submit" type="submit">Log in</button>
+    <div class="links"><a class="link" href="/portal/?signup&amp;next=/play/">Create an account</a><a class="link" href="/">Retrora home</a></div>
+  </form>
+</section>
+
+<section id="modes" class="screen hidden">
+  <div class="wordmark"></div>
+  <div class="tiles">
+    <button class="tile" id="mode-br" data-first><span class="label"><span class="name">Battle Royale</span><span class="sub">100 player PvP. Drop in, loot up, be the last one standing.</span></span></button>
+    <button class="tile" id="mode-stw"><span class="ribbon">Coming soon</span><span class="label"><span class="name">Save the World</span><span class="sub">Co-op PvE. Not in the browser yet.</span></span></button>
+  </div>
+  <div class="modes-foot"><span id="modes-user"></span><button class="link" id="modes-signout">Sign out</button></div>
+</section>
+
+<section id="stw" class="screen overlay hidden">
+  <div class="card"><h2>Save the World</h2><p>Save the World is not playable in the browser yet. It is on the way; Battle Royale works now.</p><button class="yellow" data-back data-first>Back</button></div>
+</section>
+
+<section id="lobby" class="screen hidden">
+  <header class="topbar">
+    <div class="tabs"><button class="tab on" data-tab="play" data-first>Play</button><button class="tab" data-tab="locker">Locker</button><button class="tab" data-tab="shop">Item shop</button><button class="tab" data-tab="career">Career</button></div>
+    <div class="top-right"><span class="chip">Battle Royale</span><button class="icon" id="lobby-menu" title="Menu (Esc)">&#9776;</button></div>
+  </header>
+  <div class="lobby-body">
+    <div id="tab-play">
+      <div id="mm" class="mm hidden"><div class="t">Matchmaking</div><div class="s" id="mm-status">Connecting</div></div>
+      <div class="plate"><span class="lvl">1</span><span id="lobby-name"></span></div>
+      <div class="playlist"><div class="k">Playlist</div><div class="v">Solo</div><div class="s" id="pl-sub">Online with other players when a match is open, else against bots</div></div>
+      <button id="ready" class="yellow">Ready up</button>
+    </div>
+    <div id="tab-other" class="tabpanel-other hidden"><div class="card"><h2 id="other-title"></h2><p id="other-text"></p></div></div>
+  </div>
+  <footer class="lobby-foot"><span id="lobby-hint">Esc: menu</span><button class="link" id="change-mode">Change mode</button></footer>
+</section>
+
+<section id="matchload" class="screen art-bg hidden">
+  <div class="load-title"><h1>Battle<br>Royale</h1><div id="ml-mode">Solo</div></div>
+  <div class="load-foot"><div class="tip" id="ml-tip"></div><div class="bar"><div class="fill" id="ml-fill"></div></div><div class="status" id="ml-text">Joining the match</div></div>
+</section>
+
+<section id="menu" class="screen overlay hidden">
+  <div id="menu-main" class="menu-box"><h2>Game menu</h2>
+    <button class="item" id="m-resume" data-first>Resume</button>
+    <button class="item" id="m-settings">Settings</button>
+    <button class="item" id="m-controls">Controls</button>
+    <button class="item" id="m-lobby">Return to lobby</button>
+    <button class="item" id="m-modes">Change mode</button>
+    <button class="item" id="m-signout">Sign out</button>
+  </div>
+  <div id="menu-settings" class="menu-box card hidden"><h2>Settings</h2>
+    <label class="row">Mouse sensitivity <input id="s-sens" type="range" min="0.2" max="3" step="0.05" data-first></label>
+    <label class="row">Invert mouse Y <input id="s-invert" type="checkbox"></label>
+    <label class="row">Controller sensitivity <input id="s-pad-sens" type="range" min="0.3" max="3" step="0.05"></label>
+    <label class="row">Invert controller Y <input id="s-pad-invert" type="checkbox"></label>
+    <label class="row">Stick dead zone <input id="s-pad-dz" type="range" min="0.05" max="0.4" step="0.01"></label>
+    <label class="row">Controller vibration <input id="s-rumble" type="checkbox"></label>
     <label class="row">Field of view <input id="s-fov" type="range" min="55" max="100" step="1"></label>
     <label class="row">Graphics quality <select id="s-quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
     <button class="item" data-back>Back</button></div>
-  <div id="menu-controls" class="menu-box hidden"><h2>Controls</h2>
-    <div id="controls-list"><div><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> Move</div><div><kbd>Shift</kbd> Sprint, <kbd>Ctrl</kbd> Crouch, <kbd>Space</kbd> Jump, leave the bus, open the glider</div><div><kbd>Left click</kbd> Fire, <kbd>R</kbd> Reload, <kbd>E</kbd> Open or pick up</div><div><kbd>1</kbd> to <kbd>5</kbd> or the wheel Switch weapon, <kbd>F</kbd> Pickaxe</div><div><kbd>Esc</kbd> Menu</div></div>
+  <div id="menu-controls" class="menu-box card hidden"><h2>Controls</h2>
+    <div class="controls">
+      <h3>Keyboard and mouse</h3>
+      <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Shift</kbd> sprint, <kbd>Ctrl</kbd> crouch, <kbd>Space</kbd> jump / leave the bus / glider</div>
+      <div>Left click fire, right click aim, <kbd>R</kbd> reload, <kbd>E</kbd> open or pick up</div>
+      <div><kbd>1</kbd>-<kbd>5</kbd> or the wheel weapons, <kbd>F</kbd> pickaxe, <kbd>M</kbd> map, <kbd>Esc</kbd> menu</div>
+      <h3>Controller</h3>
+      <div>Left stick move (click to sprint), right stick look</div>
+      <div>RT fire, LT aim, A jump / leave the bus / glider, B crouch</div>
+      <div>X reload (hold to open or pick up), Y pickaxe, LB / RB weapons</div>
+      <div>Start menu, View map; in menus the d-pad moves, A selects, B goes back</div>
+    </div>
     <button class="item" data-back>Back</button></div>
-</div>
-<div id="end" class="screen hidden">
+</section>
+
+<section id="admin" class="screen hidden">
+  <div class="card">
+    <h2>Admin</h2><div class="who" id="admin-who"></div>
+    <h3>Cheats</h3><div id="admin-cheats"></div>
+    <h3>Give</h3><div id="admin-give"></div>
+    <h3>Teleport</h3><div id="admin-tp"></div>
+    <h3>Match</h3><button class="item" data-admin="win">Eliminate every bot (win)</button>
+    <div class="said" id="admin-said"></div>
+    <div class="who">F2 or Esc closes this panel.</div>
+  </div>
+</section>
+
+<section id="end" class="screen overlay hidden">
   <h1 id="end-title"></h1>
   <p id="end-text"></p>
-  <div class="menu-box"><button class="big" id="e-again">Play again</button><button class="item" id="e-back">Back to seasons</button></div>
-</div>
+  <div class="menu-box"><button class="yellow" id="e-again" data-first>Play again</button><button class="item" id="e-lobby">Return to lobby</button></div>
+</section>
+
 <script type="module">
-let engine = null;
+import * as fe from "./frontend.js?v=__BUILD__";
 
 const BUILD = "__BUILD__";
-const API = "https://api.retrora.org";
-const KEYS = ["retrora.access", "retrora.refresh", "retrora.user"];
-
-async function loadEngine(gl) {
-  const folder = gl ? "./pkg-gl/" : "./pkg/";
-  const module = await import(`${folder}retrora_web.js?v=${BUILD}`);
-  await module.default({ module_or_path: new URL(`${folder}retrora_web_bg.wasm?v=${BUILD}`, location.href) });
-  return module;
-}
-
-function readKey(key) {
-  try { return localStorage.getItem(key) || sessionStorage.getItem(key); } catch (e) { return null; }
-}
-
-function forget() {
-  for (const store of [localStorage, sessionStorage]) {
-    try { for (const key of KEYS) store.removeItem(key); } catch (e) {}
-  }
-}
-
-function toPortal() {
-  location.replace("/portal/?login");
-}
-
-async function me(access) {
-  const response = await fetch(API + "/api/v1/me", { headers: { authorization: "Bearer " + access } });
-  if (!response.ok) throw new Error("me " + response.status);
-  return response.json();
-}
-
-async function refreshed(refresh) {
-  const response = await fetch(API + "/api/v1/auth/refresh", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ refresh }),
-  });
-  if (!response.ok) throw new Error("refresh " + response.status);
-  const session = await response.json();
-  if (!session.access) throw new Error("refresh gave no access token");
-  localStorage.setItem("retrora.access", session.access);
-  if (session.refresh) localStorage.setItem("retrora.refresh", session.refresh);
-  localStorage.setItem("retrora.user", session.username || readKey("retrora.user") || "Player");
-  return session.access;
-}
-
-async function signedIn() {
-  const local = location.hostname === "127.0.0.1" || location.hostname === "localhost";
-  if (local && new URLSearchParams(location.search).get("auth") === "0") return "local test";
-  const access = readKey("retrora.access");
-  const refresh = readKey("retrora.refresh");
-  if (!access && !refresh) return null;
-  try {
-    if (access) {
-      const profile = await me(access);
-      return profile.username || readKey("retrora.user") || "Player";
-    }
-  } catch (e) {}
-  try {
-    const profile = await me(await refreshed(refresh));
-    return profile.username || readKey("retrora.user") || "Player";
-  } catch (e) {
-    forget();
-    return null;
-  }
-}
-
 const MAP = { x0: -92000, y0: -119500, size: 229000 };
 const MINIMAP = "/game/athena/hud/minimap/minimapathena";
-const START = [-1500, 1500, 1800, 10, -10];
+const LOBBY_ORBIT = { center: [-1500, 1500], radius: 14000, height: 6000, speed: 3 };
+// Points of interest, read off the build's own minimap (MAP frame).
+const POIS = [
+  ["Pleasant Park", -27150, -50170], ["Anarchy Acres", 28760, -65830], ["Loot Lake (shore)", 19800, -32280],
+  ["Tomato Town", 58950, -46820], ["Wailing Woods", 95850, -52410], ["Lonely Lodge", 111500, -19990],
+  ["Dusty Depot", 41060, -16630], ["Retail Row", 77960, 140], ["Greasy Grove", -39450, 18030],
+  ["Salty Springs", 36590, 19150], ["Fatal Fields", 44410, 50460], ["Moisty Mire", 98090, 57170], ["Flush Factory", -11490, 77290],
+];
+const GIVE = [["Assault rifle", "rifle"], ["Pump shotgun", "shotgun"], ["Pistol", "pistol"]];
+const CHEATS = [["fly", "Fly (Space up, Ctrl down)"], ["god", "God mode"], ["ammo", "Infinite ammo"]];
+const TIPS = [
+  "Chests glow and hum. Hold use on one to search it.",
+  "The storm closes in phases. Watch the white circle on the map.",
+  "Jump from the bus with Space or A, then steer while you fall.",
+  "Ammo boxes are green. Weapons dropped by others are yours to take.",
+  "Shields go before health. Keep your shield topped up.",
+];
+
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const files = params.get("files") || "/gamefiles/1.8.1/";
@@ -231,16 +352,24 @@ const streamWorld = params.get("world") !== "0";
 const touch = params.get("touch") === "1" || (params.get("touch") !== "0" && matchMedia("(pointer: coarse)").matches);
 const terrainUrls = [params.get("data") || new URL("heights-1.8.1.bin", new URL(files, location.href)).href];
 const bridgeUrl = /^wss?:\/\//.test(params.get("bridge") || "") ? params.get("bridge") : null;
-const flyMode = params.get("fly") === "1" || Boolean(bridgeUrl);
+const flyMode = params.get("fly") === "1";
 const stormSpeed = Math.min(20, Math.max(0.1, Number(params.get("storm") || 1)));
 const botCount = Math.min(99, Math.max(0, Math.round(Number(params.get("bots") || 24))));
 const SETTINGS_KEY = "retrora.settings";
 const QUALITY = { low: { scale: 0.6, budget: 768, radius: 25000 }, medium: { scale: 0.85, budget: 1536, radius: 40000 }, high: { scale: 1, budget: 2048, radius: 55000 } };
-const state = { view: null, source: null, firstAsset: null, error: null, stats: null, match: null, hud: null, playing: false, ended: false, menu: false, actors: null, user: null, timings: {} };
+
+const auth = new fe.Auth(fe.apiBase(params));
+const menuPad = new fe.MenuPad();
+const state = {
+  view: null, source: null, firstAsset: null, error: null, stats: null, hud: null, actors: null, timings: {},
+  screen: "boot", menu: false, adminOpen: false, ended: false, playing: false, mm: null,
+  input: "kbm", gamepad: null, padWas: null, unlocking: false, career: { matches: 0, wins: 0, kills: 0 },
+};
 window.retrora = state;
+let engine = null;
 
 function loadSettings() {
-  const defaults = { sens: 1, invert: false, fov: 70, quality: touch ? "low" : "medium" };
+  const defaults = { sens: 1, invert: false, fov: 70, quality: touch ? "low" : "medium", padSens: 1, padInvert: false, padDeadzone: 0.15, rumble: true };
   try { return Object.assign(defaults, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")); } catch (e) { return defaults; }
 }
 
@@ -255,17 +384,11 @@ function applySettings(view) {
   view.set_invert_y(Boolean(settings.invert));
   view.set_fov(Number(settings.fov) || 70);
   view.set_render_scale((QUALITY[settings.quality] || QUALITY.medium).scale);
+  view.set_pad_settings(Number(settings.padSens) || 1, Boolean(settings.padInvert), Number(settings.padDeadzone) || 0.15);
 }
 
-function progress(fraction, text) {
-  $("bar-fill").style.width = Math.round(fraction * 100) + "%";
-  if (text) $("load-text").textContent = text;
-  state.timings[text || "step"] = Math.round(performance.now());
-}
-
-function fail(message) {
-  $("loading").classList.remove("hidden");
-  $("load-text").textContent = message;
+function message(e) {
+  return String(e && e.message ? e.message : e);
 }
 
 function log(text, kind) {
@@ -284,21 +407,155 @@ function seconds(ms) {
   return ms == null ? "-" : (ms / 1000).toFixed(2) + " s";
 }
 
+function element(tag, text, className) {
+  const el = document.createElement(tag);
+  if (text != null) el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
+
+function tip() {
+  return TIPS[Math.floor(Math.random() * TIPS.length)];
+}
+
+// Screens: one at a time; the menu, admin panel, Save the World note and end screen lie on top.
+
+const SCREENS = ["boot", "login", "modes", "lobby", "matchload"];
+
+function show(name) {
+  state.screen = name;
+  for (const s of SCREENS) $(s).classList.toggle("hidden", s !== name);
+  const inMatch = name === "match";
+  $("game-hud").classList.toggle("hidden", !inMatch);
+  $("touch-buttons").classList.toggle("on", inMatch);
+  $("menu-button").classList.toggle("on", inMatch || name === "lobby");
+  state.timings["screen " + name] = Math.round(performance.now());
+  if (name !== "match" && document.pointerLockElement) {
+    state.unlocking = true;
+    document.exitPointerLock();
+  }
+  const layer = activeLayer();
+  if (layer && state.input === "pad") fe.moveFocus(layer, 0, 0);
+}
+
+function activeLayer() {
+  for (const id of ["admin", "menu", "end", "stw"]) {
+    if (!$(id).classList.contains("hidden")) {
+      if (id !== "menu") return $(id);
+      return [...$("menu").children].find((c) => !c.classList.contains("hidden")) || $("menu");
+    }
+  }
+  return state.screen === "match" ? null : $(state.screen);
+}
+
+function setInput(mode) {
+  if (state.input === mode) return;
+  state.input = mode;
+  document.body.classList.toggle("pad", mode === "pad");
+  $("lobby-hint").textContent = mode === "pad" ? "Start: menu, B: back" : "Esc: menu";
+  const layer = activeLayer();
+  if (mode === "pad" && layer && !layer.contains(document.activeElement)) fe.moveFocus(layer, 0, 0);
+}
+
+function progress(fill, text, fraction, status) {
+  $(fill).style.width = Math.round(fraction * 100) + "%";
+  if (status) $(text).textContent = status;
+  state.timings[status || "step"] = Math.round(performance.now());
+}
+
+function bootProgress(fraction, status) {
+  progress("boot-fill", "boot-text", fraction, status);
+}
+
+function fail(status) {
+  show("boot");
+  $("boot-text").textContent = status;
+}
+
+// The engine, the island and the hosted files.
+
+async function loadEngine(gl) {
+  const folder = gl ? "./pkg-gl/" : "./pkg/";
+  const module = await import(`${folder}retrora_web.js?v=${BUILD}`);
+  await module.default({ module_or_path: new URL(`${folder}retrora_web_bg.wasm?v=${BUILD}`, location.href) });
+  return module;
+}
+
+async function startTerrainWith(gl) {
+  engine = await loadEngine(gl);
+  bootProgress(0.3, "Building the island");
+  let lastError = null;
+  for (const url of terrainUrls) {
+    try {
+      const view = await engine.start_terrain("view", url, "hud", gl);
+      log(`terrain: ${url} (${view.backend()})`, "ok");
+      return view;
+    } catch (e) {
+      lastError = e;
+      log(`terrain: ${url} with ${gl ? "WebGL2" : "WebGPU"}: ${message(e)}`, "bad");
+    }
+  }
+  throw lastError;
+}
+
+async function startTerrain() {
+  if (forceGl || !navigator.gpu) return startTerrainWith(true);
+  try {
+    return await startTerrainWith(false);
+  } catch (e) {
+    if (!message(e).includes("neither WebGPU nor WebGL2")) throw e;
+    return startTerrainWith(true);
+  }
+}
+
 function flushLog(source) {
   for (const line of source.take_log()) log(line);
 }
 
-function summary(source, extra) {
+function summary(source) {
   const [requests, bytes, memoryHits, storedHits] = source.stats();
   $("summary").textContent = `Build ${source.build()}: ${source.pak_count()} paks, ${source.package_count()} packages, ${mb(source.total_bytes())} hosted. `
-    + `Fetched ${mb(bytes)} in ${requests} range requests (${memoryHits} memory hits, ${storedHits} browser-cache hits).` + (extra ? " " + extra : "");
+    + `Fetched ${mb(bytes)} in ${requests} range requests (${memoryHits} memory hits, ${storedHits} browser-cache hits).`;
 }
 
-function startCamera(view) {
-  const at = (params.get("at") || "").split(",").map(Number);
-  const [x, y, height, yaw, pitch] = at.length >= 2 && at.every(Number.isFinite) ? [...at, ...START.slice(at.length)] : START;
-  const ground = view.ground(x, y);
-  view.set_camera(x, y, (Number.isFinite(ground) ? ground : 0) + height, yaw, pitch);
+async function loadMinimap(view, source) {
+  const [header, uexp, ubulk] = await source.package(MINIMAP);
+  if (!header.length) throw new Error(`${MINIMAP} is not in the hosted paks`);
+  const texture = engine.texture_rgba_max(header, uexp, ubulk, 2048);
+  const dv = new DataView(texture.buffer, texture.byteOffset, 8);
+  const w = dv.getUint32(0, true), h = dv.getUint32(4, true);
+  const pixels = texture.subarray(8);
+  view.set_overlay(pixels, w, h, MAP.x0, MAP.y0, MAP.size);
+  const thumb = $("thumb");
+  thumb.width = w; thumb.height = h;
+  thumb.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(pixels), w, h), 0, 0);
+  state.firstAsset = { path: MINIMAP, width: w, height: h, totalFetched: source.stats()[1], hosted: source.total_bytes() };
+  log(`minimap ${w} x ${h} from the hosted paks`, "ok");
+}
+
+async function loadHostedFiles(view) {
+  const started = performance.now();
+  const source = await engine.open_paks(files, useCache);
+  state.source = source;
+  flushLog(source);
+  log(`library ready in ${Math.round(performance.now() - started)} ms`, "ok");
+  summary(source);
+  bootProgress(0.55, "Loading the front end");
+  await Promise.all([
+    fe.loadArt(engine, source, (name, e) => log(`art ${name}: ${message(e)}`, "bad")),
+    fe.loadFonts(source, (path, e) => log(`font ${path}: ${message(e)}`, "bad")),
+  ]);
+  bootProgress(0.7, "Loading the map");
+  if (streamWorld) {
+    const quality = QUALITY[settings.quality] || QUALITY.medium;
+    const budgetMb = Number(params.get("budget") || quality.budget);
+    const radius = Number(params.get("radius") || quality.radius);
+    view.stream(source, budgetMb, radius);
+    log(`streaming the island within ${radius} units, budget ${budgetMb} MB`, "ok");
+  }
+  await loadMinimap(view, source);
+  summary(source);
+  setInterval(() => { flushLog(source); summary(source); }, 2000);
 }
 
 function showMetrics() {
@@ -311,7 +568,6 @@ function showMetrics() {
     lines.push(`first mesh ${seconds(w.first_mesh_ms)}, settled ${seconds(w.settled_ms)}`);
     lines.push(`fetched ${mb(w.fetched_bytes)} in ${w.requests} requests, ${w.in_flight} in flight`);
     lines.push(`memory ${mb(w.used_bytes)} of ${mb(w.budget_bytes)} budget`);
-    lines.push(`  meshes ${mb(w.mesh_bytes)}  textures ${mb(w.texture_bytes)}  other ${mb(w.placement_bytes + w.extra_bytes)}`);
     lines.push(`meshes ${w.meshes_ready}/${w.meshes_known}  textures ${w.textures_ready}/${w.textures_known}  placed ${w.placements}`);
     lines.push(`${w.draws} draws, ${(w.triangles / 1e6).toFixed(2)}M triangles, ${w.evictions} evicted`);
     for (const e of w.errors) lines.push("error: " + e);
@@ -326,104 +582,544 @@ function showMetrics() {
   $("metrics").textContent = lines.join("\n");
 }
 
-function showMatch() {
-  const m = JSON.parse(state.view.bridge_status());
-  state.match = m;
-  if (!m) return;
-  const lines = [m.state === "open" ? `${m.players_left} players left, ${m.visible_actors} in view` : `bridge ${m.state}`];
-  if (m.storm) {
-    const what = m.storm.shrinking ? "storm closing" : "storm waits";
-    lines.push(`phase ${m.storm.phase + 1}: ${what}, ${Math.ceil(m.storm.ends_in)} s, radius ${Math.round(m.storm.radius)}`);
+// Sign in, mode, lobby.
+
+function wireFrontEnd() {
+  fe.keepTypingFromTheGame();
+  $("login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const username = $("l-user").value.trim();
+    const password = $("l-pass").value;
+    const say = (text) => { $("l-error").textContent = text; };
+    if (!/^[A-Za-z0-9_-]{3,24}$/.test(username)) return say("Usernames are 3 to 24 letters, digits, dash or underscore.");
+    if (password.length < 8) return say("Passwords have at least 8 characters.");
+    const button = $("l-submit");
+    button.disabled = true;
+    button.textContent = "Logging in";
+    say("");
+    try {
+      await auth.login(username, password);
+      $("l-pass").value = "";
+      signedIn();
+    } catch (err) {
+      say(message(err) || "Could not reach the Retrora service. Try again in a moment.");
+    } finally {
+      button.disabled = false;
+      button.textContent = "Log in";
+    }
+  });
+  $("mode-br").addEventListener("click", () => { try { localStorage.setItem("retrora.mode", "br"); } catch (e) {} toLobby(); });
+  $("mode-stw").addEventListener("click", () => $("stw").classList.remove("hidden"));
+  $("stw").querySelector("[data-back]").addEventListener("click", () => { $("stw").classList.add("hidden"); $("mode-stw").focus(); });
+  $("modes-signout").addEventListener("click", signOut);
+  for (const tab of document.querySelectorAll(".tab")) tab.addEventListener("click", () => lobbyTab(tab.dataset.tab));
+  $("ready").addEventListener("click", readyUp);
+  $("lobby-menu").addEventListener("click", () => openMenu());
+  $("change-mode").addEventListener("click", toModes);
+}
+
+function signedIn() {
+  $("modes-user").textContent = `Signed in as ${auth.user}`;
+  $("lobby-name").textContent = auth.user;
+  $("admin-who").textContent = `${auth.user} (admin)`;
+  show("modes");
+}
+
+function signOut() {
+  leaveMatch();
+  closeMenu();
+  auth.signOut();
+  $("l-user").value = "";
+  show("login");
+}
+
+function toModes() {
+  leaveMatch();
+  closeMenu();
+  show("modes");
+}
+
+function toLobby() {
+  leaveMatch();
+  closeMenu();
+  $("end").classList.add("hidden");
+  lobbyTab("play");
+  show("lobby");
+}
+
+function lobbyTab(name) {
+  for (const t of document.querySelectorAll(".tab")) t.classList.toggle("on", t.dataset.tab === name);
+  $("tab-play").classList.toggle("hidden", name !== "play");
+  $("tab-other").classList.toggle("hidden", name === "play");
+  const c = state.career;
+  const text = {
+    locker: ["Locker", "You are wearing the default outfit. Choosing outfits, gliders and pickaxes in the browser comes later."],
+    shop: ["Item shop", "The item shop is not in the browser yet. It is open in the PC client."],
+    career: ["Career", `${auth.user}: ${c.matches} ${c.matches === 1 ? "match" : "matches"} this session, ${c.wins} ${c.wins === 1 ? "Victory Royale" : "Victory Royales"}, ${c.kills} eliminations.`],
+  }[name];
+  if (text) { $("other-title").textContent = text[0]; $("other-text").textContent = text[1]; }
+}
+
+function lobbyCamera(now) {
+  if (state.screen !== "lobby" || !state.view) return;
+  const a = (now / 1000 * LOBBY_ORBIT.speed) % 360 * Math.PI / 180;
+  const [cx, cy] = LOBBY_ORBIT.center;
+  const x = cx + Math.cos(a) * LOBBY_ORBIT.radius, y = cy + Math.sin(a) * LOBBY_ORBIT.radius;
+  const ground = state.view.ground(x, y);
+  const yaw = (Math.atan2(cy - y, cx - x) * 180 / Math.PI + 360) % 360;
+  state.view.set_camera(x, y, (Number.isFinite(ground) ? ground : 0) + LOBBY_ORBIT.height, yaw, -18);
+}
+
+// Ready up: matchmaking, then the match loading screen, then the bus.
+
+function matchmaking(text) {
+  $("mm").classList.toggle("hidden", text == null);
+  if (text != null) $("mm-status").textContent = text;
+}
+
+async function readyUp() {
+  if (state.mm) {
+    state.mm.cancelled = true;
+    state.mm = null;
+    matchmaking(null);
+    $("ready").textContent = "Ready up";
+    $("ready").classList.remove("cancel");
+    return;
   }
-  if (m.error || m.reason) lines.push(m.error || m.reason);
-  $("match-state").textContent = lines.join("\n");
-  $("match-state").style.whiteSpace = "pre-line";
-  $("match-feed").replaceChildren(...m.feed.map((text) => {
-    const line = document.createElement("div");
-    line.textContent = text;
-    return line;
+  const mm = { cancelled: false };
+  state.mm = mm;
+  $("ready").textContent = "Cancel";
+  $("ready").classList.add("cancel");
+  matchmaking("Connecting");
+  const online = await findOnlineMatch(mm);
+  if (mm.cancelled) return;
+  if (!online) {
+    matchmaking("No online match right now. Starting a match against bots");
+    await new Promise((r) => setTimeout(r, 900));
+    if (mm.cancelled) return;
+  }
+  state.mm = null;
+  matchmaking(null);
+  $("ready").textContent = "Ready up";
+  $("ready").classList.remove("cancel");
+  await startMatch(online);
+}
+
+/// The shared online match; null when there is none to join (filled in with the match socket).
+async function findOnlineMatch(mm) {
+  return null;
+}
+
+async function startMatch(online) {
+  show("matchload");
+  $("ml-tip").textContent = tip();
+  progress("ml-fill", "ml-text", 0.1, "Joining the match");
+  const seed = Math.floor(Math.random() * 1e9) + 1;
+  state.view.leave_solo();
+  state.view.start_solo(state.actors, seed, botCount, stormSpeed, auth.user || "Player");
+  applySettings(state.view);
+  state.view.pause(true);
+  state.playing = true;
+  state.ended = false;
+  state.career.matches += 1;
+  const started = performance.now();
+  for (;;) {
+    const waited = performance.now() - started;
+    const w = state.stats && state.stats.world;
+    const settled = w ? w.in_flight <= 2 && w.meshes_ready > 0 : true;
+    progress("ml-fill", "ml-text", Math.min(0.95, 0.1 + waited / 6000), "Loading the island");
+    if ((waited > 2500 && settled) || waited > 8000) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  progress("ml-fill", "ml-text", 1, "Boarding the battle bus");
+  await new Promise((r) => setTimeout(r, 300));
+  state.view.pause(false);
+  show("match");
+  state.timings.drop = Math.round(performance.now());
+  lockPointer();
+}
+
+function leaveMatch() {
+  if (!state.view) return;
+  state.view.leave_solo();
+  state.view.clear_pad();
+  state.playing = false;
+  state.ended = false;
+  $("minimap-box").classList.remove("big");
+  closeAdmin();
+}
+
+// The in-match HUD.
+
+function lockPointer() {
+  if (touch) return;
+  try {
+    const request = $("view").requestPointerLock();
+    if (request && request.catch) request.catch(() => {});
+  } catch (e) {}
+}
+
+function clock(secondsLeft) {
+  const s = Math.max(0, Math.ceil(secondsLeft));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+
+function drawMinimap(h) {
+  const canvas = $("minimap"), ctx = canvas.getContext("2d"), W = canvas.width;
+  const big = $("minimap-box").classList.contains("big");
+  const wide = big || h.phase === "bus" || h.phase === "skydive";
+  const span = wide ? MAP.size : 30000;
+  const [px, py] = h.pos;
+  const x0 = wide ? MAP.x0 : px - span / 2, y0 = wide ? MAP.y0 : py - span / 2;
+  const toX = (x) => (x - x0) / span * W, toY = (y) => (y - y0) / span * W;
+  ctx.fillStyle = "#1b3a5c";
+  ctx.fillRect(0, 0, W, W);
+  const img = $("thumb");
+  if (state.firstAsset && img.width) {
+    const k = img.width / MAP.size;
+    ctx.drawImage(img, (x0 - MAP.x0) * k, (y0 - MAP.y0) * k, span * k, span * k, 0, 0, W, W);
+  }
+  const s = h.storm;
+  if (s) {
+    ctx.beginPath();
+    ctx.rect(0, 0, W, W);
+    ctx.arc(toX(s.center[0]), toY(s.center[1]), Math.max(0.5, s.radius / span * W), 0, Math.PI * 2, true);
+    ctx.fillStyle = "rgba(130, 70, 220, 0.45)";
+    ctx.fill("evenodd");
+    ctx.beginPath();
+    ctx.arc(toX(s.next_center[0]), toY(s.next_center[1]), Math.max(0.5, s.next_radius / span * W), 0, Math.PI * 2);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+  if (!h.bus.done) {
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.moveTo(toX(h.bus.from[0]), toY(h.bus.from[1]));
+    ctx.lineTo(toX(h.bus.to[0]), toY(h.bus.to[1]));
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.save();
+  ctx.translate(toX(px), toY(py));
+  ctx.rotate(h.yaw * Math.PI / 180);
+  ctx.beginPath();
+  ctx.moveTo(14, 0);
+  ctx.lineTo(-9, -9);
+  ctx.lineTo(-4, 0);
+  ctx.lineTo(-9, 9);
+  ctx.closePath();
+  ctx.fillStyle = "#ffd43b";
+  ctx.strokeStyle = "#10162a";
+  ctx.lineWidth = 2;
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function toggleMap() {
+  $("minimap-box").classList.toggle("big");
+}
+
+function stormLine(s) {
+  if (!s) return "";
+  if (s.phase >= 6) return "Final circle";
+  return (s.shrinking ? "Storm closing " : "Storm shrinks in ") + clock(s.ends_in);
+}
+
+function renderSlots(h) {
+  $("slots").replaceChildren(...h.slots.map((slot, i) => {
+    const box = element("div", null, i === h.slot ? "on" : "");
+    box.append(element("i", i === 0 ? "F" : String(i)), element("span", slot.name || ""));
+    if (slot.loaded != null) box.append(element("i", String(slot.loaded)));
+    box.addEventListener("pointerdown", () => { const code = i === 0 ? "KeyF" : "Digit" + i; state.view.key(code, true); state.view.key(code, false); });
+    return box;
   }));
 }
 
-function trustedBridge(url) {
-  const host = new URL(url).hostname;
-  return host === location.hostname || host === "retrora.org" || host.endsWith(".retrora.org");
+function renderPrompt(h) {
+  const prompt = $("prompt");
+  const text = h.prompt || (h.phase === "bus" ? "Jump" : "");
+  prompt.classList.toggle("hidden", !text);
+  if (!text) return;
+  const pad = state.input === "pad";
+  const key = h.prompt ? (pad ? "Hold X" : "E") : (pad ? "A" : "Space");
+  prompt.replaceChildren(...(touch ? [text] : [element("kbd", key), text]));
 }
 
-function joinMatch(view, user) {
-  $("match").classList.add("on");
-  try {
-    const token = trustedBridge(bridgeUrl) ? readKey("retrora.access") || "" : "";
-    view.connect_bridge(bridgeUrl, token, user);
-    log(`match bridge: ${bridgeUrl}`, "ok");
-    setInterval(showMatch, 250);
-  } catch (e) {
-    $("match-state").textContent = "Could not join: " + (e && e.message ? e.message : e);
+function renderHud() {
+  if (!state.playing || !state.view) return;
+  const h = JSON.parse(state.view.hud_state());
+  const before = state.hud;
+  state.hud = h;
+  if (!h) return;
+  $("shield-fill").style.width = (h.shield / h.max_shield * 100) + "%";
+  $("shield-text").textContent = h.shield;
+  $("health-fill").style.width = (h.health / h.max_health * 100) + "%";
+  $("health-text").textContent = h.health;
+  $("left").textContent = `${h.players_left} left`;
+  $("kills").textContent = `${h.kills} ${h.kills === 1 ? "elim" : "elims"}`;
+  $("storm-line").textContent = stormLine(h.storm);
+  const ammo = $("ammo");
+  if (h.reloading) ammo.replaceChildren(element("small", "Reloading"));
+  else if (h.magazine) ammo.replaceChildren(String(h.loaded ?? 0), element("small", ` / ${h.reserve ?? 0}`));
+  else ammo.replaceChildren(element("small", h.weapon));
+  renderSlots(h);
+  $("feed").replaceChildren(...h.feed.slice(-5).map((line) => element("div", line)));
+  $("toasts").replaceChildren(...h.toasts.map((line) => element("div", line)));
+  const cheats = h.cheats ? CHEATS.filter(([k]) => h.cheats[k]).map(([, label]) => label.split(" (")[0]) : [];
+  $("cheat-line").textContent = cheats.length ? "Admin: " + cheats.join(", ") : "";
+  renderPrompt(h);
+  $("crosshair").classList.toggle("hidden", h.phase !== "ground");
+  $("crosshair").classList.toggle("hit", h.hit);
+  $("hurt").classList.toggle("hidden", !h.hurt);
+  const outside = h.storm && Math.hypot(h.pos[0] - h.storm.center[0], h.pos[1] - h.storm.center[1]) > h.storm.radius && h.phase !== "bus";
+  $("storm-tint").classList.toggle("hidden", !outside);
+  drawMinimap(h);
+  if (settings.rumble && state.input === "pad" && before) {
+    if (h.hit && !before.hit) fe.rumble(state.gamepad, 0.15, 60);
+    if (h.hurt && !before.hurt) fe.rumble(state.gamepad, 0.7, 160);
+  }
+  if (!$("admin").classList.contains("hidden")) renderAdmin(h);
+  if (h.ended && !state.ended) showEnd(h.ended);
+}
+
+// Esc menu, admin panel, end screen.
+
+function showPanel(id) {
+  for (const panel of ["menu-main", "menu-settings", "menu-controls"]) $(panel).classList.toggle("hidden", panel !== id);
+  const layer = $(id);
+  if (state.input === "pad" || id !== "menu-main") (layer.querySelector("[data-first]") || fe.focusables(layer)[0])?.focus();
+}
+
+function openMenu() {
+  if (state.menu || !["match", "lobby"].includes(state.screen) || (state.screen === "match" && state.ended)) return;
+  state.menu = true;
+  state.menuOpenedAt = performance.now();
+  const inMatch = state.screen === "match";
+  if (inMatch) state.view.pause(true);
+  $("m-resume").textContent = inMatch ? "Resume" : "Close";
+  $("m-lobby").classList.toggle("hidden", !inMatch);
+  $("menu").classList.remove("hidden");
+  showPanel("menu-main");
+  if (document.pointerLockElement) {
+    state.unlocking = true;
+    document.exitPointerLock();
   }
 }
 
-async function startTerrainWith(gl) {
-  engine = await loadEngine(gl);
-  progress(0.3, "Building the island");
-  let lastError = null;
-  for (const url of terrainUrls) {
-    try {
-      const view = await engine.start_terrain("view", url, "hud", gl);
-      log(`terrain: ${url} (${view.backend()})`, "ok");
-      return view;
-    } catch (e) {
-      lastError = e;
-      log(`terrain: ${url} with ${gl ? "WebGL2" : "WebGPU"}: ${e && e.message ? e.message : e}`, "bad");
+function closeMenu() {
+  if (!state.menu) return;
+  state.menu = false;
+  $("menu").classList.add("hidden");
+}
+
+function resume() {
+  if (!state.menu) return;
+  closeMenu();
+  if (state.screen === "match") {
+    state.view.pause(false);
+    lockPointer();
+  }
+}
+
+/// B on a controller, Esc on a keyboard: one step back from wherever you are.
+function goBack() {
+  if (state.adminOpen) return closeAdmin();
+  if (!$("stw").classList.contains("hidden")) { $("stw").classList.add("hidden"); $("mode-stw").focus(); return; }
+  if (state.menu) {
+    if ($("menu-main").classList.contains("hidden")) showPanel("menu-main");
+    else resume();
+    return;
+  }
+  if (state.screen === "lobby" && state.mm) return readyUp();
+  if (state.screen === "lobby") return openMenu();
+}
+
+function adminButton(label, command, toggle) {
+  const b = element("button", label, "item");
+  b.dataset.admin = command;
+  if (toggle) b.dataset.label = label;
+  return b;
+}
+
+function buildAdmin() {
+  $("admin-cheats").replaceChildren(...CHEATS.map(([key, label]) => adminButton(label, key, true)), adminButton("Full health and shield", "heal"));
+  $("admin-give").replaceChildren(...GIVE.map(([label, what]) => adminButton(label, "give:" + what)));
+  $("admin-tp").replaceChildren(...POIS.map(([label, x, y]) => adminButton(label, `tp:${x},${y}`)));
+  $("admin").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-admin]");
+    if (!b) return;
+    const result = JSON.parse(state.view.admin(b.dataset.admin));
+    $("admin-said").textContent = result.message;
+    $("admin-said").style.color = result.ok ? "" : "var(--bad)";
+    if (state.hud) renderAdmin(JSON.parse(state.view.hud_state()) || state.hud);
+  });
+}
+
+function renderAdmin(h) {
+  for (const b of $("admin-cheats").querySelectorAll("[data-label]")) {
+    const on = Boolean(h && h.cheats && h.cheats[b.dataset.admin]);
+    b.textContent = `${b.dataset.label}: ${on ? "ON" : "off"}`;
+    b.classList.toggle("on", on);
+  }
+}
+
+function toggleAdmin() {
+  if (state.adminOpen) return closeAdmin();
+  if (!auth.admin || state.screen !== "match" || state.ended || state.menu) return;
+  state.adminOpen = true;
+  $("admin").classList.remove("hidden");
+  renderAdmin(state.hud);
+  if (document.pointerLockElement) {
+    state.unlocking = true;
+    document.exitPointerLock();
+  }
+  if (state.input === "pad") fe.moveFocus($("admin"), 0, 0);
+}
+
+function closeAdmin() {
+  if (!state.adminOpen) return;
+  state.adminOpen = false;
+  $("admin").classList.add("hidden");
+  if (state.screen === "match" && !state.menu && !state.ended) lockPointer();
+}
+
+function showEnd(e) {
+  state.ended = true;
+  closeMenu();
+  closeAdmin();
+  state.timings.end = Math.round(performance.now());
+  if (document.pointerLockElement) { state.unlocking = true; document.exitPointerLock(); }
+  $("touch-buttons").classList.remove("on");
+  $("minimap-box").classList.remove("big");
+  $("end-title").textContent = e.won ? "#1 Victory Royale" : `Eliminated by ${e.by || "the storm"}`;
+  $("end-title").classList.toggle("win", e.won);
+  const kills = `${e.kills} ${e.kills === 1 ? "elimination" : "eliminations"}`;
+  $("end-text").textContent = e.won ? kills : `Placed #${e.place}, ${kills}`;
+  state.career.kills += e.kills;
+  if (e.won) state.career.wins += 1;
+  $("end").classList.remove("hidden");
+  $("e-again").focus();
+}
+
+function wireMenus() {
+  $("m-resume").addEventListener("click", resume);
+  $("m-settings").addEventListener("click", () => showPanel("menu-settings"));
+  $("m-controls").addEventListener("click", () => showPanel("menu-controls"));
+  $("m-lobby").addEventListener("click", toLobby);
+  $("m-modes").addEventListener("click", toModes);
+  $("m-signout").addEventListener("click", signOut);
+  for (const back of $("menu").querySelectorAll("[data-back]")) back.addEventListener("click", () => showPanel("menu-main"));
+  $("e-again").addEventListener("click", () => { $("end").classList.add("hidden"); toLobby(); readyUp(); });
+  $("e-lobby").addEventListener("click", toLobby);
+  $("menu-button").addEventListener("click", () => (state.menu ? resume() : openMenu()));
+  const fields = { "s-sens": "sens", "s-fov": "fov", "s-pad-sens": "padSens", "s-pad-dz": "padDeadzone", "s-quality": "quality" };
+  const checks = { "s-invert": "invert", "s-pad-invert": "padInvert", "s-rumble": "rumble" };
+  for (const [id, key] of Object.entries(fields)) $(id).value = settings[key];
+  for (const [id, key] of Object.entries(checks)) $(id).checked = Boolean(settings[key]);
+  const changed = () => {
+    for (const [id, key] of Object.entries(fields)) settings[key] = id === "s-quality" ? $(id).value : Number($(id).value);
+    for (const [id, key] of Object.entries(checks)) settings[key] = $(id).checked;
+    saveSettings();
+    if (state.view) applySettings(state.view);
+  };
+  for (const id of [...Object.keys(fields), ...Object.keys(checks)]) $(id).addEventListener("input", changed);
+  document.addEventListener("pointerlockchange", () => {
+    if (document.pointerLockElement) { state.locked = true; return; }
+    const ours = state.unlocking;
+    state.unlocking = false;
+    if (state.locked && !ours && state.screen === "match" && !state.ended && !state.adminOpen) openMenu();
+    state.locked = false;
+  });
+  addEventListener("mousemove", () => setInput("kbm"));
+  addEventListener("keydown", (e) => {
+    setInput("kbm");
+    if (e.code === "F3") {
+      e.preventDefault();
+      document.body.classList.toggle("debug");
+      return;
     }
-  }
-  throw lastError;
+    if (e.code === "F2") {
+      e.preventDefault();
+      toggleAdmin();
+      return;
+    }
+    if (e.code === "KeyM" && state.screen === "match" && !state.menu) {
+      toggleMap();
+      return;
+    }
+    if (e.code !== "Escape") return;
+    if (state.menu && performance.now() - state.menuOpenedAt < 300) return;
+    if (state.screen === "match" && !state.menu && !state.adminOpen && !state.ended) return openMenu();
+    goBack();
+  });
 }
 
-async function startTerrain() {
-  if (forceGl || !navigator.gpu) return startTerrainWith(true);
+// Controllers: in a match the pad plays; anywhere else it drives the menus.
+
+function pollPad(now) {
+  const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter((g) => g && g.connected) : [];
+  const gp = pads.find((g) => g.mapping === "standard") || pads[0] || null;
+  state.gamepad = gp;
+  if (!gp) {
+    if (state.padWas) { state.view && state.view.clear_pad(); state.padWas = null; }
+    return;
+  }
+  const values = gp.buttons.map((b) => (typeof b.value === "number" ? b.value : b.pressed ? 1 : 0));
+  const down = values.map((v) => v >= 0.5);
+  const was = state.padWas || down;
+  const pressed = down.map((d, i) => d && !was[i]);
+  state.padWas = down;
+  if (pressed.some(Boolean) || gp.axes.some((a) => Math.abs(a) > 0.4)) setInput("pad");
+  const playing = state.screen === "match" && !state.menu && !state.adminOpen && !state.ended;
+  if (playing) {
+    state.view.set_pad([...gp.axes], values);
+    if (pressed[9]) openMenu();
+    if (pressed[8]) toggleMap();
+    return;
+  }
+  if (state.view) state.view.clear_pad();
+  const r = menuPad.step(gp.axes, down, pressed, now / 1000);
+  const layer = activeLayer();
+  if (r.start) {
+    if (state.menu) return resume();
+    if (state.screen === "lobby") return openMenu();
+  }
+  if (!layer) return;
+  const focused = layer.contains(document.activeElement) ? document.activeElement : null;
+  if (r.move) {
+    const sideways = r.move[1] === 0;
+    if (!(sideways && focused && fe.adjust(focused, r.move[0]))) fe.moveFocus(layer, r.move[0], r.move[1]);
+  }
+  if (r.accept) {
+    if (focused) fe.activate(focused);
+    else fe.moveFocus(layer, 0, 0);
+  }
+  if (r.back) goBack();
+}
+
+function tick(now) {
   try {
-    return await startTerrainWith(false);
+    pollPad(now);
+    lobbyCamera(now);
+    renderHud();
   } catch (e) {
-    if (!String(e && e.message ? e.message : e).includes("neither WebGPU nor WebGL2")) throw e;
-    return startTerrainWith(true);
+    log("frame: " + message(e), "bad");
   }
 }
 
-async function loadMinimap(view, source) {
-  const [header, uexp, ubulk] = await source.package(MINIMAP);
-  if (!header.length) throw new Error(`${MINIMAP} is not in the hosted paks`);
-  const texture = engine.texture_rgba_max(header, uexp, ubulk, 2048);
-  const dv = new DataView(texture.buffer, texture.byteOffset, 8);
-  const w = dv.getUint32(0, true), h = dv.getUint32(4, true);
-  const pixels = texture.subarray(8);
-  view.set_overlay(pixels, w, h, MAP.x0, MAP.y0, MAP.size);
-  const thumb = $("thumb");
-  thumb.width = w; thumb.height = h;
-  thumb.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(pixels), w, h), 0, 0);
-  thumb.style.display = "block";
-  state.firstAsset = { path: MINIMAP, width: w, height: h, totalFetched: source.stats()[1], hosted: source.total_bytes() };
-  log(`minimap ${w} x ${h} from the hosted paks`, "ok");
+function frameLoop(now) {
+  tick(now);
+  requestAnimationFrame(frameLoop);
 }
 
-async function loadHostedFiles(view) {
-  const started = performance.now();
-  const source = await engine.open_paks(files, useCache);
-  state.source = source;
-  flushLog(source);
-  log(`library ready in ${Math.round(performance.now() - started)} ms`, "ok");
-  progress(0.7, "Loading the map");
-  summary(source);
-  if (streamWorld) {
-    const quality = QUALITY[settings.quality] || QUALITY.medium;
-    const budgetMb = Number(params.get("budget") || quality.budget);
-    const radius = Number(params.get("radius") || quality.radius);
-    view.stream(source, budgetMb, radius);
-    log(`streaming the island within ${radius} units, budget ${budgetMb} MB`, "ok");
-  }
-  await loadMinimap(view, source);
-  summary(source);
-  setInterval(() => { flushLog(source); summary(source); }, 2000);
-}
+// One page frame on demand, for tests run while the tab is in the background (no animation frames then).
+state.tick = () => tick(performance.now());
+
+// Touch.
 
 function wireTouch(view) {
   document.body.classList.add("touch");
@@ -477,288 +1173,60 @@ function wireTouch(view) {
   };
   hold("t-fire", () => view.set_fire(true), () => view.set_fire(false));
   for (const [id, code] of [["t-jump", "Space"], ["t-use", "KeyE"], ["t-reload", "KeyR"]]) hold(id, () => view.key(code, true), () => view.key(code, false));
-  $("menu-button").addEventListener("click", () => openMenu());
 }
 
-function lockPointer() {
-  if (touch) return;
-  try {
-    const request = $("view").requestPointerLock();
-    if (request && request.catch) request.catch(() => {});
-  } catch (e) {}
+// The match bridge viewer (?fly=1&bridge=...): fly the camera and watch a match from above.
+
+function watchBridge(view) {
+  const token = (() => { try { const host = new URL(bridgeUrl).hostname; return host === location.hostname || host === "retrora.org" || host.endsWith(".retrora.org") ? fe.readKey("retrora.access") || "" : ""; } catch (e) { return ""; } })();
+  view.connect_bridge(bridgeUrl, token, auth.user || "Viewer");
+  setInterval(() => { $("match").textContent = state.view.bridge_status(); }, 500);
 }
 
-function clock(seconds) {
-  const s = Math.max(0, Math.ceil(seconds));
-  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
-}
+// Start.
 
-function element(tag, text, className) {
-  const el = document.createElement(tag);
-  if (text != null) el.textContent = text;
-  if (className) el.className = className;
-  return el;
-}
-
-function drawMinimap(h) {
-  const canvas = $("minimap"), ctx = canvas.getContext("2d"), W = canvas.width;
-  const wide = h.phase === "bus" || h.phase === "skydive";
-  const span = wide ? MAP.size : 30000;
-  const [px, py] = h.pos;
-  const x0 = wide ? MAP.x0 : px - span / 2, y0 = wide ? MAP.y0 : py - span / 2;
-  const toX = (x) => (x - x0) / span * W, toY = (y) => (y - y0) / span * W;
-  ctx.fillStyle = "#1b3a5c";
-  ctx.fillRect(0, 0, W, W);
-  const img = $("thumb");
-  if (state.firstAsset && img.width) {
-    const k = img.width / MAP.size;
-    ctx.drawImage(img, (x0 - MAP.x0) * k, (y0 - MAP.y0) * k, span * k, span * k, 0, 0, W, W);
-  }
-  const s = h.storm;
-  if (s) {
-    ctx.beginPath();
-    ctx.rect(0, 0, W, W);
-    ctx.arc(toX(s.center[0]), toY(s.center[1]), Math.max(0.5, s.radius / span * W), 0, Math.PI * 2, true);
-    ctx.fillStyle = "rgba(130, 70, 220, 0.45)";
-    ctx.fill("evenodd");
-    ctx.beginPath();
-    ctx.arc(toX(s.next_center[0]), toY(s.next_center[1]), Math.max(0.5, s.next_radius / span * W), 0, Math.PI * 2);
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 3;
-    ctx.stroke();
-  }
-  if (!h.bus.done) {
-    ctx.setLineDash([10, 8]);
-    ctx.beginPath();
-    ctx.moveTo(toX(h.bus.from[0]), toY(h.bus.from[1]));
-    ctx.lineTo(toX(h.bus.to[0]), toY(h.bus.to[1]));
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-  ctx.save();
-  ctx.translate(toX(px), toY(py));
-  ctx.rotate(h.yaw * Math.PI / 180);
-  ctx.beginPath();
-  ctx.moveTo(14, 0);
-  ctx.lineTo(-9, -9);
-  ctx.lineTo(-4, 0);
-  ctx.lineTo(-9, 9);
-  ctx.closePath();
-  ctx.fillStyle = "#ffd43b";
-  ctx.strokeStyle = "#10162a";
-  ctx.lineWidth = 2;
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-}
-
-function stormLine(s) {
-  if (!s) return "";
-  if (s.phase >= 6) return "Final circle";
-  return (s.shrinking ? "Storm closing " : "Storm shrinks in ") + clock(s.ends_in);
-}
-
-function renderSlots(h) {
-  $("slots").replaceChildren(...h.slots.map((slot, i) => {
-    const box = element("div", null, i === h.slot ? "on" : "");
-    box.append(element("i", i === 0 ? "F" : String(i)), element("span", slot.name || ""));
-    if (slot.loaded != null) box.append(element("i", String(slot.loaded)));
-    box.addEventListener("pointerdown", () => { const code = i === 0 ? "KeyF" : "Digit" + i; state.view.key(code, true); state.view.key(code, false); });
-    return box;
-  }));
-}
-
-function renderPrompt(h) {
-  const prompt = $("prompt");
-  const text = h.prompt || (h.phase === "bus" ? "Jump" : "");
-  prompt.classList.toggle("hidden", !text);
-  if (!text) return;
-  const children = touch ? [text] : [element("kbd", h.prompt ? "E" : "Space"), text];
-  prompt.replaceChildren(...children);
-}
-
-function renderHud() {
-  if (!state.playing || !state.view) return;
-  const h = JSON.parse(state.view.hud_state());
-  state.hud = h;
-  if (!h) return;
-  $("shield-fill").style.width = (h.shield / h.max_shield * 100) + "%";
-  $("shield-text").textContent = h.shield;
-  $("health-fill").style.width = (h.health / h.max_health * 100) + "%";
-  $("health-text").textContent = h.health;
-  $("left").textContent = `${h.players_left} left`;
-  $("kills").textContent = `${h.kills} ${h.kills === 1 ? "elimination" : "eliminations"}`;
-  $("storm-line").textContent = stormLine(h.storm);
-  const ammo = $("ammo");
-  if (h.reloading) ammo.replaceChildren(element("small", "Reloading"));
-  else if (h.magazine) ammo.replaceChildren(String(h.loaded ?? 0), element("small", ` / ${h.reserve ?? 0}`));
-  else ammo.replaceChildren(element("small", h.weapon));
-  renderSlots(h);
-  $("feed").replaceChildren(...h.feed.slice(-5).map((line) => element("div", line)));
-  $("toasts").replaceChildren(...h.toasts.map((line) => element("div", line)));
-  renderPrompt(h);
-  $("crosshair").classList.toggle("hidden", h.phase !== "ground");
-  $("crosshair").classList.toggle("hit", h.hit);
-  $("hurt").classList.toggle("hidden", !h.hurt);
-  const outside = h.storm && Math.hypot(h.pos[0] - h.storm.center[0], h.pos[1] - h.storm.center[1]) > h.storm.radius && h.phase !== "bus";
-  $("storm-tint").classList.toggle("hidden", !outside);
-  drawMinimap(h);
-  if (h.ended && !state.ended) showEnd(h.ended);
-}
-
-function hudLoop() {
-  try { renderHud(); } catch (e) { log("hud: " + (e && e.message ? e.message : e), "bad"); }
-  requestAnimationFrame(hudLoop);
-}
-
-function showPanel(id) {
-  for (const panel of ["menu-main", "menu-settings", "menu-controls"]) $(panel).classList.toggle("hidden", panel !== id);
-}
-
-function openMenu() {
-  if (!state.playing || state.ended || state.menu) return;
-  state.menu = true;
-  state.menuOpenedAt = performance.now();
-  state.view.pause(true);
-  showPanel("menu-main");
-  $("menu").classList.remove("hidden");
-  if (document.pointerLockElement) document.exitPointerLock();
-}
-
-function resume() {
-  if (!state.menu) return;
-  state.menu = false;
-  $("menu").classList.add("hidden");
-  state.view.pause(false);
-  lockPointer();
-}
-
-function showEnd(e) {
-  state.ended = true;
-  state.menu = false;
-  state.timings.end = Math.round(performance.now());
-  if (document.pointerLockElement) document.exitPointerLock();
-  $("menu").classList.add("hidden");
-  $("touch-buttons").classList.remove("on");
-  $("end-title").textContent = e.won ? "#1 Victory Royale" : `Eliminated by ${e.by || "the storm"}`;
-  $("end-title").classList.toggle("win", e.won);
-  const kills = `${e.kills} ${e.kills === 1 ? "elimination" : "eliminations"}`;
-  $("end-text").textContent = e.won ? kills : `Placed #${e.place}, ${kills}`;
-  $("end").classList.remove("hidden");
-}
-
-function startMatch() {
-  const seed = Math.floor(Math.random() * 1e9) + 1;
-  state.view.start_solo(state.actors, seed, botCount, stormSpeed, state.user);
-  applySettings(state.view);
-  state.playing = true;
-  state.ended = false;
-  state.menu = false;
-  for (const id of ["loading", "end", "menu"]) $(id).classList.add("hidden");
-  $("game-hud").classList.remove("hidden");
-  $("touch-buttons").classList.add("on");
-  $("menu-button").classList.add("on");
-  state.timings.drop = Math.round(performance.now());
-  lockPointer();
-}
-
-function wireMenus() {
-  $("m-resume").addEventListener("click", resume);
-  $("m-settings").addEventListener("click", () => showPanel("menu-settings"));
-  $("m-controls").addEventListener("click", () => showPanel("menu-controls"));
-  $("m-leave").addEventListener("click", () => { state.view.leave_solo(); location.assign("/portal/"); });
-  $("m-signout").addEventListener("click", () => { forget(); location.assign("/portal/"); });
-  for (const back of document.querySelectorAll("[data-back]")) back.addEventListener("click", () => showPanel("menu-main"));
-  $("e-again").addEventListener("click", () => { state.view.leave_solo(); startMatch(); });
-  $("e-back").addEventListener("click", () => location.assign("/portal/"));
-  $("s-sens").value = settings.sens;
-  $("s-invert").checked = Boolean(settings.invert);
-  $("s-fov").value = settings.fov;
-  $("s-quality").value = settings.quality;
-  const changed = () => {
-    settings.sens = Number($("s-sens").value);
-    settings.invert = $("s-invert").checked;
-    settings.fov = Number($("s-fov").value);
-    settings.quality = $("s-quality").value;
-    saveSettings();
-    if (state.view) applySettings(state.view);
-  };
-  for (const id of ["s-sens", "s-invert", "s-fov", "s-quality"]) $(id).addEventListener("input", changed);
-  document.addEventListener("pointerlockchange", () => {
-    if (document.pointerLockElement) { state.locked = true; return; }
-    if (state.locked && state.playing && !state.ended) openMenu();
-    state.locked = false;
-  });
-  addEventListener("keydown", (e) => {
-    if (e.code === "F3") {
-      e.preventDefault();
-      document.body.classList.toggle("debug");
-      return;
-    }
-    if (e.code !== "Escape" || !state.playing || state.ended) return;
-    if (!state.menu) {
-      openMenu();
-      return;
-    }
-    if (performance.now() - state.menuOpenedAt < 300) return;
-    if ($("menu-main").classList.contains("hidden")) showPanel("menu-main");
-    else resume();
-  });
-}
-
-$("files").querySelector("h2").addEventListener("click", () => $("files").classList.toggle("collapsed"));
-
-progress(0.05, "Checking your sign-in");
-const user = await signedIn();
-if (user === null) {
-  toPortal();
-  throw new Error("not signed in");
-}
-state.user = user === "local test" ? "Tester" : user;
-$("account").textContent = `Signed in as ${user}`;
-$("sign-out").addEventListener("click", (e) => {
-  e.preventDefault();
-  forget();
-  location.assign("/portal/");
-});
+$("boot-tip").textContent = tip();
+bootProgress(0.05, "Starting");
+wireFrontEnd();
 wireMenus();
-
-progress(0.15, "Loading the engine");
-const actorsText = flyMode ? Promise.resolve(null) : fetch(`./map-actors-1.8.1.json?v=${BUILD}`).then((r) => (r.ok ? r.text() : null)).catch(() => null);
+buildAdmin();
+const restoring = auth.restore(params);
+const actorsText = fetch(`./map-actors-1.8.1.json?v=${BUILD}`).then((r) => (r.ok ? r.text() : null)).catch(() => null);
+bootProgress(0.15, "Loading the engine");
 try {
   state.view = await startTerrain();
   applySettings(state.view);
-  startCamera(state.view);
   if (touch) wireTouch(state.view);
-  if (flyMode) document.body.classList.add("fly");
-  if (bridgeUrl) joinMatch(state.view, state.user);
   setInterval(showMetrics, 500);
 } catch (e) {
-  fail("Could not show the island: " + (e && e.message ? e.message : e));
+  fail("Could not start the game in this browser: " + message(e));
 }
 if (state.view) {
-  progress(0.45, "Opening the game files");
+  bootProgress(0.45, "Opening the game files");
   try {
     await loadHostedFiles(state.view);
   } catch (e) {
-    state.error = String(e && e.message ? e.message : e);
+    state.error = message(e);
     if (state.source) flushLog(state.source);
     log("hosted files: " + state.error, "bad");
     $("summary").textContent = `Could not use the hosted files at ${files}; showing the baked terrain only.`;
   }
-  progress(0.9, "Placing chests and bots");
+  bootProgress(0.9, "Signing in");
   state.actors = await actorsText;
-  progress(1, "Ready");
-  $("drop").textContent = flyMode ? "Click to explore" : "Click to drop";
-  $("drop").classList.remove("hidden");
-  $("drop").addEventListener("click", () => {
-    if (!flyMode) return startMatch();
-    $("loading").classList.add("hidden");
-    lockPointer();
-  });
-  hudLoop();
+  const ok = await restoring;
+  bootProgress(1, "Ready");
+  requestAnimationFrame(frameLoop);
+  if (flyMode) {
+    document.body.classList.add("fly");
+    for (const s of SCREENS) $(s).classList.add("hidden");
+    state.screen = "fly";
+    if (bridgeUrl) watchBridge(state.view);
+  } else if (ok) {
+    signedIn();
+  } else {
+    show("login");
+    $("l-user").focus();
+  }
 }
 </script>
 </body>
