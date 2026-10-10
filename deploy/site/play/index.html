@@ -5,15 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Retrora | Fortnite 1.8.1 in your browser</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<link rel="modulepreload" href="./pkg/retrora_web.js?v=23d23e2533b7">
-<link rel="preload" as="fetch" crossorigin href="./pkg/retrora_web_bg.wasm?v=23d23e2533b7">
+<link rel="modulepreload" href="./pkg/retrora_web.js?v=1e4e2f048fbe">
+<link rel="preload" as="fetch" crossorigin href="./pkg/retrora_web_bg.wasm?v=1e4e2f048fbe">
 <style>
   html, body { margin: 0; height: 100%; background: #0d1426; color: #e8eefc; font: 14px/1.4 system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; }
   #view { display: block; width: 100vw; height: 100vh; cursor: crosshair; touch-action: none; }
   .panel { position: fixed; padding: 8px 12px; background: rgba(13, 20, 38, 0.82); border-radius: 8px; }
-  #hud { top: 12px; left: 12px; right: 420px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
-  #help { bottom: 12px; left: 12px; }
-  #files { top: 12px; right: 12px; width: 380px; max-height: calc(100vh - 48px); overflow: auto; font-size: 12px; }
+  #hud { top: 12px; left: 12px; right: 420px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; z-index: 30; }
+  #files { z-index: 30; top: 12px; right: 12px; width: 380px; max-height: calc(100vh - 48px); overflow: auto; font-size: 12px; }
   #files h2 { margin: 0 0 6px; font-size: 14px; }
   #files .bad { color: #ff9b9b; }
   #files .ok { color: #9bffb4; }
@@ -21,12 +20,9 @@
   #metrics { font-family: ui-monospace, Consolas, monospace; white-space: pre; margin: 6px 0; }
   #log { font-family: ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
   #thumb { display: none; width: 100%; margin-top: 8px; border-radius: 4px; }
-  #status { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; pointer-events: none; }
-  #status.hidden { display: none; }
   kbd { background: #24304f; border-radius: 4px; padding: 1px 6px; }
   #who { margin-bottom: 8px; }
   #who a { color: #9fb4ff; margin-left: 8px; }
-  .touch #help { display: none; }
   .touch #files { width: auto; top: auto; bottom: 12px; left: 50%; right: auto; transform: translateX(-50%); }
   .touch #files > :not(#who) { display: none !important; }
   .touch #who { margin: 0; }
@@ -36,27 +32,127 @@
   #knob { width: 48px; height: 48px; margin: -24px 0 0 -24px; background: rgba(232, 238, 252, 0.7); }
   #lift { position: fixed; right: 16px; bottom: 16px; display: none; flex-direction: column; gap: 12px; }
   #lift button { width: 64px; height: 64px; border-radius: 50%; border: 0; background: rgba(13, 20, 38, 0.7); color: #e8eefc; font-size: 15px; touch-action: none; }
-  .touch #lift { display: flex; }
+  .touch.fly #lift { display: flex; }
   #match { display: none; bottom: 12px; right: 12px; width: 280px; font-size: 12px; }
   #match.on { display: block; }
   #match h2 { margin: 0 0 4px; font-size: 14px; }
-  #feed div { color: #ffd59b; }
+  #match-feed div { color: #ffd59b; }
   .touch #match { bottom: auto; top: 64px; width: 220px; }
+  body:not(.debug) #hud, body:not(.debug) #files { display: none; }
+  .hidden { display: none !important; }
+  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; z-index: 20; }
+  #loading { background: radial-gradient(circle at 50% 35%, #23365f 0%, #0d1426 70%); }
+  #loading h1 { margin: 0; font-size: 56px; letter-spacing: 6px; font-weight: 900; color: #fff; text-shadow: 0 4px 0 #3b5bdb; }
+  #loading .sub { margin: 4px 0 36px; color: #9fb4ff; font-size: 16px; letter-spacing: 2px; }
+  #bar { width: min(520px, 80vw); height: 14px; border-radius: 7px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+  #bar-fill { width: 0; height: 100%; background: linear-gradient(90deg, #4dabf7, #b197fc); transition: width 0.4s; }
+  #load-text { margin-top: 12px; min-height: 20px; color: #c9d4f2; }
+  #drop { margin-top: 28px; }
+  .big { padding: 14px 44px; font: 800 20px system-ui, sans-serif; letter-spacing: 1px; text-transform: uppercase; color: #10162a; background: #ffd43b; border: 0; border-radius: 8px; cursor: pointer; }
+  .big:hover { background: #ffe066; }
+  #game-hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; font-weight: 700; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); }
+  #storm-tint { position: fixed; inset: 0; background: rgba(120, 60, 200, 0.22); pointer-events: none; }
+  #hurt { position: fixed; inset: 0; background: radial-gradient(circle, transparent 55%, rgba(220, 30, 30, 0.45) 100%); pointer-events: none; }
+  #crosshair { position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; }
+  #crosshair::before, #crosshair::after { content: ""; position: absolute; background: rgba(255, 255, 255, 0.9); box-shadow: 0 0 2px #000; }
+  #crosshair::before { left: 10px; top: 0; width: 2px; height: 22px; }
+  #crosshair::after { left: 0; top: 10px; width: 22px; height: 2px; }
+  #crosshair.hit::before, #crosshair.hit::after { background: #ff4d4d; transform: rotate(45deg); }
+  #prompt { position: fixed; left: 50%; top: calc(50% + 48px); transform: translateX(-50%); padding: 6px 14px; background: rgba(13, 20, 38, 0.7); border-radius: 6px; font-size: 15px; }
+  #prompt kbd { margin-right: 8px; background: #fff; color: #10162a; }
+  #minimap-box { position: fixed; top: 16px; right: 16px; width: 200px; }
+  #minimap { width: 200px; height: 200px; border: 3px solid rgba(255, 255, 255, 0.85); border-radius: 6px; background: #1b3a5c; display: block; }
+  #info { display: flex; justify-content: space-between; margin-top: 6px; font-size: 14px; }
+  #storm-line { margin-top: 2px; font-size: 13px; color: #fff; text-align: right; }
+  #feed { position: fixed; top: 16px; left: 16px; width: 360px; font-size: 13px; }
+  #feed div { margin-bottom: 3px; padding: 3px 8px; background: rgba(13, 20, 38, 0.55); border-radius: 4px; width: fit-content; }
+  #toasts { position: fixed; left: 16px; bottom: 120px; font-size: 14px; color: #b2f2bb; }
+  #vitals { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); width: min(420px, 60vw); }
+  .bar { position: relative; height: 18px; margin-top: 5px; background: rgba(13, 20, 38, 0.65); border-radius: 3px; overflow: hidden; }
+  .bar span { position: absolute; inset: 0 auto 0 0; }
+  .bar b { position: relative; padding-left: 8px; font-size: 13px; line-height: 18px; }
+  #shield-fill { background: #4dabf7; }
+  #health-fill { background: #51cf66; }
+  #weapons { position: fixed; right: 16px; bottom: 18px; text-align: right; }
+  #ammo { font-size: 26px; margin-bottom: 4px; }
+  #ammo small { font-size: 15px; color: #c9d4f2; }
+  #slots { display: flex; gap: 6px; pointer-events: auto; }
+  #slots div { width: 64px; height: 50px; padding: 4px; box-sizing: border-box; background: rgba(13, 20, 38, 0.6); border: 2px solid rgba(255, 255, 255, 0.25); border-radius: 5px; font-size: 10px; line-height: 1.15; text-align: left; overflow: hidden; }
+  #slots div.on { border-color: #ffd43b; background: rgba(255, 212, 59, 0.18); }
+  #slots div i { display: block; font-style: normal; color: #9fb4ff; }
+  #menu, #end { background: rgba(8, 12, 24, 0.78); }
+  .menu-box { min-width: 300px; display: flex; flex-direction: column; gap: 10px; }
+  .menu-box h2 { margin: 0 0 12px; font-size: 30px; letter-spacing: 3px; text-transform: uppercase; }
+  .item { padding: 12px 20px; font: 700 16px system-ui, sans-serif; color: #e8eefc; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 6px; cursor: pointer; text-align: center; }
+  .item:hover { background: rgba(255, 255, 255, 0.16); }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 0; text-align: left; }
+  .row input[type=range] { width: 160px; }
+  .row select { background: #1b2540; color: #e8eefc; border: 1px solid #3a4a75; border-radius: 4px; padding: 4px; }
+  #controls-list { text-align: left; line-height: 2; }
+  #end h1 { margin: 0; font-size: 52px; font-weight: 900; letter-spacing: 2px; }
+  #end h1.win { color: #ffd43b; }
+  #end p { margin: 8px 0 28px; font-size: 18px; color: #c9d4f2; }
+  #end .menu-box { flex-direction: row; justify-content: center; }
+  #touch-buttons { position: fixed; right: 18px; bottom: 120px; display: none; flex-wrap: wrap; width: 170px; gap: 12px; justify-content: flex-end; z-index: 6; }
+  .touch #touch-buttons.on { display: flex; }
+  #touch-buttons button, #menu-button { width: 72px; height: 72px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.4); background: rgba(13, 20, 38, 0.55); color: #fff; font: 700 13px system-ui, sans-serif; touch-action: none; }
+  #touch-buttons #t-fire { width: 96px; height: 96px; background: rgba(220, 50, 50, 0.55); }
+  #menu-button { position: fixed; left: 12px; top: 12px; width: 56px; height: 40px; border-radius: 8px; display: none; z-index: 6; }
+  .touch #menu-button.on { display: block; }
+  .touch #weapons { bottom: 12px; }
+  .touch #feed { top: 60px; }
+  .touch #minimap-box { width: 140px; }
+  .touch #minimap { width: 140px; height: 140px; }
 </style>
 </head>
 <body>
 <canvas id="view"></canvas>
 <div id="hud" class="panel">loading</div>
-<div id="help" class="panel">Click to look with the mouse. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly, <kbd>Space</kbd>/<kbd>E</kbd> up, <kbd>Q</kbd>/<kbd>C</kbd> down, <kbd>Shift</kbd> fast, <kbd>Esc</kbd> release the mouse.</div>
 <div id="files" class="panel"><div id="who"><span id="account">Checking your sign-in...</span> <a id="sign-out" href="/portal/">Sign out</a></div><h2>Hosted game files</h2><div id="summary">connecting...</div><div id="metrics"></div><canvas id="thumb"></canvas><div id="log"></div></div>
-<div id="match" class="panel"><h2>Match</h2><div id="match-state">connecting...</div><div id="feed"></div></div>
+<div id="match" class="panel"><h2>Match</h2><div id="match-state">connecting...</div><div id="match-feed"></div></div>
+<div id="game-hud" class="hidden">
+  <div id="storm-tint" class="hidden"></div>
+  <div id="hurt" class="hidden"></div>
+  <div id="crosshair"></div>
+  <div id="prompt" class="hidden"></div>
+  <div id="feed"></div>
+  <div id="toasts"></div>
+  <div id="minimap-box"><canvas id="minimap" width="400" height="400"></canvas><div id="info"><span id="left"></span><span id="kills"></span></div><div id="storm-line"></div></div>
+  <div id="vitals"><div class="bar"><span id="shield-fill"></span><b id="shield-text"></b></div><div class="bar"><span id="health-fill"></span><b id="health-text"></b></div></div>
+  <div id="weapons"><div id="ammo"></div><div id="slots"></div></div>
+</div>
 <div id="stick"></div><div id="knob"></div>
 <div id="lift"><button id="up">Up</button><button id="down">Down</button></div>
-<div id="status">Loading the island...</div>
+<div id="touch-buttons"><button id="t-reload">Reload</button><button id="t-use">Use</button><button id="t-jump">Jump</button><button id="t-fire">Fire</button></div>
+<button id="menu-button">Menu</button>
+<div id="loading" class="screen">
+  <h1>RETRORA</h1>
+  <div class="sub">FORTNITE 1.8.1 BATTLE ROYALE</div>
+  <div id="bar"><div id="bar-fill"></div></div>
+  <div id="load-text">Checking your sign-in</div>
+  <button id="drop" class="big hidden">Click to drop</button>
+</div>
+<div id="menu" class="screen hidden">
+  <div id="menu-main" class="menu-box"><h2>Paused</h2><button class="item" id="m-resume">Resume</button><button class="item" id="m-settings">Settings</button><button class="item" id="m-controls">Controls</button><button class="item" id="m-leave">Leave match</button><button class="item" id="m-signout">Sign out</button></div>
+  <div id="menu-settings" class="menu-box hidden"><h2>Settings</h2>
+    <label class="row">Mouse sensitivity <input id="s-sens" type="range" min="0.2" max="3" step="0.05"></label>
+    <label class="row">Invert Y <input id="s-invert" type="checkbox"></label>
+    <label class="row">Field of view <input id="s-fov" type="range" min="55" max="100" step="1"></label>
+    <label class="row">Graphics quality <select id="s-quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+    <button class="item" data-back>Back</button></div>
+  <div id="menu-controls" class="menu-box hidden"><h2>Controls</h2>
+    <div id="controls-list"><div><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> Move</div><div><kbd>Shift</kbd> Sprint, <kbd>Ctrl</kbd> Crouch, <kbd>Space</kbd> Jump, leave the bus, open the glider</div><div><kbd>Left click</kbd> Fire, <kbd>R</kbd> Reload, <kbd>E</kbd> Open or pick up</div><div><kbd>1</kbd> to <kbd>5</kbd> or the wheel Switch weapon, <kbd>F</kbd> Pickaxe</div><div><kbd>Esc</kbd> Menu</div></div>
+    <button class="item" data-back>Back</button></div>
+</div>
+<div id="end" class="screen hidden">
+  <h1 id="end-title"></h1>
+  <p id="end-text"></p>
+  <div class="menu-box"><button class="big" id="e-again">Play again</button><button class="item" id="e-back">Back to seasons</button></div>
+</div>
 <script type="module">
 let engine = null;
 
-const BUILD = "23d23e2533b7";
+const BUILD = "1e4e2f048fbe";
 const API = "https://api.retrora.org";
 const KEYS = ["retrora.access", "retrora.refresh", "retrora.user"];
 
@@ -132,17 +228,44 @@ const files = params.get("files") || "/gamefiles/1.8.1/";
 const useCache = params.get("cache") !== "0";
 const forceGl = params.get("gl") === "1";
 const streamWorld = params.get("world") !== "0";
-const budgetMb = Number(params.get("budget") || 1536);
-const radius = Number(params.get("radius") || 40000);
 const touch = params.get("touch") === "1" || (params.get("touch") !== "0" && matchMedia("(pointer: coarse)").matches);
 const terrainUrls = [params.get("data") || new URL("heights-1.8.1.bin", new URL(files, location.href)).href];
 const bridgeUrl = /^wss?:\/\//.test(params.get("bridge") || "") ? params.get("bridge") : null;
-const state = { view: null, source: null, firstAsset: null, error: null, stats: null, match: null };
+const flyMode = params.get("fly") === "1" || Boolean(bridgeUrl);
+const stormSpeed = Math.min(20, Math.max(0.1, Number(params.get("storm") || 1)));
+const botCount = Math.min(99, Math.max(0, Math.round(Number(params.get("bots") || 24))));
+const SETTINGS_KEY = "retrora.settings";
+const QUALITY = { low: { scale: 0.6, budget: 768, radius: 25000 }, medium: { scale: 0.85, budget: 1536, radius: 40000 }, high: { scale: 1, budget: 2048, radius: 55000 } };
+const state = { view: null, source: null, firstAsset: null, error: null, stats: null, match: null, hud: null, playing: false, ended: false, menu: false, actors: null, user: null, timings: {} };
 window.retrora = state;
 
+function loadSettings() {
+  const defaults = { sens: 1, invert: false, fov: 70, quality: touch ? "low" : "medium" };
+  try { return Object.assign(defaults, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")); } catch (e) { return defaults; }
+}
+
+const settings = loadSettings();
+
+function saveSettings() {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
+}
+
+function applySettings(view) {
+  view.set_sensitivity(Number(settings.sens) || 1);
+  view.set_invert_y(Boolean(settings.invert));
+  view.set_fov(Number(settings.fov) || 70);
+  view.set_render_scale((QUALITY[settings.quality] || QUALITY.medium).scale);
+}
+
+function progress(fraction, text) {
+  $("bar-fill").style.width = Math.round(fraction * 100) + "%";
+  if (text) $("load-text").textContent = text;
+  state.timings[text || "step"] = Math.round(performance.now());
+}
+
 function fail(message) {
-  $("status").textContent = message;
-  $("status").classList.remove("hidden");
+  $("loading").classList.remove("hidden");
+  $("load-text").textContent = message;
 }
 
 function log(text, kind) {
@@ -194,6 +317,12 @@ function showMetrics() {
     for (const e of w.errors) lines.push("error: " + e);
   }
   if (performance.memory) lines.push(`JS heap ${mb(performance.memory.usedJSHeapSize)}`);
+  const d = JSON.parse(state.view.debug_state());
+  if (d) {
+    lines.push(`you at ${d.pos.map(Math.round).join(", ")}, ${d.bots_alive} bots alive, ${d.items} items`);
+    if (d.bot) lines.push(`nearest bot ${d.bot.name} ${d.bot.distance} away`);
+    if (d.item) lines.push(`nearest ${d.item.kind} ${d.item.distance} away`);
+  }
   $("metrics").textContent = lines.join("\n");
 }
 
@@ -209,7 +338,7 @@ function showMatch() {
   if (m.error || m.reason) lines.push(m.error || m.reason);
   $("match-state").textContent = lines.join("\n");
   $("match-state").style.whiteSpace = "pre-line";
-  $("feed").replaceChildren(...m.feed.map((text) => {
+  $("match-feed").replaceChildren(...m.feed.map((text) => {
     const line = document.createElement("div");
     line.textContent = text;
     return line;
@@ -235,6 +364,7 @@ function joinMatch(view, user) {
 
 async function startTerrainWith(gl) {
   engine = await loadEngine(gl);
+  progress(0.3, "Building the island");
   let lastError = null;
   for (const url of terrainUrls) {
     try {
@@ -281,8 +411,12 @@ async function loadHostedFiles(view) {
   state.source = source;
   flushLog(source);
   log(`library ready in ${Math.round(performance.now() - started)} ms`, "ok");
+  progress(0.7, "Loading the map");
   summary(source);
   if (streamWorld) {
+    const quality = QUALITY[settings.quality] || QUALITY.medium;
+    const budgetMb = Number(params.get("budget") || quality.budget);
+    const radius = Number(params.get("radius") || quality.radius);
     view.stream(source, budgetMb, radius);
     log(`streaming the island within ${radius} units, budget ${budgetMb} MB`, "ok");
   }
@@ -337,33 +471,275 @@ function wireTouch(view) {
     $(id).addEventListener("pointerdown", (e) => { e.preventDefault(); view.set_lift(value); });
     for (const end of ["pointerup", "pointercancel", "pointerleave"]) $(id).addEventListener(end, () => view.set_lift(0));
   }
+  const hold = (id, down, up) => {
+    $(id).addEventListener("pointerdown", (e) => { e.preventDefault(); $(id).setPointerCapture(e.pointerId); down(); });
+    for (const end of ["pointerup", "pointercancel"]) $(id).addEventListener(end, up);
+  };
+  hold("t-fire", () => view.set_fire(true), () => view.set_fire(false));
+  for (const [id, code] of [["t-jump", "Space"], ["t-use", "KeyE"], ["t-reload", "KeyR"]]) hold(id, () => view.key(code, true), () => view.key(code, false));
+  $("menu-button").addEventListener("click", () => openMenu());
+}
+
+function lockPointer() {
+  if (touch) return;
+  try {
+    const request = $("view").requestPointerLock();
+    if (request && request.catch) request.catch(() => {});
+  } catch (e) {}
+}
+
+function clock(seconds) {
+  const s = Math.max(0, Math.ceil(seconds));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+
+function element(tag, text, className) {
+  const el = document.createElement(tag);
+  if (text != null) el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
+
+function drawMinimap(h) {
+  const canvas = $("minimap"), ctx = canvas.getContext("2d"), W = canvas.width;
+  const wide = h.phase === "bus" || h.phase === "skydive";
+  const span = wide ? MAP.size : 30000;
+  const [px, py] = h.pos;
+  const x0 = wide ? MAP.x0 : px - span / 2, y0 = wide ? MAP.y0 : py - span / 2;
+  const toX = (x) => (x - x0) / span * W, toY = (y) => (y - y0) / span * W;
+  ctx.fillStyle = "#1b3a5c";
+  ctx.fillRect(0, 0, W, W);
+  const img = $("thumb");
+  if (state.firstAsset && img.width) {
+    const k = img.width / MAP.size;
+    ctx.drawImage(img, (x0 - MAP.x0) * k, (y0 - MAP.y0) * k, span * k, span * k, 0, 0, W, W);
+  }
+  const s = h.storm;
+  if (s) {
+    ctx.beginPath();
+    ctx.rect(0, 0, W, W);
+    ctx.arc(toX(s.center[0]), toY(s.center[1]), Math.max(0.5, s.radius / span * W), 0, Math.PI * 2, true);
+    ctx.fillStyle = "rgba(130, 70, 220, 0.45)";
+    ctx.fill("evenodd");
+    ctx.beginPath();
+    ctx.arc(toX(s.next_center[0]), toY(s.next_center[1]), Math.max(0.5, s.next_radius / span * W), 0, Math.PI * 2);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+  if (!h.bus.done) {
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.moveTo(toX(h.bus.from[0]), toY(h.bus.from[1]));
+    ctx.lineTo(toX(h.bus.to[0]), toY(h.bus.to[1]));
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.save();
+  ctx.translate(toX(px), toY(py));
+  ctx.rotate(h.yaw * Math.PI / 180);
+  ctx.beginPath();
+  ctx.moveTo(14, 0);
+  ctx.lineTo(-9, -9);
+  ctx.lineTo(-4, 0);
+  ctx.lineTo(-9, 9);
+  ctx.closePath();
+  ctx.fillStyle = "#ffd43b";
+  ctx.strokeStyle = "#10162a";
+  ctx.lineWidth = 2;
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function stormLine(s) {
+  if (!s) return "";
+  if (s.phase >= 6) return "Final circle";
+  return (s.shrinking ? "Storm closing " : "Storm shrinks in ") + clock(s.ends_in);
+}
+
+function renderSlots(h) {
+  $("slots").replaceChildren(...h.slots.map((slot, i) => {
+    const box = element("div", null, i === h.slot ? "on" : "");
+    box.append(element("i", i === 0 ? "F" : String(i)), element("span", slot.name || ""));
+    if (slot.loaded != null) box.append(element("i", String(slot.loaded)));
+    box.addEventListener("pointerdown", () => { const code = i === 0 ? "KeyF" : "Digit" + i; state.view.key(code, true); state.view.key(code, false); });
+    return box;
+  }));
+}
+
+function renderPrompt(h) {
+  const prompt = $("prompt");
+  const text = h.prompt || (h.phase === "bus" ? "Jump" : "");
+  prompt.classList.toggle("hidden", !text);
+  if (!text) return;
+  const children = touch ? [text] : [element("kbd", h.prompt ? "E" : "Space"), text];
+  prompt.replaceChildren(...children);
+}
+
+function renderHud() {
+  if (!state.playing || !state.view) return;
+  const h = JSON.parse(state.view.hud_state());
+  state.hud = h;
+  if (!h) return;
+  $("shield-fill").style.width = (h.shield / h.max_shield * 100) + "%";
+  $("shield-text").textContent = h.shield;
+  $("health-fill").style.width = (h.health / h.max_health * 100) + "%";
+  $("health-text").textContent = h.health;
+  $("left").textContent = `${h.players_left} left`;
+  $("kills").textContent = `${h.kills} ${h.kills === 1 ? "elimination" : "eliminations"}`;
+  $("storm-line").textContent = stormLine(h.storm);
+  const ammo = $("ammo");
+  if (h.reloading) ammo.replaceChildren(element("small", "Reloading"));
+  else if (h.magazine) ammo.replaceChildren(String(h.loaded ?? 0), element("small", ` / ${h.reserve ?? 0}`));
+  else ammo.replaceChildren(element("small", h.weapon));
+  renderSlots(h);
+  $("feed").replaceChildren(...h.feed.slice(-5).map((line) => element("div", line)));
+  $("toasts").replaceChildren(...h.toasts.map((line) => element("div", line)));
+  renderPrompt(h);
+  $("crosshair").classList.toggle("hidden", h.phase !== "ground");
+  $("crosshair").classList.toggle("hit", h.hit);
+  $("hurt").classList.toggle("hidden", !h.hurt);
+  const outside = h.storm && Math.hypot(h.pos[0] - h.storm.center[0], h.pos[1] - h.storm.center[1]) > h.storm.radius && h.phase !== "bus";
+  $("storm-tint").classList.toggle("hidden", !outside);
+  drawMinimap(h);
+  if (h.ended && !state.ended) showEnd(h.ended);
+}
+
+function hudLoop() {
+  try { renderHud(); } catch (e) { log("hud: " + (e && e.message ? e.message : e), "bad"); }
+  requestAnimationFrame(hudLoop);
+}
+
+function showPanel(id) {
+  for (const panel of ["menu-main", "menu-settings", "menu-controls"]) $(panel).classList.toggle("hidden", panel !== id);
+}
+
+function openMenu() {
+  if (!state.playing || state.ended || state.menu) return;
+  state.menu = true;
+  state.menuOpenedAt = performance.now();
+  state.view.pause(true);
+  showPanel("menu-main");
+  $("menu").classList.remove("hidden");
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
+function resume() {
+  if (!state.menu) return;
+  state.menu = false;
+  $("menu").classList.add("hidden");
+  state.view.pause(false);
+  lockPointer();
+}
+
+function showEnd(e) {
+  state.ended = true;
+  state.menu = false;
+  state.timings.end = Math.round(performance.now());
+  if (document.pointerLockElement) document.exitPointerLock();
+  $("menu").classList.add("hidden");
+  $("touch-buttons").classList.remove("on");
+  $("end-title").textContent = e.won ? "#1 Victory Royale" : `Eliminated by ${e.by || "the storm"}`;
+  $("end-title").classList.toggle("win", e.won);
+  const kills = `${e.kills} ${e.kills === 1 ? "elimination" : "eliminations"}`;
+  $("end-text").textContent = e.won ? kills : `Placed #${e.place}, ${kills}`;
+  $("end").classList.remove("hidden");
+}
+
+function startMatch() {
+  const seed = Math.floor(Math.random() * 1e9) + 1;
+  state.view.start_solo(state.actors, seed, botCount, stormSpeed, state.user);
+  applySettings(state.view);
+  state.playing = true;
+  state.ended = false;
+  state.menu = false;
+  for (const id of ["loading", "end", "menu"]) $(id).classList.add("hidden");
+  $("game-hud").classList.remove("hidden");
+  $("touch-buttons").classList.add("on");
+  $("menu-button").classList.add("on");
+  state.timings.drop = Math.round(performance.now());
+  lockPointer();
+}
+
+function wireMenus() {
+  $("m-resume").addEventListener("click", resume);
+  $("m-settings").addEventListener("click", () => showPanel("menu-settings"));
+  $("m-controls").addEventListener("click", () => showPanel("menu-controls"));
+  $("m-leave").addEventListener("click", () => { state.view.leave_solo(); location.assign("/portal/"); });
+  $("m-signout").addEventListener("click", () => { forget(); location.assign("/portal/"); });
+  for (const back of document.querySelectorAll("[data-back]")) back.addEventListener("click", () => showPanel("menu-main"));
+  $("e-again").addEventListener("click", () => { state.view.leave_solo(); startMatch(); });
+  $("e-back").addEventListener("click", () => location.assign("/portal/"));
+  $("s-sens").value = settings.sens;
+  $("s-invert").checked = Boolean(settings.invert);
+  $("s-fov").value = settings.fov;
+  $("s-quality").value = settings.quality;
+  const changed = () => {
+    settings.sens = Number($("s-sens").value);
+    settings.invert = $("s-invert").checked;
+    settings.fov = Number($("s-fov").value);
+    settings.quality = $("s-quality").value;
+    saveSettings();
+    if (state.view) applySettings(state.view);
+  };
+  for (const id of ["s-sens", "s-invert", "s-fov", "s-quality"]) $(id).addEventListener("input", changed);
+  document.addEventListener("pointerlockchange", () => {
+    if (document.pointerLockElement) { state.locked = true; return; }
+    if (state.locked && state.playing && !state.ended) openMenu();
+    state.locked = false;
+  });
+  addEventListener("keydown", (e) => {
+    if (e.code === "F3") {
+      e.preventDefault();
+      document.body.classList.toggle("debug");
+      return;
+    }
+    if (e.code !== "Escape" || !state.playing || state.ended) return;
+    if (!state.menu) {
+      openMenu();
+      return;
+    }
+    if (performance.now() - state.menuOpenedAt < 300) return;
+    if ($("menu-main").classList.contains("hidden")) showPanel("menu-main");
+    else resume();
+  });
 }
 
 $("files").querySelector("h2").addEventListener("click", () => $("files").classList.toggle("collapsed"));
 
+progress(0.05, "Checking your sign-in");
 const user = await signedIn();
 if (user === null) {
   toPortal();
   throw new Error("not signed in");
 }
+state.user = user === "local test" ? "Tester" : user;
 $("account").textContent = `Signed in as ${user}`;
 $("sign-out").addEventListener("click", (e) => {
   e.preventDefault();
   forget();
   location.assign("/portal/");
 });
+wireMenus();
 
+progress(0.15, "Loading the engine");
+const actorsText = flyMode ? Promise.resolve(null) : fetch(`./map-actors-1.8.1.json?v=${BUILD}`).then((r) => (r.ok ? r.text() : null)).catch(() => null);
 try {
   state.view = await startTerrain();
+  applySettings(state.view);
   startCamera(state.view);
   if (touch) wireTouch(state.view);
-  if (bridgeUrl) joinMatch(state.view, user === "local test" ? "Tester" : user);
-  $("status").classList.add("hidden");
+  if (flyMode) document.body.classList.add("fly");
+  if (bridgeUrl) joinMatch(state.view, state.user);
   setInterval(showMetrics, 500);
 } catch (e) {
   fail("Could not show the island: " + (e && e.message ? e.message : e));
 }
 if (state.view) {
+  progress(0.45, "Opening the game files");
   try {
     await loadHostedFiles(state.view);
   } catch (e) {
@@ -372,6 +748,17 @@ if (state.view) {
     log("hosted files: " + state.error, "bad");
     $("summary").textContent = `Could not use the hosted files at ${files}; showing the baked terrain only.`;
   }
+  progress(0.9, "Placing chests and bots");
+  state.actors = await actorsText;
+  progress(1, "Ready");
+  $("drop").textContent = flyMode ? "Click to explore" : "Click to drop";
+  $("drop").classList.remove("hidden");
+  $("drop").addEventListener("click", () => {
+    if (!flyMode) return startMatch();
+    $("loading").classList.add("hidden");
+    lockPointer();
+  });
+  hudLoop();
 }
 </script>
 </body>

@@ -8,15 +8,23 @@
 //! 4. `texture_rgba(uasset, uexp, ubulk)` decodes the minimap.
 
 pub mod bridge;
+pub mod cosmetics;
+pub mod game;
 pub mod island;
+pub mod materials;
 pub mod mesh;
 pub mod pak;
 pub mod package;
+pub mod player;
 pub mod remote;
 pub mod scene;
 pub mod skeletal;
+pub mod solo;
 pub mod stream;
 pub mod terrain;
+#[cfg(test)]
+mod tests_support;
+pub mod weapons;
 
 #[cfg(target_arch = "wasm32")]
 mod gpu;

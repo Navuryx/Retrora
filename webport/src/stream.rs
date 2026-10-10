@@ -1,7 +1,10 @@
+use crate::materials::{self, Chain, MaterialInfo, Surface};
 use crate::mesh;
 use crate::package::{Package, Value};
 use crate::scene::{self, Scene, Xform};
 use std::collections::{HashMap, HashSet};
+
+pub const WATER_TINT: [f32; 4] = [-1.0, 0.0, 0.0, 1.0];
 
 pub const DEFAULT_BUDGET: u64 = 1536 * 1024 * 1024;
 pub const DEFAULT_RADIUS: f32 = 40_000.0;
@@ -158,6 +161,7 @@ enum Load {
 struct Section {
     first: [u32; 2],
     count: [u32; 2],
+    slot: usize,
     material: Option<String>,
 }
 
@@ -165,6 +169,7 @@ struct MeshEntry {
     path: String,
     placements: Vec<Xform>,
     skins: Vec<Option<String>>,
+    overrides: Vec<usize>,
     load: Load,
     nearest: f32,
     radius: f32,
@@ -184,6 +189,12 @@ struct TextureEntry {
 enum Lookup {
     Busy,
     Done(Option<String>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum MaterialLookup {
+    Busy,
+    Done(Option<MaterialInfo>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -210,7 +221,9 @@ pub struct Streamer {
     class_needs: HashMap<String, Vec<[f32; 3]>>,
     meshes: Vec<MeshEntry>,
     mesh_ids: HashMap<String, usize>,
-    materials: HashMap<String, Lookup>,
+    materials: HashMap<String, MaterialLookup>,
+    override_sets: Vec<Vec<Option<String>>>,
+    override_ids: HashMap<Vec<Option<String>>, usize>,
     skins: HashMap<String, Lookup>,
     textures: Vec<TextureEntry>,
     texture_ids: HashMap<String, usize>,

@@ -28,7 +28,7 @@ sha1 = "0.10"
 wgpu = { version = "30", default-features = false, features = ["std", "webgpu", "wgsl"] }
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "Response", "KeyboardEvent", "MouseEvent", "Navigator", "Event", "EventTarget", "Node", "Request", "RequestInit", "RequestMode", "Headers", "AbortController", "AbortSignal", "Cache", "CacheStorage", "ResponseInit", "Performance", "WebSocket", "MessageEvent", "CloseEvent", "BinaryType"] }
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "Response", "KeyboardEvent", "MouseEvent", "WheelEvent", "Navigator", "Event", "EventTarget", "Node", "Request", "RequestInit", "RequestMode", "Headers", "AbortController", "AbortSignal", "Cache", "CacheStorage", "ResponseInit", "Performance", "WebSocket", "MessageEvent", "CloseEvent", "BinaryType"] }
 
 [profile.release]
 opt-level = 3

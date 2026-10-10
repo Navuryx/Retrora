@@ -1,0 +1,435 @@
+use crate::bridge::{Actor, ActorKind};
+use crate::terrain::{Camera, HeightMap};
+use crate::weapons::Inventory;
+
+pub const HEIGHT: f32 = 180.0;
+pub const RADIUS: f32 = 40.0;
+pub const EYE: f32 = 160.0;
+pub const CROUCH_EYE: f32 = 110.0;
+pub const GRAVITY: f32 = 2_000.0;
+pub const JUMP_SPEED: f32 = 720.0;
+pub const RUN_SPEED: f32 = 450.0;
+pub const SPRINT_SPEED: f32 = 650.0;
+pub const CROUCH_SPEED: f32 = 220.0;
+pub const SKYDIVE_FALL: f32 = 3_200.0;
+pub const SKYDIVE_SPEED: f32 = 1_800.0;
+pub const GLIDE_FALL: f32 = 900.0;
+pub const GLIDE_SPEED: f32 = 1_500.0;
+pub const GLIDE_HEIGHT: f32 = 3_500.0;
+pub const MAX_HEALTH: f32 = 100.0;
+pub const MAX_SHIELD: f32 = 100.0;
+pub const LOOK_DEGREES_PER_PIXEL: f32 = 0.12;
+const MAX_DT: f32 = 0.1;
+const MAX_PITCH: f32 = 80.0;
+
+pub struct Terrain {
+    pub map: HeightMap,
+    pub sea: f32,
+    pub highest: f32,
+}
+
+impl Terrain {
+    pub fn new(map: HeightMap) -> Terrain {
+        let sea = map.sea_level();
+        let highest = map.highest();
+        Terrain { map, sea, highest }
+    }
+
+    pub fn water(&self, x: f32, y: f32) -> bool {
+        self.map.ground_at(x, y).is_none()
+    }
+
+    pub fn floor(&self, x: f32, y: f32) -> f32 {
+        self.map.height_at(x, y).unwrap_or(self.sea).max(self.sea)
+    }
+
+    pub fn clear_line(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        let length = ((to[0] - from[0]).powi(2) + (to[1] - from[1]).powi(2)).sqrt();
+        let samples = (length / (self.map.step * 0.5)).ceil().max(1.0) as u32;
+        (1..samples).all(|k| {
+            let t = k as f32 / samples as f32;
+            let p = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t];
+            p[2] > self.floor(p[0], p[1])
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Bus,
+    Skydive,
+    Glide,
+    Ground,
+}
+
+impl Phase {
+    pub fn name(self) -> &'static str {
+        match self {
+            Phase::Bus => "bus",
+            Phase::Skydive => "skydive",
+            Phase::Glide => "glide",
+            Phase::Ground => "ground",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Input {
+    pub forward: f32,
+    pub right: f32,
+    pub sprint: bool,
+    pub crouch: bool,
+    pub jump: bool,
+}
+
+impl Input {
+    pub fn from_keys(held: impl Fn(&str) -> bool) -> Input {
+        let any = |codes: &[&str]| codes.iter().any(|c| held(c));
+        let axis = |plus: &[&str], minus: &[&str]| (any(plus) as i32 - any(minus) as i32) as f32;
+        Input {
+            forward: axis(&["KeyW", "ArrowUp"], &["KeyS", "ArrowDown"]),
+            right: axis(&["KeyD", "ArrowRight"], &["KeyA", "ArrowLeft"]),
+            sprint: any(&["ShiftLeft", "ShiftRight"]),
+            crouch: any(&["ControlLeft", "ControlRight", "KeyC"]),
+            jump: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Player {
+    pub id: u32,
+    pub name: String,
+    pub pos: [f32; 3],
+    pub vel: [f32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub phase: Phase,
+    pub on_ground: bool,
+    pub crouched: bool,
+    pub health: f32,
+    pub shield: f32,
+    pub alive: bool,
+    pub inventory: Inventory,
+    pub kills: u32,
+    pub eliminated_by: Option<String>,
+    pub place: Option<u32>,
+    pub hurt_at: f32,
+}
+
+impl Player {
+    pub fn new(id: u32, name: &str) -> Player {
+        Player {
+            id,
+            name: name.to_string(),
+            pos: [0.0; 3],
+            vel: [0.0; 3],
+            yaw: 0.0,
+            pitch: -10.0,
+            phase: Phase::Bus,
+            on_ground: false,
+            crouched: false,
+            health: MAX_HEALTH,
+            shield: 0.0,
+            alive: true,
+            inventory: Inventory::default(),
+            kills: 0,
+            eliminated_by: None,
+            place: None,
+            hurt_at: f32::NEG_INFINITY,
+        }
+    }
+
+    pub fn standing(id: u32, name: &str, pos: [f32; 3]) -> Player {
+        Player { pos, phase: Phase::Ground, on_ground: true, ..Player::new(id, name) }
+    }
+
+    pub fn look(&mut self, dx: f32, dy: f32) {
+        self.yaw = (self.yaw + dx * LOOK_DEGREES_PER_PIXEL).rem_euclid(360.0);
+        self.pitch = (self.pitch - dy * LOOK_DEGREES_PER_PIXEL).clamp(-MAX_PITCH, MAX_PITCH);
+    }
+
+    pub fn ride(&mut self, bus: [f32; 3]) {
+        if self.phase == Phase::Bus {
+            self.pos = bus;
+            self.vel = [0.0; 3];
+        }
+    }
+
+    pub fn jump_out(&mut self) {
+        if self.phase == Phase::Bus {
+            self.phase = Phase::Skydive;
+        }
+    }
+
+    fn wish(&self, input: &Input) -> [f32; 2] {
+        let (s, c) = self.yaw.to_radians().sin_cos();
+        let (f, r) = (input.forward.clamp(-1.0, 1.0), input.right.clamp(-1.0, 1.0));
+        let w = [c * f - s * r, s * f + c * r];
+        let len = (w[0] * w[0] + w[1] * w[1]).sqrt();
+        if len > 1.0 {
+            [w[0] / len, w[1] / len]
+        } else {
+            w
+        }
+    }
+
+    pub fn update(&mut self, input: &Input, dt: f32, terrain: &Terrain) {
+        let dt = dt.clamp(0.0, MAX_DT);
+        if !self.alive || dt == 0.0 {
+            return;
+        }
+        let wish = self.wish(input);
+        match self.phase {
+            Phase::Bus => {
+                if input.jump {
+                    self.jump_out();
+                }
+            }
+            Phase::Skydive | Phase::Glide => {
+                let (speed, fall) = if self.phase == Phase::Skydive { (SKYDIVE_SPEED, SKYDIVE_FALL) } else { (GLIDE_SPEED, GLIDE_FALL) };
+                self.vel = [wish[0] * speed, wish[1] * speed, -fall];
+                for k in 0..3 {
+                    self.pos[k] += self.vel[k] * dt;
+                }
+                let floor = terrain.floor(self.pos[0], self.pos[1]);
+                if self.phase == Phase::Skydive && (input.jump || self.pos[2] - floor <= GLIDE_HEIGHT) {
+                    self.phase = Phase::Glide;
+                }
+                if self.pos[2] <= floor {
+                    self.land(floor);
+                }
+            }
+            Phase::Ground => self.walk(input, wish, dt, terrain),
+        }
+    }
+
+    fn land(&mut self, floor: f32) {
+        self.pos[2] = floor;
+        self.vel = [0.0; 3];
+        self.phase = Phase::Ground;
+        self.on_ground = true;
+    }
+
+    fn walk(&mut self, input: &Input, wish: [f32; 2], dt: f32, terrain: &Terrain) {
+        self.crouched = input.crouch && self.on_ground;
+        let speed = if self.crouched {
+            CROUCH_SPEED
+        } else if input.sprint {
+            SPRINT_SPEED
+        } else {
+            RUN_SPEED
+        };
+        let step = [wish[0] * speed * dt, wish[1] * speed * dt];
+        let in_water = terrain.water(self.pos[0], self.pos[1]);
+        let allowed = |x: f32, y: f32| in_water || !terrain.water(x, y);
+        let (x, y) = (self.pos[0], self.pos[1]);
+        if allowed(x + step[0], y + step[1]) {
+            self.pos[0] += step[0];
+            self.pos[1] += step[1];
+        } else if allowed(x + step[0], y) {
+            self.pos[0] += step[0];
+        } else if allowed(x, y + step[1]) {
+            self.pos[1] += step[1];
+        }
+        self.vel[0] = (self.pos[0] - x) / dt;
+        self.vel[1] = (self.pos[1] - y) / dt;
+        let floor = terrain.floor(self.pos[0], self.pos[1]);
+        if self.on_ground && input.jump {
+            self.vel[2] = JUMP_SPEED;
+            self.on_ground = false;
+        }
+        if self.on_ground {
+            self.pos[2] = floor;
+            self.vel[2] = 0.0;
+            return;
+        }
+        self.vel[2] -= GRAVITY * dt;
+        self.pos[2] += self.vel[2] * dt;
+        if self.pos[2] <= floor {
+            self.land(floor);
+        }
+    }
+
+    pub fn damage(&mut self, amount: f32, through_shield: bool, now: f32) -> bool {
+        if !self.alive || amount <= 0.0 {
+            return false;
+        }
+        let mut left = amount;
+        if !through_shield {
+            let absorbed = left.min(self.shield);
+            self.shield -= absorbed;
+            left -= absorbed;
+        }
+        self.health = (self.health - left).max(0.0);
+        self.hurt_at = now;
+        if self.health <= 0.0 {
+            self.alive = false;
+            self.shield = 0.0;
+            return true;
+        }
+        false
+    }
+
+    pub fn add_shield(&mut self, amount: f32) {
+        self.shield = (self.shield + amount).min(MAX_SHIELD);
+    }
+
+    pub fn eye(&self) -> [f32; 3] {
+        let eye = if self.crouched { CROUCH_EYE } else { EYE };
+        [self.pos[0], self.pos[1], self.pos[2] + eye]
+    }
+
+    pub fn camera(&self, terrain: &Terrain, fov_y: f32) -> Camera {
+        let (back, up, side) = match self.phase {
+            Phase::Bus => (1_600.0, 500.0, 0.0),
+            Phase::Skydive | Phase::Glide => (520.0, 140.0, 0.0),
+            Phase::Ground => (280.0, 10.0, 60.0),
+        };
+        let mut camera = Camera { position: [0.0; 3], yaw: self.yaw, pitch: self.pitch, fov_y, near: 10.0 };
+        let (f, r) = (camera.forward(), camera.right());
+        let target = self.eye();
+        for k in 0..3 {
+            camera.position[k] = target[k] - f[k] * back + r[k] * side;
+        }
+        camera.position[2] += up;
+        let floor = terrain.floor(camera.position[0], camera.position[1]) + 40.0;
+        camera.position[2] = camera.position[2].max(floor);
+        camera
+    }
+
+    pub fn camera_back(&self) -> f32 {
+        match self.phase {
+            Phase::Bus => 1_600.0,
+            Phase::Skydive | Phase::Glide => 520.0,
+            Phase::Ground => 280.0,
+        }
+    }
+
+    pub fn actor(&self, kind: ActorKind) -> Actor {
+        Actor {
+            id: self.id,
+            kind,
+            name: self.name.clone(),
+            pos: [self.pos[0], self.pos[1], self.pos[2] + HEIGHT / 2.0],
+            yaw: self.yaw,
+            health: self.health,
+            shield: self.shield,
+            alive: self.alive,
+        }
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    pub fn flat(height: i16, water_from_x: Option<u32>) -> Terrain {
+        let (nx, ny) = (40u32, 40u32);
+        let ground = (0..ny)
+            .flat_map(|_| (0..nx).map(move |ix| if water_from_x.is_some_and(|w| ix >= w) { None } else { Some(height as f32) }))
+            .collect();
+        Terrain::new(HeightMap { min_x: 0.0, min_y: 0.0, step: 500.0, nx, ny, ground })
+    }
+
+    fn run(p: &mut Player, input: Input, seconds: f32, terrain: &Terrain) {
+        let steps = (seconds / 0.05).round() as u32;
+        for _ in 0..steps {
+            p.update(&input, 0.05, terrain);
+        }
+    }
+
+    #[test]
+    fn gravity_brings_a_jump_back_to_the_ground() {
+        let t = flat(100, None);
+        let mut p = Player::standing(1, "p", [5000.0, 5000.0, 100.0]);
+        p.update(&Input { jump: true, ..Default::default() }, 0.05, &t);
+        assert!(!p.on_ground && p.pos[2] > 100.0);
+        let mut apex: f32 = 0.0;
+        for _ in 0..40 {
+            p.update(&Input::default(), 0.05, &t);
+            apex = apex.max(p.pos[2]);
+        }
+        assert!(apex > 200.0 && apex < 260.0, "apex {apex}");
+        assert!(p.on_ground && p.pos[2] == 100.0 && p.vel[2] == 0.0);
+    }
+
+    #[test]
+    fn a_skydive_opens_the_glider_near_the_ground_and_lands() {
+        let t = flat(200, None);
+        let mut p = Player::new(1, "p");
+        p.ride([5000.0, 5000.0, 20_000.0]);
+        assert_eq!(p.pos, [5000.0, 5000.0, 20_000.0]);
+        p.update(&Input { jump: true, ..Default::default() }, 0.05, &t);
+        assert_eq!(p.phase, Phase::Skydive);
+        while p.phase == Phase::Skydive {
+            assert!(p.pos[2] - 200.0 > GLIDE_HEIGHT - SKYDIVE_FALL * 0.05);
+            p.update(&Input::default(), 0.05, &t);
+        }
+        assert_eq!(p.phase, Phase::Glide);
+        assert!(p.pos[2] - 200.0 <= GLIDE_HEIGHT && p.pos[2] - 200.0 > GLIDE_HEIGHT - 200.0);
+        run(&mut p, Input::default(), 10.0, &t);
+        assert_eq!((p.phase, p.pos[2], p.on_ground), (Phase::Ground, 200.0, true));
+    }
+
+    #[test]
+    fn space_opens_the_glider_early() {
+        let t = flat(0, None);
+        let mut p = Player { phase: Phase::Skydive, pos: [5000.0, 5000.0, 15_000.0], ..Player::new(1, "p") };
+        p.update(&Input { jump: true, ..Default::default() }, 0.05, &t);
+        assert_eq!(p.phase, Phase::Glide);
+    }
+
+    #[test]
+    fn sprinting_is_faster_than_running_and_crouching_is_slower() {
+        let t = flat(0, None);
+        let distance = |input: Input| {
+            let mut p = Player::standing(1, "p", [2000.0, 2000.0, 0.0]);
+            run(&mut p, input, 1.0, &t);
+            p.pos[0] - 2000.0
+        };
+        let run_d = distance(Input { forward: 1.0, ..Default::default() });
+        let sprint_d = distance(Input { forward: 1.0, sprint: true, ..Default::default() });
+        let crouch_d = distance(Input { forward: 1.0, crouch: true, ..Default::default() });
+        assert!((run_d - RUN_SPEED).abs() < 1.0, "{run_d}");
+        assert!((sprint_d - SPRINT_SPEED).abs() < 1.0, "{sprint_d}");
+        assert!((crouch_d - CROUCH_SPEED).abs() < 1.0, "{crouch_d}");
+    }
+
+    #[test]
+    fn walking_stops_at_the_shore_and_never_sinks_below_the_sea() {
+        let t = flat(300, Some(10));
+        let mut p = Player::standing(1, "p", [4000.0, 3000.0, 300.0]);
+        run(&mut p, Input { forward: 1.0, sprint: true, ..Default::default() }, 5.0, &t);
+        assert!(!t.water(p.pos[0], p.pos[1]), "stayed on land at {:?}", p.pos);
+        assert!(p.pos[0] > 4600.0, "walked up to the shore: {:?}", p.pos);
+        let mut swimmer = Player { phase: Phase::Glide, pos: [15_000.0, 3000.0, 500.0], ..Player::new(2, "s") };
+        run(&mut swimmer, Input::default(), 3.0, &t);
+        assert_eq!((swimmer.phase, swimmer.pos[2]), (Phase::Ground, t.sea));
+        run(&mut swimmer, Input { forward: -1.0, ..Default::default() }, 30.0, &t);
+        assert!(!t.water(swimmer.pos[0], swimmer.pos[1]), "a player in the water can walk back to land");
+    }
+
+    #[test]
+    fn shields_take_damage_first_and_the_storm_goes_straight_to_health() {
+        let mut p = Player::standing(1, "p", [0.0; 3]);
+        p.add_shield(50.0);
+        assert!(!p.damage(30.0, false, 1.0));
+        assert_eq!((p.health, p.shield), (100.0, 20.0));
+        assert!(!p.damage(5.0, true, 2.0));
+        assert_eq!((p.health, p.shield), (95.0, 20.0));
+        assert!(p.damage(500.0, false, 3.0));
+        assert!(!p.alive && p.health == 0.0);
+        assert!(!p.damage(1.0, false, 4.0), "the dead do not die twice");
+    }
+
+    #[test]
+    fn the_camera_sits_behind_and_above_the_ground() {
+        let t = flat(100, None);
+        let p = Player { yaw: 0.0, pitch: 0.0, ..Player::standing(1, "p", [5000.0, 5000.0, 100.0]) };
+        let cam = p.camera(&t, 80.0);
+        assert!(cam.position[0] < 5000.0 - 200.0 && cam.position[2] > 100.0);
+        let low = Player { pitch: 80.0, ..p.clone() };
+        assert!(low.camera(&t, 80.0).position[2] >= 140.0);
+    }
+}

@@ -1,0 +1,318 @@
+use crate::bridge::{self, Match, StormView};
+use crate::player::{Input, Phase, Player, MAX_HEALTH, MAX_SHIELD};
+use crate::solo::{Pickup, Settings, Solo};
+use crate::stream::Draw;
+use crate::terrain::{Camera, HeightMap};
+use crate::weapons::{WeaponKind, SLOTS};
+use std::collections::{HashSet, VecDeque};
+
+pub const YOU: u32 = 100;
+const HIT_MARKER_SECONDS: f32 = 0.25;
+const HURT_SECONDS: f32 = 0.5;
+const TOAST_SECONDS: f32 = 3.0;
+const TOASTS: usize = 4;
+const BUS_SIZE: [f32; 3] = [1_100.0, 380.0, 420.0];
+const BUS_TINT: [f32; 4] = [0.2, 0.45, 1.0, 1.0];
+
+const GAME_KEYS: [&str; 22] = [
+    "KeyW", "KeyA", "KeyS", "KeyD", "KeyE", "KeyR", "KeyF", "KeyC", "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5",
+];
+
+pub fn is_game_key(code: &str) -> bool {
+    GAME_KEYS.contains(&code)
+}
+
+#[derive(Default)]
+pub struct FrameInput {
+    pub held: HashSet<String>,
+    pub pressed: Vec<String>,
+    pub look: (f32, f32),
+    pub stick: (f32, f32),
+    pub fire: bool,
+    pub wheel: i32,
+}
+
+pub struct Game {
+    pub solo: Solo,
+    pub you: Player,
+    pub feed: Match,
+    pub sensitivity: f32,
+    pub invert_y: bool,
+    toasts: VecDeque<(f32, String)>,
+    hit_at: f32,
+    fire_latched: bool,
+}
+
+impl Game {
+    pub fn new(map: HeightMap, actors_json: Option<&str>, settings: Settings, name: &str) -> Game {
+        let solo = Solo::new(map, actors_json, settings);
+        let mut you = Player::new(YOU, name);
+        you.ride(solo.bus.pos());
+        you.yaw = solo.bus.yaw();
+        let mut feed = Match::default();
+        feed.apply(solo.welcome(YOU), 0.0);
+        Game { solo, you, feed, sensitivity: 1.0, invert_y: false, toasts: VecDeque::new(), hit_at: f32::NEG_INFINITY, fire_latched: false }
+    }
+
+    pub fn over(&self) -> bool {
+        !self.you.alive || self.solo.ended.is_some()
+    }
+
+    fn toast(&mut self, text: String) {
+        self.toasts.push_back((self.solo.time, text));
+        while self.toasts.len() > TOASTS {
+            self.toasts.pop_front();
+        }
+    }
+
+    fn movement(&self, input: &FrameInput) -> Input {
+        let mut m = Input::from_keys(|code| input.held.contains(code));
+        m.forward = (m.forward - input.stick.1).clamp(-1.0, 1.0);
+        m.right = (m.right + input.stick.0).clamp(-1.0, 1.0);
+        m.jump = input.pressed.iter().any(|c| c == "Space");
+        m
+    }
+
+    fn actions(&mut self, input: &FrameInput) {
+        for code in &input.pressed {
+            match code.as_str() {
+                "KeyF" => self.you.inventory.select(0),
+                "KeyR" => self.you.inventory.reload(),
+                "KeyE" => {
+                    if let Pickup::Opened(got) = self.solo.interact(&mut self.you) {
+                        for g in got {
+                            self.toast(g);
+                        }
+                    }
+                }
+                digit if digit.starts_with("Digit") => {
+                    if let Ok(n) = digit[5..].parse::<usize>() {
+                        if (1..=SLOTS).contains(&n) {
+                            self.you.inventory.select(n);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if input.wheel != 0 {
+            self.you.inventory.cycle(input.wheel.signum());
+        }
+    }
+
+    fn shoot(&mut self, fire: bool, camera: &Camera) {
+        if !fire {
+            self.fire_latched = false;
+            return;
+        }
+        if self.you.phase != Phase::Ground {
+            return;
+        }
+        let automatic = self.you.inventory.current().stats().automatic;
+        if self.fire_latched && !automatic {
+            return;
+        }
+        let Some(stats) = self.you.inventory.try_fire() else { return };
+        self.fire_latched = true;
+        let f = camera.forward();
+        let back = self.you.camera_back();
+        let origin = [camera.position[0] + f[0] * back, camera.position[1] + f[1] * back, camera.position[2] + f[2] * back];
+        let shot = self.solo.fire(&mut self.you, &stats, origin, f);
+        if shot.hit.is_some() {
+            self.hit_at = self.solo.time;
+        }
+    }
+
+    pub fn frame(&mut self, input: &FrameInput, dt: f32, fov: f32) {
+        if self.solo.ended.is_some() {
+            return;
+        }
+        let pitch_sign = if self.invert_y { -1.0 } else { 1.0 };
+        self.you.look(input.look.0 * self.sensitivity, input.look.1 * self.sensitivity * pitch_sign);
+        if self.you.alive {
+            let movement = self.movement(input);
+            self.actions(input);
+            self.you.update(&movement, dt, &self.solo.terrain);
+            self.you.inventory.tick(dt);
+            let camera = self.camera(fov);
+            self.shoot(input.fire, &camera);
+        }
+        let messages = self.solo.step(dt, std::slice::from_mut(&mut self.you));
+        let now = self.solo.time as f64;
+        for m in messages {
+            self.feed.apply(m, now);
+        }
+        let now = self.solo.time;
+        while self.toasts.front().is_some_and(|(t, _)| now - t > TOAST_SECONDS) {
+            self.toasts.pop_front();
+        }
+    }
+
+    pub fn camera(&self, fov: f32) -> Camera {
+        self.you.camera(&self.solo.terrain, fov)
+    }
+
+    pub fn storm(&self) -> Option<StormView> {
+        self.feed.storm
+    }
+
+    pub fn instances(&self) -> (Vec<f32>, Vec<Draw>) {
+        let actors = self.feed.snapshots.latest().unwrap_or(&[]);
+        let (mut out, _) = bridge::actor_instances(actors, &self.feed.items, None);
+        if !self.solo.bus.done() {
+            bridge::push_instance(&mut out, self.solo.bus.yaw(), BUS_SIZE, self.solo.bus.pos(), BUS_TINT);
+        }
+        let count = (out.len() / crate::stream::INSTANCE_FLOATS) as u32;
+        (out, bridge::box_draws(count))
+    }
+
+    pub fn debug_json(&self) -> String {
+        let me = self.you.pos;
+        let flat = |p: [f32; 3]| ((p[0] - me[0]).powi(2) + (p[1] - me[1]).powi(2)).sqrt();
+        let bot = self.solo.bots.iter().map(|b| &b.body).filter(|b| b.alive && b.phase != Phase::Bus).min_by(|a, b| flat(a.pos).total_cmp(&flat(b.pos)));
+        let item = self.solo.items.iter().filter(|i| !i.opened).min_by(|a, b| flat(a.pos).total_cmp(&flat(b.pos)));
+        serde_json::json!({
+            "pos": me,
+            "bot": bot.map(|b| serde_json::json!({ "name": b.name, "pos": b.pos, "distance": flat(b.pos).round(), "health": b.health, "shield": b.shield })),
+            "item": item.map(|i| serde_json::json!({ "kind": i.kind, "pos": i.pos, "distance": flat(i.pos).round() })),
+            "bots_alive": self.solo.bots.iter().filter(|b| b.body.alive).count(),
+            "items": self.solo.items.len(),
+        })
+        .to_string()
+    }
+
+    pub fn hud_json(&self) -> String {
+        let you = &self.you;
+        let inv = &you.inventory;
+        let stats = inv.current().stats();
+        let now = self.solo.time;
+        let slots: Vec<serde_json::Value> = (0..=SLOTS)
+            .map(|i| {
+                let kind = if i == 0 { Some(WeaponKind::Pickaxe) } else { inv.slots[i - 1].map(|s| s.kind) };
+                let loaded = if i == 0 { None } else { inv.slots[i - 1].map(|s| s.loaded) };
+                serde_json::json!({ "name": kind.map(|k| k.stats().name), "loaded": loaded })
+            })
+            .collect();
+        let ended = if self.solo.ended == Some(Some(YOU)) {
+            serde_json::json!({ "won": true, "place": 1, "kills": you.kills })
+        } else if !you.alive {
+            serde_json::json!({ "won": false, "by": you.eliminated_by, "place": you.place, "kills": you.kills })
+        } else {
+            serde_json::Value::Null
+        };
+        let bus = &self.solo.bus;
+        serde_json::json!({
+            "phase": you.phase.name(),
+            "health": you.health.round(),
+            "shield": you.shield.round(),
+            "max_health": MAX_HEALTH,
+            "max_shield": MAX_SHIELD,
+            "weapon": stats.name,
+            "loaded": inv.slot().map(|s| s.loaded),
+            "magazine": stats.magazine,
+            "reserve": stats.ammo.map(|a| inv.reserve(a)),
+            "reloading": inv.reloading > 0.0,
+            "slot": inv.selected,
+            "slots": slots,
+            "players_left": self.feed.players_left,
+            "kills": you.kills,
+            "storm": self.feed.storm,
+            "feed": self.feed.feed,
+            "toasts": self.toasts.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>(),
+            "prompt": self.solo.prompt(you),
+            "pos": [you.pos[0].round(), you.pos[1].round(), you.pos[2].round()],
+            "yaw": you.yaw.round(),
+            "bus": { "from": [bus.from[0], bus.from[1]], "to": [bus.to[0], bus.to[1]], "at": [bus.pos()[0].round(), bus.pos()[1].round()], "done": bus.done() },
+            "hit": now - self.hit_at < HIT_MARKER_SECONDS,
+            "hurt": now - you.hurt_at < HURT_SECONDS,
+            "time": now,
+            "ended": ended,
+        })
+        .to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::player::tests::flat;
+
+    fn game() -> Game {
+        Game::new(flat(100, Some(36)).map, None, Settings { bots: 3, seed: 5, storm_speed: 1.0 }, "Tester")
+    }
+
+    fn press(code: &str) -> FrameInput {
+        FrameInput { pressed: vec![code.to_string()], ..Default::default() }
+    }
+
+    #[test]
+    fn a_match_goes_from_the_bus_to_the_ground() {
+        let mut g = game();
+        assert_eq!(g.you.phase, Phase::Bus);
+        g.frame(&FrameInput::default(), 0.1, 80.0);
+        g.frame(&press("Space"), 0.1, 80.0);
+        assert_eq!(g.you.phase, Phase::Skydive);
+        for _ in 0..400 {
+            g.frame(&FrameInput::default(), 0.1, 80.0);
+        }
+        assert_eq!(g.you.phase, Phase::Ground);
+        let hud: serde_json::Value = serde_json::from_str(&g.hud_json()).unwrap();
+        assert_eq!(hud["phase"], "ground");
+        assert_eq!(hud["weapon"], "Pickaxe");
+        assert_eq!(hud["slots"].as_array().unwrap().len(), SLOTS + 1);
+        assert!(hud["storm"]["radius"].as_f64().unwrap() > 0.0);
+    }
+
+    #[test]
+    fn keys_pick_up_switch_and_the_hud_shows_ammo() {
+        let mut g = game();
+        g.you = Player::standing(YOU, "Tester", [5000.0, 5000.0, 100.0]);
+        g.solo.bus.progress = 1.0;
+        g.solo.items.push(bridge::Item { id: 1, kind: bridge::ItemKind::Pickup, pos: [5050.0, 5000.0, 120.0], asset: "WID_Assault_Auto_Athena_C_Ore_T02".into(), count: 60, opened: false });
+        let hud: serde_json::Value = serde_json::from_str(&g.hud_json()).unwrap();
+        assert_eq!(hud["prompt"], "Pick up Assault Rifle");
+        g.frame(&press("KeyE"), 0.05, 80.0);
+        let hud: serde_json::Value = serde_json::from_str(&g.hud_json()).unwrap();
+        assert_eq!((hud["weapon"].as_str(), hud["loaded"].as_u64(), hud["reserve"].as_u64()), (Some("Assault Rifle"), Some(30), Some(60)));
+        assert_eq!(hud["toasts"][0], "Assault Rifle");
+        g.frame(&press("KeyF"), 0.05, 80.0);
+        assert_eq!(g.you.inventory.current(), WeaponKind::Pickaxe);
+        g.frame(&FrameInput { wheel: 1, ..Default::default() }, 0.05, 80.0);
+        assert_eq!(g.you.inventory.current(), WeaponKind::AssaultRifle);
+        g.frame(&FrameInput { fire: true, ..Default::default() }, 0.3, 80.0);
+        assert_eq!(g.you.inventory.slot().unwrap().loaded, 29);
+    }
+
+    #[test]
+    fn dying_shows_who_did_it_and_the_place() {
+        let mut g = game();
+        g.you = Player::standing(YOU, "Tester", [5000.0, 5000.0, 100.0]);
+        g.solo.bus.progress = 1.0;
+        g.solo.storm.time = 10_000.0;
+        let c = g.solo.storm_view().center;
+        g.you.pos = [c[0] + 5_000.0, c[1], 100.0];
+        for (k, b) in g.solo.bots.iter_mut().enumerate() {
+            b.body = Player::standing(b.body.id, "bot", [c[0] - 6_000.0, c[1] + 1_000.0 * k as f32, 100.0]);
+            b.goal = [c[0] - 6_000.0, c[1]];
+        }
+        for _ in 0..300 {
+            g.frame(&FrameInput::default(), 0.1, 80.0);
+        }
+        assert!(g.over());
+        let hud: serde_json::Value = serde_json::from_str(&g.hud_json()).unwrap();
+        assert_eq!(hud["ended"]["won"], false);
+        assert_eq!(hud["ended"]["by"], "the storm");
+        assert!(hud["ended"]["place"].as_u64().unwrap() >= 1);
+    }
+
+    #[test]
+    fn the_bus_and_your_pawn_are_drawn() {
+        let mut g = game();
+        g.frame(&FrameInput::default(), 0.1, 80.0);
+        let (instances, draws) = g.instances();
+        assert_eq!(draws.len(), 1);
+        assert_eq!(draws[0].instance_count as usize, instances.len() / crate::stream::INSTANCE_FLOATS);
+        assert!(draws[0].instance_count >= 1);
+        assert!(is_game_key("Digit3") && !is_game_key("Escape"));
+    }
+}

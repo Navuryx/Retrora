@@ -1,6 +1,8 @@
 use crate::bridge;
+use crate::game::{is_game_key, FrameInput, Game};
 use crate::link::{self, Link};
 use crate::remote::PakSource;
+use crate::solo::Settings;
 use crate::stream::Config;
 use crate::terrain::{is_fly_key, Camera, FlyInput, HeightMap, Mesh, VERTEX_SIZE};
 use crate::world::{self, Live, MeshLayer, UPLOAD_BYTES_PER_FRAME};
@@ -100,9 +102,29 @@ struct Renderer {
 #[derive(Default)]
 struct Controls {
     held: HashSet<String>,
+    pressed: Vec<String>,
     look: (f32, f32),
     stick: (f32, f32),
     lift: f32,
+    fire: bool,
+    wheel: i32,
+}
+
+impl Controls {
+    fn key(&mut self, code: &str, down: bool) {
+        if down {
+            if self.held.insert(code.to_string()) {
+                self.pressed.push(code.to_string());
+            }
+        } else {
+            self.held.remove(code);
+        }
+    }
+
+    fn release_all(&mut self) {
+        self.held.clear();
+        self.fire = false;
+    }
 }
 
 async fn open_gpu(canvas: web_sys::HtmlCanvasElement, force_gl: bool) -> Result<(wgpu::Surface<'static>, wgpu::Adapter, &'static str), JsValue> {
@@ -195,8 +217,8 @@ fn frame_bind_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, unifo
     })
 }
 
-fn canvas_size(canvas: &web_sys::HtmlCanvasElement) -> (u32, u32) {
-    let ratio = web_sys::window().map(|w| w.device_pixel_ratio()).unwrap_or(1.0);
+fn canvas_size(canvas: &web_sys::HtmlCanvasElement, scale: f32) -> (u32, u32) {
+    let ratio = web_sys::window().map(|w| w.device_pixel_ratio()).unwrap_or(1.0) * scale as f64;
     let w = ((canvas.client_width() as f64 * ratio) as u32).clamp(1, 4096);
     let h = ((canvas.client_height() as f64 * ratio) as u32).clamp(1, 4096);
     (w, h)
@@ -204,7 +226,7 @@ fn canvas_size(canvas: &web_sys::HtmlCanvasElement) -> (u32, u32) {
 
 impl Renderer {
     async fn new(canvas: web_sys::HtmlCanvasElement, map: &HeightMap, force_gl: bool) -> Result<Renderer, JsValue> {
-        let (width, height) = canvas_size(&canvas);
+        let (width, height) = canvas_size(&canvas, 1.0);
         canvas.set_width(width);
         canvas.set_height(height);
         let (surface, adapter, backend) = open_gpu(canvas, force_gl).await?;
@@ -424,31 +446,61 @@ fn listen<E: JsCast + wasm_bindgen::convert::FromWasmAbi + 'static>(target: &web
 fn wire_controls(window: &web_sys::Window, document: &web_sys::Document, canvas: &web_sys::HtmlCanvasElement, controls: &Rc<RefCell<Controls>>) -> Result<(), JsValue> {
     let c = controls.clone();
     listen(window, "keydown", move |e: web_sys::KeyboardEvent| {
-        if is_fly_key(&e.code()) {
+        let code = e.code();
+        if is_fly_key(&code) || is_game_key(&code) {
             e.prevent_default();
-            c.borrow_mut().held.insert(e.code());
+            if !e.repeat() {
+                c.borrow_mut().key(&code, true);
+            }
         }
     })?;
     let c = controls.clone();
     listen(window, "keyup", move |e: web_sys::KeyboardEvent| {
-        c.borrow_mut().held.remove(&e.code());
+        c.borrow_mut().key(&e.code(), false);
     })?;
     let c = controls.clone();
     listen(window, "blur", move |_: web_sys::Event| {
-        c.borrow_mut().held.clear();
+        c.borrow_mut().release_all();
     })?;
     let target = canvas.clone();
     listen(canvas, "click", move |_: web_sys::MouseEvent| {
         target.request_pointer_lock();
     })?;
-    let c = controls.clone();
-    let doc = document.clone();
-    let locked_to: web_sys::Element = canvas.clone().into();
+    let locked = {
+        let doc = document.clone();
+        let canvas: web_sys::Element = canvas.clone().into();
+        move || doc.pointer_lock_element().as_ref() == Some(&canvas)
+    };
+    let (c, is_locked) = (controls.clone(), locked.clone());
     listen(document, "mousemove", move |e: web_sys::MouseEvent| {
-        if doc.pointer_lock_element().as_ref() == Some(&locked_to) {
+        if is_locked() {
             let mut c = c.borrow_mut();
             c.look.0 += e.movement_x() as f32;
             c.look.1 += e.movement_y() as f32;
+        }
+    })?;
+    let (c, is_locked) = (controls.clone(), locked.clone());
+    listen(document, "mousedown", move |e: web_sys::MouseEvent| {
+        if e.button() == 0 && is_locked() {
+            c.borrow_mut().fire = true;
+        }
+    })?;
+    let c = controls.clone();
+    listen(document, "mouseup", move |e: web_sys::MouseEvent| {
+        if e.button() == 0 {
+            c.borrow_mut().fire = false;
+        }
+    })?;
+    let (c, is_locked) = (controls.clone(), locked.clone());
+    listen(document, "wheel", move |e: web_sys::WheelEvent| {
+        if is_locked() && e.delta_y() != 0.0 {
+            c.borrow_mut().wheel += e.delta_y().signum() as i32;
+        }
+    })?;
+    let (c, is_locked) = (controls.clone(), locked);
+    listen(document, "pointerlockchange", move |_: web_sys::Event| {
+        if !is_locked() {
+            c.borrow_mut().release_all();
         }
     })?;
     Ok(())
@@ -469,20 +521,62 @@ struct App {
     camera: Camera,
     live: Option<Rc<RefCell<Live>>>,
     link: Option<Link>,
+    game: Option<Game>,
+    paused: bool,
+    sensitivity: f32,
+    invert_y: bool,
+    fov: f32,
+    render_scale: f32,
     visible_actors: usize,
     frames: u64,
     fps: f32,
 }
 
+fn add_match_meshes(r: &mut Renderer) {
+    let (vertices, indices) = bridge::box_mesh();
+    r.layer.add_mesh(&r.device, bridge::BOX_MESH, &vertices, &indices);
+    let (vertices, indices) = bridge::wall_mesh();
+    r.layer.add_mesh(&r.device, bridge::WALL_MESH, &vertices, &indices);
+}
+
 impl App {
-    fn step(&mut self, controls: &mut Controls, dt: f32) {
-        let (dx, dy) = std::mem::take(&mut controls.look);
-        self.camera.look(dx, dy);
+    fn fly(&mut self, controls: &Controls, look: (f32, f32), dt: f32) {
+        let pitch_sign = if self.invert_y { -1.0 } else { 1.0 };
+        self.camera.look(look.0 * self.sensitivity, look.1 * self.sensitivity * pitch_sign);
+        self.camera.fov_y = self.fov;
         let mut input = FlyInput::from_keys(|code| controls.held.contains(code));
         input.forward = (input.forward - controls.stick.1).clamp(-1.0, 1.0);
         input.right = (input.right + controls.stick.0).clamp(-1.0, 1.0);
         input.up = (input.up + controls.lift).clamp(-1.0, 1.0);
         self.camera.fly(input, dt);
+    }
+
+    fn play(&mut self, controls: &Controls, input: FrameInput, dt: f32) {
+        let Some(game) = self.game.as_mut() else { return };
+        game.sensitivity = self.sensitivity;
+        game.invert_y = self.invert_y;
+        if !self.paused {
+            let input = FrameInput { held: controls.held.clone(), stick: controls.stick, fire: controls.fire, ..input };
+            game.frame(&input, dt, self.fov);
+        }
+        self.camera = game.camera(self.fov);
+        let (instances, draws) = game.instances();
+        let storm = game.storm();
+        let r = &mut self.renderer;
+        r.layer.set_actors(&r.device, &r.queue, &instances, draws);
+        let (wall, draws) = bridge::wall_instances(storm.as_ref(), r.sea_level - WALL_DEPTH);
+        r.layer.set_translucent(&r.device, &r.queue, &wall, draws);
+        r.storm = storm.map(|s| [s.center[0], s.center[1], s.radius.max(1.0), 1.0]).unwrap_or([0.0; 4]);
+    }
+
+    fn step(&mut self, controls: &mut Controls, dt: f32) {
+        let look = std::mem::take(&mut controls.look);
+        let input = FrameInput { pressed: std::mem::take(&mut controls.pressed), look, wheel: std::mem::take(&mut controls.wheel), ..Default::default() };
+        if self.game.is_some() {
+            self.play(controls, input, dt);
+        } else {
+            self.fly(controls, look, dt);
+        }
         if dt > 0.0 {
             self.fps = self.fps * 0.9 + (1.0 / dt) * 0.1;
         }
@@ -628,13 +722,77 @@ impl TerrainView {
         if let Some(old) = app.link.take() {
             old.close();
         }
-        let r = &mut app.renderer;
-        let (vertices, indices) = bridge::box_mesh();
-        r.layer.add_mesh(&r.device, bridge::BOX_MESH, &vertices, &indices);
-        let (vertices, indices) = bridge::wall_mesh();
-        r.layer.add_mesh(&r.device, bridge::WALL_MESH, &vertices, &indices);
+        add_match_meshes(&mut app.renderer);
         app.link = Some(link);
         Ok(())
+    }
+
+    pub fn start_solo(&self, actors_json: Option<String>, seed: f64, bots: u32, storm_speed: f32, name: &str) -> Result<(), JsValue> {
+        if !seed.is_finite() || !storm_speed.is_finite() {
+            return Err(js_error("the seed and storm speed must be numbers"));
+        }
+        let settings = Settings { bots: bots.clamp(0, 99), seed: seed.abs() as u64, storm_speed: storm_speed.clamp(0.1, 20.0) };
+        let name: String = name.chars().filter(|c| !c.is_control()).take(24).collect();
+        let mut app = self.app.borrow_mut();
+        let game = Game::new(app.map.clone(), actors_json.as_deref(), settings, if name.trim().is_empty() { "Player" } else { &name });
+        add_match_meshes(&mut app.renderer);
+        app.game = Some(game);
+        app.paused = false;
+        self.controls.borrow_mut().release_all();
+        Ok(())
+    }
+
+    pub fn leave_solo(&self) {
+        let mut app = self.app.borrow_mut();
+        app.game = None;
+        app.paused = false;
+        let r = &mut app.renderer;
+        r.layer.set_actors(&r.device, &r.queue, &[], Vec::new());
+        r.layer.set_translucent(&r.device, &r.queue, &[], Vec::new());
+        r.storm = [0.0; 4];
+    }
+
+    pub fn hud_state(&self) -> String {
+        self.app.borrow().game.as_ref().map(|g| g.hud_json()).unwrap_or_else(|| "null".into())
+    }
+
+    pub fn debug_state(&self) -> String {
+        self.app.borrow().game.as_ref().map(|g| g.debug_json()).unwrap_or_else(|| "null".into())
+    }
+
+    pub fn pause(&self, on: bool) {
+        self.app.borrow_mut().paused = on;
+        self.controls.borrow_mut().release_all();
+    }
+
+    pub fn set_sensitivity(&self, scale: f32) {
+        if scale.is_finite() {
+            self.app.borrow_mut().sensitivity = scale.clamp(0.05, 5.0);
+        }
+    }
+
+    pub fn set_invert_y(&self, on: bool) {
+        self.app.borrow_mut().invert_y = on;
+    }
+
+    pub fn set_fov(&self, degrees: f32) {
+        if degrees.is_finite() {
+            self.app.borrow_mut().fov = degrees.clamp(50.0, 110.0);
+        }
+    }
+
+    pub fn set_render_scale(&self, scale: f32) {
+        if scale.is_finite() {
+            self.app.borrow_mut().render_scale = scale.clamp(0.3, 1.0);
+        }
+    }
+
+    pub fn key(&self, code: &str, down: bool) {
+        self.controls.borrow_mut().key(code, down);
+    }
+
+    pub fn set_fire(&self, on: bool) {
+        self.controls.borrow_mut().fire = on;
     }
 
     pub fn leave_bridge(&self) {
@@ -668,7 +826,22 @@ pub async fn start_terrain(canvas_id: String, data_url: String, hud_id: Option<S
     let map = HeightMap::parse(&fetch_bytes(&data_url).await?).map_err(js_error)?;
     let renderer = Renderer::new(canvas.clone(), &map, force_gl).await?;
     let camera = Camera::overlooking(&map);
-    let app = Rc::new(RefCell::new(App { renderer, map, camera, live: None, link: None, visible_actors: 0, frames: 0, fps: 0.0 }));
+    let app = Rc::new(RefCell::new(App {
+        renderer,
+        map,
+        camera,
+        live: None,
+        link: None,
+        game: None,
+        paused: false,
+        sensitivity: 1.0,
+        invert_y: false,
+        fov: 70.0,
+        render_scale: 1.0,
+        visible_actors: 0,
+        frames: 0,
+        fps: 0.0,
+    }));
     let controls = Rc::new(RefCell::new(Controls::default()));
     wire_controls(&window, &document, &canvas, &controls)?;
 
@@ -680,7 +853,8 @@ pub async fn start_terrain(canvas_id: String, data_url: String, hud_id: Option<S
     *frame.borrow_mut() = Some(Closure::new(move |now: f64| {
         let dt = last.map(|t| ((now - t) / 1000.0) as f32).unwrap_or(0.0);
         last = Some(now);
-        let (w, h) = canvas_size(&canvas);
+        let scale = app.borrow().render_scale;
+        let (w, h) = canvas_size(&canvas, scale);
         if (w, h) != (canvas.width(), canvas.height()) {
             canvas.set_width(w);
             canvas.set_height(h);

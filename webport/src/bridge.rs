@@ -232,7 +232,7 @@ impl Match {
     }
 }
 
-fn push_instance(out: &mut Vec<f32>, yaw_degrees: f32, size: [f32; 3], at: [f32; 3], tint: [f32; 4]) {
+pub fn push_instance(out: &mut Vec<f32>, yaw_degrees: f32, size: [f32; 3], at: [f32; 3], tint: [f32; 4]) {
     let (s, c) = yaw_degrees.to_radians().sin_cos();
     out.extend_from_slice(&[c * size[0], s * size[0], 0.0, -s * size[1], c * size[1], 0.0, 0.0, 0.0, size[2], at[0], at[1], at[2]]);
     out.extend_from_slice(&tint);
@@ -261,7 +261,11 @@ pub fn actor_instances(actors: &[Actor], items: &[Item], you: Option<u32>) -> (V
         push_instance(&mut out, 0.0, size, i.pos, tint);
     }
     let count = (out.len() / crate::stream::INSTANCE_FLOATS) as u32;
-    (out, single_draw(BOX_MESH, 36, count))
+    (out, box_draws(count))
+}
+
+pub fn box_draws(instance_count: u32) -> Vec<Draw> {
+    single_draw(BOX_MESH, 36, instance_count)
 }
 
 pub fn wall_instances(storm: Option<&StormView>, floor: f32) -> (Vec<f32>, Vec<Draw>) {

@@ -47,6 +47,18 @@ impl HeightMap {
         self.at(fx as u32, fy as u32)
     }
 
+    pub fn height_at(&self, x: f32, y: f32) -> Option<f32> {
+        let near = self.ground_at(x, y)?;
+        let fx = ((x - self.min_x) / self.step).clamp(0.0, (self.nx - 1) as f32);
+        let fy = ((y - self.min_y) / self.step).clamp(0.0, (self.ny - 1) as f32);
+        let (ix, iy) = ((fx.floor() as u32).min(self.nx - 2), (fy.floor() as u32).min(self.ny - 2));
+        let (tx, ty) = (fx - ix as f32, fy - iy as f32);
+        let h = |dx: u32, dy: u32| self.at(ix + dx, iy + dy).unwrap_or(near);
+        let low = h(0, 0) + (h(1, 0) - h(0, 0)) * tx;
+        let high = h(0, 1) + (h(1, 1) - h(0, 1)) * tx;
+        Some(low + (high - low) * ty)
+    }
+
     pub fn sea_level(&self) -> f32 {
         self.ground.iter().flatten().copied().fold(f32::MAX, f32::min).min(0.0)
     }
@@ -270,6 +282,15 @@ mod tests {
         assert_eq!(m.ground_at(-1000.0, 2000.0 + 500.0), Some(40.0));
         assert_eq!(m.ground_at(-2000.0, 2000.0), None);
         assert_eq!(m.ground_at(-1000.0, 9000.0), None);
+    }
+
+    #[test]
+    fn heights_blend_between_cells_and_water_has_none() {
+        let m = HeightMap::parse(&bytes(3, 2, &[0, 100, WATER, 200, 300, 60])).unwrap();
+        assert_eq!(m.height_at(-1000.0 + 250.0, 2000.0), Some(50.0));
+        assert_eq!(m.height_at(-1000.0, 2000.0 + 250.0), Some(100.0));
+        assert_eq!(m.height_at(-1000.0 + 1000.0, 2000.0), None);
+        assert_eq!(m.height_at(-1000.0 + 500.0, 2000.0 + 500.0), Some(300.0));
     }
 
     #[test]

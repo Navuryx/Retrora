@@ -34,6 +34,7 @@ foreach ($build in $builds) {
         Copy-Item -Force (Join-Path $webport "$($build.Folder)\$name") (Join-Path $folder $name)
     }
 }
+Copy-Item -Force (Join-Path $repo "data\map-actors-1.8.1.json") (Join-Path $Out "map-actors-1.8.1.json")
 $version = (Get-FileHash -Algorithm SHA256 (Join-Path $webport "pkg\retrora_web_bg.wasm")).Hash.Substring(0, 12).ToLowerInvariant()
 $page = [System.IO.File]::ReadAllText((Join-Path $webport "index.html")).Replace("__BUILD__", $version)
 [System.IO.File]::WriteAllText((Join-Path $Out "index.html"), $page, (New-Object System.Text.UTF8Encoding $false))

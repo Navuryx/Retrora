@@ -31,6 +31,59 @@ pub fn from_trs(loc: (f32, f32, f32), rot: (f32, f32, f32), scale: (f32, f32, f3
     ]
 }
 
+/// An `FTransform`: rotation as a quaternion (x, y, z, w), translation, scale.
+pub fn from_quat(q: (f32, f32, f32, f32), loc: (f32, f32, f32), scale: (f32, f32, f32)) -> Xform {
+    let (x, y, z, w) = q;
+    let len = (x * x + y * y + z * z + w * w).sqrt();
+    let (x, y, z, w) = if len > 0.0 { (x / len, y / len, z / len, w / len) } else { (0.0, 0.0, 0.0, 1.0) };
+    let ax = [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z), 2.0 * (x * z - w * y)];
+    let ay = [2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x)];
+    let az = [2.0 * (x * z + w * y), 2.0 * (y * z - w * x), 1.0 - 2.0 * (x * x + y * y)];
+    [
+        ax[0] * scale.0, ax[1] * scale.0, ax[2] * scale.0,
+        ay[0] * scale.1, ay[1] * scale.1, ay[2] * scale.1,
+        az[0] * scale.2, az[1] * scale.2, az[2] * scale.2,
+        loc.0, loc.1, loc.2,
+    ]
+}
+
+/// The levels a level streams (its `LevelStreaming*` objects) and where each one goes (`LevelTransform`).
+pub fn streamed_levels(pkg: &Package) -> Vec<(String, Xform)> {
+    let mut out = Vec::new();
+    for e in pkg.exports.iter().filter(|e| pkg.class_name(e).starts_with("LevelStreaming")) {
+        let Some((props, _)) = pkg.properties(pkg.export_bytes(e)) else { continue };
+        let Some(Value::Str(world)) = props.get("WorldAsset") else { continue };
+        let level = package_of(world);
+        if level.is_empty() {
+            continue;
+        }
+        let at = match props.get("LevelTransform") {
+            Some(Value::Struct(t)) => {
+                let rotation = match t.get("Rotation") {
+                    Some(Value::Vec4(a, b, c, d)) => (*a, *b, *c, *d),
+                    _ => (0.0, 0.0, 0.0, 1.0),
+                };
+                from_quat(rotation, vec3(t.get("Translation"), (0.0, 0.0, 0.0)), vec3(t.get("Scale3D"), (1.0, 1.0, 1.0)))
+            }
+            _ => IDENTITY,
+        };
+        out.push((level, at));
+    }
+    out
+}
+
+fn material_overrides(pkg: &Package, props: Option<&Props>) -> Vec<Option<String>> {
+    match props.and_then(|p| p.get("OverrideMaterials")) {
+        Some(Value::Refs(list)) => list.iter().map(|&i| (i < 0).then(|| pkg.import_path(i))).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Per-slot materials: `first` where it names one, else `second`.
+pub fn merge_overrides(first: &[Option<String>], second: &[Option<String>]) -> Vec<Option<String>> {
+    (0..first.len().max(second.len())).map(|k| first.get(k).cloned().flatten().or_else(|| second.get(k).cloned().flatten())).collect()
+}
+
 /// `child` placed in `parent`'s space.
 pub fn compose(parent: &Xform, child: &Xform) -> Xform {
     let v = |a: f32, b: f32, c: f32| [a * parent[0] + b * parent[3] + c * parent[6], a * parent[1] + b * parent[4] + c * parent[7], a * parent[2] + b * parent[5] + c * parent[8]];
@@ -56,6 +109,7 @@ fn vec3(v: Option<&Value>, d: (f32, f32, f32)) -> (f32, f32, f32) {
 #[derive(Default, Clone)]
 struct ClassInfo {
     mesh: Option<String>,
+    materials: Vec<Option<String>>,
     parent: Option<String>,
 }
 
@@ -65,6 +119,7 @@ struct Placed {
     mesh: Option<String>,
     /// A building piece's own look (its `TextureData`: a BuildingTextureData whose Diffuse is the wall's texture).
     skin: Option<String>,
+    materials: Vec<Option<String>>,
     at: Xform,
 }
 
@@ -72,6 +127,7 @@ struct Placed {
 pub struct Resolved {
     pub mesh: String,
     pub skin: Option<String>,
+    pub materials: Vec<Option<String>>,
     pub at: Xform,
 }
 
@@ -80,6 +136,7 @@ pub struct Scene {
     loaded: HashSet<String>,
     queued: HashSet<String>,
     levels: HashMap<String, Vec<Xform>>,
+    places: HashMap<String, Xform>,
     classes: HashMap<String, ClassInfo>,
     placed: Vec<Placed>,
     mesh_ids: HashMap<String, Option<usize>>,
@@ -183,20 +240,30 @@ impl Scene {
             }
             let named = |p: Option<&Props>| p.and_then(|p| p.get("StaticMesh")).and_then(Value::reference).filter(|i| *i < 0).map(|i| pkg.import_path(i));
             let mesh = named(Some(&props)).or_else(|| named(root_props.as_ref()));
+            let materials = merge_overrides(&material_overrides(pkg, root_props.as_ref()), &material_overrides(pkg, Some(&props)));
             let foundation = is_foundation(&class);
             let class = class.starts_with("/Game/").then_some(class);
             let skin = props.get("TextureData").and_then(Value::reference).filter(|i| *i < 0).map(|i| pkg.import_path(i));
             // A foundation's own mesh is the editor's placement grid, not something the game shows.
             if (mesh.is_some() || class.is_some()) && !foundation {
-                self.placed.push(Placed { class, mesh, skin, at });
+                self.placed.push(Placed { class, mesh, skin, materials, at });
             }
         }
     }
 
-    /// A map level (world space).
+    /// A map level, at the transform the level that streams it gives it (world space when none does).
     pub fn add_map_level(&mut self, path: &str, pkg: &Package) {
-        self.loaded.insert(path.to_ascii_lowercase());
-        self.read_level(pkg, &IDENTITY);
+        let key = path.to_ascii_lowercase();
+        self.loaded.insert(key.clone());
+        for (level, at) in streamed_levels(pkg) {
+            self.places.entry(level.to_ascii_lowercase()).or_insert(at);
+        }
+        let place = self.places.get(&key).copied().unwrap_or(IDENTITY);
+        self.read_level(pkg, &place);
+    }
+
+    pub fn level_place(&self, path: &str) -> Option<Xform> {
+        self.places.get(&path.to_ascii_lowercase()).copied()
     }
 
     /// A package the page was asked for ([`Scene::wanted`]): a streamed level, a blueprint, or a mesh.
@@ -261,15 +328,23 @@ impl Scene {
             };
             if let Some(c) = cdo {
                 info.mesh = mesh_of(c as usize - 1);
+                // the StaticMeshComponent the defaults hold (a subobject of the CDO, or an SCS template)
+                let components: Vec<usize> = pkg
+                    .exports
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, x)| pkg.class_name(x) == "StaticMeshComponent" && (x.outer == c || x.name.ends_with("_GEN_VARIABLE")))
+                    .map(|(i, _)| i)
+                    .collect();
                 if info.mesh.is_none() {
-                    // the StaticMeshComponent the defaults hold (a subobject of the CDO, or an SCS template)
-                    info.mesh = pkg
-                        .exports
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, x)| pkg.class_name(x) == "StaticMeshComponent" && (x.outer == c || x.name.ends_with("_GEN_VARIABLE")))
-                        .find_map(|(i, _)| mesh_of(i));
+                    info.mesh = components.iter().find_map(|&i| mesh_of(i));
                 }
+                info.materials = components
+                    .iter()
+                    .filter_map(|&i| pkg.properties(pkg.export_bytes(&pkg.exports[i])))
+                    .map(|(p, _)| material_overrides(pkg, Some(&p)))
+                    .find(|m| !m.is_empty())
+                    .unwrap_or_default();
             }
             if e.super_index < 0 {
                 let parent = pkg.import_path(e.super_index);
@@ -301,6 +376,22 @@ impl Scene {
             }
         }
         Ok(None)
+    }
+
+    /// The material overrides a class's defaults set, following parents (empty when none do).
+    fn class_materials(&self, class: &str) -> Vec<Option<String>> {
+        let mut c = class.to_ascii_lowercase();
+        for _ in 0..12 {
+            let Some(info) = self.classes.get(&c) else { break };
+            if !info.materials.is_empty() {
+                return info.materials.clone();
+            }
+            match &info.parent {
+                Some(p) => c = p.clone(),
+                None => break,
+            }
+        }
+        Vec::new()
     }
 
     /// The packages to read next (levels, blueprints, meshes); empty when everything placed is resolved.
@@ -383,11 +474,11 @@ impl Scene {
                 _ => Ok(None),
             };
             match mesh {
-                Ok(Some(m)) => done.push(Resolved {
-                    mesh: package_of(&m).to_ascii_lowercase(),
-                    skin: p.skin.as_ref().map(|s| package_of(s).to_ascii_lowercase()),
-                    at: p.at,
-                }),
+                Ok(Some(m)) => {
+                    let inherited = p.class.as_ref().map(|c| self.class_materials(c)).unwrap_or_default();
+                    let materials = merge_overrides(&p.materials, &inherited).into_iter().map(|m| m.map(|m| package_of(&m).to_ascii_lowercase())).collect();
+                    done.push(Resolved { mesh: package_of(&m).to_ascii_lowercase(), skin: p.skin.as_ref().map(|s| package_of(s).to_ascii_lowercase()), materials, at: p.at })
+                }
                 Ok(None) => {}
                 Err(pkg) => {
                     need.push((pkg, [p.at[9], p.at[10], p.at[11]]));
