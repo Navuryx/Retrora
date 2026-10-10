@@ -323,15 +323,17 @@
 import * as fe from "./frontend.js?v=__BUILD__";
 
 const BUILD = "__BUILD__";
-const MAP = { x0: -92000, y0: -119500, size: 229000 };
+// The build's minimap, north up: across is world +Y from yLeft, down is world -X from xTop (fitted to the coastline).
+const MAP = { xTop: 161600, yLeft: -157300, size: 258400 };
 const MINIMAP = "/game/athena/hud/minimap/minimapathena";
-const LOBBY_ORBIT = { center: [-1500, 1500], radius: 14000, height: 6000, speed: 3 };
-// Points of interest, read off the build's own minimap (MAP frame).
+const LOBBY_ORBIT = { center: [70534, -45135], radius: 16000, height: 6000, speed: 3 };
+// Points of interest: where each one's own level sits in the world (map-actors world_location).
 const POIS = [
-  ["Pleasant Park", -27150, -50170], ["Anarchy Acres", 28760, -65830], ["Loot Lake (shore)", 19800, -32280],
-  ["Tomato Town", 58950, -46820], ["Wailing Woods", 95850, -52410], ["Lonely Lodge", 111500, -19990],
-  ["Dusty Depot", 41060, -16630], ["Retail Row", 77960, 140], ["Greasy Grove", -39450, 18030],
-  ["Salty Springs", 36590, 19150], ["Fatal Fields", 44410, 50460], ["Moisty Mire", 98090, 57170], ["Flush Factory", -11490, 77290],
+  ["Pleasant Park", 86510, -83190], ["Anarchy Acres", 103578, -19302], ["Loot Lake", 65988, -42058],
+  ["Tomato Town", 80302, 17225], ["Wailing Woods", 86071, 57919], ["Lonely Lodge", 53818, 72979],
+  ["Dusty Depot", 45662, -3965], ["Retail Row", 25196, 31380], ["Greasy Grove", 3049, -98803],
+  ["Salty Springs", 4445, -9307], ["Fatal Fields", -34547, 1673], ["Moisty Mire", -39363, 55285], ["Flush Factory", -63085, -63852],
+  ["Spawn island", -127521, -115911],
 ];
 const GIVE = [["Assault rifle", "rifle"], ["Pump shotgun", "shotgun"], ["Pistol", "pistol"]];
 const CHEATS = [["fly", "Fly (Space up, Ctrl down)"], ["god", "God mode"], ["ammo", "Infinite ammo"]];
@@ -534,7 +536,7 @@ async function loadMinimap(view, source) {
   const dv = new DataView(texture.buffer, texture.byteOffset, 8);
   const w = dv.getUint32(0, true), h = dv.getUint32(4, true);
   const pixels = texture.subarray(8);
-  view.set_overlay(pixels, w, h, MAP.x0, MAP.y0, MAP.size);
+  view.set_overlay(pixels, w, h, MAP.xTop, MAP.yLeft, MAP.size);
   const thumb = $("thumb");
   thumb.width = w; thumb.height = h;
   thumb.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(pixels), w, h), 0, 0);
@@ -846,25 +848,26 @@ function drawMinimap(h) {
   const big = $("minimap-box").classList.contains("big");
   const wide = big || h.phase === "bus" || h.phase === "skydive";
   const span = wide ? MAP.size : 30000;
-  const [px, py] = h.pos;
-  const x0 = wide ? MAP.x0 : px - span / 2, y0 = wide ? MAP.y0 : py - span / 2;
-  const toX = (x) => (x - x0) / span * W, toY = (y) => (y - y0) / span * W;
+  const [wx, wy] = h.pos;
+  // The view window in world terms: its top edge is world x = top, its left edge world y = left.
+  const top = wide ? MAP.xTop : wx + span / 2, left = wide ? MAP.yLeft : wy - span / 2;
+  const at = (x, y) => [(y - left) / span * W, (top - x) / span * W];
   ctx.fillStyle = "#1b3a5c";
   ctx.fillRect(0, 0, W, W);
   const img = $("thumb");
   if (state.firstAsset && img.width) {
     const k = img.width / MAP.size;
-    ctx.drawImage(img, (x0 - MAP.x0) * k, (y0 - MAP.y0) * k, span * k, span * k, 0, 0, W, W);
+    ctx.drawImage(img, (left - MAP.yLeft) * k, (MAP.xTop - top) * k, span * k, span * k, 0, 0, W, W);
   }
   const s = h.storm;
   if (s) {
     ctx.beginPath();
     ctx.rect(0, 0, W, W);
-    ctx.arc(toX(s.center[0]), toY(s.center[1]), Math.max(0.5, s.radius / span * W), 0, Math.PI * 2, true);
+    ctx.arc(...at(s.center[0], s.center[1]), Math.max(0.5, s.radius / span * W), 0, Math.PI * 2, true);
     ctx.fillStyle = "rgba(130, 70, 220, 0.45)";
     ctx.fill("evenodd");
     ctx.beginPath();
-    ctx.arc(toX(s.next_center[0]), toY(s.next_center[1]), Math.max(0.5, s.next_radius / span * W), 0, Math.PI * 2);
+    ctx.arc(...at(s.next_center[0], s.next_center[1]), Math.max(0.5, s.next_radius / span * W), 0, Math.PI * 2);
     ctx.strokeStyle = "#ffffff";
     ctx.lineWidth = 3;
     ctx.stroke();
@@ -872,16 +875,17 @@ function drawMinimap(h) {
   if (!h.bus.done) {
     ctx.setLineDash([10, 8]);
     ctx.beginPath();
-    ctx.moveTo(toX(h.bus.from[0]), toY(h.bus.from[1]));
-    ctx.lineTo(toX(h.bus.to[0]), toY(h.bus.to[1]));
+    ctx.moveTo(...at(h.bus.from[0], h.bus.from[1]));
+    ctx.lineTo(...at(h.bus.to[0], h.bus.to[1]));
     ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
     ctx.lineWidth = 3;
     ctx.stroke();
     ctx.setLineDash([]);
   }
   ctx.save();
-  ctx.translate(toX(px), toY(py));
-  ctx.rotate(h.yaw * Math.PI / 180);
+  ctx.translate(...at(wx, wy));
+  // Yaw 0 faces world +X, which is up on the map.
+  ctx.rotate((h.yaw - 90) * Math.PI / 180);
   ctx.beginPath();
   ctx.moveTo(14, 0);
   ctx.lineTo(-9, -9);

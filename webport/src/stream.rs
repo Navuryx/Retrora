@@ -801,6 +801,22 @@ impl Streamer {
         }
     }
 
+    /// The placed meshes whose bounds reach `at`, biggest first: what surrounds a spot (for finding a misplaced level).
+    pub fn around(&self, at: [f32; 3], limit: usize) -> Vec<(String, f32, [f32; 3], f32)> {
+        let mut out: Vec<(String, f32, [f32; 3], f32)> = Vec::new();
+        for m in self.meshes.iter().filter(|m| m.radius > 0.0) {
+            for x in &m.placements {
+                let r = m.radius * largest_scale(x);
+                if distance(origin(x), at) <= r {
+                    out.push((m.path.clone(), r, origin(x), largest_scale(x)));
+                }
+            }
+        }
+        out.sort_by(|a, b| b.1.total_cmp(&a.1));
+        out.truncate(limit);
+        out
+    }
+
     /// Loads `path` (a mesh package, lowercase) and keeps it for `prop_draws`.
     pub fn pin(&mut self, path: &str) {
         let key = path.to_ascii_lowercase();

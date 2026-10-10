@@ -57,7 +57,8 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
     if (i.water > 0.5) {
         base = vec3<f32>(0.10, 0.32, 0.55);
     }
-    let uv = (i.world.xy - frame.overlay.xy) / frame.overlay.z;
+    // The minimap is drawn north up: its x runs along world +Y from overlay.y, its y down from world x = overlay.x.
+    let uv = vec2<f32>(i.world.y - frame.overlay.y, frame.overlay.x - i.world.x) / frame.overlay.z;
     let map = textureSample(overlay_texture, overlay_sampler, uv).rgb;
     let inside = frame.overlay.w * step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
     base = mix(base, map, inside);
@@ -785,6 +786,14 @@ impl TerrainView {
         }
         self.app.borrow_mut().live = Some(live);
         Ok(())
+    }
+
+    /// Debugging: the placed meshes around the camera, as JSON `[[path, radius, origin, scale], ...]`.
+    pub fn around_camera(&self, limit: usize) -> String {
+        let app = self.app.borrow();
+        let Some(live) = app.live.as_ref() else { return "[]".into() };
+        let found = live.borrow().streamer.around(app.camera.position, limit);
+        serde_json::to_string(&found).unwrap_or_default()
     }
 
     pub fn stats(&self) -> String {

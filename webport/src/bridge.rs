@@ -199,6 +199,8 @@ pub const BUS: [&str; 3] = [
 pub const PROPS: [&str; 9] = [BODY, HEAD, CHEST, CHEST_SEARCHED, AMMO, AMMO_SEARCHED, BUS[0], BUS[1], BUS[2]];
 /// The character meshes face +Y; a pawn's yaw is along +X.
 pub const CHARACTER_YAW: f32 = -90.0;
+/// The bus model's nose points along +Y as well.
+pub const BUS_YAW: f32 = -90.0;
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 pub const BUS_BOX: [f32; 3] = [1_100.0, 380.0, 420.0];
 const BUS_TINT: [f32; 4] = [0.2, 0.45, 1.0, 1.0];
@@ -246,7 +248,7 @@ pub fn prop_scene(actors: &[Actor], items: &[Item], skip: Option<u32>, bus: Opti
     let pickups: Vec<(f32, [f32; 3])> = items.iter().filter(|i| i.kind == ItemKind::Pickup).map(|i| (0.0, i.pos)).collect();
     place(&mut out, &mut draws, props, &[], &pickups, [40.0, 40.0, 40.0], PICKUP_TINT, 0.0);
     if let Some((pos, yaw)) = bus {
-        place(&mut out, &mut draws, props, &BUS, &[(yaw, pos)], BUS_BOX, BUS_TINT, 0.0);
+        place(&mut out, &mut draws, props, &BUS, &[(yaw, pos)], BUS_BOX, BUS_TINT, BUS_YAW);
     }
     (out, draws)
 }
