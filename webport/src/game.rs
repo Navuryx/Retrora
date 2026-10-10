@@ -152,6 +152,64 @@ impl Game {
         self.you.camera(&self.solo.terrain, fov)
     }
 
+    /// One admin panel command (F2): `fly`, `god`, `ammo` (switches), `heal`, `give:<rifle|shotgun|pistol>`,
+    /// `tp:<x>,<y>`, `win`. The page only offers the panel to admins; offline it is your own match.
+    pub fn admin(&mut self, command: &str) -> Result<String, String> {
+        let (verb, arg) = command.split_once(':').unwrap_or((command, ""));
+        let on = |v: bool| if v { "on" } else { "off" };
+        let you = &mut self.you;
+        let said = match verb {
+            "fly" => {
+                you.cheats.fly = !you.cheats.fly;
+                format!("Fly {}", on(you.cheats.fly))
+            }
+            "god" => {
+                you.cheats.god = !you.cheats.god;
+                format!("God mode {}", on(you.cheats.god))
+            }
+            "ammo" => {
+                you.cheats.ammo = !you.cheats.ammo;
+                you.inventory.infinite = you.cheats.ammo;
+                format!("Infinite ammo {}", on(you.cheats.ammo))
+            }
+            "heal" => {
+                you.health = MAX_HEALTH;
+                you.shield = MAX_SHIELD;
+                "Full health and shield".to_string()
+            }
+            "give" => {
+                let kind = match arg {
+                    "rifle" => WeaponKind::AssaultRifle,
+                    "shotgun" => WeaponKind::Shotgun,
+                    "pistol" => WeaponKind::Pistol,
+                    other => return Err(format!("no weapon called {other:?}")),
+                };
+                let stats = kind.stats();
+                you.inventory.add_weapon(kind);
+                if let Some(ammo) = stats.ammo {
+                    you.inventory.add_ammo(ammo, stats.ammo_pack() * 3);
+                }
+                format!("Gave {}", stats.name)
+            }
+            "tp" => {
+                let mut xy = arg.split(',').map(|v| v.trim().parse::<f32>());
+                let (Some(Ok(x)), Some(Ok(y))) = (xy.next(), xy.next()) else { return Err("tp needs x,y".into()) };
+                if you.phase == Phase::Bus {
+                    you.jump_out();
+                }
+                you.teleport(x, y, &self.solo.terrain);
+                format!("Teleported to {x:.0}, {y:.0}")
+            }
+            "win" => {
+                let n = self.solo.eliminate_bots(&mut self.you);
+                format!("Eliminated {n} bots")
+            }
+            other => return Err(format!("unknown command {other:?}")),
+        };
+        self.toast(said.clone());
+        Ok(said)
+    }
+
     pub fn storm(&self) -> Option<StormView> {
         self.feed.storm
     }
@@ -227,6 +285,7 @@ impl Game {
             "hurt": now - you.hurt_at < HURT_SECONDS,
             "time": now,
             "ended": ended,
+            "cheats": { "fly": you.cheats.fly, "god": you.cheats.god, "ammo": you.cheats.ammo },
         })
         .to_string()
     }
@@ -303,6 +362,36 @@ mod tests {
         assert_eq!(hud["ended"]["won"], false);
         assert_eq!(hud["ended"]["by"], "the storm");
         assert!(hud["ended"]["place"].as_u64().unwrap() >= 1);
+    }
+
+    #[test]
+    fn admin_commands_switch_cheats_give_teleport_and_win() {
+        let mut g = game();
+        g.frame(&FrameInput::default(), 0.1, 80.0);
+        assert!(g.admin("god").is_ok() && g.you.cheats.god);
+        assert!(!g.you.damage(500.0, true, 1.0) && g.you.health == MAX_HEALTH);
+        g.admin("give:rifle").unwrap();
+        assert!(g.you.inventory.slots.iter().flatten().any(|s| s.kind == WeaponKind::AssaultRifle));
+        g.admin("tp:1000,2000").unwrap();
+        assert_eq!((g.you.phase, g.you.pos[0], g.you.pos[1]), (Phase::Ground, 1000.0, 2000.0));
+        g.admin("ammo").unwrap();
+        g.you.inventory.select(1);
+        let before = g.you.inventory.slot().unwrap().loaded;
+        g.frame(&FrameInput { fire: true, ..Default::default() }, 0.3, 80.0);
+        assert_eq!(g.you.inventory.slot().unwrap().loaded, before);
+        g.admin("fly").unwrap();
+        let z = g.you.pos[2];
+        let mut up = FrameInput::default();
+        up.held.insert("Space".into());
+        g.frame(&up, 0.1, 80.0);
+        assert!(g.you.pos[2] > z + 100.0);
+        assert!(g.admin("nope").is_err() && g.admin("give:bazooka").is_err() && g.admin("tp:1").is_err());
+        g.admin("win").unwrap();
+        g.frame(&FrameInput::default(), 0.1, 80.0);
+        assert!(g.over());
+        let hud: serde_json::Value = serde_json::from_str(&g.hud_json()).unwrap();
+        assert_eq!(hud["ended"]["won"], true);
+        assert_eq!(hud["cheats"]["fly"], true);
     }
 
     #[test]

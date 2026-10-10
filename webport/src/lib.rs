@@ -15,6 +15,7 @@ pub mod materials;
 pub mod mesh;
 pub mod pak;
 pub mod package;
+pub mod pad;
 pub mod player;
 pub mod remote;
 pub mod scene;

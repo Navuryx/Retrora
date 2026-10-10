@@ -80,7 +80,19 @@ pub struct Input {
     pub sprint: bool,
     pub crouch: bool,
     pub jump: bool,
+    /// Space held down: climbs while flying.
+    pub rise: bool,
 }
+
+/// The admin panel's switches (F2), offline or granted by the match server.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cheats {
+    pub fly: bool,
+    pub god: bool,
+    pub ammo: bool,
+}
+
+pub const FLY_SPEED: f32 = 2_000.0;
 
 impl Input {
     pub fn from_keys(held: impl Fn(&str) -> bool) -> Input {
@@ -92,6 +104,7 @@ impl Input {
             sprint: any(&["ShiftLeft", "ShiftRight"]),
             crouch: any(&["ControlLeft", "ControlRight", "KeyC"]),
             jump: false,
+            rise: any(&["Space"]),
         }
     }
 }
@@ -115,6 +128,7 @@ pub struct Player {
     pub eliminated_by: Option<String>,
     pub place: Option<u32>,
     pub hurt_at: f32,
+    pub cheats: Cheats,
 }
 
 impl Player {
@@ -137,6 +151,7 @@ impl Player {
             eliminated_by: None,
             place: None,
             hurt_at: f32::NEG_INFINITY,
+            cheats: Cheats::default(),
         }
     }
 
@@ -180,6 +195,10 @@ impl Player {
             return;
         }
         let wish = self.wish(input);
+        if self.cheats.fly && self.phase != Phase::Bus {
+            self.fly(input, wish, dt, terrain);
+            return;
+        }
         match self.phase {
             Phase::Bus => {
                 if input.jump {
@@ -202,6 +221,32 @@ impl Player {
             }
             Phase::Ground => self.walk(input, wish, dt, terrain),
         }
+    }
+
+    fn fly(&mut self, input: &Input, wish: [f32; 2], dt: f32, terrain: &Terrain) {
+        let speed = if input.sprint { FLY_SPEED * 2.0 } else { FLY_SPEED };
+        let up = input.rise as i32 as f32 - input.crouch as i32 as f32;
+        self.vel = [wish[0] * speed, wish[1] * speed, up * speed];
+        for k in 0..3 {
+            self.pos[k] += self.vel[k] * dt;
+        }
+        self.phase = Phase::Ground;
+        self.crouched = false;
+        let floor = terrain.floor(self.pos[0], self.pos[1]);
+        self.on_ground = self.pos[2] <= floor;
+        if self.on_ground {
+            self.pos[2] = floor;
+        }
+    }
+
+    pub fn teleport(&mut self, x: f32, y: f32, terrain: &Terrain) {
+        if !self.alive || !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        self.pos = [x, y, terrain.floor(x, y)];
+        self.vel = [0.0; 3];
+        self.phase = Phase::Ground;
+        self.on_ground = true;
     }
 
     fn land(&mut self, floor: f32) {
@@ -252,7 +297,7 @@ impl Player {
     }
 
     pub fn damage(&mut self, amount: f32, through_shield: bool, now: f32) -> bool {
-        if !self.alive || amount <= 0.0 {
+        if !self.alive || amount <= 0.0 || self.cheats.god {
             return false;
         }
         let mut left = amount;

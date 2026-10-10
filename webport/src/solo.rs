@@ -484,6 +484,19 @@ impl Solo {
         Shot { hit: Some(id), damage, eliminated }
     }
 
+    /// The admin's "eliminate every bot": all of them, credited to `by`.
+    pub fn eliminate_bots(&mut self, by: &mut Player) -> u32 {
+        let now = self.time;
+        let mut count = 0;
+        for b in self.bots.iter_mut().filter(|b| b.body.alive) {
+            b.body.damage(f32::MAX, true, now);
+            self.pending.push(ServerMessage::Eliminated { victim: b.body.id, by: Some(by.id), cause: Cause::Player });
+            count += 1;
+        }
+        by.kills += count;
+        count
+    }
+
     fn drop_loot(&mut self, bot: usize) {
         let body = &self.bots[bot].body;
         let at = [body.pos[0], body.pos[1], body.pos[2] + ITEM_LIFT];

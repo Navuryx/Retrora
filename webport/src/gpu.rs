@@ -1,6 +1,7 @@
 use crate::bridge;
 use crate::game::{is_game_key, FrameInput, Game};
 use crate::link::{self, Link};
+use crate::pad::{Pad, PadSettings};
 use crate::remote::PakSource;
 use crate::solo::Settings;
 use crate::stream::Config;
@@ -108,6 +109,22 @@ struct Controls {
     lift: f32,
     fire: bool,
     wheel: i32,
+    aim: bool,
+    pad: Pad,
+    pad_input: Option<(Vec<f32>, Vec<f32>)>,
+    pad_settings: PadSettings,
+}
+
+/// What the controller adds to this frame, on top of the keyboard, mouse and touch.
+#[derive(Default)]
+struct PadInput {
+    held: Vec<&'static str>,
+    pressed: Vec<&'static str>,
+    stick: (f32, f32),
+    look: (f32, f32),
+    fire: bool,
+    aim: bool,
+    wheel: i32,
 }
 
 impl Controls {
@@ -124,6 +141,15 @@ impl Controls {
     fn release_all(&mut self) {
         self.held.clear();
         self.fire = false;
+        self.aim = false;
+        self.pad.release();
+        self.pad_input = None;
+    }
+
+    fn pad_frame(&mut self, dt: f32) -> PadInput {
+        let Some((axes, buttons)) = self.pad_input.as_ref() else { return PadInput::default() };
+        let f = self.pad.frame(axes, buttons, dt, &self.pad_settings);
+        PadInput { held: f.held, pressed: f.pressed, stick: f.stick, look: f.look, fire: f.fire, aim: f.aim, wheel: f.wheel }
     }
 }
 
@@ -481,15 +507,24 @@ fn wire_controls(window: &web_sys::Window, document: &web_sys::Document, canvas:
     })?;
     let (c, is_locked) = (controls.clone(), locked.clone());
     listen(document, "mousedown", move |e: web_sys::MouseEvent| {
-        if e.button() == 0 && is_locked() {
-            c.borrow_mut().fire = true;
+        if is_locked() {
+            match e.button() {
+                0 => c.borrow_mut().fire = true,
+                2 => c.borrow_mut().aim = true,
+                _ => {}
+            }
         }
     })?;
     let c = controls.clone();
     listen(document, "mouseup", move |e: web_sys::MouseEvent| {
-        if e.button() == 0 {
-            c.borrow_mut().fire = false;
+        match e.button() {
+            0 => c.borrow_mut().fire = false,
+            2 => c.borrow_mut().aim = false,
+            _ => {}
         }
+    })?;
+    listen(canvas, "contextmenu", move |e: web_sys::MouseEvent| {
+        e.prevent_default();
     })?;
     let (c, is_locked) = (controls.clone(), locked.clone());
     listen(document, "wheel", move |e: web_sys::WheelEvent| {
@@ -514,6 +549,7 @@ const PUMP_EVERY: u64 = 6;
 const REBUILD_EVERY: u64 = 10;
 const MIB: f64 = 1_048_576.0;
 const WALL_DEPTH: f32 = 5_000.0;
+const AIM_ZOOM: f32 = 0.6;
 
 struct App {
     renderer: Renderer,
@@ -551,15 +587,22 @@ impl App {
         self.camera.fly(input, dt);
     }
 
-    fn play(&mut self, controls: &Controls, input: FrameInput, dt: f32) {
+    fn play(&mut self, controls: &Controls, pad: PadInput, input: FrameInput, dt: f32) {
         let Some(game) = self.game.as_mut() else { return };
         game.sensitivity = self.sensitivity;
         game.invert_y = self.invert_y;
+        let aiming = controls.aim || pad.aim;
+        let fov = if aiming { self.fov * AIM_ZOOM } else { self.fov };
         if !self.paused {
-            let input = FrameInput { held: controls.held.clone(), stick: controls.stick, fire: controls.fire, ..input };
-            game.frame(&input, dt, self.fov);
+            let mut held = controls.held.clone();
+            held.extend(pad.held.iter().map(|c| c.to_string()));
+            let mut pressed = input.pressed;
+            pressed.extend(pad.pressed.iter().map(|c| c.to_string()));
+            let stick = ((controls.stick.0 + pad.stick.0).clamp(-1.0, 1.0), (controls.stick.1 + pad.stick.1).clamp(-1.0, 1.0));
+            let input = FrameInput { held, pressed, stick, fire: controls.fire || pad.fire, wheel: input.wheel + pad.wheel, ..input };
+            game.frame(&input, dt, fov);
         }
-        self.camera = game.camera(self.fov);
+        self.camera = game.camera(fov);
         let (instances, draws) = game.instances();
         let storm = game.storm();
         let r = &mut self.renderer;
@@ -570,12 +613,21 @@ impl App {
     }
 
     fn step(&mut self, controls: &mut Controls, dt: f32) {
-        let look = std::mem::take(&mut controls.look);
+        let pad = controls.pad_frame(dt);
+        let mut look = std::mem::take(&mut controls.look);
+        // The game scales look by the mouse sensitivity and inverts it with the mouse setting; the pad has its own.
+        let sens = self.sensitivity.max(0.05);
+        let flip = if self.invert_y { -1.0 } else { 1.0 };
+        look.0 += pad.look.0 / sens;
+        look.1 += pad.look.1 / sens * flip;
         let input = FrameInput { pressed: std::mem::take(&mut controls.pressed), look, wheel: std::mem::take(&mut controls.wheel), ..Default::default() };
         if self.game.is_some() {
-            self.play(controls, input, dt);
+            self.play(controls, pad, input, dt);
         } else {
+            let saved = controls.stick;
+            controls.stick = ((saved.0 + pad.stick.0).clamp(-1.0, 1.0), (saved.1 + pad.stick.1).clamp(-1.0, 1.0));
             self.fly(controls, look, dt);
+            controls.stick = saved;
         }
         if dt > 0.0 {
             self.fps = self.fps * 0.9 + (1.0 / dt) * 0.1;
@@ -752,6 +804,20 @@ impl TerrainView {
         r.storm = [0.0; 4];
     }
 
+    /// An admin panel command for your own offline match (see `Game::admin`): `{"ok":..,"message":..}`.
+    pub fn admin(&self, command: &str) -> String {
+        let mut app = self.app.borrow_mut();
+        let result = match app.game.as_mut() {
+            Some(game) => game.admin(command),
+            None => Err("not in a match".to_string()),
+        };
+        match result {
+            Ok(m) => serde_json::json!({ "ok": true, "message": m }),
+            Err(m) => serde_json::json!({ "ok": false, "message": m }),
+        }
+        .to_string()
+    }
+
     pub fn hud_state(&self) -> String {
         self.app.borrow().game.as_ref().map(|g| g.hud_json()).unwrap_or_else(|| "null".into())
     }
@@ -793,6 +859,23 @@ impl TerrainView {
 
     pub fn set_fire(&self, on: bool) {
         self.controls.borrow_mut().fire = on;
+    }
+
+    /// The controller this frame, as the Gamepad API gives it (`axes`, then each button's value 0..1).
+    pub fn set_pad(&self, axes: Vec<f32>, buttons: Vec<f32>) {
+        self.controls.borrow_mut().pad_input = Some((axes, buttons));
+    }
+
+    /// No controller (unplugged, or a menu has it): let go of everything it held.
+    pub fn clear_pad(&self) {
+        let mut c = self.controls.borrow_mut();
+        c.pad.release();
+        c.pad_input = None;
+    }
+
+    pub fn set_pad_settings(&self, sensitivity: f32, invert_y: bool, deadzone: f32) {
+        let ok = |v: f32, d: f32| if v.is_finite() { v } else { d };
+        self.controls.borrow_mut().pad_settings = PadSettings { sensitivity: ok(sensitivity, 1.0).clamp(0.1, 5.0), invert_y, deadzone: ok(deadzone, 0.15).clamp(0.0, 0.9) };
     }
 
     pub fn leave_bridge(&self) {

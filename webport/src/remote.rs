@@ -540,6 +540,22 @@ mod web {
             std::mem::take(&mut self.state.borrow_mut().log)
         }
 
+        /// One whole file of a package by extension (a font's `otf`, say), as a Uint8Array.
+        pub fn file(&self, path: String, ext: String) -> js_sys::Promise {
+            let state = self.state.clone();
+            wasm_bindgen_futures::future_to_promise(async move {
+                let found = {
+                    let s = state.borrow();
+                    s.library.entry(&path, &ext).map(|(id, version, entry)| (s.pak_files[id], version, entry.clone()))
+                };
+                let (file, version, entry) = found.ok_or_else(|| js(format!("{path}.{ext} is not in the paks")))?;
+                let (start, len) = pak::span(version, &entry);
+                let raw = read_span(&state, file, start, len, &format!("{path}.{ext}")).await.map_err(js)?;
+                let bytes = pak::extract(version, &entry, &raw).ok_or_else(|| js(format!("could not unpack {path}.{ext}")))?;
+                Ok(js_sys::Uint8Array::from(bytes.as_slice()).into())
+            })
+        }
+
         pub fn package(&self, path: String) -> js_sys::Promise {
             let state = self.state.clone();
             wasm_bindgen_futures::future_to_promise(async move {

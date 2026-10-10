@@ -161,11 +161,13 @@ pub struct Inventory {
     pub ammo: [u32; 3],
     pub cooldown: f32,
     pub reloading: f32,
+    /// Shots use no ammo (the admin's infinite ammo).
+    pub infinite: bool,
 }
 
 impl Default for Inventory {
     fn default() -> Self {
-        Inventory { slots: [None; SLOTS], selected: 0, ammo: [0; 3], cooldown: 0.0, reloading: 0.0 }
+        Inventory { slots: [None; SLOTS], selected: 0, ammo: [0; 3], cooldown: 0.0, reloading: 0.0, infinite: false }
     }
 }
 
@@ -255,7 +257,7 @@ impl Inventory {
         if self.cooldown > 0.0 || self.reloading > 0.0 {
             return None;
         }
-        if stats.ammo.is_some() {
+        if stats.ammo.is_some() && !self.infinite {
             let loaded = self.slot().map(|s| s.loaded).unwrap_or(0);
             if loaded == 0 {
                 self.reload();
