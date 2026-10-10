@@ -3148,6 +3148,74 @@ real `target\`; lock acquired per build and released by cycle.ps1):
   screenshot for the building-piece props, the a7 non-admin F2 window-close isolation, the 1.7.2 helper net-trace +
   RepLayout dump + per-build handle tables, and the 0.6.5 STW profile run.
 
+
+### Web lane, 2026-10-09 (browser game at /play/, streaming world, WebGL2, touch, match bridge)
+
+- /play/ is the game itself (owner decision). webport/build.ps1 writes index.html, pkg/ (WebGPU, 0.8 MB wasm) and
+  pkg-gl/ (WebGL2, 4.1 MB) into deploy/site/play/ and stamps __BUILD__ with the first 12 hex of the WebGPU wasm SHA-256.
+  Current build 5b895bdb0ed7. Files default to /gamefiles/1.8.1/ (manifest.json and heights-1.8.1.bin must sit next to
+  the paks). Sign-in gate reads retrora.access/refresh/user, checks api.retrora.org/api/v1/me, refreshes once, else
+  sends to /portal/?next=. ?auth=0 works only on 127.0.0.1/localhost.
+- Streamed world: meshes, materials and textures by distance under a 1.5 GB budget with LOD and eviction. Local
+  rangeserve test at the default start: first frame 1.2 s, first mesh 4.0 s, 141 MB fetched in 15 s, 120 fps (WebGPU);
+  WebGL2 first frame 0.7 s, 110 fps. Near (-1500,-4500) the first mesh takes 10 s (WebGPU) / 16 s (WebGL2) cold.
+- Match bridge: protocol in webport/src/bridge.rs, design and the server work in docs/web-match-bridge.md. Matches are
+  per Conn in gameserver.rs today, so the Claude lane must add a shared match, a multi-player Bots::tick, and a WebSocket
+  on 127.0.0.1:7790 proxied at /match/. Until then: cargo run --release --example mockbridge, then
+  /play/?auth=0&bridge=ws://127.0.0.1:8790/ shows 24 bots, chests, pickups, the storm wall and a kill feed.
+- Commits 9d3105a, 2a05a3e, dda53ce, bc6159a. Nothing pushed or deployed.
+
+### Claude (session 6c036533), 2026-10-09 evening: web findings for the web lane; ducki67 review
+
+For the web lane (I stopped editing webport/ when I saw it was being reworked; my scene.rs / skeletal.rs are referenced by its
+lib.rs - keep or replace as you see fit):
+- **Skeletal mesh, 1.8.1 cooked (webport/src/skeletal.rs, verified on SK_M_Med_Soldier_04_ATH and SK_M_MED_Head_01_ATH):**
+  after the tagged props: UObject guid flag (i32), strip flags (2), ImportedBounds (28), materials (i32 count; each: material
+  index i32, slot FName, UV channel data 24 bytes), RefSkeleton bones (FName + parent i32), ref pose (count + 40-byte FTransforms:
+  quat, translation, scale), name->index map. LOD models: count, strip flags (2), sections (each: **strip flags u16 first, then
+  MaterialIndex u16**, BaseIndex, NumTriangles, sort u8, disabled i32, cloth section i16, cloth LOD u8, recompute-tangent i32,
+  cast-shadow i32, BaseVertexIndex, BoneMap u16[], NumVertices, MaxBoneInfluences, 16 bytes cloth), index container (size u8 +
+  bulk), ActiveBoneIndices u16[], legacy chunks (0), Size, RequiredBones u16[], MeshToImportVertexMap i32[], MaxImportVertex,
+  LOD tex-coord count, vertex buffer (strip 2, NumTexCoords, full-UV flag, extension, origin, bulk of 24-byte vertices: tangentX,
+  tangentZ (normal), position, half UV), skin weights (strip 2, extra-influences flag i32, count, bulk of 16 bytes: 8 section-local
+  bone indices then 8 weights summing to 255).
+- **The default outfit**: CustomCharacterPart assets CP_005_Athena_Body (SkeletalMesh + MaterialOverrides: slot 0 ->
+  M_Med_Soldier_04_CAU_BR01, whose textures come from its Parent) and M_Med_Soldier_Head_01_ATH (SkeletalMesh
+  SK_M_MED_Head_01_ATH). Material slot "M_Athena_InvisibleGrenades" is hidden. The head's 40 bones map onto the body skeleton by
+  name. Texture alpha is NOT transparency on characters/buildings (masks): cut out only foliage.
+- **Static meshes**: Fortnite's cook drops MaterialInterface from StaticMaterials; the mesh's material imports in order stand in.
+  A material instance's diffuse = its Texture2D import named *_D (else Diffuse/BaseColor/Albedo), else its Parent's. Building
+  pieces take their wall texture from the actor's TextureData (BuildingTextureData.Diffuse). Foundations' own mesh is the editor
+  grid: skip it. Island scene (deploy/site/web, retrora.org/web/): 54,817 placements, 1,218 meshes, 529 textures (128 px) from 40
+  map levels + 5 rounds of streamed/blueprint/material packages.
+- **Real loading screen**: /Game/UI/Foundation/Textures/LoadingScreens/FORT_Load_BattleRoyale (alpha: draw over Fortnite blue);
+  Burbank fonts are raw .otf files in the paks (/Game/Slate/Fonts/BurbankBigCondensed-Black.otf etc.) -> FontFace.
+- Controller support in retrora.org/web/ (Gamepad API). /web/ needs the player's own folder; /play/ is the owner's chosen game
+  page (site-hosted files) - the portal still links /web/ until /play/'s engine is deployed.
+
+**ducki67 review** (owner asked): docs/learned-from-ducki67.md. Main point: Boron/Erbium (BSD-3) runs the match INSIDE a real
+Fortnite build, finding ~90 engine functions per build by string references; that is how the community covers Chapter 1 to S33.
+Retrora's hand-written replication will not scale to every build by 2026-12-20; recommend an in-process host (the helper already
+runs on the game thread and has a `?listen` host path) with string-reference finders, starting with a 1.8.1 spike.
+
+## 2026-10-09 browser 1.8.1 at retrora.org/play/ (live test)
+
+- /play/ build 23d23e2533b7 is deployed; /play/engine/ is gone (404). Backups of each replaced /play/ are in /root/play-backup-*.
+- Live test passed: signed out /play/ goes to /portal/?next=/play/; sign-up lands on /play/; reload keeps the login; Sign out clears retrora.access/refresh/user and returns to the portal.
+- Cold cache: library ready 3.7 s, first mesh 11.6 s, 24 requests in flight, textures arriving. Each range through Cloudflare takes ~1.7 s, so latency, not bandwidth, is the limit.
+- Fixed in webport (commit 5d7208d): levels starved meshes (fair split of in-flight slots), 8 -> 24 in flight, package parts and pak indexes fetched concurrently, dropped ranges retried 3x, and finished fetches refill slots so a background tab keeps streaming.
+- Test account webtest1009 was registered on the live API for this test; delete it if unwanted.
+- Unrelated: nginx logs Permission denied on /opt/retrora-server/site/downloads/Retrora.exe and Retrora-linux-x86_64 (launcher downloads 403/404 live).
+
+## 2026-10-09 platforms: Linux package, Mac and Xbox via the browser (web lane)
+
+- Linux launcher rebuilt from the current tree on the VPS in /root/linux-build (scratch copy, not /opt/retrora-server/source). It embeds deploy/vps/og-chat.crt, copy it along. Needs glibc 2.38+ (Ubuntu 24.04, Debian 13, Fedora 39, Arch). Package: /root/linux-build/pkg/Retrora-linux-x86_64.tar.gz (11.7 MB: stripped 28.7 MB ELF, icon, .desktop, install.sh, uninstall.sh), install/uninstall and start-up (to window creation) checked headless.
+- Home page (commit 050e5cb): Linux button -> /downloads/Retrora-linux-x86_64.tar.gz; "Xbox: play in Edge" and "Mac: play in browser" -> /portal/; "Mac app: coming soon" turns into "Download for Mac" by itself once /downloads/Retrora-macos.dmg answers 200. Windows link untouched.
+- NOT DEPLOYED: the production deploy needs the owner's approval and the prompt expired twice. Until it is deployed the repo home page links a tarball the live site does not have. Deploy: back up index.html and downloads/Retrora-linux-x86_64 to /root/site-backup-<stamp>, install the tarball (644) and the stripped binary (755, replaces the Oct 5 one) from /root/linux-build/pkg into site/downloads as retrora:retrora, upload deploy/site/index.html, then curl each URL. Delete /root/linux-build afterwards.
+- CI (commit 0c59875): .github/workflows/platform-builds.yml builds the Linux tarball (Ubuntu 22.04, glibc 2.35) and a universal Retrora.app in Retrora-macos.dmg (ad hoc signed, not notarised). Not pushed. It cannot build until Cargo.toml, Cargo.lock, build.rs, src/, assets/, helper/, server/ and deploy/vps/og-chat.crt are committed (only 64 files are tracked).
+- Downloads permissions: Retrora.exe and Retrora-linux-x86_64 answer 200 again; the stat() Permission denied problem is gone.
+- Live web test (account plattest1009, throwaway): home -> Play now -> /portal/ sign-up -> seasons -> Play in browser -> /play/. WebGPU first frame 1.64 s, first mesh 4.35 s; ?gl=1 WebGL2 first frame 5.51 s, first mesh 8.59 s, ~100 fps, no failed requests. Browser cache was partly warm.
+- For the webport owner: no Gamepad API anywhere in webport/ (Xbox controller only moves Edge's cursor), and /play/ still shows a controls bar at the bottom, which the owner's rules say not to show.
 ## Certificate without a prompt (2026-10-09, cert agent)
 
 The launcher no longer runs certutil and never touches the Windows certificate store. `auto_trust` is gone,
@@ -3206,3 +3274,168 @@ Desktop / Start menu / Launch checkboxes), progress, Finished (Launch / Close). 
 - Live: https://retrora.org/downloads/RetroraSetup.exe (38,220,288 bytes, sha256 5b687a9d...). Home page links
   changed in deploy/site/index.html and on the VPS (backup /root/site-backup-<stamp>/).
 - Not signed: SmartScreen will warn on first run until there is a code-signing certificate (owner decision).
+## 2026-10-10 Claude: match bridge server side is live
+
+- `wss://retrora.org/match/` works. nginx `location = /match/` in `/etc/nginx/conf.d/retrora-acme.conf` proxies to
+  `127.0.0.1:7790` (Upgrade headers, 3600 s timeouts). Backup: `/root/retrora-acme.conf.pre-match`.
+- The socket lives in `server/src/webmatch.rs`, started from `gameserver::run` (turn off with `RETRORA_GS_WEB=0`,
+  port `RETRORA_GS_WEB_PORT`, default 7790). JSON matches `webport/src/bridge.rs`, protocol 1.
+- One shared match for up to 16 browser players plus bots (`RETRORA_GS_WEB_BOTS`, default 24, or the gameplay
+  setting). 349 chest/ammo items from map actors. Storm, eliminations and `end` go to every tab; a finished or
+  empty match resets.
+- Join needs a real access token (same `signing.key` and DB as the API). A bad token gets
+  `{"t":"error","reason":"sign in again"}` and a clean close. `RETRORA_GS_WEB_NOAUTH=1` is for local tests only.
+- Moves faster than 2,500 units per 100 ms are dropped; more than 30 frames a second closes the socket.
+- `bots.rs`: `Bots::tick` takes `&[Player]`; each bot targets the nearest visible player.
+- VPS deploy: only `webmatch.rs`, `bots.rs`, `gameserver.rs` and `mod webmatch;` in `main.rs` were copied into
+  `/opt/retrora-server/source`. The other agent's local `og.rs` / `cosmetics.rs` work is NOT on the VPS.
+  Backups in `/root/backup-webmatch-20261010-034353/`. `heights-1.8.1.bin` copied into `/opt/retrora-server/data/`
+  (bots need it there). Only `retrora-gameserver` was restarted; the other services pick up the new binary on their
+  next restart.
+- To try it: sign in on `/portal/`, then open `/play/?bridge=wss://retrora.org/match/` in two tabs.
+- Not done yet: the real UDP client does not join the shared match (plan step 3); `Conn::start_bots` still
+  makes its own match.
+
+## 2026-10-10 Claude: 4.5 and 5.21 after TLS, what is fixed and what is left
+
+Fixed in `server/src/og.rs` (server tests 382 green), checked with real clients (RETRORA_ENDPOINT=127.0.0.1:8443):
+
+- **versioncheck v2.** Season 4+ asks `GET /fortnite/api/v2/versioncheck/Windows`. There was no route, so it fell
+  to the bare-origin GET (`profile_document`): 4.5 read that 200 as a privilege payload ("Payload missing required
+  field"), 5.21 got its 401. Routes `/api/v2/versioncheck` and `/api/v2/versioncheck/{platform}` added.
+- **A port inside the path (5.21).** 5.21 sends `/////:8444/////fortnite/api/...` (its own log prints a clean URL;
+  only the server log shows it). `dispatch` now drops a leading `/:<digits>` segment after collapsing slashes
+  (`without_port_segment`). Before this, the 5.21 hotfix list also fell to the bare origin and came back 401
+  ("Enumeration of hotfix files failed").
+- Result: 4.5 and 5.21 both log `CheckComplete UpdateSuccess`, hotfix ini files downloaded, no 401.
+
+Still open (not server bugs):
+
+- **"No Autologin" on 4.5 and 5.21** with the launcher's arguments. `launch.rs::names_its_own_auth_type` leaves out
+  `-AUTH_TYPE=epic` for 4.x+. In today's runs that gives "No Autologin" on both; with `RETRORA_TEST_ARGS=-AUTH_TYPE=epic`
+  5.21 logs "Autologin started" and sends the login. Launch lane (Space Bunny): 5.21 needs `-AUTH_TYPE=epic`;
+  4.5 should be re-checked the same way. 5.21's exe has the string "AutoLogin missing AUTH_TYPE=<type>.".
+- **5.21 login goes to Epic.** `OnlineIdentityMcp` has no code config in 5.21 ("Relying on INI"), so its host
+  comes from the packaged Engine.ini, not the exe. The HTTP retry system then swaps the host for
+  `account-public-service-prod03.ol.epicgames.com` and keeps our port: libcurl connects to Epic's IP on 8443
+  ("Retry exhausted on https://account-public-service-prod03.ol.epicgames.com:8443/account/api/oauth/token").
+  Tried and NOT working (all reverted): hotfix `[OnlineSubsystemMcp.OnlineIdentityMcp] Domain=127.0.0.1:8443`
+  (changes the logged URL only), `!AltDomains=ClearArray`, `AltDomains=127.0.0.1` in the saved
+  `%LOCALAPPDATA%\FortniteGame\Saved\Config\WindowsClient\Engine.ini` (restored to the original afterwards).
+  Likely way forward: the in-game helper (already loaded in 4.x+) resolves `*.epicgames.com` to the endpoint
+  (hook the exe's `getaddrinfo` import, like the `CertOpenSystemStoreW` hook), plus `*.ol.epicgames.com` /
+  `*.ak.epicgames.com` in the og certificate's SAN so hostname checks pass. Same cause probably explains 4.5
+  calling `account-public-service-prod.ak.epicgames.com`.
+- 5.21 also logs `VerifyProfileToken: ... login missing` then "Requesting close: app environment code 4" one
+  second after the login starts; that is the no-login case, expected to go once sign-in works.
+
+Notes for testing:
+
+- `launch_and_report_the_login` does NOT start its own services when something already listens on 8443. An
+  orphaned `retrora-server og` from an earlier run (PID 47516 today, stopped with the owner's yes) silently made
+  every run test old code.
+- A hand-started `og` needs the launcher's env (`RETRORA_OG_CERT_DIR=%APPDATA%\Retrora\og-certs`,
+  `RETRORA_DATA=%APPDATA%\Retrora`, `RETRORA_OG_CONTENT_HTTP=8455`, `RETRORA_OODLE_OFF=1`), else 4.x/5.x refuse
+  the certificate (UnknownCA) and the account DB is a different one.
+- Shipping builds ignore `-LogCmds` and `-ini:` overrides; libcurl only prints on failure.
+- C: was full (0 GB) and broke builds. With the owner's yes these were deleted: `target\debug`,
+  `%TEMP%\cursor-sandbox-cache`, `retrora-hosted-target`, `retrora-sb-target`, `github-app-browser-previews`.
+- When nothing listens, the launch test starts `target\release\retrora-server.exe` (beside the launcher first),
+  not the debug build, so these fixes reach launcher-driven runs only after a release build. That file is held
+  by the running game server (PID 35204, not mine) and was not rebuilt.
+- The 1.8.1 gate currently ends at `invalid_account_credentials` for the default test user (in the client logs
+  since at least 2026-10-09 15:39, before these changes): the owner's test-account password item.
+
+## 2026-10-10 Claude: browser 1.8.1 front end, controller, F2, online protocol 2, official meshes
+
+Owner asked for full 1.8.1 in the browser: loading screen, login, BR + STW select, lobby with Ready Up, Esc menu,
+F2 menu, controller. Owner decisions: STW shown as coming soon; Ready Up = online match with offline fallback;
+Claude took over webport/ (AGENTS.md updated); official 1.8.1 content only, no invented art.
+
+Commits dcb5cb4 (web lane WIP as left), d74a5e8, 9960c68, d63da60, 8e038e1, 111fc96. Not pushed, not deployed.
+
+- Front end (webport/index.html + new webport/frontend.js): boot -> login -> mode select -> lobby -> matchmaking ->
+  match loading -> match -> Esc menu / F2 / end -> lobby. Pictures from the paks: FORT_Load_BattleRoyale (its black
+  side keyed out over Fortnite blue), T_BattleRoyaleKeyArt (BR tile, login backdrop), FORT_Load_Atlas (STW tile),
+  T-Logo-Wordmark-1024x256; Burbank .otf fonts via PakSource::file. Login posts /api/v1/auth/login, keeps
+  retrora.access/refresh/user. ?api= and ?match= only on localhost. retrora.tick() runs one page frame for tests in a
+  background tab (no animation frames there).
+- Controller: src/pad.rs (tested), Start = menu, View = map, d-pad/stick + A/B drive every menu. Right click / LT aim.
+- F2: only when /api/v1/me says is_admin. Offline Game::admin; online the server re-checks the account.
+  Teleports use POIs read off the build's minimap (MAP frame). The PC panel's POI coordinates do NOT match this frame
+  (its "Moisty Mire" lands west of Greasy Grove) - check them before trusting the PC teleports.
+- Protocol 2: webport/src/protocol.rs is the one definition; server includes it and webport/src/weapons.rs with
+  #[path] in server/src/main.rs (main.rs is untracked; the two `mod` lines must be kept). Server decides shots, loot,
+  admin. Fixed: building chests used level-local positions (now instances), refused moves no longer save up allowance
+  (the client is sent back), joins close 8 s before the drop ends, a missing signing.key refuses joins instead of
+  making a new one, and the match clock starts when the match is made (before, a match made minutes after server start
+  had its bus already gone). mockbridge example removed.
+- Verified locally: real login, admin vs non-admin F2, online join -> lobby wait for the bus -> match (server log:
+  "webplayer joined the browser match as 1000"). Two-tab shooting not yet tried in a browser (covered by server tests).
+- Meshes (111fc96): bus, chests, ammo crates, default character from the paks, boxes until loaded. NOT seen on screen
+  yet: the owner stopped the local preview servers before the check. Yaw offsets (CHARACTER_YAW in bridge.rs) may need
+  turning; characters are in reference pose (no animation yet).
+- Materials: Kind::Material now fetches only small exports (like levels); broadleaf tree leaves still render grey.
+- fortniteog.lol (owner asked): it runs the real 1.8 client UI in wasm (fortnite_web_bg.wasm, worker pool, VFS,
+  files from a Cloudflare worker). No source, licence or credits published; Claude did not download or rehost it.
+  Owner chose: official assets in our engine first, then a real-client-in-wasm research spike.
+- Deploy still needs the owner's yes: build.ps1 into deploy/site/play, then the server with protocol 2 (old pages
+  speak protocol 1 and get "reload the page").
+
+
+## 2026-10-10 (Claude): docs reorganised, browser lobby and polish
+
+- Owner asked for fewer, current docs. Deleted (owner approved): HANDOFF-WEB.md, the handoff/ folder (8 files),
+  handoff-gpt5.6-6-6.1.md, HANDOFF-HISTORY.md. Merged verbatim into docs/research-servers-and-voice.md, then deleted:
+  docs/match-plan.md, docs/gameserver-plan.md, docs/research-nova.md, docs/vivox-research.md (code comments that
+  pointed at them now point at the merged file). New: WEBPORT.md (rewritten: the browser 1.8.1, the Remote Play plan
+  is gone), docs/web-assets-1.8.1.md (every official asset and string the browser uses), docs/site-and-deploy.md
+  (owner rules, site, VPS, a deploy that also uploads frontend.js and map-actors-1.8.1.json), docs/web-match-bridge.md
+  (protocol 2).
+- Owner change: /play/ has its own login screen now (the old rule was "sign-in only at /portal/").
+- The exact 1.8.1 lobby is Frontend_Lobby_Halloween: Frontend_Lobby's LobbySelect ships as FortniteLobby::NewEnumerator1,
+  which the enum names "Halloween". The browser streams that level (shifted 300,000 north) through the Frontend_Lobby
+  party camera.
+- Browser polish: foliage gradient tint (grey canopies), lake water, 512 textures, ground plates that stream in late
+  lift you, no stand-in boxes, weapon pickups as their models, FText strings read from widgets, Game.locres decoded.
+
+Open issues carried over from handoff/OPEN-ISSUES.md when it was deleted:
+
+## Waiting on the owner
+
+- **Test account password.** Real-client logins on 1.7.2, 1.8.1, 1.11 and 3.6 fail with
+  `errorcode=18031 invalid_account_credentials` because the test account's password in the server DB does not match.
+  Fix: the owner runs `retrora-server set-password` with their real password. Do not guess or reset it.
+- **Throwaway account `webtest1009`** on the live site, made for automated tests. Delete if unwanted.
+- **Push to GitHub.** Many local commits are not pushed. Ask before pushing.
+- **Old Retrora certificates in Windows.** `CurrentUser\Root` still holds two `O=Retrora, CN=127.0.0.1` certificates
+  (thumbprints `7E59BC90...` and `C0ED28FA...`) from the old certutil setup. They are no longer needed; the Account page
+  shows "Remove from Windows" while they are there (Windows asks to confirm). Left in place for the owner to decide.
+- **Code signing for RetroraSetup.exe.** The installer is unsigned, so Windows SmartScreen shows "Windows protected
+  your PC" on first run (More info, Run anyway). Only a code-signing certificate removes that.
+- **Local services in the installer.** `RetroraSetup.exe` ships the launcher and the helper, not `retrora-server.exe`,
+  because the launcher defaults to the hosted services. Running local services (`RETRORA_ENDPOINT=127.0.0.1`) or the
+  admin tab from an installed copy needs the server beside it; `Retrora-windows.zip` still has it but is no longer
+  linked from the home page. Add it to the payload in `tools/build-installer.ps1` if wanted.
+
+## Known problems
+
+- **Slow full load in the browser.** First mesh in about 12 s, but the whole area takes minutes because every Range read
+  costs about 1.7 s through Cloudflare. Fix idea: one compact combined index per build, coalesced ranges, maybe a
+  pre-baked bundle of the meshes near the bus path.
+- **No multiplayer in the browser yet.** Needs the server bridge (`docs/web-match-bridge.md`): a shared match in
+  `server/src/webmatch.rs`, `Bots::tick` over several players, `gameserver.rs` changes, a WebSocket on 127.0.0.1:7790
+  checking tokens with `auth::Keys::verify`, and an nginx `location /match/` proxy. Claude lane.
+- **Interactive-only checks still open** (need a person playing): building-piece placement screenshot, the a7 F2
+  window-close test, the 1.7.2 RepLayout dump, the 0.6.5 Save the World run.
+- **Cloudflare drops about 1 in 200 range requests.** Now retried up to 3 times; watch for errors in the F3 overlay.
+- **Hosted endpoint truncated in 4.5.** With the default endpoint (`eu.retrora.org`) the 4.5 client calls
+  `https://eu.retrora` (does not resolve) and Epic's real `account-public-service-prod.ak.epicgames.com`. Host patch
+  lane (`host_patch.rs`). Local tests need `RETRORA_ENDPOINT=127.0.0.1:8443`.
+- **4.5 / 5.21 after the certificate stage.** 4.5: `GetUserPrivilege ... Payload missing required field` on
+  `versioncheck`, then `No Autologin`. 5.21: `401 token_verification_failed` on `versioncheck` and the hotfix list.
+  Both are server answers (TLS works); server lane.
+- **Server tests:** `og::tests::the_banner_data_loads_and_everyone_holds_the_standard_ones` and
+  `the_founders_pack_is_the_founder_glider_umbrella_and_banners` fail ("season mode holds no extra outfits") with the
+  uncommitted `og.rs` work in progress.
+

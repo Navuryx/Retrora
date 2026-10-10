@@ -83,10 +83,10 @@ After the offer documents and the price engine were served, the STORE tab still 
 - Stored-profile drift fixed: an athena profile stored by an older server version lacked `favorite_pickaxe` (and the default pickaxe item), so the Locker's HARVEST TOOL slot was empty. `mcp::merge_missing_seed` adds the seed's missing stats and items to a stored athena profile and never replaces anything. Screenshot: the slot shows the pickaxe; the BANNER slot shows the banner picked earlier (round trip).
 - The verdict test used a real TLS client (`openssl s_client -verify_return_error`): the server printed `[verdict] TLS handshake on the account port FAILED (received fatal alert: UnknownCA): the client REFUSED the certificate ...`.
 
-## 2026-10-03 (afternoon) — real matches: what I tried and found (see docs/match-plan.md)
+## 2026-10-03 (afternoon) — real matches: what I tried and found (see docs/research-servers-and-voice.md)
 - 1.8.1 launched directly (patched exe, `tools/run-direct.ps1`) with a first-argument map `/Game/Athena/Maps/Athena_Terrain?game=...FortGameModeAthena?listen`: the engine logs it as a switch (`Filtered Command Line: -Game/Athena/...`) and boots `Frontend` anyway. Same as 0.6.5. A backtick + typed text opens no console (Shipping). So a match cannot be started from outside the process.
 - `pefile` and `capstone` are installed: `tools/xrefs.py` locates engine functions by the strings they log. 1.8.1: `UEngine::Browse` RVA 0x24d5a00 (2777 B), `UEngine::LoadMap` RVA 0x21baf10 (2077 B).
-- Decision recorded in `docs/match-plan.md`: route B (the client exe hosts, helper DLL in-process) over writing a UE4 server from scratch; phases M1-M6. M1 is Space Bunny's H1; M2 (the helper) is mine and needs the user's go-ahead because it injects code into the game process on this PC.
+- Decision recorded in `docs/research-servers-and-voice.md`: route B (the client exe hosts, helper DLL in-process) over writing a UE4 server from scratch; phases M1-M6. M1 is Space Bunny's H1; M2 (the helper) is mine and needs the user's go-ahead because it injects code into the game process on this PC.
 - `tools/run-direct.ps1` added (direct launch of a patched build with chosen arguments, graceful close, lock, own server).
 
 ## 2026-10-03 (afternoon) - M2 step 1 proven: the helper DLL loads inside the game (route B)
@@ -271,7 +271,7 @@ server/src/og.rs.)
 ### 1(e) Vivox conference roster NOTIFYs - not done
 - `voice.rs` answers REGISTER/INVITE/BYE and acks NOTIFY/OPTIONS/SUBSCRIBE/MESSAGE/INFO. It never SENDS a NOTIFY, so the SDK has no
   participant roster or speaking state - which is why the speaking indicator never lit in the earlier two-caller probe. The roster is
-  Vivox's own event package carried on NOTIFY/BENOTIFY; its body format is proprietary and not recorded in docs/vivox-research.md.
+  Vivox's own event package carried on NOTIFY/BENOTIFY; its body format is proprietary and not recorded in docs/research-servers-and-voice.md.
   Guessing it risks a rejected join. The right next step is to read the NOTIFY/roster strings out of vivoxsdk_x64.dll (closed, in
   every build's Binaries/ThirdParty/Vivox/Win64) or capture a real conference with the planned SDK harness, then encode exactly that.
   Left unimplemented on purpose.
