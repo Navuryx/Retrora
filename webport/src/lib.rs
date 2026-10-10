@@ -7,6 +7,7 @@
 //! 3. `Island::add_level(umap, uexp, ubulk)` for each landscape level, then `island.bake(step)` the height grid.
 //! 4. `texture_rgba(uasset, uexp, ubulk)` decodes the minimap.
 
+pub mod anim;
 pub mod bridge;
 pub mod collide;
 pub mod cosmetics;
