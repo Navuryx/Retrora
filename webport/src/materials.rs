@@ -43,7 +43,7 @@ pub fn glow_texture(colour: [u8; 3]) -> (u32, u32, Vec<u8>) {
             let (dx, dy) = ((x as f32 + 0.5) / side as f32 * 2.0 - 1.0, (y as f32 + 0.5) / side as f32 * 2.0 - 1.0);
             let falloff = (1.0 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
             // Faint and tight: a dozen cards overlap around one candle, and the engine does not turn them to face you.
-            let a = (falloff.powi(4) * 0.09 * 255.0) as u8;
+            let a = (falloff.powi(4) * 0.05 * 255.0) as u8;
             rgba.extend_from_slice(&[colour[0], colour[1], colour[2], a]);
         }
     }

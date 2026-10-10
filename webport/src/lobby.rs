@@ -55,13 +55,31 @@ pub fn fov_y(aspect: f32) -> f32 {
     (2.0 * half.atan()).to_degrees()
 }
 
+/// Each party spot's pad (`PartyCharacterPlacementHelper`'s SM_Lobby_Character_Pad, glowing cyan through M_Lobby_Pad)
+/// and the column of light over an occupied one.
+pub const PAD: &str = "/game/ui/foundation/lobby/meshes/sm_lobby_character_pad";
+pub const PAD_LIGHT: &str = "/game/ui/foundation/lobby/meshes/sm_lobby_character_pad_light_ring";
+
+/// How much brighter the party is than the night grade leaves the rest of the lobby.
+const SPOTLIT: f32 = 1.7;
+
 /// You on the first party spot in the lobby idle, as of `time` seconds (the level itself is in the streamed world).
 pub fn scene(props: Props, time: f32, lengths: &HashMap<u8, f32>, outfit: Option<String>, pickaxe: Option<String>, glider: Option<String>) -> (Vec<f32>, Vec<Draw>) {
     let (spot, yaw) = PARTY[0];
     let feet = shifted(spot);
     // Pawns stand with their centre 90 over their feet, and the character mesh faces +Y at a pawn yaw of 90.
     let you = Actor { id: 1, kind: ActorKind::Player, name: String::new(), pos: [feet[0], feet[1], feet[2] + 90.0], yaw: 90.0 + yaw, health: 100.0, shield: 0.0, alive: true, pose: crate::characters::LOBBY, held: pickaxe.clone(), outfit, pickaxe, glider };
-    bridge::prop_scene(&[you], &[], None, None, props, time, lengths)
+    let (mut out, mut draws) = bridge::prop_scene(&[you], &[], None, None, props, time, lengths);
+    // The helper's TopSpotLight and RimSpotLight light whoever stands on a pad, well above the night around them.
+    for instance in out.chunks_exact_mut(crate::stream::INSTANCE_FLOATS) {
+        for c in &mut instance[12..15] {
+            *c *= SPOTLIT;
+        }
+    }
+    for (at, yaw) in PARTY {
+        bridge::place_mesh(&mut out, &mut draws, props, PAD, yaw, 1.0, shifted(at));
+    }
+    (out, draws)
 }
 
 #[cfg(test)]
