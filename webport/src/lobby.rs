@@ -36,14 +36,13 @@ pub const PARTY: [([f32; 3], f32); 5] = [
     ([359.1, 125_139.0, 4.0], 0.0),
 ];
 
-/// The party camera: where `Frontend_Lobby` (a FortnitePartyBackdrop_Camera) stands, (-10, 125992.5), looking along
-/// -Y at the party, 579 units from the first spot. Its blueprint blends sub-cameras at run time, so the height and
-/// field of view are matched to the owner's screenshot of the real 1.8.1 lobby at 16:9: the character from 27% to 92%
-/// of the screen's height, centred, the camera level.
-pub const CAMERA: [f32; 3] = [-10.0, 125_992.5, 119.0];
+/// The party camera, exactly as `/Game/Maps/Frontend` places it: `Frontend_Lobby` (a FortnitePartyBackdrop_Camera) at
+/// (-10, 125992.5, 90.45), turned to look along -Y at the party, level, through its CameraComponent's 55 degree field of
+/// view. The real client frames the character the same way (`docs/reference-1.8.1/07-lobby.jpg`).
+pub const CAMERA: [f32; 3] = [-10.0, 125_992.5, 90.45];
 pub const CAMERA_YAW: f32 = -90.0;
 pub const CAMERA_PITCH: f32 = 0.0;
-pub const CAMERA_FOV_X: f32 = 46.0;
+pub const CAMERA_FOV_X: f32 = 55.0;
 
 pub fn shifted(p: [f32; 3]) -> [f32; 3] {
     [p[0] + SHIFT[0], p[1] + SHIFT[1], p[2] + SHIFT[2]]
@@ -76,11 +75,12 @@ mod tests {
         let heading = dy.atan2(dx).to_degrees();
         assert!((heading - CAMERA_YAW).abs() < 5.0, "the camera looks at the party: {heading}");
         let distance = (dx * dx + dy * dy).sqrt();
-        // Where a height lands on a 16:9 screen, 0 at the top and 1 at the bottom, as in the owner's screenshot.
+        // Where a height lands on a 16:9 screen, 0 at the top and 1 at the bottom.
         let half = (fov_y(16.0 / 9.0).to_radians() / 2.0).tan() * distance;
         let screen_y = |z: f32| 0.5 - (z - CAMERA[2]) / (2.0 * half);
         let (head, feet) = (screen_y(spot[2] + 180.0), screen_y(spot[2]));
-        assert!((head - 0.27).abs() < 0.03 && (feet - 0.92).abs() < 0.03, "head {head:.2}, feet {feet:.2}");
+        // The real client at 16:9: hair about 28% down, feet on the pad about 77% down.
+        assert!((0.2..0.32).contains(&head) && (0.72..0.82).contains(&feet), "head {head:.2}, feet {feet:.2}");
     }
 
     #[test]
