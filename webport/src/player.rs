@@ -168,6 +168,8 @@ pub struct Player {
     pub place: Option<u32>,
     pub hurt_at: f32,
     pub cheats: Cheats,
+    /// Building materials: wood, stone, metal.
+    pub materials: [u32; 3],
 }
 
 impl Player {
@@ -191,6 +193,7 @@ impl Player {
             place: None,
             hurt_at: f32::NEG_INFINITY,
             cheats: Cheats::default(),
+            materials: [0; 3],
         }
     }
 

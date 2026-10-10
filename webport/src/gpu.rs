@@ -600,7 +600,7 @@ impl App {
         let mut pressed = input.pressed;
         pressed.extend(pad.pressed.iter().map(|c| c.to_string()));
         let stick = ((controls.stick.0 + pad.stick.0).clamp(-1.0, 1.0), (controls.stick.1 + pad.stick.1).clamp(-1.0, 1.0));
-        FrameInput { held, pressed, stick, fire: controls.fire || pad.fire, wheel: input.wheel + pad.wheel, ..input }
+        FrameInput { held, pressed, stick, fire: controls.fire || pad.fire, wheel: input.wheel + pad.wheel, aim: controls.aim || pad.aim, ..input }
     }
 
     fn aim_fov(&self, controls: &Controls, pad: &PadInput) -> f32 {
@@ -619,9 +619,10 @@ impl App {
         self.camera = game.camera(fov);
         let live = self.live.clone();
         let lengths = live.as_ref().map(|l| l.borrow().streamer.characters.lengths.clone()).unwrap_or_default();
-        let (instances, draws) = game.instances(&|p, first, n| live.as_ref().and_then(|l| l.borrow().streamer.prop_draws(p, first, n)), &lengths);
+        let ((instances, draws), ghost) = game.instances(&|p, first, n| live.as_ref().and_then(|l| l.borrow().streamer.prop_draws(p, first, n)), &lengths);
         let storm = game.storm();
         self.draw_match(&instances, draws, storm);
+        self.draw_ghost(ghost, storm);
     }
 
     /// The online match never pauses: with the menu open your pawn just stands still.
@@ -638,6 +639,16 @@ impl App {
         let (instances, draws) = online.instances(&|p, first, n| live.as_ref().and_then(|l| l.borrow().streamer.prop_draws(p, first, n)), &lengths);
         let storm = online.storm();
         self.draw_match(&instances, draws, storm);
+    }
+
+    /// The see-through things: the storm's wall, and a piece about to be built.
+    fn draw_ghost(&mut self, ghost: (Vec<f32>, Vec<crate::stream::Draw>), storm: Option<bridge::StormView>) {
+        let r = &mut self.renderer;
+        let (mut wall, mut draws) = bridge::wall_instances(storm.as_ref(), r.sea_level - WALL_DEPTH);
+        let offset = (wall.len() / crate::stream::INSTANCE_FLOATS) as u32;
+        wall.extend(ghost.0);
+        draws.extend(ghost.1.into_iter().map(|d| crate::stream::Draw { first_instance: d.first_instance + offset, ..d }));
+        r.layer.set_translucent(&r.device, &r.queue, &wall, draws);
     }
 
     fn draw_match(&mut self, instances: &[f32], draws: Vec<crate::stream::Draw>, storm: Option<bridge::StormView>) {
@@ -786,6 +797,9 @@ impl TerrainView {
         let live = Rc::new(RefCell::new(live));
         for path in bridge::PROPS {
             live.borrow_mut().streamer.pin(path);
+        }
+        for path in crate::build::all_meshes() {
+            live.borrow_mut().streamer.pin(&path);
         }
         self.app.borrow_mut().live = Some(live);
         Ok(())

@@ -12,6 +12,7 @@ pub const RB: usize = 5;
 pub const LT: usize = 6;
 pub const RT: usize = 7;
 pub const L3: usize = 10;
+pub const R3: usize = 11;
 pub const UP: usize = 12;
 pub const DOWN: usize = 13;
 pub const LEFT: usize = 14;
@@ -121,7 +122,11 @@ impl Pad {
         if self.sprint {
             out.held.push("ShiftLeft");
         }
-        if down[B] {
+        // B goes in and out of build mode, as on the console builds; R3 crouches.
+        if edge(B) {
+            out.pressed.push("KeyQ");
+        }
+        if down[R3] {
             out.held.push("ControlLeft");
         }
         if down[A] {
@@ -269,5 +274,13 @@ mod tests {
         assert!((f.look.1.abs() - 2.0 * plain.look.1).abs() < 1e-3);
         assert_eq!(f.stick, (0.0, -1.0));
         assert!(f.aim == false && ready().frame(&[], &buttons(&[LT]), 0.01, &s).aim);
+    }
+
+    #[test]
+    fn b_builds_and_r3_crouches() {
+        let s = PadSettings::default();
+        let mut pad = ready();
+        assert_eq!(pad.frame(&[], &buttons(&[B]), 0.01, &s).pressed, vec!["KeyQ"]);
+        assert!(pad.frame(&[], &buttons(&[R3]), 0.01, &s).held.contains(&"ControlLeft"));
     }
 }

@@ -9,6 +9,7 @@
 
 pub mod anim;
 pub mod bridge;
+pub mod build;
 pub mod characters;
 pub mod collide;
 pub mod cosmetics;

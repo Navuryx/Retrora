@@ -1,10 +1,11 @@
 use crate::bridge::{self, Match, StormView};
+use crate::build::{self, Built, Builds, Material, Piece};
 use crate::player::{Input, Phase, Player, MAX_HEALTH, MAX_SHIELD};
 use crate::solo::{Pickup, Settings, Solo};
 use crate::stream::Draw;
 use crate::terrain::{Camera, HeightMap};
 use crate::weapons::{WeaponKind, SLOTS};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 pub const YOU: u32 = 100;
 const HIT_MARKER_SECONDS: f32 = 0.25;
@@ -12,9 +13,15 @@ const HURT_SECONDS: f32 = 0.5;
 const TOAST_SECONDS: f32 = 3.0;
 const TOASTS: usize = 4;
 
-const GAME_KEYS: [&str; 22] = [
+const GAME_KEYS: [&str; 27] = [
     "KeyW", "KeyA", "KeyS", "KeyD", "KeyE", "KeyR", "KeyF", "KeyC", "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5",
+    "KeyQ", "F1", "F2", "F3", "F4",
 ];
+/// What a pickaxe swing gives from a tree, a rock or a car, as in 1.8.1 (wood, stone, metal).
+const HARVEST: [u32; 3] = [10, 8, 6];
+const PICKAXE_STRUCTURE_DAMAGE: f32 = 50.0;
+const BUILD_EVERY: f32 = 0.15;
+const MAX_MATERIALS: u32 = 999;
 
 pub fn is_game_key(code: &str) -> bool {
     GAME_KEYS.contains(&code)
@@ -28,6 +35,8 @@ pub struct FrameInput {
     pub stick: (f32, f32),
     pub fire: bool,
     pub wheel: i32,
+    /// Right mouse or the left trigger: aim, or in build mode the material switch.
+    pub aim: bool,
 }
 
 pub struct Game {
@@ -39,6 +48,14 @@ pub struct Game {
     toasts: VecDeque<(f32, String)>,
     hit_at: f32,
     fire_latched: bool,
+    pub builds: Builds,
+    /// In build mode: the piece and material in hand.
+    pub building: Option<(Piece, Material)>,
+    build_turn: u8,
+    last_piece: Piece,
+    last_build: f32,
+    aim_was: bool,
+    piece_handles: HashMap<u32, usize>,
 }
 
 impl Game {
@@ -49,7 +66,23 @@ impl Game {
         you.yaw = solo.bus.yaw();
         let mut feed = Match::default();
         feed.apply(solo.welcome(YOU), 0.0);
-        Game { solo, you, feed, sensitivity: 1.0, invert_y: false, toasts: VecDeque::new(), hit_at: f32::NEG_INFINITY, fire_latched: false }
+        Game {
+            solo,
+            you,
+            feed,
+            sensitivity: 1.0,
+            invert_y: false,
+            toasts: VecDeque::new(),
+            hit_at: f32::NEG_INFINITY,
+            fire_latched: false,
+            builds: Builds::default(),
+            building: None,
+            build_turn: 0,
+            last_piece: Piece::Wall,
+            last_build: f32::NEG_INFINITY,
+            aim_was: false,
+            piece_handles: HashMap::new(),
+        }
     }
 
     pub fn over(&self) -> bool {
@@ -71,10 +104,30 @@ impl Game {
         m
     }
 
+    fn material_in_hand(&self) -> Material {
+        self.building.map(|b| b.1).unwrap_or(Material::Wood)
+    }
+
     fn actions(&mut self, input: &FrameInput) {
+        let pieces = [("F1", Piece::Wall), ("F2", Piece::Floor), ("F3", Piece::Stair), ("F4", Piece::Roof)];
         for code in &input.pressed {
+            if let Some(&(_, piece)) = pieces.iter().find(|(k, _)| k == code) {
+                self.building = Some((piece, self.material_in_hand()));
+                self.last_piece = piece;
+                continue;
+            }
             match code.as_str() {
-                "KeyF" => self.you.inventory.select(0),
+                "KeyQ" => {
+                    self.building = match self.building {
+                        Some(_) => None,
+                        None => Some((self.last_piece, self.material_in_hand())),
+                    };
+                }
+                "KeyR" if self.building.is_some() => self.build_turn = (self.build_turn + 1) % 4,
+                "KeyF" => {
+                    self.building = None;
+                    self.you.inventory.select(0);
+                }
                 "KeyR" => self.you.inventory.reload(),
                 "KeyE" => {
                     if let Pickup::Opened(got) = self.solo.interact(&mut self.you) {
@@ -86,6 +139,7 @@ impl Game {
                 digit if digit.starts_with("Digit") => {
                     if let Ok(n) = digit[5..].parse::<usize>() {
                         if (1..=SLOTS).contains(&n) {
+                            self.building = None;
                             self.you.inventory.select(n);
                         }
                     }
@@ -93,8 +147,65 @@ impl Game {
                 _ => {}
             }
         }
-        if input.wheel != 0 {
-            self.you.inventory.cycle(input.wheel.signum());
+        match self.building {
+            Some((piece, material)) => {
+                if input.wheel != 0 {
+                    let k = Piece::ALL.iter().position(|p| *p == piece).unwrap_or(0) as i32;
+                    let next = Piece::ALL[(k + input.wheel.signum()).rem_euclid(4) as usize];
+                    self.building = Some((next, material));
+                    self.last_piece = next;
+                }
+                if input.aim && !self.aim_was {
+                    let next = Material::ALL[(material.index() + 1) % 3];
+                    self.building = Some((self.building.map(|b| b.0).unwrap_or(piece), next));
+                }
+            }
+            None if input.wheel != 0 => self.you.inventory.cycle(input.wheel.signum()),
+            None => {}
+        }
+        self.aim_was = input.aim;
+    }
+
+    /// The piece you would place now: in the cell ahead, turned your way (and by R).
+    pub fn ghost(&self) -> Option<Built> {
+        let (piece, material) = self.building?;
+        if !self.you.alive || self.you.phase != Phase::Ground {
+            return None;
+        }
+        let (slot, turn) = build::target(self.you.pos, self.you.yaw, self.you.pitch, piece);
+        Some(Built { id: 0, slot, material, turn: (turn + self.build_turn) % 4, health: material.health() })
+    }
+
+    fn place_piece(&mut self) {
+        let Some(g) = self.ghost() else { return };
+        if self.solo.time - self.last_build < BUILD_EVERY || self.builds.get(&g.slot).is_some() {
+            return;
+        }
+        let have = &mut self.you.materials[g.material.index()];
+        if *have < build::COST && !self.you.cheats.ammo {
+            self.toast(format!("Not enough {}", g.material.name().to_ascii_lowercase()));
+            self.last_build = self.solo.time;
+            return;
+        }
+        if !self.you.cheats.ammo {
+            *have -= build::COST;
+        }
+        self.last_build = self.solo.time;
+        let Some(id) = self.builds.place(g.slot, g.material, g.turn) else { return };
+        if let Some(solid) = &self.solo.terrain.solid {
+            let mut w = solid.borrow_mut();
+            build::add_shapes(&mut w);
+            if let Some(k) = w.add_tagged(build::shape_id(g.slot.piece), &build::transform(&Built { id, ..g }), id) {
+                self.piece_handles.insert(id, k);
+            }
+        }
+    }
+
+    fn damage_piece(&mut self, id: u32, amount: f32) {
+        if self.builds.damage(id, amount) {
+            if let (Some(k), Some(solid)) = (self.piece_handles.remove(&id), &self.solo.terrain.solid) {
+                solid.borrow_mut().remove_placement(k);
+            }
         }
     }
 
@@ -104,6 +215,10 @@ impl Game {
             return;
         }
         if self.you.phase != Phase::Ground {
+            return;
+        }
+        if self.building.is_some() {
+            self.place_piece();
             return;
         }
         let automatic = self.you.inventory.current().stats().automatic;
@@ -117,6 +232,21 @@ impl Game {
         let origin = [camera.position[0] + f[0] * back, camera.position[1] + f[1] * back, camera.position[2] + f[2] * back];
         let shot = self.solo.fire(&mut self.you, &stats, origin, f);
         if shot.hit.is_some() {
+            self.hit_at = self.solo.time;
+            return;
+        }
+        // Nobody hit: what the shot met first, a built piece or (for a pickaxe) something to harvest.
+        let pickaxe = self.you.inventory.current() == WeaponKind::Pickaxe;
+        let reach = stats.range + back;
+        let end = [origin[0] + f[0] * reach, origin[1] + f[1] * reach, origin[2] + f[2] * reach];
+        let hit = self.solo.terrain.solid.as_ref().and_then(|s| s.borrow().segment_hit(origin, end));
+        let Some(hit) = hit else { return };
+        if hit.tag != 0 {
+            self.damage_piece(hit.tag, if pickaxe { PICKAXE_STRUCTURE_DAMAGE } else { stats.damage_at(hit.t * reach) });
+            self.hit_at = self.solo.time;
+        } else if let (true, Some(m)) = (pickaxe, hit.harvest) {
+            let have = &mut self.you.materials[m as usize];
+            *have = (*have + HARVEST[m as usize]).min(MAX_MATERIALS);
             self.hit_at = self.solo.time;
         }
     }
@@ -175,6 +305,10 @@ impl Game {
                 you.shield = MAX_SHIELD;
                 "Full health and shield".to_string()
             }
+            "mats" => {
+                you.materials = [MAX_MATERIALS; 3];
+                "999 wood, stone and metal".to_string()
+            }
             "give" => {
                 let kind = match arg {
                     "rifle" => WeaponKind::AssaultRifle,
@@ -212,10 +346,17 @@ impl Game {
         self.feed.storm
     }
 
-    pub fn instances(&self, props: bridge::Props, lengths: &std::collections::HashMap<u8, f32>) -> (Vec<f32>, Vec<Draw>) {
+    /// Everyone, the items and the bus, then the built pieces (all opaque); and the piece about to be placed, see-through.
+    pub fn instances(&self, props: bridge::Props, lengths: &std::collections::HashMap<u8, f32>) -> ((Vec<f32>, Vec<Draw>), (Vec<f32>, Vec<Draw>)) {
         let actors = self.feed.snapshots.latest().unwrap_or(&[]);
         let bus = (!self.solo.bus.done()).then(|| (self.solo.bus.pos(), self.solo.bus.yaw()));
-        bridge::prop_scene(actors, &self.feed.items, None, bus, props, self.solo.time, lengths)
+        let (mut out, mut draws) = bridge::prop_scene(actors, &self.feed.items, None, bus, props, self.solo.time, lengths);
+        let ghost = self.ghost();
+        let ((pieces, piece_draws), ghosts) = build::scene(&self.builds, ghost.as_ref(), props);
+        let offset = (out.len() / crate::stream::INSTANCE_FLOATS) as u32;
+        out.extend(pieces);
+        draws.extend(piece_draws.into_iter().map(|d| Draw { first_instance: d.first_instance + offset, ..d }));
+        ((out, draws), ghosts)
     }
 
     pub fn debug_json(&self) -> String {
@@ -280,6 +421,8 @@ impl Game {
             "time": now,
             "ended": ended,
             "cheats": { "fly": you.cheats.fly, "god": you.cheats.god, "ammo": you.cheats.ammo },
+            "materials": you.materials,
+            "building": self.building.map(|(p, m)| serde_json::json!({ "piece": p.name(), "material": m.name(), "pieces": build::Piece::ALL.iter().map(|q| q.name()).collect::<Vec<_>>() })),
         })
         .to_string()
     }
@@ -389,10 +532,52 @@ mod tests {
     }
 
     #[test]
+    fn you_build_with_materials_stand_on_it_and_shoot_it_down() {
+        let mut g = game();
+        g.solo.terrain.solid = Some(std::rc::Rc::new(std::cell::RefCell::new(crate::collide::World::default())));
+        g.you = Player::standing(YOU, "Tester", [5_100.0, 5_100.0, 100.0]);
+        g.solo.bus.progress = 1.0;
+        g.you.yaw = 0.0;
+        g.frame(&press("F2"), 0.05, 80.0);
+        assert_eq!(g.building, Some((Piece::Floor, Material::Wood)));
+        g.frame(&FrameInput { fire: true, ..Default::default() }, 0.3, 80.0);
+        assert!(g.builds.pieces.is_empty(), "no wood, no floor");
+        g.you.materials = [30, 0, 0];
+        g.frame(&FrameInput::default(), 0.3, 80.0);
+        g.frame(&FrameInput { fire: true, ..Default::default() }, 0.3, 80.0);
+        assert_eq!(g.builds.pieces.len(), 1);
+        assert_eq!(g.you.materials[0], 20);
+        g.frame(&press("F3"), 0.05, 80.0);
+        g.frame(&FrameInput::default(), 0.3, 80.0);
+        g.frame(&FrameInput { fire: true, ..Default::default() }, 0.3, 80.0);
+        assert_eq!(g.builds.pieces.len(), 2, "a ramp in the next cell along");
+        let ramp = g.builds.pieces.values().find(|b| b.slot.piece == Piece::Stair).unwrap().clone();
+        // Walk onto the ramp: you climb it.
+        g.frame(&press("Digit1"), 0.05, 80.0);
+        g.you.pos = [ramp.slot.cell[0] as f32 * 512.0 + 50.0, ramp.slot.cell[1] as f32 * 512.0 + 256.0, 100.0];
+        let held: HashSet<String> = ["KeyW".to_string()].into();
+        for _ in 0..20 {
+            g.frame(&FrameInput { held: held.clone(), ..Default::default() }, 0.05, 80.0);
+        }
+        assert!(g.you.pos[2] > 200.0, "up the ramp: {:?}", g.you.pos);
+        // Shoot it with the pickaxe until it breaks.
+        g.you.pos = [ramp.slot.cell[0] as f32 * 512.0 - 150.0, ramp.slot.cell[1] as f32 * 512.0 + 256.0, 100.0];
+        g.you.pitch = -10.0;
+        g.frame(&press("KeyF"), 0.05, 80.0);
+        for _ in 0..10 {
+            g.frame(&FrameInput { fire: true, ..Default::default() }, 0.7, 80.0);
+            g.frame(&FrameInput::default(), 0.05, 80.0);
+        }
+        assert!(g.builds.pieces.values().all(|b| b.slot.piece != Piece::Stair), "the ramp broke");
+        let hud: serde_json::Value = serde_json::from_str(&g.hud_json()).unwrap();
+        assert_eq!(hud["materials"][0], 10);
+    }
+
+    #[test]
     fn the_bus_and_your_pawn_are_drawn() {
         let mut g = game();
         g.frame(&FrameInput::default(), 0.1, 80.0);
-        let (instances, draws) = g.instances(&|_, _, _| None, &Default::default());
+        let ((instances, draws), _) = g.instances(&|_, _, _| None, &Default::default());
         assert_eq!(draws.len(), 1);
         assert_eq!(draws[0].instance_count as usize, instances.len() / crate::stream::INSTANCE_FLOATS);
         assert!(draws[0].instance_count >= 1);

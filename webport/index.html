@@ -144,6 +144,14 @@
   #slots div { width: 64px; height: 52px; padding: 4px; box-sizing: border-box; background: rgba(13, 20, 38, 0.6); border: 2px solid rgba(255, 255, 255, 0.25); font-size: 10px; line-height: 1.15; text-align: left; overflow: hidden; }
   #slots div.on { border-color: var(--yellow); background: rgba(255, 240, 74, 0.18); }
   #slots div i { display: block; font-style: normal; color: var(--dim); }
+  #slots div { position: relative; background-size: 80% auto; background-position: center 60%; background-repeat: no-repeat; }
+  #slots div b { position: absolute; right: 4px; bottom: 2px; font: 900 15px var(--big); }
+  #slots.building div { border-color: rgba(120, 190, 255, 0.5); }
+  #slots.building div.on { border-color: #6fd0ff; background-color: rgba(80, 170, 255, 0.25); }
+  #mats { display: flex; gap: 10px; justify-content: flex-end; margin-bottom: 6px; }
+  #mats span { display: flex; align-items: center; gap: 4px; padding: 2px 8px 2px 2px; background: rgba(13, 20, 38, 0.55); font: 900 18px var(--big); border: 2px solid transparent; }
+  #mats span.on { border-color: #6fd0ff; }
+  #mats i { width: 26px; height: 26px; background: center / contain no-repeat; }
 
   /* Esc menu, admin panel, end of match. */
   .menu-box { min-width: 340px; display: flex; flex-direction: column; gap: 10px; }
@@ -207,7 +215,7 @@
   <div id="cheat-line"></div>
   <div id="minimap-box"><canvas id="minimap" width="512" height="512"></canvas><div id="info"><span id="left"></span><span id="kills"></span></div><div id="storm-line"></div></div>
   <div id="vitals"><div class="meter"><span id="shield-fill"></span><b id="shield-text"></b></div><div class="meter"><span id="health-fill"></span><b id="health-text"></b></div></div>
-  <div id="weapons"><div id="ammo"></div><div id="slots"></div></div>
+  <div id="weapons"><div id="mats"></div><div id="ammo"></div><div id="slots"></div></div>
 </div>
 <div id="stick"></div><div id="knob"></div>
 <div id="lift"><button id="up">Up</button><button id="down">Down</button></div>
@@ -292,9 +300,11 @@
       <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move, <kbd>Shift</kbd> sprint, <kbd>Ctrl</kbd> crouch, <kbd>Space</kbd> jump / leave the bus / glider</div>
       <div>Left click fire, right click aim, <kbd>R</kbd> reload, <kbd>E</kbd> open or pick up</div>
       <div><kbd>1</kbd>-<kbd>5</kbd> or the wheel weapons, <kbd>F</kbd> pickaxe, <kbd>M</kbd> map, <kbd>Esc</kbd> menu</div>
+      <div><kbd>Q</kbd> build mode, <kbd>F1</kbd> wall, <kbd>F2</kbd> floor (admins: the admin panel), <kbd>F3</kbd> stairs, <kbd>F4</kbd> roof, left click place, right click material, <kbd>R</kbd> turn, the wheel piece, <kbd>F9</kbd> stats</div>
+      <div>Hit trees, rocks and cars with the pickaxe for wood, stone and metal</div>
       <h3>Controller</h3>
       <div>Left stick move (click to sprint), right stick look</div>
-      <div>RT fire, LT aim, A jump / leave the bus / glider, B crouch</div>
+      <div>RT fire (or build), LT aim (or switch material), A jump / leave the bus / glider, B build mode, R3 crouch</div>
       <div>X reload (hold to open or pick up), Y pickaxe, LB / RB weapons</div>
       <div>Start menu, View map; in menus the d-pad moves, A selects, B goes back</div>
     </div>
@@ -336,7 +346,7 @@ const POIS = [
   ["Spawn island", -127521, -115911],
 ];
 const GIVE = [["Assault rifle", "rifle"], ["Pump shotgun", "shotgun"], ["Pistol", "pistol"]];
-const CHEATS = [["fly", "Fly (Space up, Ctrl down)"], ["god", "God mode"], ["ammo", "Infinite ammo"]];
+const CHEATS = [["fly", "Fly (Space up, Ctrl down)"], ["god", "God mode"], ["ammo", "Infinite ammo and free building"]];
 const TIPS = [
   "Chests glow and hum. Hold use on one to search it.",
   "The storm closes in phases. Watch the white circle on the map.",
@@ -967,13 +977,41 @@ function stormLine(s) {
   return (s.shrinking ? "Storm closing " : "Storm shrinks in ") + clock(s.ends_in);
 }
 
+const WEAPON_ART = { "Pickaxe": "w_pickaxe", "Assault Rifle": "w_rifle", "Pump Shotgun": "w_shotgun", "Pistol": "w_pistol" };
+const PIECE_ART = { "Wall": "b_wall", "Floor": "b_floor", "Stairs": "b_stairs", "Roof": "b_roof" };
+const MATERIALS = [["Wood", "m_wood"], ["Stone", "m_stone"], ["Metal", "m_metal"]];
+
+function art(name) {
+  return name && document.documentElement.classList.contains("art-" + name) ? `var(--art-${name})` : "";
+}
+
 function renderSlots(h) {
-  $("slots").replaceChildren(...h.slots.map((slot, i) => {
-    const box = element("div", null, i === h.slot ? "on" : "");
-    box.append(element("i", i === 0 ? "F" : String(i)), element("span", slot.name || ""));
-    if (slot.loaded != null) box.append(element("i", String(slot.loaded)));
-    box.addEventListener("pointerdown", () => { const code = i === 0 ? "KeyF" : "Digit" + i; state.view.key(code, true); state.view.key(code, false); });
-    return box;
+  const b = h.building;
+  $("slots").classList.toggle("building", Boolean(b));
+  if (b) {
+    $("slots").replaceChildren(...b.pieces.map((piece, i) => {
+      const box = element("div", null, piece === b.piece ? "on" : "");
+      box.style.backgroundImage = art(PIECE_ART[piece]);
+      box.append(element("i", "F" + (i + 1)), element("span", box.style.backgroundImage ? "" : piece));
+      box.addEventListener("pointerdown", () => { state.view.key("F" + (i + 1), true); state.view.key("F" + (i + 1), false); });
+      return box;
+    }));
+  } else {
+    $("slots").replaceChildren(...h.slots.map((slot, i) => {
+      const box = element("div", null, i === h.slot ? "on" : "");
+      box.style.backgroundImage = art(WEAPON_ART[slot.name]);
+      box.append(element("i", i === 0 ? "F" : String(i)), element("span", box.style.backgroundImage ? "" : slot.name || ""));
+      if (slot.loaded != null) box.append(element("b", String(slot.loaded)));
+      box.addEventListener("pointerdown", () => { const code = i === 0 ? "KeyF" : "Digit" + i; state.view.key(code, true); state.view.key(code, false); });
+      return box;
+    }));
+  }
+  $("mats").replaceChildren(...MATERIALS.map(([name, key], k) => {
+    const cell = element("span", null, b && b.material === name ? "on" : "");
+    const icon = element("i");
+    icon.style.backgroundImage = art(key);
+    cell.append(icon, String(h.materials ? h.materials[k] : 0));
+    return cell;
   }));
 }
 
@@ -1003,7 +1041,7 @@ function renderHud() {
   const ammo = $("ammo");
   if (h.reloading) ammo.replaceChildren(element("small", "Reloading"));
   else if (h.magazine) ammo.replaceChildren(String(h.loaded ?? 0), element("small", ` / ${h.reserve ?? 0}`));
-  else ammo.replaceChildren(element("small", h.weapon));
+  else ammo.replaceChildren(element("small", h.building ? `${h.building.material} ${h.building.piece}` : h.weapon));
   renderSlots(h);
   $("feed").replaceChildren(...h.feed.slice(-5).map((line) => element("div", line)));
   $("toasts").replaceChildren(...h.toasts.map((line) => element("div", line)));
@@ -1088,7 +1126,7 @@ function adminButton(label, command, toggle) {
 }
 
 function buildAdmin() {
-  $("admin-cheats").replaceChildren(...CHEATS.map(([key, label]) => adminButton(label, key, true)), adminButton("Full health and shield", "heal"));
+  $("admin-cheats").replaceChildren(...CHEATS.map(([key, label]) => adminButton(label, key, true)), adminButton("Full health and shield", "heal"), adminButton("999 wood, stone and metal", "mats"));
   $("admin-give").replaceChildren(...GIVE.map(([label, what]) => adminButton(label, "give:" + what)));
   $("admin-tp").replaceChildren(...POIS.map(([label, x, y]) => adminButton(label, `tp:${x},${y}`)));
   $("admin").addEventListener("click", (e) => {
@@ -1176,17 +1214,20 @@ function wireMenus() {
     if (state.locked && !ours && state.screen === "match" && !state.ended && !state.adminOpen) openMenu();
     state.locked = false;
   });
+  // F2 is the floor key, except for an admin in a match, for whom it is the admin panel (as on PC): the engine never sees it then.
+  document.addEventListener("keydown", (e) => {
+    if (e.code !== "F2" || !auth.admin) return;
+    if (!state.adminOpen && (state.screen !== "match" || state.ended || state.menu)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    toggleAdmin();
+  }, true);
   addEventListener("mousemove", () => setInput("kbm"));
   addEventListener("keydown", (e) => {
     setInput("kbm");
-    if (e.code === "F3") {
+    if (e.code === "F9") {
       e.preventDefault();
       document.body.classList.toggle("debug");
-      return;
-    }
-    if (e.code === "F2") {
-      e.preventDefault();
-      toggleAdmin();
       return;
     }
     if (e.code === "KeyM" && state.screen === "match" && !state.menu) {

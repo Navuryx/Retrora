@@ -127,6 +127,18 @@ export const ART = {
   br: "/game/ui/login/subgameselect/textures/t_battleroyalekeyart",
   stw: "/game/ui/foundation/textures/loadingscreens/fort_load_atlas",
   wordmark: "/game/ui/foundation/textures/logo/t-logo-wordmark-1024x256",
+  // The HUD: each weapon's own icon (its item's SmallPreviewImage), the materials, the build bar.
+  w_pickaxe: "/game/ui/foundation/textures/icons/weapons/items/t-icon-weapons-sk-pick",
+  w_rifle: "/game/ui/foundation/textures/icons/weapons/items/t-icon-weapons-sk-machinegun-01",
+  w_shotgun: "/game/ui/foundation/textures/icons/weapons/items/t-icon-weapons-sk-crusader",
+  w_pistol: "/game/ui/foundation/textures/icons/weapons/items/t-icon-weapons-sk-vigilante",
+  m_wood: "/game/ui/fort_hud/icon_wood",
+  m_stone: "/game/ui/fort_hud/icon_stone",
+  m_metal: "/game/ui/fort_hud/icon_metal",
+  b_wall: "/game/ui/fort_quickbar/icon_building_wall",
+  b_floor: "/game/ui/fort_quickbar/icon_building_floor",
+  b_stairs: "/game/ui/fort_quickbar/icon_building_stair",
+  b_roof: "/game/ui/fort_quickbar/icon_building_roof",
 };
 
 export const FONTS = [

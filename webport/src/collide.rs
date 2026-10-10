@@ -21,6 +21,30 @@ pub fn collides(path: &str) -> bool {
     !PASSABLE.iter().any(|k| p.contains(k))
 }
 
+/// What a pickaxe gets from a mesh, by its name: 0 wood, 1 stone, 2 metal (as `build::Material::index`).
+pub fn harvest_of(path: &str) -> Option<u8> {
+    let p = path.to_ascii_lowercase();
+    let any = |keys: &[&str]| keys.iter().any(|k| p.contains(k));
+    if any(&["tree", "wood", "fence", "pallet", "plank", "log", "crate", "shed", "barn", "/sm_bed", "dresser", "chair", "table", "door", "shelf", "cabinet"]) {
+        Some(0)
+    } else if any(&["rock", "stone", "brick", "boulder", "cliff", "concrete", "cinder"]) {
+        Some(1)
+    } else if any(&["car", "truck", "metal", "vehicle", "fridge", "washer", "dryer", "container", "tire", "barrel", "pipe", "vent", "aircondition", "machine"]) {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// A segment's first hit: how far along, the placement's tag (a built piece's id; 0 for the map's own meshes), and what
+/// a pickaxe would get from it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub t: f32,
+    pub tag: u32,
+    pub harvest: Option<u8>,
+}
+
 pub struct Shape {
     verts: Vec<[f32; 3]>,
     tris: Vec<[u32; 3]>,
@@ -157,6 +181,7 @@ pub fn invert(x: &Xform) -> Option<Xform> {
 
 struct Placed {
     mesh: u32,
+    tag: u32,
     inverse: Xform,
     center: [f32; 3],
     radius: f32,
@@ -166,6 +191,7 @@ struct Placed {
 #[derive(Default)]
 pub struct World {
     shapes: HashMap<u32, Rc<Shape>>,
+    harvest: HashMap<u32, u8>,
     placed: Vec<Option<Placed>>,
     free: Vec<usize>,
     by_mesh: HashMap<u32, Vec<usize>>,
@@ -192,17 +218,30 @@ impl World {
         }
     }
 
+    /// What a pickaxe gets from mesh `mesh` (see `harvest_of`).
+    pub fn set_harvest(&mut self, mesh: u32, material: Option<u8>) {
+        match material {
+            Some(m) => self.harvest.insert(mesh, m),
+            None => self.harvest.remove(&mesh),
+        };
+    }
+
     pub fn has(&self, mesh: u32) -> bool {
         self.shapes.contains_key(&mesh)
     }
 
     pub fn add_placement(&mut self, mesh: u32, x: &Xform) {
-        let Some(shape) = self.shapes.get(&mesh) else { return };
-        let Some(inverse) = invert(x) else { return };
+        self.add_tagged(mesh, x, 0);
+    }
+
+    /// Places `mesh` at `x` with `tag` (a built piece's id); the handle to remove it by.
+    pub fn add_tagged(&mut self, mesh: u32, x: &Xform, tag: u32) -> Option<usize> {
+        let shape = self.shapes.get(&mesh)?;
+        let inverse = invert(x)?;
         let radius = shape.radius * largest_scale(x);
         let center = [x[9], x[10], x[11]];
         let cells = [cell(center[0] - radius), cell(center[1] - radius), cell(center[0] + radius), cell(center[1] + radius)];
-        let placed = Placed { mesh, inverse, center, radius, cells };
+        let placed = Placed { mesh, tag, inverse, center, radius, cells };
         let k = match self.free.pop() {
             Some(k) => {
                 self.placed[k] = Some(placed);
@@ -220,24 +259,39 @@ impl World {
                 self.grid.entry((gx, gy)).or_default().push(k);
             }
         }
+        Some(k)
+    }
+
+    fn forget(&mut self, k: usize) -> Option<u32> {
+        let p = self.placed.get_mut(k)?.take()?;
+        for gy in p.cells[1]..=p.cells[3] {
+            for gx in p.cells[0]..=p.cells[2] {
+                if let Some(list) = self.grid.get_mut(&(gx, gy)) {
+                    list.retain(|&i| i != k);
+                    if list.is_empty() {
+                        self.grid.remove(&(gx, gy));
+                    }
+                }
+            }
+        }
+        self.free.push(k);
+        Some(p.mesh)
+    }
+
+    /// Removes one placement (a built piece that broke).
+    pub fn remove_placement(&mut self, k: usize) {
+        if let Some(mesh) = self.forget(k) {
+            if let Some(list) = self.by_mesh.get_mut(&mesh) {
+                list.retain(|&i| i != k);
+            }
+        }
     }
 
     /// Forgets mesh `mesh` and every place it was put (it was evicted).
     pub fn remove_mesh(&mut self, mesh: u32) {
         self.shapes.remove(&mesh);
         for k in self.by_mesh.remove(&mesh).unwrap_or_default() {
-            let Some(p) = self.placed[k].take() else { continue };
-            for gy in p.cells[1]..=p.cells[3] {
-                for gx in p.cells[0]..=p.cells[2] {
-                    if let Some(list) = self.grid.get_mut(&(gx, gy)) {
-                        list.retain(|&i| i != k);
-                        if list.is_empty() {
-                            self.grid.remove(&(gx, gy));
-                        }
-                    }
-                }
-            }
-            self.free.push(k);
+            self.forget(k);
         }
     }
 
@@ -251,12 +305,17 @@ impl World {
 
     /// The first hit along the world segment from `a` to `b`, as a fraction of the way.
     pub fn segment(&self, a: [f32; 3], b: [f32; 3]) -> Option<f32> {
+        self.segment_hit(a, b).map(|h| h.t)
+    }
+
+    /// The first hit along the world segment from `a` to `b`, and what it hit.
+    pub fn segment_hit(&self, a: [f32; 3], b: [f32; 3]) -> Option<Hit> {
         let stamp = self.stamp.get().wrapping_add(1).max(1);
         self.stamp.set(stamp);
         let mut seen = self.seen.borrow_mut();
         let dir = sub(b, a);
         let len2 = dot(dir, dir).max(1e-9);
-        let mut best: Option<f32> = None;
+        let mut best: Option<Hit> = None;
         let cells = (cell(a[0].min(b[0])), cell(a[1].min(b[1])), cell(a[0].max(b[0])), cell(a[1].max(b[1])));
         let ids = (cells.1..=cells.3).flat_map(|gy| (cells.0..=cells.2).map(move |gx| (gx, gy))).filter_map(|c| self.grid.get(&c)).flatten();
         for &k in ids {
@@ -272,8 +331,10 @@ impl World {
                 continue;
             }
             let Some(shape) = self.shapes.get(&p.mesh) else { continue };
-            if let Some(hit) = shape.segment(apply(&p.inverse, a), apply(&p.inverse, b)) {
-                best = Some(best.map_or(hit, |b| b.min(hit)));
+            if let Some(t) = shape.segment(apply(&p.inverse, a), apply(&p.inverse, b)) {
+                if best.is_none_or(|b| t < b.t) {
+                    best = Some(Hit { t, tag: p.tag, harvest: self.harvest.get(&p.mesh).copied() });
+                }
             }
         }
         best
@@ -331,6 +392,21 @@ mod tests {
         assert!(w.segment([200.0, 0.0, 400.0], [400.0, 0.0, 400.0]).is_none(), "over the top");
         assert!(w.segment([0.0, 0.0, 100.0], [200.0, 0.0, 100.0]).is_none());
         assert!(w.segment([-5_000.0, 0.0, 150.0], [20_000.0, 0.0, 150.0]).is_some(), "a long shot meets it too");
+    }
+
+    #[test]
+    fn a_tagged_piece_reports_its_tag_and_goes_when_removed() {
+        let (_, wall) = floor_and_wall();
+        let mut w = World::default();
+        w.shapes.insert(9, Rc::new(wall));
+        w.set_harvest(9, Some(0));
+        let k = w.add_tagged(9, &at(0.0, 0.0, 0.0, 1.0, 0.0), 77).unwrap();
+        let hit = w.segment_hit([200.0, 0.0, 100.0], [400.0, 0.0, 100.0]).unwrap();
+        assert_eq!((hit.tag, hit.harvest), (77, Some(0)));
+        w.remove_placement(k);
+        assert!(w.segment_hit([200.0, 0.0, 100.0], [400.0, 0.0, 100.0]).is_none());
+        assert_eq!(harvest_of("/game/environments/props/trees/pine_01"), Some(0));
+        assert_eq!(harvest_of("/game/vehicles/fort_vehicles_01/meshes/semitruck_trailer"), Some(2));
     }
 
     #[test]
