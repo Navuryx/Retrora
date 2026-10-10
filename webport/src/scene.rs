@@ -111,6 +111,9 @@ struct ClassInfo {
     mesh: Option<String>,
     materials: Vec<Option<String>>,
     parent: Option<String>,
+    /// The blueprint's other mesh components (a candle's flames and glow cards): mesh, place relative to the actor,
+    /// their own material overrides.
+    parts: Vec<(String, Xform, Vec<Option<String>>)>,
 }
 
 /// One placed thing waiting for its mesh: the mesh's path if the level named it, else its class (whose defaults name it).
@@ -332,8 +335,10 @@ impl Scene {
                 props.get("StaticMesh").and_then(Value::reference).filter(|i| *i < 0).map(|i| pkg.import_path(i))
             };
             if let Some(c) = cdo {
+                let props_of = |idx: usize| pkg.properties(pkg.export_bytes(&pkg.exports[idx])).map(|(p, _)| p);
                 info.mesh = mesh_of(c as usize - 1);
-                // the StaticMeshComponent the defaults hold (a subobject of the CDO, or an SCS template)
+                info.materials = material_overrides(pkg, props_of(c as usize - 1).as_ref());
+                // the StaticMeshComponents the defaults hold (subobjects of the CDO, or SCS templates)
                 let components: Vec<usize> = pkg
                     .exports
                     .iter()
@@ -341,15 +346,20 @@ impl Scene {
                     .filter(|(_, x)| pkg.class_name(x) == "StaticMeshComponent" && (x.outer == c || x.name.ends_with("_GEN_VARIABLE")))
                     .map(|(i, _)| i)
                     .collect();
+                // With no mesh on the actor itself, its first mesh component is the body; every other one is a part.
+                let mut body = None;
                 if info.mesh.is_none() {
-                    info.mesh = components.iter().find_map(|&i| mesh_of(i));
+                    body = components.iter().copied().find(|&i| mesh_of(i).is_some());
+                    if let Some(i) = body {
+                        info.mesh = mesh_of(i);
+                        info.materials = material_overrides(pkg, props_of(i).as_ref());
+                    }
                 }
-                info.materials = components
-                    .iter()
-                    .filter_map(|&i| pkg.properties(pkg.export_bytes(&pkg.exports[i])))
-                    .map(|(p, _)| material_overrides(pkg, Some(&p)))
-                    .find(|m| !m.is_empty())
-                    .unwrap_or_default();
+                for &i in components.iter().filter(|&&i| Some(i) != body && pkg.exports[i].name.ends_with("_GEN_VARIABLE")) {
+                    let (Some(mesh), Some(props)) = (mesh_of(i), props_of(i)) else { continue };
+                    let at = from_trs(vec3(props.get("RelativeLocation"), (0.0, 0.0, 0.0)), vec3(props.get("RelativeRotation"), (0.0, 0.0, 0.0)), vec3(props.get("RelativeScale3D"), (1.0, 1.0, 1.0)));
+                    info.parts.push((mesh, at, material_overrides(pkg, Some(&props))));
+                }
             }
             if e.super_index < 0 {
                 let parent = pkg.import_path(e.super_index);
@@ -381,6 +391,21 @@ impl Scene {
             }
         }
         Ok(None)
+    }
+
+    /// A class's extra mesh components, its own and its parents'.
+    fn class_parts(&self, class: &str) -> Vec<(String, Xform, Vec<Option<String>>)> {
+        let mut c = class.to_ascii_lowercase();
+        let mut out = Vec::new();
+        for _ in 0..12 {
+            let Some(info) = self.classes.get(&c) else { break };
+            out.extend(info.parts.iter().cloned());
+            match &info.parent {
+                Some(p) => c = p.clone(),
+                None => break,
+            }
+        }
+        out
     }
 
     /// The material overrides a class's defaults set, following parents (empty when none do).
@@ -482,7 +507,11 @@ impl Scene {
                 Ok(Some(m)) => {
                     let inherited = p.class.as_ref().map(|c| self.class_materials(c)).unwrap_or_default();
                     let materials = merge_overrides(&p.materials, &inherited).into_iter().map(|m| m.map(|m| package_of(&m).to_ascii_lowercase())).collect();
-                    done.push(Resolved { mesh: package_of(&m).to_ascii_lowercase(), skin: p.skin.as_ref().map(|s| package_of(s).to_ascii_lowercase()), materials, at: p.at })
+                    done.push(Resolved { mesh: package_of(&m).to_ascii_lowercase(), skin: p.skin.as_ref().map(|s| package_of(s).to_ascii_lowercase()), materials, at: p.at });
+                    for (mesh, at, materials) in p.class.as_ref().map(|c| self.class_parts(c)).unwrap_or_default() {
+                        let materials = materials.into_iter().map(|m| m.map(|m| package_of(&m).to_ascii_lowercase())).collect();
+                        done.push(Resolved { mesh: package_of(&mesh).to_ascii_lowercase(), skin: None, materials, at: compose(&p.at, &at) });
+                    }
                 }
                 Ok(None) => {}
                 Err(pkg) => {

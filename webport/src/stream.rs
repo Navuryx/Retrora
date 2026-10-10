@@ -24,13 +24,23 @@ const HEAVY_CLASSES: [&str; 10] = ["Landscape", "Model", "BodySetup", "NavCollis
 pub fn level_ranges(pkg: &Package) -> Vec<(u64, u64)> {
     pkg.exports
         .iter()
-        .filter(|e| e.size > 0 && e.size <= LEVEL_EXPORT_MAX && !HEAVY_CLASSES.iter().any(|h| pkg.class_name(e).contains(h)))
-        .map(|e| {
+        .filter_map(|e| {
             let start = (e.offset - pkg.total_header).max(0) as u64;
-            (start, start + e.size as u64)
+            let class = pkg.class_name(e);
+            if e.size <= 0 || HEAVY_CLASSES.iter().any(|h| class.contains(h)) {
+                return None;
+            }
+            if e.size <= LEVEL_EXPORT_MAX {
+                return Some((start, start + e.size as u64));
+            }
+            // A base material's compiled shaders follow its properties (BlendMode, ShadingModel): read only the head.
+            (class == "Material").then_some((start, start + MATERIAL_HEAD))
         })
         .collect()
 }
+
+/// Enough of a cooked Material export to hold its tagged properties.
+const MATERIAL_HEAD: u64 = 16_384;
 
 pub const MAP_LEVELS: [&str; 35] = [
     "/Game/Athena/Maps/Athena_Terrain",
@@ -137,7 +147,8 @@ impl Request {
 
 pub enum Job {
     Mesh { id: u32, vertices: Vec<u8>, indices: Vec<u32> },
-    Texture { id: u32, mips: Vec<(u32, u32, Vec<u8>)> },
+    /// `look` is how its material draws (`materials::LOOK_*`).
+    Texture { id: u32, mips: Vec<(u32, u32, Vec<u8>)>, look: u8 },
     DropMesh(u32),
     DropTexture(u32),
 }
@@ -885,17 +896,22 @@ impl Streamer {
 
     fn add_texture(&mut self, path: &str, bulk: bool, pkg: Option<&Package>) {
         let Some(&id) = self.texture_ids.get(path) else { return };
-        let made = (path == materials::WATER_TEXTURE).then(materials::water_texture);
+        let made = match materials::split_tint(path) {
+            (materials::WATER_TEXTURE, _) => Some(materials::water_texture()),
+            (materials::GLOW_TEXTURE, tint) => Some(materials::glow_texture(tint.unwrap_or([255, 200, 120]))),
+            _ => None,
+        };
+        let generated = made.is_some();
         match made.or_else(|| pkg.and_then(|p| scene::decode_texture_max(p, TEXTURE_SIDE))) {
             Some((w, h, mut rgba)) => {
-                if let (_, Some(tint)) = materials::split_tint(path) {
+                if let (false, (_, Some(tint))) = (generated, materials::split_tint(path)) {
                     materials::apply_tint(&mut rgba, tint);
                 }
                 let mips = mip_chain(w, h, rgba);
                 let t = &mut self.textures[id];
                 t.bytes = mips.iter().map(|m| m.2.len() as u64).sum();
                 t.load = Load::Ready;
-                self.jobs.push(Job::Texture { id: id as u32, mips });
+                self.jobs.push(Job::Texture { id: id as u32, mips, look: materials::split_look(path).1 });
             }
             None if !bulk && pkg.is_some() => {
                 let t = &mut self.textures[id];
@@ -904,6 +920,36 @@ impl Streamer {
             }
             None => self.textures[id].load = Load::Missing,
         }
+    }
+
+    /// Debugging: every mesh whose path holds `filter`, with its load state, placements, distance, and each section's
+    /// texture key and whether that texture is ready.
+    pub fn mesh_report(&self, filter: &str) -> Vec<String> {
+        self.meshes
+            .iter()
+            .filter(|m| m.path.contains(filter))
+            .map(|m| {
+                let mut textures: Vec<String> = Vec::new();
+                for ov in Self::override_sets_of(m) {
+                    for s in &m.sections {
+                        let material = self.section_material(s, ov).cloned().unwrap_or_default();
+                        let shown = match self.surfaces.get(&material) {
+                            None => format!("{material} unresolved ({:?})", self.materials.get(&material).map(|l| matches!(l, MaterialLookup::Busy))),
+                            Some(None) => format!("{material} has no surface"),
+                            Some(Some(surface)) => match surface.texture() {
+                                None => format!("{material} has no diffuse"),
+                                Some(key) => {
+                                    let ready = self.texture_ids.get(&key).map(|&id| format!("{:?}", self.textures[id].load)).unwrap_or_else(|| "-".into());
+                                    format!("{key} [{ready}]")
+                                }
+                            },
+                        };
+                        textures.push(shown);
+                    }
+                }
+                format!("{:?} {} placed {} at {:.0}: {}", m.load, m.path, m.placements.len(), m.nearest, textures.join(", "))
+            })
+            .collect()
     }
 
     /// The placed meshes whose bounds reach `at`, biggest first: what surrounds a spot (for finding a misplaced level).
@@ -984,7 +1030,12 @@ impl Streamer {
                 let instance_count = (data.len() / INSTANCE_FLOATS) as u32;
                 list.instances.extend_from_slice(data);
                 for s in &m.sections {
-                    let texture = key.1.or_else(|| self.ready_texture(self.surface_texture(self.section_material(s, key.2))));
+                    let wanted = self.surface_texture(self.section_material(s, key.2));
+                    // A texture the paks do not have (engine content, say) leaves its section out rather than white.
+                    if key.1.is_none() && wanted.as_ref().and_then(|k| self.texture_ids.get(k)).is_some_and(|&t| self.textures[t].load == Load::Missing) {
+                        continue;
+                    }
+                    let texture = key.1.or_else(|| self.ready_texture(wanted));
                     let count = s.count[key.0];
                     list.triangles += count as u64 / 3 * instance_count as u64;
                     list.draws.push(Draw { mesh: id as u32, first_index: s.first[key.0], index_count: count, texture, first_instance, instance_count });

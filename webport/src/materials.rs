@@ -10,6 +10,12 @@ pub struct MaterialInfo {
     pub water: bool,
     /// The foliage master's `Gradient_BottomColor` and `Gradient_TopColor` (linear): it paints grey leaf textures with them.
     pub gradient: Option<([f32; 3], [f32; 3])>,
+    /// `ShadingModel` is `MSM_Unlit` (a base material's own, or an instance's override).
+    pub unlit: Option<bool>,
+    /// `BlendMode` as a look: [`LOOK_BLEND`] for translucent, [`LOOK_ADD`] for additive, [`LOOK_LIT`] otherwise.
+    pub blend: Option<u8>,
+    /// An emissive or glow colour parameter (linear, may be over 1): what a texture-less glow card shines.
+    pub emissive: Option<[f32; 3]>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -19,6 +25,59 @@ pub struct Surface {
     pub masked: bool,
     pub water: bool,
     pub gradient: Option<([f32; 3], [f32; 3])>,
+    /// How it is drawn: [`LOOK_LIT`], [`LOOK_UNLIT`], [`LOOK_BLEND`] or [`LOOK_ADD`].
+    pub look: u8,
+    pub emissive: Option<[f32; 3]>,
+}
+
+/// A glow card's texture: shader-only glow materials (a candle's M_FakeVolumeGlow) have none, so a soft disc is made in
+/// the material's emissive colour (the `#rrggbb` of its key).
+pub const GLOW_TEXTURE: &str = "/retrora/glow";
+
+/// A soft round glow, `colour` at the centre fading to nothing at the rim; alpha carries the falloff.
+pub fn glow_texture(colour: [u8; 3]) -> (u32, u32, Vec<u8>) {
+    let side = 64u32;
+    let mut rgba = Vec::with_capacity((side * side * 4) as usize);
+    for y in 0..side {
+        for x in 0..side {
+            let (dx, dy) = ((x as f32 + 0.5) / side as f32 * 2.0 - 1.0, (y as f32 + 0.5) / side as f32 * 2.0 - 1.0);
+            let falloff = (1.0 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+            // Faint and tight: a dozen cards overlap around one candle, and the engine does not turn them to face you.
+            let a = (falloff.powi(4) * 0.09 * 255.0) as u8;
+            rgba.extend_from_slice(&[colour[0], colour[1], colour[2], a]);
+        }
+    }
+    (side, side, rgba)
+}
+
+fn emissive_parameter(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.contains("emissive") || n.contains("glow") && n.contains("col")
+}
+
+/// Lit by the sun (most of the world).
+pub const LOOK_LIT: u8 = 0;
+/// Shows its texture at full brightness: matte paintings, signs, the sky.
+pub const LOOK_UNLIT: u8 = 1;
+/// See-through, blended by the texture's alpha: the moon, fog cards.
+pub const LOOK_BLEND: u8 = 2;
+/// Adds its light: glows, halos, flames.
+pub const LOOK_ADD: u8 = 3;
+
+fn blend_look(name: &str) -> u8 {
+    match name {
+        "BLEND_Translucent" | "BLEND_Modulate" | "BLEND_AlphaComposite" => LOOK_BLEND,
+        "BLEND_Additive" => LOOK_ADD,
+        _ => LOOK_LIT,
+    }
+}
+
+/// A texture key's look (`...!2`), and the key without it.
+pub fn split_look(key: &str) -> (&str, u8) {
+    match key.rsplit_once('!') {
+        Some((rest, look)) => (rest, look.parse().unwrap_or(LOOK_LIT)),
+        None => (key, LOOK_LIT),
+    }
 }
 
 /// What a grey texel is multiplied by (linear, 0-255 of full): mostly the top colour, some of the bottom, at the top's brightness.
@@ -30,6 +89,7 @@ fn tint_of((bottom, top): ([f32; 3], [f32; 3])) -> [u8; 3] {
 
 /// A texture key with a tint (`path#rrggbb`) back into the package path and the tint.
 pub fn split_tint(key: &str) -> (&str, Option<[u8; 3]>) {
+    let key = split_look(key).0;
     let Some((path, hex)) = key.split_once('#') else { return (key, None) };
     let byte = |k: usize| hex.get(k..k + 2).and_then(|h| u8::from_str_radix(h, 16).ok());
     match (byte(0), byte(2), byte(4)) {
@@ -91,14 +151,20 @@ impl Surface {
         if self.water {
             return Some(WATER_TEXTURE.to_string());
         }
+        if let (None, Some(c)) = (&self.diffuse, self.emissive) {
+            let peak = c.iter().cloned().fold(1e-4, f32::max);
+            let [r, g, b] = c.map(|v| ((v / peak).clamp(0.0, 1.0) * 255.0).round() as u8);
+            return Some(format!("{GLOW_TEXTURE}#{r:02x}{g:02x}{b:02x}!{LOOK_ADD}"));
+        }
         let diffuse = self.diffuse.clone()?;
-        Some(match self.gradient {
+        let key = match self.gradient {
             Some(g) => {
                 let [r, gr, b] = tint_of(g);
                 format!("{diffuse}#{r:02x}{gr:02x}{b:02x}")
             }
             None => diffuse,
-        })
+        };
+        Some(if self.look == LOOK_LIT { key } else { format!("{key}!{}", self.look) })
     }
 
     pub fn texture_key(&self) -> Option<String> {
@@ -186,10 +252,20 @@ fn read_instance(pkg: &Package, props: &Props) -> MaterialInfo {
     if let (Some(bottom), Some(top)) = (colour("Gradient_BottomColor"), colour("Gradient_TopColor")) {
         info.gradient = Some((bottom, top));
     }
+    info.emissive = vectors.iter().find(|(n, _)| emissive_parameter(n)).and_then(|(_, v)| match v {
+        Value::Vec4(r, g, b, _) => Some([*r, *g, *b]),
+        _ => None,
+    });
     if let Some(Value::Struct(o)) = props.get("BasePropertyOverrides") {
         if matches!(o.get("bOverride_BlendMode"), Some(Value::Bool(true))) {
             if let Some(Value::Name(b)) = o.get("BlendMode") {
                 info.masked = Some(blend_masked(b));
+                info.blend = Some(blend_look(b));
+            }
+        }
+        if matches!(o.get("bOverride_ShadingModel"), Some(Value::Bool(true))) {
+            if let Some(Value::Name(s)) = o.get("ShadingModel") {
+                info.unlit = Some(s == "MSM_Unlit");
             }
         }
     }
@@ -213,7 +289,21 @@ fn read_base(pkg: &Package, props: &Props) -> MaterialInfo {
         || pkg.exports.iter().filter(|e| pkg.class_name(e) == "MaterialExpressionVectorParameter").any(|e| {
             pkg.properties(pkg.export_bytes(e)).is_some_and(|(p, _)| matches!(p.get("ParameterName"), Some(Value::Name(n)) if n.eq_ignore_ascii_case("Water_Color")))
         });
-    MaterialInfo { parent: None, diffuse: diffuse.map(|t| lower(t)), mask: None, masked: Some(masked), water, gradient: None }
+    let emissive = pkg.exports.iter().filter(|e| pkg.class_name(e) == "MaterialExpressionVectorParameter").find_map(|e| {
+        let (p, _) = pkg.properties(pkg.export_bytes(e))?;
+        match (p.get("ParameterName"), p.get("DefaultValue")) {
+            (Some(Value::Name(n)), Some(Value::Vec4(r, g, b, _))) if emissive_parameter(n) => Some([*r, *g, *b]),
+            _ => None,
+        }
+    });
+    // A base material always says how it shades and blends: a cooked one keeps `ShadingModel` and `BlendMode` when they
+    // are not the defaults (lit, opaque).
+    let unlit = matches!(props.get("ShadingModel"), Some(Value::Name(s)) if s == "MSM_Unlit");
+    let blend = match props.get("BlendMode") {
+        Some(Value::Name(b)) => blend_look(b),
+        _ => LOOK_LIT,
+    };
+    MaterialInfo { parent: None, diffuse: diffuse.map(|t| lower(t)), mask: None, masked: Some(masked), water, gradient: None, unlit: Some(unlit), blend: Some(blend), emissive }
 }
 
 /// An instance whose own export was not read (too big to fetch): its parent and diffuse guessed from what it imports.
@@ -223,7 +313,7 @@ fn from_imports(pkg: &Package) -> MaterialInfo {
     let textures = imported(&["Texture2D"]);
     let name = |t: &String| t.rsplit(['.', '/']).next().unwrap_or("").to_string();
     let diffuse = textures.iter().find(|t| diffuse_by_name(&name(t)) && !is_data_texture(t)).map(|t| lower(t));
-    MaterialInfo { parent, diffuse, mask: None, masked: None, water: false, gradient: None }
+    MaterialInfo { parent, diffuse, mask: None, masked: None, water: false, gradient: None, unlit: None, blend: None, emissive: None }
 }
 
 pub fn read(pkg: &Package) -> Option<MaterialInfo> {
@@ -251,6 +341,8 @@ fn walks_on(complete: bool, water: bool, parent: &str) -> bool {
 pub fn resolve(start: &str, lookup: impl Fn(&str) -> Option<Option<MaterialInfo>>) -> Chain {
     let mut surface = Surface::default();
     let mut masked: Option<bool> = None;
+    let mut unlit: Option<bool> = None;
+    let mut blend: Option<u8> = None;
     let mut current = start.to_string();
     for _ in 0..PARENT_DEPTH {
         let info = match lookup(&current) {
@@ -271,13 +363,27 @@ pub fn resolve(start: &str, lookup: impl Fn(&str) -> Option<Option<MaterialInfo>
         if surface.gradient.is_none() {
             surface.gradient = info.gradient;
         }
-        let complete = surface.diffuse.is_some() && masked.is_some() && (masked == Some(false) || surface.mask.is_some());
+        if unlit.is_none() {
+            unlit = info.unlit;
+        }
+        if surface.emissive.is_none() {
+            surface.emissive = info.emissive;
+        }
+        if blend.is_none() {
+            blend = info.blend;
+        }
+        // How it shades is only known once the walk reaches the base material (or an override says so).
+        let complete = surface.diffuse.is_some() && masked.is_some() && (masked == Some(false) || surface.mask.is_some()) && unlit.is_some() && blend.is_some();
         match info.parent {
             Some(p) if walks_on(complete, surface.water, &p) => current = p,
             _ => break,
         }
     }
     surface.masked = masked.unwrap_or(false);
+    surface.look = match (blend.unwrap_or(LOOK_LIT), unlit.unwrap_or(false)) {
+        (LOOK_LIT, true) => LOOK_UNLIT,
+        (look, _) => look,
+    };
     Chain::Ready(surface)
 }
 
@@ -287,7 +393,7 @@ mod tests {
     use std::collections::HashMap;
 
     fn info(parent: Option<&str>, diffuse: Option<&str>, mask: Option<&str>, masked: Option<bool>) -> MaterialInfo {
-        MaterialInfo { parent: parent.map(String::from), diffuse: diffuse.map(String::from), mask: mask.map(String::from), masked, water: false, gradient: None }
+        MaterialInfo { parent: parent.map(String::from), diffuse: diffuse.map(String::from), mask: mask.map(String::from), masked, water: false, gradient: None, unlit: Some(false), blend: Some(LOOK_LIT), emissive: None }
     }
 
     #[test]
@@ -350,6 +456,30 @@ mod tests {
         assert!(surface.masked);
         let ocean = read("/game/athena/environments/materials/m_athena_water_ocean").unwrap();
         assert!(ocean.water);
+        // The Fortnitemares lobby's backdrop: the castle matte is unlit, the moon translucent, the halo additive.
+        let look = |p: &str| {
+            let info = read(p).unwrap();
+            let surface_look = match (info.blend.unwrap(), info.unlit.unwrap()) {
+                (LOOK_LIT, true) => LOOK_UNLIT,
+                (l, _) => l,
+            };
+            surface_look
+        };
+        assert_eq!(look("/game/environments/hexmap/zones/spooky/forest/m_lobbymatte"), LOOK_UNLIT);
+        assert_eq!(look("/game/packages/vistaassets/moon/trv_moon"), LOOK_BLEND);
+        assert_eq!(look("/game/ui/foundation/lobby/materials/m_lobby_halo"), LOOK_ADD);
+    }
+
+    #[test]
+    fn a_texture_key_carries_its_look_and_the_fetch_strips_it() {
+        let s = Surface { diffuse: Some("/game/t_moon".into()), look: LOOK_BLEND, ..Default::default() };
+        let key = s.texture().unwrap();
+        assert_eq!(key, "/game/t_moon!2");
+        assert_eq!(split_look(&key), ("/game/t_moon", LOOK_BLEND));
+        assert_eq!(split_tint(&key).0, "/game/t_moon");
+        let tinted = Surface { diffuse: Some("/game/t_leaf".into()), gradient: Some(([0.0; 3], [0.1, 0.2, 0.1])), look: LOOK_UNLIT, ..Default::default() }.texture().unwrap();
+        assert_eq!(split_tint(&tinted).0, "/game/t_leaf");
+        assert!(split_tint(&tinted).1.is_some());
     }
 
     #[test]

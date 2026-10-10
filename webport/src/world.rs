@@ -59,12 +59,47 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
     var color = texel.rgb * i.tint.rgb * light;
     let outside = frame.storm.w * step(frame.storm.z, distance(i.world.xy, frame.storm.xy));
     color = mix(color, color * vec3<f32>(0.55, 0.35, 0.85), outside * 0.6);
-    // The Fortnitemares lobby is a moonlit night (params.z = 1 there).
+    // The Fortnitemares lobby is a moonlit night in blue haze (params.z = 1 there).
     let night = frame.params.z;
-    color = mix(color, color * vec3<f32>(0.50, 0.55, 0.85), night);
-    let sky = mix(vec3<f32>(0.62, 0.78, 0.95), vec3<f32>(0.05, 0.06, 0.16), night);
-    let fog = 1.0 - exp(-distance(i.world, frame.eye.xyz) / mix(frame.params.y, 9000.0, night));
-    return vec4<f32>(mix(color, sky, fog * 0.85), i.tint.a);
+    color = mix(color, color * vec3<f32>(0.55, 0.62, 0.92), night);
+    return vec4<f32>(fogged(color, i.world, 1.0), i.tint.a);
+}
+
+fn haze(night: f32) -> vec3<f32> {
+    return mix(vec3<f32>(0.62, 0.78, 0.95), vec3<f32>(0.27, 0.33, 0.46), night);
+}
+
+/// Distance fog toward the sky, or the lobby's haze; `amount` lets bright unlit things show through more.
+fn fogged(color: vec3<f32>, world: vec3<f32>, amount: f32) -> vec3<f32> {
+    let night = frame.params.z;
+    let fog = 1.0 - exp(-distance(world, frame.eye.xyz) / mix(frame.params.y, 2600.0, night));
+    return mix(color, haze(night), fog * 0.85 * amount);
+}
+
+/// Unlit materials: the texture at full brightness (matte paintings, the sky dome, signs).
+@fragment
+fn fs_unlit(i: Out) -> @location(0) vec4<f32> {
+    let texel = textureSample(albedo, albedo_sampler, i.uv);
+    if (texel.a < 0.35) {
+        discard;
+    }
+    return vec4<f32>(fogged(texel.rgb * i.tint.rgb, i.world, 0.6), i.tint.a);
+}
+
+/// Translucent materials, by the texture's alpha; a texture with no alpha fades with its brightness.
+@fragment
+fn fs_blend(i: Out) -> @location(0) vec4<f32> {
+    let texel = textureSample(albedo, albedo_sampler, i.uv);
+    let bright = max(texel.r, max(texel.g, texel.b));
+    let alpha = texel.a * clamp(bright * 2.0, 0.0, 1.0) * i.tint.a;
+    return vec4<f32>(fogged(texel.rgb * i.tint.rgb, i.world, 0.4), alpha);
+}
+
+/// Additive materials: their light, added (halos, glows, flames).
+@fragment
+fn fs_add(i: Out) -> @location(0) vec4<f32> {
+    let texel = textureSample(albedo, albedo_sampler, i.uv);
+    return vec4<f32>(texel.rgb * texel.a * i.tint.rgb * i.tint.a, 1.0);
 }
 "#;
 
@@ -107,6 +142,12 @@ fn instance_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffe
 pub(crate) struct MeshLayer {
     pipeline: wgpu::RenderPipeline,
     blend_pipeline: wgpu::RenderPipeline,
+    /// Per material look (`materials::LOOK_*`): unlit, translucent and additive pipelines.
+    unlit_pipeline: wgpu::RenderPipeline,
+    material_blend_pipeline: wgpu::RenderPipeline,
+    add_pipeline: wgpu::RenderPipeline,
+    /// Each uploaded texture's look; a draw is drawn the way its texture's material is.
+    looks: HashMap<u32, u8>,
     texture_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     white: wgpu::BindGroup,
@@ -188,7 +229,8 @@ impl MeshLayer {
         });
         let vertex = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2];
         let instance = wgpu::vertex_attr_array![3 => Float32x3, 4 => Float32x3, 5 => Float32x3, 6 => Float32x3, 7 => Float32x4];
-        let pipeline_for = |blend: bool| {
+        let pipeline_with = |fragment: &str, blending: Option<wgpu::BlendState>| {
+            let blend = blending.is_some();
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(if blend { "translucent meshes" } else { "meshes" }),
                 layout: Some(&layout),
@@ -203,11 +245,11 @@ impl MeshLayer {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some("fs"),
+                    entry_point: Some(fragment),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                        blend: blending,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -224,11 +266,20 @@ impl MeshLayer {
                 cache: None,
             })
         };
+        let pipeline_for = |blend: bool| pipeline_with("fs", blend.then_some(wgpu::BlendState::ALPHA_BLENDING));
         let pipeline = pipeline_for(false);
         let blend_pipeline = pipeline_for(true);
+        let unlit_pipeline = pipeline_with("fs_unlit", None);
+        let material_blend_pipeline = pipeline_with("fs_blend", Some(wgpu::BlendState::ALPHA_BLENDING));
+        let additive = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+        let add_pipeline = pipeline_with("fs_add", Some(wgpu::BlendState { color: additive, alpha: additive }));
         MeshLayer {
             pipeline,
             blend_pipeline,
+            unlit_pipeline,
+            material_blend_pipeline,
+            add_pipeline,
+            looks: HashMap::new(),
             texture_layout,
             sampler,
             white,
@@ -264,11 +315,12 @@ impl MeshLayer {
                     spent += vertices.len() as u64 + indices.len() as u64 * 4;
                     self.add_mesh(device, id, &vertices, &indices);
                 }
-                Job::Texture { id, mips } => {
+                Job::Texture { id, mips, look } => {
                     let bytes: u64 = mips.iter().map(|m| m.2.len() as u64).sum();
                     spent += bytes;
                     let view = upload_mips(device, queue, &mips);
                     self.textures.insert(id, texture_bind_group(device, &self.texture_layout, &view, &self.sampler));
+                    self.looks.insert(id, look);
                     self.gpu_bytes += bytes;
                 }
                 Job::DropMesh(id) => {
@@ -280,6 +332,7 @@ impl MeshLayer {
                 }
                 Job::DropTexture(id) => {
                     self.textures.remove(&id);
+                    self.looks.remove(&id);
                 }
             }
         }
@@ -298,8 +351,17 @@ impl MeshLayer {
         self.translucent.set(device, queue, "translucent instances", instances, draws);
     }
 
+    fn look_of(&self, d: &Draw) -> u8 {
+        d.texture.and_then(|t| self.looks.get(&t).copied()).unwrap_or(crate::materials::LOOK_LIT)
+    }
+
     fn draw_set(&self, pass: &mut wgpu::RenderPass<'_>, set: &DrawSet) {
-        for d in &set.draws {
+        self.draw_looks(pass, set, None);
+    }
+
+    /// The draws of `set` whose material has `look` (all of them for `None`).
+    fn draw_looks(&self, pass: &mut wgpu::RenderPass<'_>, set: &DrawSet, look: Option<u8>) {
+        for d in set.draws.iter().filter(|d| look.is_none_or(|l| self.look_of(d) == l)) {
             let Some(mesh) = self.meshes.get(&d.mesh) else { continue };
             let first = d.first_instance as u64 * INSTANCE_BYTES;
             let end = first + d.instance_count as u64 * INSTANCE_BYTES;
@@ -317,12 +379,15 @@ impl MeshLayer {
 
     /// Draws the streamed island (unless `world` is false, as in the lobby), the actors, then the see-through things.
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, frame: &wgpu::BindGroup, world: bool) {
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, frame, &[]);
-        if world {
-            self.draw_set(pass, &self.world);
+        use crate::materials::{LOOK_ADD, LOOK_BLEND, LOOK_LIT, LOOK_UNLIT};
+        let sets: Vec<&DrawSet> = if world { vec![&self.world, &self.actors] } else { vec![&self.actors] };
+        for (pipeline, look) in [(&self.pipeline, LOOK_LIT), (&self.unlit_pipeline, LOOK_UNLIT), (&self.material_blend_pipeline, LOOK_BLEND), (&self.add_pipeline, LOOK_ADD)] {
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, frame, &[]);
+            for set in &sets {
+                self.draw_looks(pass, set, Some(look));
+            }
         }
-        self.draw_set(pass, &self.actors);
         pass.set_pipeline(&self.blend_pipeline);
         pass.set_bind_group(0, frame, &[]);
         self.draw_set(pass, &self.translucent);

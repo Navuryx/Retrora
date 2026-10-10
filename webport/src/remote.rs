@@ -251,7 +251,7 @@ mod web {
     }
 
     async fn fetch_text(url: &str) -> Result<String, String> {
-        let response: web_sys::Response = JsFuture::from(window()?.fetch_with_str(url)).await.map_err(describe)?.dyn_into().map_err(describe)?;
+        let response: web_sys::Response = JsFuture::from(window()?.fetch_with_str(url)).await.map_err(|e| format!("{url}: {}", describe(e)))?.dyn_into().map_err(describe)?;
         if !response.ok() {
             return Err(format!("{url}: HTTP {}", response.status()));
         }
@@ -492,18 +492,7 @@ mod web {
     }
 
     async fn package_files(state: Rc<RefCell<State>>, path: String) -> Result<[Vec<u8>; 3], String> {
-        let mut out: [Vec<u8>; 3] = Default::default();
-        for (ext, slot) in [("umap", 0), ("uasset", 0), ("uexp", 1), ("ubulk", 2)] {
-            let found = {
-                let s = state.borrow();
-                s.library.entry(&path, ext).map(|(id, version, entry)| (s.pak_files[id], version, entry.clone()))
-            };
-            let Some((file, version, entry)) = found else { continue };
-            let (start, len) = pak::span(version, &entry);
-            let raw = read_span(&state, file, start, len, &format!("{path}.{ext}")).await?;
-            out[slot] = pak::extract(version, &entry, &raw).ok_or_else(|| format!("could not unpack {path}.{ext}"))?;
-        }
-        Ok(out)
+        Ok(whole_parts(&state, &path, true, true).await?.unwrap_or_default())
     }
 
     #[wasm_bindgen]
@@ -554,6 +543,17 @@ mod web {
                 let raw = read_span(&state, file, start, len, &format!("{path}.{ext}")).await.map_err(js)?;
                 let bytes = pak::extract(version, &entry, &raw).ok_or_else(|| js(format!("could not unpack {path}.{ext}")))?;
                 Ok(js_sys::Uint8Array::from(bytes.as_slice()).into())
+            })
+        }
+
+        /// A SoundWave's audio (`/game/sounds/...`), as Ogg Vorbis bytes for `AudioContext.decodeAudioData`.
+        pub fn sound(&self, path: String) -> js_sys::Promise {
+            let state = self.state.clone();
+            wasm_bindgen_futures::future_to_promise(async move {
+                let files = package_files(state, path.clone()).await.map_err(js)?;
+                let (uexp, ubulk) = (files.get(1).cloned().unwrap_or_default(), files.get(2).cloned().unwrap_or_default());
+                let ogg = crate::sound::ogg_stream(&uexp, &ubulk).ok_or_else(|| js(format!("{path} holds no Ogg audio")))?;
+                Ok(js_sys::Uint8Array::from(ogg.as_slice()).into())
             })
         }
 

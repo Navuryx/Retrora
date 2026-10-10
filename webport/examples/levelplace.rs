@@ -17,6 +17,7 @@ fn main() {
             let scale = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
             let yaw = x[1].atan2(x[0]).to_degrees();
             println!("  {:60} at [{:.0}, {:.0}, {:.0}] yaw {:.0} scale {:.2} materials {:?}", r.mesh, x[9], x[10], x[11], yaw, scale, r.materials.iter().flatten().map(|m| m.rsplit('/').next().unwrap_or("")).collect::<Vec<_>>());
+            if std::env::var("LEVELPLACE_AXES").is_ok() { println!("      axes x {:?} y {:?} z {:?}", &x[0..3], &x[3..6], &x[6..9]); }
         }
         for (pkg, at) in need {
             println!("  needs {pkg} at {at:?}");

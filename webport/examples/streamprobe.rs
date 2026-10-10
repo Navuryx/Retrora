@@ -118,7 +118,7 @@ fn settle(streamer: &mut Streamer, source: &mut Source, camera: [f32; 3], o: Opt
         }
         rounds += 1;
         for r in wanted {
-            let pkg = if r.kind == Kind::Level && !o.full_levels { source.level(&r.path, o.verbose) } else { source.package(r.package(), r.bulk, r.kind, o.verbose) };
+            let pkg = if matches!(r.kind, Kind::Level | Kind::Material) && !o.full_levels { source.level(&r.path, o.verbose) } else { source.package(r.package(), r.bulk, r.kind, o.verbose) };
             streamer.add(&r, pkg.as_ref());
         }
         streamer.take_jobs();
@@ -155,8 +155,21 @@ fn main() -> Result<(), String> {
     println!("{} paks, {} packages, budget {} MB, radius {radius}", source.files.len(), source.library.package_count(), config.budget / 1_048_576);
     let options = Options { verbose: args.iter().any(|a| a == "--verbose"), full_levels: args.iter().any(|a| a == "--full-levels") };
     let mut streamer = Streamer::new(config);
+    // `--lobby`: the 1.8.1 lobby level where the browser puts it, seen from the party camera.
+    let lobby = args.iter().any(|a| a == "--lobby");
+    let at = if lobby {
+        streamer.add_map_level(retrora_web::lobby::LEVEL, retrora_web::lobby::level_place());
+        retrora_web::lobby::shifted(retrora_web::lobby::CAMERA)
+    } else {
+        at
+    };
     let rounds = settle(&mut streamer, &mut source, at, options);
     report(&format!("settled after {rounds} rounds"), &streamer, &source, at, started.elapsed().as_secs_f64());
+    if let Some(filter) = arg(&args, "--show") {
+        for line in streamer.mesh_report(&filter) {
+            println!("  {line}");
+        }
+    }
     if let Some(to) = arg(&args, "--to").map(|s| point(&s)).transpose()? {
         let steps = 10;
         for k in 1..=steps {

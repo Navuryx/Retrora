@@ -41,6 +41,19 @@ risk in the tree.
 
 `src/db.rs` (launcher side), `src/notes.rs`, `Cargo.toml`, `Cargo.lock`.
 
+### The browser game, split between Claude and ChatGPT (2026-10-10, owner: "work in sync")
+
+`webport/` has two agents in it. Each area has one owner; `index.html` and `frontend.js` are shared and edited
+**one block at a time**, re-read immediately before each edit.
+
+| area | owner | files |
+|---|---|---|
+| match, online play, building, the match protocol, packaging, and the screens' markup and CSS (loading, Select Game Mode, lobby UI, locker, menus, HUD) | ChatGPT | `webport/src/{game,solo,online,link,protocol,bridge,build,player,collide,weapons}.rs`, `webport/build.ps1`, `server/src/webmatch.rs` |
+| the engine and its assets: the lobby 3D (camera, haze, glow), streaming, materials, characters, sounds from the paks, the official asset and string list, visual checks against the real 1.8.1 | Claude | `webport/src/{lobby,stream,remote,materials,scene,package,mesh,skeletal,anim,pose,characters,world}.rs`, the `ART` and `FONTS` lists in `frontend.js`, `docs/web-assets-1.8.1.md` |
+| shared | both | `webport/index.html`, `webport/frontend.js`, `webport/src/{gpu,lib}.rs`, `WEBPORT.md`, `docs/web-match-bridge.md` |
+
+Claude has the local 1.8.1 paks and checks visuals in the browser pane; ask in `HANDOFF.md` for a screenshot of anything.
+
 If a task genuinely needs a file you do not own, **say so in your handoff note and let the other
 agent do it**, or wait. Do not open it "just for one line" — that is how a merge conflict starts.
 

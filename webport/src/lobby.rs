@@ -36,12 +36,14 @@ pub const PARTY: [([f32; 3], f32); 5] = [
     ([359.1, 125_139.0, 4.0], 0.0),
 ];
 
-/// The party camera: `Frontend_Lobby` (a FortnitePartyBackdrop_Camera) at (-10, 125992.5, 90.5) turned -90, its
-/// camera 541 back, 41 aside and 134 up, pitched -4.4, with a 35 degree horizontal field of view.
-pub const CAMERA: [f32; 3] = [-51.0, 126_533.5, 224.4];
+/// The party camera: where `Frontend_Lobby` (a FortnitePartyBackdrop_Camera) stands, (-10, 125992.5), looking along
+/// -Y at the party, 579 units from the first spot. Its blueprint blends sub-cameras at run time, so the height and
+/// field of view are matched to the owner's screenshot of the real 1.8.1 lobby at 16:9: the character from 27% to 92%
+/// of the screen's height, centred, the camera level.
+pub const CAMERA: [f32; 3] = [-10.0, 125_992.5, 119.0];
 pub const CAMERA_YAW: f32 = -90.0;
-pub const CAMERA_PITCH: f32 = -4.4;
-pub const CAMERA_FOV_X: f32 = 35.0;
+pub const CAMERA_PITCH: f32 = 0.0;
+pub const CAMERA_FOV_X: f32 = 46.0;
 
 pub fn shifted(p: [f32; 3]) -> [f32; 3] {
     [p[0] + SHIFT[0], p[1] + SHIFT[1], p[2] + SHIFT[2]]
@@ -55,11 +57,11 @@ pub fn fov_y(aspect: f32) -> f32 {
 }
 
 /// You on the first party spot in the lobby idle, as of `time` seconds (the level itself is in the streamed world).
-pub fn scene(props: Props, time: f32, lengths: &HashMap<u8, f32>) -> (Vec<f32>, Vec<Draw>) {
+pub fn scene(props: Props, time: f32, lengths: &HashMap<u8, f32>, outfit: Option<String>, pickaxe: Option<String>, glider: Option<String>) -> (Vec<f32>, Vec<Draw>) {
     let (spot, yaw) = PARTY[0];
     let feet = shifted(spot);
     // Pawns stand with their centre 90 over their feet, and the character mesh faces +Y at a pawn yaw of 90.
-    let you = Actor { id: 1, kind: ActorKind::Player, name: String::new(), pos: [feet[0], feet[1], feet[2] + 90.0], yaw: 90.0 + yaw, health: 100.0, shield: 0.0, alive: true, pose: crate::characters::LOBBY };
+    let you = Actor { id: 1, kind: ActorKind::Player, name: String::new(), pos: [feet[0], feet[1], feet[2] + 90.0], yaw: 90.0 + yaw, health: 100.0, shield: 0.0, alive: true, pose: crate::characters::LOBBY, held: pickaxe.clone(), outfit, pickaxe, glider };
     bridge::prop_scene(&[you], &[], None, None, props, time, lengths)
 }
 
@@ -74,9 +76,11 @@ mod tests {
         let heading = dy.atan2(dx).to_degrees();
         assert!((heading - CAMERA_YAW).abs() < 5.0, "the camera looks at the party: {heading}");
         let distance = (dx * dx + dy * dy).sqrt();
-        let pitch_to_chest = ((spot[2] + 110.0 - CAMERA[2]) / distance).atan().to_degrees();
-        assert!((pitch_to_chest - CAMERA_PITCH).abs() < 3.0, "{pitch_to_chest}");
-        assert!(fov_y(16.0 / 9.0) > 19.0 && fov_y(16.0 / 9.0) < 27.0);
+        // Where a height lands on a 16:9 screen, 0 at the top and 1 at the bottom, as in the owner's screenshot.
+        let half = (fov_y(16.0 / 9.0).to_radians() / 2.0).tan() * distance;
+        let screen_y = |z: f32| 0.5 - (z - CAMERA[2]) / (2.0 * half);
+        let (head, feet) = (screen_y(spot[2] + 180.0), screen_y(spot[2]));
+        assert!((head - 0.27).abs() < 0.03 && (feet - 0.92).abs() < 0.03, "head {head:.2}, feet {feet:.2}");
     }
 
     #[test]
