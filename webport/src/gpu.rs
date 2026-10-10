@@ -618,7 +618,8 @@ impl App {
         }
         self.camera = game.camera(fov);
         let live = self.live.clone();
-        let (instances, draws) = game.instances(&|p, first, n| live.as_ref().and_then(|l| l.borrow().streamer.prop_draws(p, first, n)));
+        let lengths = live.as_ref().map(|l| l.borrow().streamer.characters.lengths.clone()).unwrap_or_default();
+        let (instances, draws) = game.instances(&|p, first, n| live.as_ref().and_then(|l| l.borrow().streamer.prop_draws(p, first, n)), &lengths);
         let storm = game.storm();
         self.draw_match(&instances, draws, storm);
     }
@@ -633,7 +634,8 @@ impl App {
         online.frame(&input, dt, fov, link::seconds());
         self.camera = online.camera(fov);
         let live = self.live.clone();
-        let (instances, draws) = online.instances(&|p, first, n| live.as_ref().and_then(|l| l.borrow().streamer.prop_draws(p, first, n)));
+        let lengths = live.as_ref().map(|l| l.borrow().streamer.characters.lengths.clone()).unwrap_or_default();
+        let (instances, draws) = online.instances(&|p, first, n| live.as_ref().and_then(|l| l.borrow().streamer.prop_draws(p, first, n)), &lengths);
         let storm = online.storm();
         self.draw_match(&instances, draws, storm);
     }
@@ -702,11 +704,12 @@ impl App {
         if self.watch.you.is_some() && now - self.last_view_move >= bridge::MOVE_INTERVAL {
             self.last_view_move = now;
             let c = &self.camera;
-            link.send(&bridge::ClientMessage::Move { seq: self.frames as u32, pos: c.position, yaw: c.yaw, pitch: c.pitch });
+            link.send(&bridge::ClientMessage::Move { seq: self.frames as u32, pos: c.position, yaw: c.yaw, pitch: c.pitch, pose: 0 });
         }
         let actors = self.watch.snapshots.sample(now);
         let live = self.live.clone();
-        let (instances, draws) = bridge::prop_scene(&actors, &self.watch.items, self.watch.you, None, &|p, first, n| live.as_ref().and_then(|l| l.borrow().streamer.prop_draws(p, first, n)));
+        let lengths = live.as_ref().map(|l| l.borrow().streamer.characters.lengths.clone()).unwrap_or_default();
+        let (instances, draws) = bridge::prop_scene(&actors, &self.watch.items, self.watch.you, None, &|p, first, n| live.as_ref().and_then(|l| l.borrow().streamer.prop_draws(p, first, n)), now as f32, &lengths);
         self.visible_actors = actors.iter().filter(|a| a.alive && Some(a.id) != self.watch.you).count();
         let storm = self.watch.storm.filter(|s| s.radius > 0.0);
         self.draw_match(&instances, draws, storm);

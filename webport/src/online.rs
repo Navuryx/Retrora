@@ -297,7 +297,7 @@ impl Online {
                 self.last_move = now;
                 self.seq = self.seq.wrapping_add(1);
                 let p = self.you.pos;
-                self.outbox.push(ClientMessage::Move { seq: self.seq, pos: [p[0], p[1], p[2] + PAWN_HALF_HEIGHT], yaw: self.you.yaw, pitch: self.you.pitch });
+                self.outbox.push(ClientMessage::Move { seq: self.seq, pos: [p[0], p[1], p[2] + PAWN_HALF_HEIGHT], yaw: self.you.yaw, pitch: self.you.pitch, pose: self.you.pose() });
             }
         }
         while self.toasts.front().is_some_and(|(t, _)| now - t > TOAST_SECONDS) {
@@ -322,7 +322,7 @@ impl Online {
     }
 
     /// Everyone as the server last showed them, except you: you are drawn where you are here, so your own pawn never lags.
-    pub fn instances(&self, props: bridge::Props) -> (Vec<f32>, Vec<Draw>) {
+    pub fn instances(&self, props: bridge::Props, lengths: &std::collections::HashMap<u8, f32>) -> (Vec<f32>, Vec<Draw>) {
         let mut actors: Vec<Actor> = self.feed.snapshots.sample(self.now).into_iter().filter(|a| Some(a.id) != self.feed.you).collect();
         if self.welcomed() && self.you.phase != Phase::Bus {
             actors.push(self.you.actor(ActorKind::Player));
@@ -331,7 +331,7 @@ impl Online {
             (Some(b), Some(t)) if t < b.depart_at + b.duration => Some((b.at(t), b.yaw())),
             _ => None,
         };
-        bridge::prop_scene(&actors, &self.feed.items, None, bus, props)
+        bridge::prop_scene(&actors, &self.feed.items, None, bus, props, self.now as f32, lengths)
     }
 
     pub fn hud_json(&self) -> String {
@@ -465,7 +465,7 @@ mod tests {
         assert_eq!((hud["loaded"].as_u64(), hud["reserve"].as_u64(), hud["toasts"][0].as_str()), (Some(30), Some(60), Some("Assault Rifle")));
         o.frame(&FrameInput { fire: true, ..Default::default() }, 0.3, 80.0, 1.5);
         assert_eq!(sent(&mut o, |m| matches!(m, ClientMessage::Fire { slot: 1, .. })), 1);
-        let me = bridge::Actor { id: 1000, kind: ActorKind::Player, name: "Tester".into(), pos: [500.0, 500.0, 190.0], yaw: 0.0, health: 60.0, shield: 0.0, alive: true };
+        let me = bridge::Actor { id: 1000, kind: ActorKind::Player, name: "Tester".into(), pos: [500.0, 500.0, 190.0], yaw: 0.0, health: 60.0, shield: 0.0, alive: true, pose: 0 };
         o.receive(ServerMessage::State { tick: 1, time: 11.0, actors: vec![me.clone()], storm: None, players_left: 3 }, 1.6);
         let hud: serde_json::Value = serde_json::from_str(&o.hud_json()).unwrap();
         assert_eq!((hud["health"].as_f64(), hud["hurt"].as_bool()), (Some(60.0), Some(true)));

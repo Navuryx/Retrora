@@ -90,10 +90,12 @@ pub enum Kind {
     Material,
     Skin,
     Texture,
+    /// An animation or the skeleton it is for.
+    Anim,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::Level, Kind::Class, Kind::Mesh, Kind::Material, Kind::Skin, Kind::Texture];
+    pub const ALL: [Kind; 7] = [Kind::Level, Kind::Class, Kind::Mesh, Kind::Material, Kind::Skin, Kind::Texture, Kind::Anim];
 
     pub fn index(self) -> usize {
         Kind::ALL.iter().position(|k| *k == self).unwrap_or(0)
@@ -104,7 +106,7 @@ impl Kind {
     }
 
     pub fn name(self) -> &'static str {
-        ["level", "class", "mesh", "material", "skin", "texture"][self.index()]
+        ["level", "class", "mesh", "material", "skin", "texture", "anim"][self.index()]
     }
 
     fn bias(self) -> f32 {
@@ -113,6 +115,7 @@ impl Kind {
             Kind::Class | Kind::Mesh => 0.0,
             Kind::Material | Kind::Skin => 1_500.0,
             Kind::Texture => 3_000.0,
+            Kind::Anim => -LEVEL_REACH,
         }
     }
 }
@@ -232,6 +235,9 @@ pub struct Streamer {
     texture_ids: HashMap<String, usize>,
     jobs: Vec<Job>,
     collision: Rc<RefCell<crate::collide::World>>,
+    /// The character's skeleton and clips, fetched once props are pinned.
+    anims: Vec<(String, Load)>,
+    pub characters: crate::characters::Characters,
     pub extra_bytes: u64,
     pub evictions: u64,
 }
@@ -350,6 +356,8 @@ impl Streamer {
             texture_ids: HashMap::new(),
             jobs: Vec::new(),
             collision: Rc::default(),
+            anims: Vec::new(),
+            characters: Default::default(),
             extra_bytes: 0,
             evictions: 0,
         }
@@ -569,6 +577,11 @@ impl Streamer {
                 push(path, Kind::Level, false, -radius);
             }
         }
+        for (path, load) in &self.anims {
+            if *load == Load::Idle {
+                push(path, Kind::Anim, false, -radius);
+            }
+        }
         for (path, at) in self.scene.pending_levels() {
             if self.levels_busy.contains(&path) {
                 continue;
@@ -682,6 +695,11 @@ impl Streamer {
                     self.textures[id].load = Load::Busy;
                 }
             }
+            Kind::Anim => {
+                if let Some(a) = self.anims.iter_mut().find(|a| a.0 == r.path) {
+                    a.1 = Load::Busy;
+                }
+            }
         }
     }
 
@@ -720,6 +738,13 @@ impl Streamer {
                 self.skins.insert(r.path.clone(), Lookup::Done(t));
             }
             Kind::Texture => self.add_texture(&r.path, r.bulk, pkg),
+            Kind::Anim => {
+                if let Some(a) = self.anims.iter_mut().find(|a| a.0 == r.path) {
+                    a.1 = if pkg.is_some() { Load::Ready } else { Load::Missing };
+                }
+                self.characters.absorb(&r.path, pkg);
+                self.build_characters();
+            }
         }
         self.evict();
     }
@@ -764,10 +789,50 @@ impl Streamer {
 
     fn add_mesh(&mut self, path: &str, pkg: Option<&Package>) {
         let Some(&id) = self.mesh_ids.get(path) else { return };
-        let Some(m) = pkg.and_then(|p| mesh::read(p).or_else(|| crate::skeletal::read(p).map(crate::skeletal::SkelMesh::into_static))) else {
+        let character = [crate::bridge::BODY, crate::bridge::HEAD].contains(&path);
+        let m = pkg.and_then(|p| {
+            mesh::read(p).or_else(|| {
+                let skel = crate::skeletal::read(p)?;
+                let plain = skel.as_static(skel.positions.clone(), skel.normals.clone());
+                if character {
+                    if path == crate::bridge::BODY {
+                        self.characters.body = Some(skel);
+                    } else {
+                        self.characters.head = Some(skel);
+                    }
+                }
+                Some(plain)
+            })
+        });
+        let Some(m) = m else {
             self.meshes[id].load = Load::Missing;
             return;
         };
+        self.ingest(id, path, m);
+        if character {
+            self.build_characters();
+        }
+    }
+
+    /// Bakes the character's poses once the meshes, the skeleton and every clip are in.
+    fn build_characters(&mut self) {
+        if !self.characters.ready() {
+            return;
+        }
+        for (key, mesh) in self.characters.build() {
+            let id = self.meshes.len();
+            self.meshes.push(MeshEntry { path: key.clone(), placements: Vec::new(), skins: Vec::new(), overrides: Vec::new(), pinned: true, load: Load::Idle, nearest: 0.0, radius: 0.0, bytes: 0, sections: Vec::new() });
+            self.mesh_ids.insert(key.clone(), id);
+            self.ingest(id, &key, mesh);
+        }
+    }
+
+    /// Whether the character's baked poses are ready to draw.
+    pub fn has_poses(&self) -> bool {
+        self.characters.built && self.mesh_ids.contains_key(&crate::characters::key(crate::characters::IDLE, 0, "body"))
+    }
+
+    fn ingest(&mut self, id: usize, path: &str, m: mesh::Mesh) {
         let radius = m.positions.chunks(3).map(|p| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt()).fold(0.0f32, f32::max).max(MIN_RADIUS);
         let mut indices = m.indices.clone();
         let mut sections = Vec::new();
@@ -837,9 +902,13 @@ impl Streamer {
         out
     }
 
-    /// Loads `path` (a mesh package, lowercase) and keeps it for `prop_draws`.
+    /// Loads `path` (a mesh package, lowercase) and keeps it for `prop_draws`. Pinning the character's body also
+    /// fetches its skeleton and clips, to animate it.
     pub fn pin(&mut self, path: &str) {
         let key = path.to_ascii_lowercase();
+        if key == crate::bridge::BODY && self.anims.is_empty() {
+            self.anims = crate::characters::Characters::wanted().into_iter().map(|p| (p.to_string(), Load::Idle)).collect();
+        }
         let id = match self.mesh_ids.get(&key) {
             Some(&id) => id,
             None => {

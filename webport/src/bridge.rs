@@ -234,12 +234,22 @@ fn place(out: &mut Vec<f32>, draws: &mut Vec<Draw>, props: Props, paths: &[&str]
 }
 
 /// Everyone, every chest, ammo box and dropped weapon, and the bus: the build's meshes where loaded, boxes until then.
-pub fn prop_scene(actors: &[Actor], items: &[Item], skip: Option<u32>, bus: Option<([f32; 3], f32)>, props: Props) -> (Vec<f32>, Vec<Draw>) {
+/// Pawns are drawn in their animation's baked pose for `time` (clip lengths from `lengths`) once those are baked.
+pub fn prop_scene(actors: &[Actor], items: &[Item], skip: Option<u32>, bus: Option<([f32; 3], f32)>, props: Props, time: f32, lengths: &HashMap<u8, f32>) -> (Vec<f32>, Vec<Draw>) {
     let (mut out, mut draws) = (Vec::new(), Vec::new());
     let feet = |a: &Actor| [a.pos[0], a.pos[1], a.pos[2] - PAWN_HALF_HEIGHT];
-    let pawns: Vec<(f32, [f32; 3])> = actors.iter().filter(|a| a.alive && Some(a.id) != skip).map(|a| (a.yaw, feet(a))).collect();
     let tint = if actors.iter().any(|a| a.kind == ActorKind::Player && Some(a.id) != skip) { PLAYER_TINT } else { BOT_TINT };
-    place(&mut out, &mut draws, props, &[BODY, HEAD], &pawns, PAWN_SIZE, tint, CHARACTER_YAW);
+    let mut groups: std::collections::BTreeMap<(u8, u32), Vec<(f32, [f32; 3])>> = Default::default();
+    for a in actors.iter().filter(|a| a.alive && Some(a.id) != skip) {
+        let frame = crate::characters::frame_at(a.pose, time, a.id, lengths);
+        groups.entry((a.pose, frame)).or_default().push((a.yaw, feet(a)));
+    }
+    for ((pose, frame), pawns) in groups {
+        let (body, head) = (crate::characters::key(pose, frame, "body"), crate::characters::key(pose, frame, "head"));
+        let baked = props(&body, 0, 0).is_some();
+        let parts: [&str; 2] = if baked { [&body, &head] } else { [BODY, HEAD] };
+        place(&mut out, &mut draws, props, &parts, &pawns, PAWN_SIZE, tint, CHARACTER_YAW);
+    }
     let at = |kind: ItemKind, opened: bool| -> Vec<(f32, [f32; 3])> { items.iter().filter(|i| i.kind == kind && i.opened == opened).map(|i| (0.0, i.pos)).collect() };
     place(&mut out, &mut draws, props, &[CHEST], &at(ItemKind::Chest, false), [90.0, 60.0, 60.0], CHEST_TINT, 0.0);
     place(&mut out, &mut draws, props, &[CHEST_SEARCHED], &at(ItemKind::Chest, true), [80.0, 50.0, 30.0], OPENED_TINT, 0.0);
@@ -255,7 +265,7 @@ pub fn prop_scene(actors: &[Actor], items: &[Item], skip: Option<u32>, bus: Opti
 
 /// The same as `prop_scene` with every prop still a box.
 pub fn actor_instances(actors: &[Actor], items: &[Item], you: Option<u32>) -> (Vec<f32>, Vec<Draw>) {
-    prop_scene(actors, items, you, None, &|_, _, _| None)
+    prop_scene(actors, items, you, None, &|_, _, _| None, 0.0, &HashMap::new())
 }
 
 pub fn box_draws(instance_count: u32) -> Vec<Draw> {
@@ -320,7 +330,7 @@ mod tests {
     use super::*;
 
     fn actor(id: u32, x: f32, yaw: f32) -> Actor {
-        Actor { id, kind: ActorKind::Bot, name: format!("Bot {id:02}"), pos: [x, 0.0, 100.0], yaw, health: 100.0, shield: 0.0, alive: true }
+        Actor { id, kind: ActorKind::Bot, name: format!("Bot {id:02}"), pos: [x, 0.0, 100.0], yaw, health: 100.0, shield: 0.0, alive: true, pose: 0 }
     }
 
     #[test]

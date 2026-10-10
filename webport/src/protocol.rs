@@ -13,8 +13,15 @@ pub const MAX_FRAME: usize = 64 * 1024;
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ClientMessage {
     Join { protocol: u32, token: String, name: String, build: String },
-    /// `pos` is the pawn's centre (feet + 90) in Unreal units.
-    Move { seq: u32, pos: [f32; 3], yaw: f32, pitch: f32 },
+    /// `pos` is the pawn's centre (feet + 90) in Unreal units; `pose` what the pawn is doing (see `Actor::pose`).
+    Move {
+        seq: u32,
+        pos: [f32; 3],
+        yaw: f32,
+        pitch: f32,
+        #[serde(default)]
+        pose: u8,
+    },
     /// A shot from hotbar `slot` (0 is the pickaxe) along `dir` from `origin`; the server decides what it hits.
     Fire { seq: u32, slot: u32, origin: [f32; 3], dir: [f32; 3] },
     /// Open a chest or ammo box, or pick up a weapon: item `item` from the last item list.
@@ -42,6 +49,9 @@ pub struct Actor {
     pub health: f32,
     pub shield: f32,
     pub alive: bool,
+    /// What it is doing, for its animation: 0 idle, 1 jog, 2 skydive, 3 glide, 4 crouch, 5 lobby, 6 sprint.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pose: u8,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
@@ -167,6 +177,10 @@ pub enum ServerMessage {
     Teleport { pos: [f32; 3] },
     /// Your admin switches, and what the last command did.
     Cheats { cheats: CheatsView, said: String },
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
 }
 
 pub fn encode<T: Serialize>(message: &T) -> String {

@@ -212,10 +212,10 @@ impl Game {
         self.feed.storm
     }
 
-    pub fn instances(&self, props: bridge::Props) -> (Vec<f32>, Vec<Draw>) {
+    pub fn instances(&self, props: bridge::Props, lengths: &std::collections::HashMap<u8, f32>) -> (Vec<f32>, Vec<Draw>) {
         let actors = self.feed.snapshots.latest().unwrap_or(&[]);
         let bus = (!self.solo.bus.done()).then(|| (self.solo.bus.pos(), self.solo.bus.yaw()));
-        bridge::prop_scene(actors, &self.feed.items, None, bus, props)
+        bridge::prop_scene(actors, &self.feed.items, None, bus, props, self.solo.time, lengths)
     }
 
     pub fn debug_json(&self) -> String {
@@ -392,7 +392,7 @@ mod tests {
     fn the_bus_and_your_pawn_are_drawn() {
         let mut g = game();
         g.frame(&FrameInput::default(), 0.1, 80.0);
-        let (instances, draws) = g.instances(&|_, _, _| None);
+        let (instances, draws) = g.instances(&|_, _, _| None, &Default::default());
         assert_eq!(draws.len(), 1);
         assert_eq!(draws[0].instance_count as usize, instances.len() / crate::stream::INSTANCE_FLOATS);
         assert!(draws[0].instance_count >= 1);

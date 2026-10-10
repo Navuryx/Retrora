@@ -529,6 +529,63 @@ function summary(source) {
     + `Fetched ${mb(bytes)} in ${requests} range requests (${memoryHits} memory hits, ${storedHits} browser-cache hits).`;
 }
 
+/// The minimap without its white place names and grid letters, for colouring the ground: each label pixel (and a
+/// two-pixel border for its shadow) takes the average of the label-free pixels around it, filled in from the edges.
+function withoutLabels(src, w, h) {
+  const out = new Uint8Array(src);
+  const label = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    const r = src[i * 4], g = src[i * 4 + 1], b = src[i * 4 + 2];
+    if (Math.min(r, g, b) > 185) label[i] = 1;
+  }
+  const grown = new Uint8Array(label);
+  for (let pass = 0; pass < 2; pass++) {
+    const prev = new Uint8Array(grown);
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const i = y * w + x;
+        if (!prev[i] && (prev[i - 1] || prev[i + 1] || prev[i - w] || prev[i + w])) grown[i] = 1;
+      }
+    }
+  }
+  let left = grown.reduce((a, v) => a + v, 0);
+  for (let pass = 0; pass < 24 && left > 0; pass++) {
+    const prev = new Uint8Array(grown);
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const i = y * w + x;
+        if (!prev[i]) continue;
+        let n = 0, r = 0, g = 0, b = 0;
+        for (const j of [i - 1, i + 1, i - w, i + w, i - w - 1, i - w + 1, i + w - 1, i + w + 1]) {
+          if (prev[j]) continue;
+          r += out[j * 4]; g += out[j * 4 + 1]; b += out[j * 4 + 2]; n++;
+        }
+        if (n >= 2) {
+          out[i * 4] = r / n; out[i * 4 + 1] = g / n; out[i * 4 + 2] = b / n;
+          grown[i] = 0;
+          left--;
+        }
+      }
+    }
+  }
+  // The map's grid: 7 squares each way. Each line takes the colours just either side of it.
+  for (let k = 1; k < 7; k++) {
+    const cx = Math.round(k * w / 7), cy = Math.round(k * h / 7);
+    for (let d = -2; d <= 2; d++) {
+      const t = (d + 3) / 6;
+      for (let y = 0; y < h; y++) {
+        const a = (y * w + cx - 4) * 4, b = (y * w + cx + 4) * 4, i = (y * w + cx + d) * 4;
+        for (let c = 0; c < 3; c++) out[i + c] = out[a + c] * (1 - t) + out[b + c] * t;
+      }
+      for (let x = 0; x < w; x++) {
+        const a = ((cy - 4) * w + x) * 4, b = ((cy + 4) * w + x) * 4, i = ((cy + d) * w + x) * 4;
+        for (let c = 0; c < 3; c++) out[i + c] = out[a + c] * (1 - t) + out[b + c] * t;
+      }
+    }
+  }
+  return out;
+}
+
 async function loadMinimap(view, source) {
   const [header, uexp, ubulk] = await source.package(MINIMAP);
   if (!header.length) throw new Error(`${MINIMAP} is not in the hosted paks`);
@@ -536,7 +593,7 @@ async function loadMinimap(view, source) {
   const dv = new DataView(texture.buffer, texture.byteOffset, 8);
   const w = dv.getUint32(0, true), h = dv.getUint32(4, true);
   const pixels = texture.subarray(8);
-  view.set_overlay(pixels, w, h, MAP.xTop, MAP.yLeft, MAP.size);
+  view.set_overlay(withoutLabels(pixels, w, h), w, h, MAP.xTop, MAP.yLeft, MAP.size);
   const thumb = $("thumb");
   thumb.width = w; thumb.height = h;
   thumb.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(pixels), w, h), 0, 0);

@@ -406,6 +406,29 @@ impl Player {
             health: self.health,
             shield: self.shield,
             alive: self.alive,
+            pose: self.pose(),
+        }
+    }
+
+    /// What the pawn is doing, for its animation.
+    pub fn pose(&self) -> u8 {
+        use crate::characters::{CROUCH, DIVE, GLIDE, IDLE, JOG, SPRINT};
+        match self.phase {
+            Phase::Bus => IDLE,
+            Phase::Skydive => DIVE,
+            Phase::Glide => GLIDE,
+            Phase::Ground => {
+                let speed = (self.vel[0] * self.vel[0] + self.vel[1] * self.vel[1]).sqrt();
+                if self.crouched {
+                    CROUCH
+                } else if speed > (RUN_SPEED + SPRINT_SPEED) / 2.0 {
+                    SPRINT
+                } else if speed > 60.0 {
+                    JOG
+                } else {
+                    IDLE
+                }
+            }
         }
     }
 }

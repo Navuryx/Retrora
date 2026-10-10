@@ -40,6 +40,8 @@ pub struct WebPlayer {
     pub kills: u32,
     pub admin: bool,
     pub cheats: CheatsView,
+    /// What the browser says the pawn is doing (its animation).
+    pub pose: u8,
     last_move: f32,
     hurt: f32,
 }
@@ -202,6 +204,7 @@ impl SharedMatch {
             kills: 0,
             admin,
             cheats: CheatsView::default(),
+            pose: 0,
             last_move: self.now,
             hurt: 0.0,
         };
@@ -212,7 +215,7 @@ impl SharedMatch {
 
     /// A browser's position. Too far from the last one and it is refused: the caller sends the player back to where the
     /// server has them, and the allowance starts again from now (waiting does not buy a longer step).
-    pub fn moved(&mut self, id: u32, pos: [f32; 3], yaw: f32) -> Result<(), String> {
+    pub fn moved(&mut self, id: u32, pos: [f32; 3], yaw: f32, pose: u8) -> Result<(), String> {
         if !pos.iter().all(|v| v.is_finite()) || !yaw.is_finite() {
             return Err("not a position".into());
         }
@@ -229,6 +232,7 @@ impl SharedMatch {
         }
         p.pos = pos;
         p.yaw = yaw;
+        p.pose = pose.min(6);
         Ok(())
     }
 
@@ -601,13 +605,14 @@ impl SharedMatch {
                 health: b.health,
                 shield: b.shield,
                 alive: b.alive(),
+                pose: bot_pose(b),
             })
             .collect();
         let mut ids: Vec<&u32> = self.players.keys().collect();
         ids.sort();
         for id in ids {
             let p = &self.players[id];
-            actors.push(Actor { id: *id, kind: ActorKind::Player, name: p.name.clone(), pos: p.pos, yaw: p.yaw, health: p.health, shield: p.shield, alive: p.alive });
+            actors.push(Actor { id: *id, kind: ActorKind::Player, name: p.name.clone(), pos: p.pos, yaw: p.yaw, health: p.health, shield: p.shield, alive: p.alive, pose: p.pose });
         }
         let storm = (self.now >= self.storm.start_at).then(|| {
             let s = self.storm.at(self.now);
@@ -631,6 +636,17 @@ impl SharedMatch {
 
     pub fn events_since(&self, from: usize) -> (Vec<ServerMessage>, usize) {
         (self.log.get(from..).map(|e| e.to_vec()).unwrap_or_default(), self.log.len())
+    }
+}
+
+/// A bot's animation, as the browser names them: 0 idle, 1 jog, 2 skydive, 3 glide.
+fn bot_pose(b: &bots::Bot) -> u8 {
+    match b.state {
+        State::Skydiving => 2,
+        State::Gliding => 3,
+        State::OnBus | State::Dead => 0,
+        _ if (b.vel.0 * b.vel.0 + b.vel.1 * b.vel.1).sqrt() > 60.0 => 1,
+        _ => 0,
     }
 }
 
@@ -837,7 +853,7 @@ async fn play(socket: &mut axum::extract::ws::WebSocket, shared: Shared, started
                     _ => continue,
                 };
                 match decode_client(&text) {
-                    Ok(ClientMessage::Move { pos, yaw, .. }) => match with_match(&shared, |m| m.moved(me, pos, yaw).map_err(|e| (e, m.player(me).map(|p| p.pos)))) {
+                    Ok(ClientMessage::Move { pos, yaw, pose, .. }) => match with_match(&shared, |m| m.moved(me, pos, yaw, pose).map_err(|e| (e, m.player(me).map(|p| p.pos)))) {
                         Some(Err((reason, back))) if reason == "moved too far" => {
                             if let Some(pos) = back {
                                 replies.push(ServerMessage::Teleport { pos });
@@ -959,8 +975,8 @@ mod tests {
         assert!(a >= WEB_ID_BASE && b == a + 1);
         assert!(spawn[2] > 10_000.0);
         m.tick(0.1);
-        assert!(m.moved(a, [spawn[0] + 1_000.0, spawn[1], spawn[2]], 10.0).is_ok());
-        assert!(m.moved(a, [f32::NAN, 0.0, 0.0], 0.0).is_err());
+        assert!(m.moved(a, [spawn[0] + 1_000.0, spawn[1], spawn[2]], 10.0, 1).is_ok());
+        assert!(m.moved(a, [f32::NAN, 0.0, 0.0], 0.0, 0).is_err());
         let ServerMessage::State { actors, players_left, .. } = m.snapshot() else { panic!() };
         assert_eq!(actors.iter().filter(|x| x.kind == ActorKind::Player).count(), 2);
         assert_eq!(players_left, 5);
@@ -973,9 +989,9 @@ mod tests {
         let mut m = game(0);
         let (a, spawn) = m.join("alice", false).unwrap();
         m.tick(5.0);
-        assert_eq!(m.moved(a, [spawn[0] + 50_000.0, spawn[1], spawn[2]], 0.0), Err("moved too far".into()));
+        assert_eq!(m.moved(a, [spawn[0] + 50_000.0, spawn[1], spawn[2]], 0.0, 0), Err("moved too far".into()));
         m.tick(5.1);
-        assert_eq!(m.moved(a, [spawn[0] + 50_000.0, spawn[1], spawn[2]], 0.0), Err("moved too far".into()), "a refused step does not save up allowance");
+        assert_eq!(m.moved(a, [spawn[0] + 50_000.0, spawn[1], spawn[2]], 0.0, 0), Err("moved too far".into()), "a refused step does not save up allowance");
         assert_eq!(m.player(a).unwrap().pos, spawn);
     }
 
