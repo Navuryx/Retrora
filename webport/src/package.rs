@@ -197,6 +197,9 @@ impl Package {
 
     pub fn fname(&self, r: &mut Reader) -> Option<String> {
         let (index, number) = (r.i32()?, r.i32()?);
+        if number < 0 {
+            return None;
+        }
         let base = usize::try_from(index).ok().and_then(|i| self.names.get(i)).cloned().unwrap_or_else(|| format!("<name {index}>"));
         Some(if number == 0 { base } else { format!("{base}_{}", number - 1) })
     }

@@ -4,8 +4,6 @@ use crate::package::{Package, Value};
 use crate::scene::{self, Scene, Xform};
 use std::collections::{HashMap, HashSet};
 
-pub const WATER_TINT: [f32; 4] = [-1.0, 0.0, 0.0, 1.0];
-
 pub const DEFAULT_BUDGET: u64 = 1536 * 1024 * 1024;
 pub const DEFAULT_RADIUS: f32 = 40_000.0;
 pub const TEXTURE_SIDE: usize = 256;
@@ -222,6 +220,7 @@ pub struct Streamer {
     meshes: Vec<MeshEntry>,
     mesh_ids: HashMap<String, usize>,
     materials: HashMap<String, MaterialLookup>,
+    surfaces: HashMap<String, Option<Surface>>,
     override_sets: Vec<Vec<Option<String>>>,
     override_ids: HashMap<Vec<Option<String>>, usize>,
     skins: HashMap<String, Lookup>,
@@ -338,6 +337,9 @@ impl Streamer {
             meshes: Vec::new(),
             mesh_ids: HashMap::new(),
             materials: HashMap::new(),
+            surfaces: HashMap::new(),
+            override_sets: vec![Vec::new()],
+            override_ids: HashMap::from([(Vec::new(), 0)]),
             skins: HashMap::new(),
             textures: Vec::new(),
             texture_ids: HashMap::new(),
@@ -394,6 +396,76 @@ impl Streamer {
         (self.textures[id].load == Load::Ready).then_some(id as u32)
     }
 
+    fn section_material<'a>(&'a self, s: &'a Section, overrides: usize) -> Option<&'a String> {
+        self.override_sets.get(overrides).and_then(|set| set.get(s.slot)).and_then(Option::as_ref).or(s.material.as_ref())
+    }
+
+    fn surface_texture(&self, material: Option<&String>) -> Option<String> {
+        self.surfaces.get(material?)?.as_ref()?.diffuse.clone()
+    }
+
+    fn intern_overrides(&mut self, set: Vec<Option<String>>) -> usize {
+        if set.iter().all(Option::is_none) {
+            return 0;
+        }
+        if let Some(&id) = self.override_ids.get(&set) {
+            return id;
+        }
+        self.override_sets.push(set.clone());
+        self.override_ids.insert(set, self.override_sets.len() - 1);
+        self.override_sets.len() - 1
+    }
+
+    fn override_sets_of(m: &MeshEntry) -> Vec<usize> {
+        let mut sets = m.overrides.clone();
+        sets.sort_unstable();
+        sets.dedup();
+        sets
+    }
+
+    /// Resolves every material a ready mesh in range uses; returns the parents still to be read.
+    fn resolve_surfaces(&mut self) -> Vec<(String, f32)> {
+        let radius = self.config.radius;
+        let mut wanted: Vec<(String, f32)> = Vec::new();
+        for m in self.meshes.iter().filter(|m| m.load == Load::Ready && m.nearest < radius) {
+            let sets = Self::override_sets_of(m);
+            for s in &m.sections {
+                for &ov in &sets {
+                    if let Some(mat) = self.section_material(s, ov) {
+                        if !self.surfaces.contains_key(mat) {
+                            wanted.push((mat.clone(), m.nearest));
+                        }
+                    }
+                }
+            }
+        }
+        let mut need = Vec::new();
+        let mut seen = HashSet::new();
+        for (mat, d) in wanted {
+            if !seen.insert(mat.clone()) {
+                continue;
+            }
+            let lookup = |p: &str| match self.materials.get(p) {
+                Some(MaterialLookup::Done(info)) => Some(info.clone()),
+                _ => None,
+            };
+            match materials::resolve(&mat, lookup) {
+                Chain::Ready(surface) => {
+                    if let Some(t) = &surface.diffuse {
+                        self.texture_id(t);
+                    }
+                    self.surfaces.insert(mat, Some(surface));
+                }
+                Chain::Need(parent) => {
+                    if !self.materials.contains_key(&parent) {
+                        need.push((parent, d));
+                    }
+                }
+            }
+        }
+        need
+    }
+
     fn refresh_distances(&mut self) {
         let camera = self.camera;
         for m in &mut self.meshes {
@@ -404,9 +476,12 @@ impl Streamer {
         }
         let mut near: Vec<(String, f32)> = Vec::new();
         for m in self.meshes.iter().filter(|m| m.load == Load::Ready) {
+            let sets = Self::override_sets_of(m);
             for s in &m.sections {
-                if let Some(t) = Self::resolved_texture(&self.materials, s.material.as_ref()) {
-                    near.push((t, m.nearest));
+                for &ov in &sets {
+                    if let Some(t) = self.surface_texture(self.section_material(s, ov)) {
+                        near.push((t, m.nearest));
+                    }
                 }
             }
             for skin in m.skins.iter().flatten() {
@@ -462,6 +537,7 @@ impl Streamer {
 
     pub fn plan(&mut self, camera: [f32; 3], max: usize) -> Vec<Request> {
         self.camera = camera;
+        let need = self.resolve_surfaces();
         self.refresh_distances();
         self.evict();
         let radius = self.config.radius;
@@ -497,15 +573,8 @@ impl Streamer {
                 push(&m.path, Kind::Mesh, false, m.nearest);
             }
         }
-        let mut lookups: Vec<(String, Kind, f32)> = Vec::new();
+        let mut lookups: Vec<(String, Kind, f32)> = need.into_iter().map(|(p, d)| (p, Kind::Material, d)).collect();
         for m in self.meshes.iter().filter(|m| m.load == Load::Ready && m.nearest < radius) {
-            for s in &m.sections {
-                if let Some(mat) = &s.material {
-                    if !self.materials.contains_key(mat) {
-                        lookups.push((mat.clone(), Kind::Material, m.nearest));
-                    }
-                }
-            }
             for skin in m.skins.iter().flatten() {
                 if !self.skins.contains_key(skin) {
                     lookups.push((skin.clone(), Kind::Skin, m.nearest));
@@ -537,7 +606,7 @@ impl Streamer {
 
     fn busy_counts(&self) -> (usize, usize) {
         let scene = self.map_levels.iter().filter(|l| l.1 == Load::Busy).count() + self.levels_busy.len() + self.classes_busy.len();
-        let lookups = self.materials.values().chain(self.skins.values()).filter(|l| **l == Lookup::Busy).count();
+        let lookups = self.materials.values().filter(|l| **l == MaterialLookup::Busy).count() + self.skins.values().filter(|l| **l == Lookup::Busy).count();
         let assets = self.meshes.iter().filter(|m| m.load == Load::Busy).count() + self.textures.iter().filter(|t| t.load == Load::Busy).count() + lookups;
         (scene, assets)
     }
@@ -584,7 +653,7 @@ impl Streamer {
                 }
             }
             Kind::Material => {
-                self.materials.insert(r.path.clone(), Lookup::Busy);
+                self.materials.insert(r.path.clone(), MaterialLookup::Busy);
             }
             Kind::Skin => {
                 self.skins.insert(r.path.clone(), Lookup::Busy);
@@ -622,11 +691,7 @@ impl Streamer {
             }
             Kind::Mesh => self.add_mesh(&r.path, pkg),
             Kind::Material => {
-                let t = pkg.and_then(scene::material_texture).map(|t| lower(&t));
-                if let Some(t) = &t {
-                    self.texture_id(t);
-                }
-                self.materials.insert(r.path.clone(), Lookup::Done(t));
+                self.materials.insert(r.path.clone(), MaterialLookup::Done(pkg.and_then(materials::read)));
             }
             Kind::Skin => {
                 let t = pkg.and_then(skin_texture);
@@ -643,6 +708,7 @@ impl Streamer {
     fn absorb(&mut self) {
         let (done, need) = self.scene.take_resolved();
         for r in done {
+            let overrides = self.intern_overrides(r.materials);
             let id = match self.mesh_ids.get(&r.mesh) {
                 Some(&id) => id,
                 None => {
@@ -650,6 +716,7 @@ impl Streamer {
                         path: r.mesh.clone(),
                         placements: Vec::new(),
                         skins: Vec::new(),
+                        overrides: Vec::new(),
                         load: Load::Idle,
                         nearest: f32::INFINITY,
                         radius: 0.0,
@@ -663,6 +730,7 @@ impl Streamer {
             let m = &mut self.meshes[id];
             m.placements.push(r.at);
             m.skins.push(r.skin);
+            m.overrides.push(overrides);
             m.nearest = m.nearest.min(distance(origin(&r.at), self.camera));
         }
         self.class_needs.clear();
@@ -693,7 +761,7 @@ impl Streamer {
                 (first as u32, count as u32)
             };
             let material = m.material_paths.get(s.material.max(0) as usize).or(m.material_paths.first()).map(|p| lower(p));
-            sections.push(Section { first: [first as u32, lod1_first], count: [count as u32, lod1_count], material });
+            sections.push(Section { first: [first as u32, lod1_first], count: [count as u32, lod1_count], slot: s.material.max(0) as usize, material });
         }
         let vertices = pack_vertices(&m);
         let entry = &mut self.meshes[id];
@@ -727,8 +795,8 @@ impl Streamer {
         let mut list = DrawList::default();
         let far = self.config.radius * 1.5;
         for (id, m) in self.meshes.iter().enumerate().filter(|(_, m)| m.load == Load::Ready) {
-            let mut buckets: HashMap<(usize, Option<u32>), Vec<f32>> = HashMap::new();
-            for (x, skin) in m.placements.iter().zip(&m.skins) {
+            let mut buckets: HashMap<(usize, Option<u32>, usize), Vec<f32>> = HashMap::new();
+            for ((x, skin), &ov) in m.placements.iter().zip(&m.skins).zip(&m.overrides) {
                 let r = m.radius * largest_scale(x);
                 let p = origin(x);
                 let d = distance(p, camera);
@@ -738,11 +806,11 @@ impl Streamer {
                 }
                 let lod = usize::from(r < d * LOD1_RATIO);
                 let skin = self.ready_texture(Self::resolved_texture(&self.skins, skin.as_ref()));
-                let b = buckets.entry((lod, skin)).or_default();
+                let b = buckets.entry((lod, skin, ov)).or_default();
                 b.extend_from_slice(x);
                 b.extend_from_slice(&[1.0, 1.0, 1.0, 1.0]);
             }
-            let mut keys: Vec<(usize, Option<u32>)> = buckets.keys().copied().collect();
+            let mut keys: Vec<(usize, Option<u32>, usize)> = buckets.keys().copied().collect();
             keys.sort();
             for key in keys {
                 let data = &buckets[&key];
@@ -750,7 +818,7 @@ impl Streamer {
                 let instance_count = (data.len() / INSTANCE_FLOATS) as u32;
                 list.instances.extend_from_slice(data);
                 for s in &m.sections {
-                    let texture = key.1.or_else(|| self.ready_texture(Self::resolved_texture(&self.materials, s.material.as_ref())));
+                    let texture = key.1.or_else(|| self.ready_texture(self.surface_texture(self.section_material(s, key.2))));
                     let count = s.count[key.0];
                     list.triangles += count as u64 / 3 * instance_count as u64;
                     list.draws.push(Draw { mesh: id as u32, first_index: s.first[key.0], index_count: count, texture, first_instance, instance_count });
@@ -844,11 +912,12 @@ mod tests {
             path: path.to_string(),
             placements: vec![x],
             skins: vec![None],
+            overrides: vec![0],
             load: Load::Ready,
             nearest: 0.0,
             radius: 100.0,
             bytes,
-            sections: vec![Section { first: [0, 0], count: [3, 3], material: None }],
+            sections: vec![Section { first: [0, 0], count: [3, 3], slot: 0, material: None }],
         });
         s.mesh_ids.insert(path.to_string(), s.meshes.len() - 1);
         s.meshes.len() - 1
@@ -878,12 +947,13 @@ mod tests {
         let mut s = Streamer::new(Config { budget: u64::MAX, radius: 100_000.0 });
         s.set_map_levels(&[]);
         let m = placed_mesh(&mut s, "/game/rock", [1_000.0, 0.0, 0.0], 10);
-        s.meshes[m].sections[0] = Section { first: [0, 30], count: [30, 6], material: None };
+        s.meshes[m].sections[0] = Section { first: [0, 30], count: [30, 6], slot: 0, material: None };
         for at in [[-5_000.0, 0.0, 0.0], [20_000.0, 0.0, 0.0], [90_000.0, 0.0, 0.0]] {
             let mut x = scene::IDENTITY;
             x[9..12].copy_from_slice(&at);
             s.meshes[m].placements.push(x);
             s.meshes[m].skins.push(None);
+            s.meshes[m].overrides.push(0);
         }
         let list = s.draw_list([0.0; 3], [1.0, 0.0, 0.0]);
         assert_eq!(list.instances.len(), 2 * INSTANCE_FLOATS);
