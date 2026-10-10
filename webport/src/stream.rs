@@ -2,7 +2,9 @@ use crate::materials::{self, Chain, MaterialInfo, Surface};
 use crate::mesh;
 use crate::package::{Package, Value};
 use crate::scene::{self, Scene, Xform};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 pub const DEFAULT_BUDGET: u64 = 1536 * 1024 * 1024;
 pub const DEFAULT_RADIUS: f32 = 40_000.0;
@@ -229,6 +231,7 @@ pub struct Streamer {
     textures: Vec<TextureEntry>,
     texture_ids: HashMap<String, usize>,
     jobs: Vec<Job>,
+    collision: Rc<RefCell<crate::collide::World>>,
     pub extra_bytes: u64,
     pub evictions: u64,
 }
@@ -346,6 +349,7 @@ impl Streamer {
             textures: Vec::new(),
             texture_ids: HashMap::new(),
             jobs: Vec::new(),
+            collision: Rc::default(),
             extra_bytes: 0,
             evictions: 0,
         }
@@ -371,6 +375,11 @@ impl Streamer {
         let placements = self.meshes.iter().map(|m| m.placements.len()).sum();
         let levels = self.map_levels.iter().filter(|l| l.1 == Load::Ready).count();
         [ready_meshes, self.meshes.len(), ready_textures, self.textures.len(), placements, levels]
+    }
+
+    /// What the loaded meshes are solid as, for standing on and bumping into.
+    pub fn collision(&self) -> Rc<RefCell<crate::collide::World>> {
+        self.collision.clone()
     }
 
     pub fn take_jobs(&mut self) -> Vec<Job> {
@@ -514,6 +523,7 @@ impl Streamer {
 
     fn drop_item(&mut self, is_mesh: bool, id: usize) {
         if is_mesh {
+            self.collision.borrow_mut().remove_mesh(id as u32);
             self.meshes[id].load = Load::Idle;
             self.meshes[id].bytes = 0;
             self.jobs.push(Job::DropMesh(id as u32));
@@ -737,6 +747,9 @@ impl Streamer {
                     self.meshes.len() - 1
                 }
             };
+            if self.meshes[id].load == Load::Ready {
+                self.collision.borrow_mut().add_placement(id as u32, &r.at);
+            }
             let m = &mut self.meshes[id];
             m.placements.push(r.at);
             m.skins.push(r.skin);
@@ -774,9 +787,16 @@ impl Streamer {
             sections.push(Section { first: [first as u32, lod1_first], count: [count as u32, lod1_count], slot: s.material.max(0) as usize, material });
         }
         let vertices = pack_vertices(&m);
+        let mut solid_bytes = 0;
+        if !self.meshes[id].pinned && crate::collide::collides(path) {
+            if let Some(shape) = crate::collide::Shape::new(&m.positions, &m.indices) {
+                solid_bytes = shape.bytes();
+                self.collision.borrow_mut().add_mesh(id as u32, shape, &self.meshes[id].placements);
+            }
+        }
         let entry = &mut self.meshes[id];
         entry.radius = radius;
-        entry.bytes = vertices.len() as u64 + indices.len() as u64 * 4;
+        entry.bytes = vertices.len() as u64 + indices.len() as u64 * 4 + solid_bytes;
         entry.sections = sections;
         entry.load = Load::Ready;
         self.jobs.push(Job::Mesh { id: id as u32, vertices, indices });

@@ -854,7 +854,9 @@ impl TerrainView {
         }
         app.game = None;
         add_match_meshes(&mut app.renderer);
-        app.online = Some(Online::new(app.map.clone(), if name.trim().is_empty() { "Player" } else { &name }));
+        let mut online = Online::new(app.map.clone(), if name.trim().is_empty() { "Player" } else { &name });
+        online.set_solid(app.live.as_ref().map(|l| l.borrow().streamer.collision()));
+        app.online = Some(online);
         app.link = Some(link);
         app.paused = false;
         self.controls.borrow_mut().release_all();
@@ -891,7 +893,8 @@ impl TerrainView {
         let settings = Settings { bots: bots.clamp(0, 99), seed: seed.abs() as u64, storm_speed: storm_speed.clamp(0.1, 20.0) };
         let name: String = name.chars().filter(|c| !c.is_control()).take(24).collect();
         let mut app = self.app.borrow_mut();
-        let game = Game::new(app.map.clone(), actors_json.as_deref(), settings, if name.trim().is_empty() { "Player" } else { &name });
+        let mut game = Game::new(app.map.clone(), actors_json.as_deref(), settings, if name.trim().is_empty() { "Player" } else { &name });
+        game.solo.terrain.solid = app.live.as_ref().map(|l| l.borrow().streamer.collision());
         add_match_meshes(&mut app.renderer);
         app.game = Some(game);
         app.paused = false;

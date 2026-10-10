@@ -68,6 +68,11 @@ impl Online {
         }
     }
 
+    /// The island's meshes to stand on and stop at, once streaming has started.
+    pub fn set_solid(&mut self, solid: Option<std::rc::Rc<std::cell::RefCell<crate::collide::World>>>) {
+        self.terrain.solid = solid;
+    }
+
     pub fn welcomed(&self) -> bool {
         self.feed.you.is_some()
     }

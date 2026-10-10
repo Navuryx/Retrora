@@ -8,6 +8,7 @@
 //! 4. `texture_rgba(uasset, uexp, ubulk)` decodes the minimap.
 
 pub mod bridge;
+pub mod collide;
 pub mod cosmetics;
 pub mod game;
 pub mod island;

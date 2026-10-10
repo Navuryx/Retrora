@@ -1,4 +1,7 @@
 use crate::bridge::{Actor, ActorKind};
+use crate::collide::World;
+use std::cell::RefCell;
+use std::rc::Rc;
 use crate::terrain::{Camera, HeightMap};
 use crate::weapons::Inventory;
 
@@ -22,17 +25,53 @@ pub const LOOK_DEGREES_PER_PIXEL: f32 = 0.12;
 const MAX_DT: f32 = 0.1;
 const MAX_PITCH: f32 = 80.0;
 
+/// How high a step up you can walk (stairs, kerbs, a POI's ground plates over the landscape edge).
+pub const STEP_UP: f32 = 60.0;
+const TELEPORT_REACH: f32 = 1_200.0;
+const KNEE: f32 = STEP_UP + 15.0;
+const CHEST: f32 = 130.0;
+
 pub struct Terrain {
     pub map: HeightMap,
     pub sea: f32,
     pub highest: f32,
+    /// The island's meshes, once they have streamed in: floors to stand on and walls to stop at.
+    pub solid: Option<Rc<RefCell<World>>>,
 }
 
 impl Terrain {
     pub fn new(map: HeightMap) -> Terrain {
         let sea = map.sea_level();
         let highest = map.highest();
-        Terrain { map, sea, highest }
+        Terrain { map, sea, highest, solid: None }
+    }
+
+    /// The ground you stand on at `(x, y)` with your feet at `z`: the landscape, or a mesh's surface under you within a step.
+    pub fn floor_under(&self, x: f32, y: f32, z: f32) -> f32 {
+        let land = self.floor(x, y);
+        let Some(solid) = &self.solid else { return land };
+        let top = z.max(land) + STEP_UP;
+        solid.borrow().floor(x, y, top, top - land + 10.0).map_or(land, |f| f.max(land))
+    }
+
+    /// Whether a mesh stands between `from` and `to`.
+    pub fn blocked(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        self.solid.as_ref().is_some_and(|s| s.borrow().segment(from, to).is_some())
+    }
+
+    /// Whether stepping from feet at `from` to `(x, y)` walks into a wall (checked at knee and chest height, a body's
+    /// width ahead).
+    pub fn wall_between(&self, from: [f32; 3], x: f32, y: f32) -> bool {
+        if self.solid.is_none() {
+            return false;
+        }
+        let (dx, dy) = (x - from[0], y - from[1]);
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-3 {
+            return false;
+        }
+        let ahead = [x + dx / len * RADIUS, y + dy / len * RADIUS];
+        [KNEE, CHEST].iter().any(|h| self.blocked([from[0], from[1], from[2] + h], [ahead[0], ahead[1], from[2] + h]))
     }
 
     pub fn water(&self, x: f32, y: f32) -> bool {
@@ -50,7 +89,7 @@ impl Terrain {
             let t = k as f32 / samples as f32;
             let p = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t];
             p[2] > self.floor(p[0], p[1])
-        })
+        }) && !self.blocked(from, to)
     }
 }
 
@@ -211,7 +250,7 @@ impl Player {
                 for k in 0..3 {
                     self.pos[k] += self.vel[k] * dt;
                 }
-                let floor = terrain.floor(self.pos[0], self.pos[1]);
+                let floor = terrain.floor_under(self.pos[0], self.pos[1], self.pos[2]);
                 if self.phase == Phase::Skydive && (input.jump || self.pos[2] - floor <= GLIDE_HEIGHT) {
                     self.phase = Phase::Glide;
                 }
@@ -232,7 +271,7 @@ impl Player {
         }
         self.phase = Phase::Ground;
         self.crouched = false;
-        let floor = terrain.floor(self.pos[0], self.pos[1]);
+        let floor = terrain.floor_under(self.pos[0], self.pos[1], self.pos[2]);
         self.on_ground = self.pos[2] <= floor;
         if self.on_ground {
             self.pos[2] = floor;
@@ -243,7 +282,8 @@ impl Player {
         if !self.alive || !x.is_finite() || !y.is_finite() {
             return;
         }
-        self.pos = [x, y, terrain.floor(x, y)];
+        // A town's ground plates sit a few hundred units over the landscape; land on them rather than under them.
+        self.pos = [x, y, terrain.floor_under(x, y, terrain.floor(x, y) + TELEPORT_REACH)];
         self.vel = [0.0; 3];
         self.phase = Phase::Ground;
         self.on_ground = true;
@@ -267,7 +307,8 @@ impl Player {
         };
         let step = [wish[0] * speed * dt, wish[1] * speed * dt];
         let in_water = terrain.water(self.pos[0], self.pos[1]);
-        let allowed = |x: f32, y: f32| in_water || !terrain.water(x, y);
+        let here = self.pos;
+        let allowed = |x: f32, y: f32| (in_water || !terrain.water(x, y)) && !terrain.wall_between(here, x, y);
         let (x, y) = (self.pos[0], self.pos[1]);
         if allowed(x + step[0], y + step[1]) {
             self.pos[0] += step[0];
@@ -279,15 +320,19 @@ impl Player {
         }
         self.vel[0] = (self.pos[0] - x) / dt;
         self.vel[1] = (self.pos[1] - y) / dt;
-        let floor = terrain.floor(self.pos[0], self.pos[1]);
+        let floor = terrain.floor_under(self.pos[0], self.pos[1], self.pos[2]);
         if self.on_ground && input.jump {
             self.vel[2] = JUMP_SPEED;
             self.on_ground = false;
         }
         if self.on_ground {
-            self.pos[2] = floor;
-            self.vel[2] = 0.0;
-            return;
+            if floor >= self.pos[2] - STEP_UP {
+                self.pos[2] = floor;
+                self.vel[2] = 0.0;
+                return;
+            }
+            // Walked off an edge: fall.
+            self.on_ground = false;
         }
         self.vel[2] -= GRAVITY * dt;
         self.pos[2] += self.vel[2] * dt;
@@ -382,6 +427,37 @@ pub mod tests {
         for _ in 0..steps {
             p.update(&input, 0.05, terrain);
         }
+    }
+
+    /// Flat land at 100 with a 2000-wide plate at 140 (a step up) from x = 5000 to 7000, a ledge to the land past it, and a
+    /// wall at x = 9000.
+    fn town() -> Terrain {
+        use crate::collide::{Shape, World};
+        let mut t = flat(100, None);
+        let quad = |a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]| Shape::new(&[a, b, c, d].concat(), &[0, 1, 2, 0, 2, 3]).unwrap();
+        let mut w = World::default();
+        let id = |x: f32| [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, 5_000.0, 0.0];
+        w.add_mesh(1, quad([-1_000.0, -1_000.0, 140.0], [1_000.0, -1_000.0, 140.0], [1_000.0, 1_000.0, 140.0], [-1_000.0, 1_000.0, 140.0]), &[id(6_000.0)]);
+        w.add_mesh(2, quad([0.0, -1_000.0, 0.0], [0.0, 1_000.0, 0.0], [0.0, 1_000.0, 500.0], [0.0, -1_000.0, 500.0]), &[id(9_000.0)]);
+        t.solid = Some(Rc::new(RefCell::new(w)));
+        t
+    }
+
+    #[test]
+    fn you_step_onto_a_plate_walk_off_its_edge_and_stop_at_a_wall() {
+        let t = town();
+        let mut p = Player::standing(1, "t", [4_800.0, 5_000.0, 100.0]);
+        p.yaw = 0.0;
+        run(&mut p, Input { forward: 1.0, ..Default::default() }, 1.0, &t);
+        assert!(p.pos[0] > 5_100.0 && p.pos[2] == 140.0, "on the plate: {:?}", p.pos);
+        run(&mut p, Input { forward: 1.0, sprint: true, ..Default::default() }, 3.5, &t);
+        assert!(p.pos[0] > 7_000.0 && p.pos[2] == 100.0, "off the edge and down: {:?}", p.pos);
+        run(&mut p, Input { forward: 1.0, sprint: true, ..Default::default() }, 5.0, &t);
+        assert!(p.pos[0] < 9_000.0 - RADIUS + 1.0 && p.pos[0] > 8_800.0, "stopped at the wall: {:?}", p.pos);
+        assert!(!t.clear_line([8_000.0, 5_000.0, 200.0], [10_000.0, 5_000.0, 200.0]), "no seeing through it either");
+        let mut q = Player::standing(2, "q", [0.0; 3]);
+        q.teleport(6_000.0, 5_000.0, &t);
+        assert_eq!(q.pos[2], 140.0, "a teleport lands on the plate, not under it");
     }
 
     #[test]
