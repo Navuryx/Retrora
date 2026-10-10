@@ -339,7 +339,6 @@ const BUILD = "__BUILD__";
 // The build's minimap, north up: across is world +Y from yLeft, down is world -X from xTop (fitted to the coastline).
 const MAP = { xTop: 161600, yLeft: -157300, size: 258400 };
 const MINIMAP = "/game/athena/hud/minimap/minimapathena";
-const LOBBY_ORBIT = { center: [70534, -45135], radius: 16000, height: 6000, speed: 3 };
 // Points of interest: where each one's own level sits in the world (map-actors world_location).
 const POIS = [
   ["Pleasant Park", 86510, -83190], ["Anarchy Acres", 103578, -19302], ["Loot Lake", 65988, -42058],
@@ -454,6 +453,8 @@ function show(name) {
   $("touch-buttons").classList.toggle("on", inMatch);
   $("menu-button").classList.toggle("on", inMatch || name === "lobby");
   state.timings["screen " + name] = Math.round(performance.now());
+  // The lobby is 1.8.1's own room, drawn by the engine through the party camera.
+  if (state.view) state.view.set_lobby(name === "lobby");
   if (name !== "match" && document.pointerLockElement) {
     state.unlocking = true;
     document.exitPointerLock();
@@ -742,15 +743,6 @@ function lobbyTab(name) {
   if (text) { $("other-title").textContent = text[0]; $("other-text").textContent = text[1]; }
 }
 
-function lobbyCamera(now) {
-  if (state.screen !== "lobby" || !state.view) return;
-  const a = (now / 1000 * LOBBY_ORBIT.speed) % 360 * Math.PI / 180;
-  const [cx, cy] = LOBBY_ORBIT.center;
-  const x = cx + Math.cos(a) * LOBBY_ORBIT.radius, y = cy + Math.sin(a) * LOBBY_ORBIT.radius;
-  const ground = state.view.ground(x, y);
-  const yaw = (Math.atan2(cy - y, cx - x) * 180 / Math.PI + 360) % 360;
-  state.view.set_camera(x, y, (Number.isFinite(ground) ? ground : 0) + LOBBY_ORBIT.height, yaw, -18);
-}
 
 // Ready up: matchmaking, then the match loading screen, then the bus.
 
@@ -1292,7 +1284,6 @@ function pollPad(now) {
 function tick(now) {
   try {
     pollPad(now);
-    lobbyCamera(now);
     renderHud();
   } catch (e) {
     log("frame: " + message(e), "bad");

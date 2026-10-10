@@ -254,6 +254,15 @@ fn place(out: &mut Vec<f32>, draws: &mut Vec<Draw>, props: Props, paths: &[&str]
     }
 }
 
+/// One build mesh at `at`, turned `yaw` and scaled evenly; nothing until it has loaded.
+pub fn place_mesh(out: &mut Vec<f32>, draws: &mut Vec<Draw>, props: Props, path: &str, yaw: f32, scale: f32, at: [f32; 3]) {
+    let first = (out.len() / crate::stream::INSTANCE_FLOATS) as u32;
+    if let Some(found) = props(path, first, 1) {
+        push_instance(out, yaw, [scale; 3], at, WHITE);
+        draws.extend(found);
+    }
+}
+
 /// Everyone, every chest, ammo box and dropped weapon, and the bus: the build's meshes where loaded, boxes until then.
 /// Pawns are drawn in their animation's baked pose for `time` (clip lengths from `lengths`) once those are baked.
 pub fn prop_scene(actors: &[Actor], items: &[Item], skip: Option<u32>, bus: Option<([f32; 3], f32)>, props: Props, time: f32, lengths: &HashMap<u8, f32>) -> (Vec<f32>, Vec<Draw>) {

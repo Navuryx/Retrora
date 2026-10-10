@@ -15,6 +15,7 @@ pub mod collide;
 pub mod cosmetics;
 pub mod game;
 pub mod island;
+pub mod lobby;
 pub mod materials;
 pub mod mesh;
 pub mod online;

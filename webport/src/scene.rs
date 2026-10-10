@@ -262,6 +262,11 @@ impl Scene {
         self.read_level(pkg, &place);
     }
 
+    /// Puts a map level somewhere other than where the persistent level would (the lobby, out of the island's way).
+    pub fn set_level_place(&mut self, path: &str, at: Xform) {
+        self.places.insert(path.to_ascii_lowercase(), at);
+    }
+
     pub fn level_place(&self, path: &str) -> Option<Xform> {
         self.places.get(&path.to_ascii_lowercase()).copied()
     }

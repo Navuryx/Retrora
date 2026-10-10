@@ -59,8 +59,12 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
     var color = texel.rgb * i.tint.rgb * light;
     let outside = frame.storm.w * step(frame.storm.z, distance(i.world.xy, frame.storm.xy));
     color = mix(color, color * vec3<f32>(0.55, 0.35, 0.85), outside * 0.6);
-    let fog = 1.0 - exp(-distance(i.world, frame.eye.xyz) / frame.params.y);
-    return vec4<f32>(mix(color, vec3<f32>(0.62, 0.78, 0.95), fog * 0.85), i.tint.a);
+    // The Fortnitemares lobby is a moonlit night (params.z = 1 there).
+    let night = frame.params.z;
+    color = mix(color, color * vec3<f32>(0.50, 0.55, 0.85), night);
+    let sky = mix(vec3<f32>(0.62, 0.78, 0.95), vec3<f32>(0.05, 0.06, 0.16), night);
+    let fog = 1.0 - exp(-distance(i.world, frame.eye.xyz) / mix(frame.params.y, 9000.0, night));
+    return vec4<f32>(mix(color, sky, fog * 0.85), i.tint.a);
 }
 "#;
 
@@ -311,10 +315,13 @@ impl MeshLayer {
         }
     }
 
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, frame: &wgpu::BindGroup) {
+    /// Draws the streamed island (unless `world` is false, as in the lobby), the actors, then the see-through things.
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, frame: &wgpu::BindGroup, world: bool) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, frame, &[]);
-        self.draw_set(pass, &self.world);
+        if world {
+            self.draw_set(pass, &self.world);
+        }
         self.draw_set(pass, &self.actors);
         pass.set_pipeline(&self.blend_pipeline);
         pass.set_bind_group(0, frame, &[]);

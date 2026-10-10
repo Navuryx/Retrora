@@ -370,6 +370,15 @@ impl Streamer {
         }
     }
 
+    /// One more map level to load whole, placed at `at`.
+    pub fn add_map_level(&mut self, path: &str, at: crate::scene::Xform) {
+        let key = path.to_ascii_lowercase();
+        self.scene.set_level_place(&key, at);
+        if !self.map_levels.iter().any(|l| l.0 == key) {
+            self.map_levels.push((key, Load::Idle));
+        }
+    }
+
     pub fn set_map_levels(&mut self, levels: &[&str]) {
         self.map_levels = levels.iter().map(|p| (p.to_ascii_lowercase(), Load::Idle)).collect();
     }

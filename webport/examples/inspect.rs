@@ -58,7 +58,8 @@ fn main() {
                     retrora_web::package::Value::Structs(v) => v.iter().map(|p| { let mut ks: Vec<String> = p.iter().map(|(k, x)| match x { retrora_web::package::Value::Ref(i) => format!("{k}->{}", name_of(*i)), other => format!("{k}={other:?}") }).collect(); ks.sort(); format!("{{{}}}", ks.join(" ")) }).collect::<Vec<_>>().join(" | "),
                     other => format!("{other:?}"),
                 };
-                println!("    {key} = {}", &shown[..shown.len().min(160)]);
+                let cut = std::env::var("INSPECT_WIDTH").ok().and_then(|v| v.parse().ok()).unwrap_or(160usize);
+                println!("    {key} = {}", shown.chars().take(cut).collect::<String>());
             }
         }
     }

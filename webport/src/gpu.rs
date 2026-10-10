@@ -74,6 +74,8 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
 "#;
 
 const SKY: wgpu::Color = wgpu::Color { r: 0.62, g: 0.78, b: 0.95, a: 1.0 };
+/// Behind the lobby, should its sky dome not cover the view: Fortnitemares night.
+const LOBBY_BACK: wgpu::Color = wgpu::Color { r: 0.03, g: 0.04, b: 0.12, a: 1.0 };
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const UNIFORM_SIZE: u64 = 144;
 const MAX_OVERLAY_SIDE: u32 = 8192;
@@ -96,6 +98,8 @@ struct Renderer {
     depth: wgpu::TextureView,
     sea_level: f32,
     storm: [f32; 4],
+    /// Drawing the lobby: no island terrain, a night sky.
+    lobby: bool,
     layer: MeshLayer,
     backend: &'static str,
     first_frame_at: Option<f64>,
@@ -370,6 +374,7 @@ impl Renderer {
             depth,
             sea_level: map.sea_level(),
             storm: [0.0; 4],
+            lobby: false,
             layer,
             backend,
             first_frame_at: None,
@@ -423,7 +428,7 @@ impl Renderer {
         let values = camera.view_proj(aspect).into_iter().chain([camera.position[0], camera.position[1], camera.position[2], 1.0]).chain([sun[0] / len, sun[1] / len, sun[2] / len, 0.0]).chain([
             self.sea_level,
             FOG_DISTANCE,
-            0.0,
+            if self.lobby { 1.0 } else { 0.0 },
             0.0,
         ]).chain(self.overlay).chain(self.storm);
         for v in values {
@@ -440,7 +445,7 @@ impl Renderer {
                     view: &view,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(SKY), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(if self.lobby { LOBBY_BACK } else { SKY }), store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth,
@@ -449,12 +454,14 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.set_vertex_buffer(0, self.vertices.slice(..));
-            pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.index_count, 0, 0..1);
-            self.layer.draw(&mut pass, &self.bind_group);
+            if !self.lobby {
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_vertex_buffer(0, self.vertices.slice(..));
+                pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..self.index_count, 0, 0..1);
+            }
+            self.layer.draw(&mut pass, &self.bind_group, true);
         }
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
@@ -572,6 +579,8 @@ struct App {
     visible_actors: usize,
     frames: u64,
     fps: f32,
+    /// Seconds into the lobby, while it is shown (the character's idle plays from it).
+    lobby: Option<f32>,
 }
 
 fn add_match_meshes(r: &mut Renderer) {
@@ -641,6 +650,19 @@ impl App {
         self.draw_match(&instances, draws, storm);
     }
 
+    /// The lobby room through the party camera, you in it.
+    fn show_lobby(&mut self, time: f32) {
+        let aspect = self.renderer.config.width as f32 / self.renderer.config.height.max(1) as f32;
+        self.camera.position = crate::lobby::shifted(crate::lobby::CAMERA);
+        self.camera.yaw = crate::lobby::CAMERA_YAW;
+        self.camera.pitch = crate::lobby::CAMERA_PITCH;
+        self.camera.fov_y = crate::lobby::fov_y(aspect);
+        let live = self.live.clone();
+        let lengths = live.as_ref().map(|l| l.borrow().streamer.characters.lengths.clone()).unwrap_or_default();
+        let (instances, draws) = crate::lobby::scene(&|p, first, n| live.as_ref().and_then(|l| l.borrow().streamer.prop_draws(p, first, n)), time, &lengths);
+        self.draw_match(&instances, draws, None);
+    }
+
     /// The see-through things: the storm's wall, and a piece about to be built.
     fn draw_ghost(&mut self, ghost: (Vec<f32>, Vec<crate::stream::Draw>), storm: Option<bridge::StormView>) {
         let r = &mut self.renderer;
@@ -672,6 +694,9 @@ impl App {
             self.play_online(controls, pad, input, dt);
         } else if self.game.is_some() {
             self.play(controls, pad, input, dt);
+        } else if let Some(t) = self.lobby {
+            self.lobby = Some(t + dt);
+            self.show_lobby(t + dt);
         } else {
             let saved = controls.stick;
             controls.stick = ((saved.0 + pad.stick.0).clamp(-1.0, 1.0), (saved.1 + pad.stick.1).clamp(-1.0, 1.0));
@@ -801,6 +826,7 @@ impl TerrainView {
         for path in crate::build::all_meshes() {
             live.borrow_mut().streamer.pin(&path);
         }
+        live.borrow_mut().streamer.add_map_level(crate::lobby::LEVEL, crate::lobby::level_place());
         self.app.borrow_mut().live = Some(live);
         Ok(())
     }
@@ -964,6 +990,17 @@ impl TerrainView {
         app.game.as_ref().map(|g| g.debug_json()).unwrap_or_else(|| "null".into())
     }
 
+    /// Shows the lobby room (true) or goes back to the island view (false).
+    pub fn set_lobby(&self, on: bool) {
+        let mut app = self.app.borrow_mut();
+        app.lobby = if on { Some(app.lobby.unwrap_or(0.0)) } else { None };
+        app.renderer.lobby = on;
+        if !on {
+            let r = &mut app.renderer;
+            r.layer.set_actors(&r.device, &r.queue, &[], Vec::new());
+        }
+    }
+
     pub fn pause(&self, on: bool) {
         self.app.borrow_mut().paused = on;
         self.controls.borrow_mut().release_all();
@@ -1068,6 +1105,7 @@ pub async fn start_terrain(canvas_id: String, data_url: String, hud_id: Option<S
         visible_actors: 0,
         frames: 0,
         fps: 0.0,
+        lobby: None,
     }));
     let controls = Rc::new(RefCell::new(Controls::default()));
     wire_controls(&window, &document, &canvas, &controls)?;

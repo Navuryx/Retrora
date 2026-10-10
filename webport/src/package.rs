@@ -296,6 +296,20 @@ impl Package {
             "ObjectProperty" => Value::Ref(r.i32()?),
             "NameProperty" => Value::Name(self.fname(r)?),
             "StrProperty" => Value::Str(r.fstring()?),
+            // FText: flags, history type, then for a plain text its namespace, key and source string (what the
+            // English client shows); a culture-invariant text has a flag and the string.
+            "TextProperty" => {
+                r.u32()?;
+                match r.u8()? as i8 {
+                    0 => {
+                        r.fstring()?;
+                        r.fstring()?;
+                        Value::Str(r.fstring()?)
+                    }
+                    -1 if r.i32()? != 0 => Value::Str(r.fstring()?),
+                    _ => Value::Other,
+                }
+            }
             "ByteProperty" if size == 8 => Value::Name(self.fname(r)?),
             "ByteProperty" => Value::Int(r.u8()? as i32),
             "StructProperty" => match struct_name {
