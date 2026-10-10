@@ -275,7 +275,7 @@ impl Solo {
 
     pub fn welcome(&self, you: u32) -> ServerMessage {
         let spawn = self.bus.pos();
-        ServerMessage::Welcome { protocol: PROTOCOL, you, match_id: format!("solo-{}", self.settings.seed), tick_ms: TICK_MS, spawn }
+        ServerMessage::Welcome { protocol: PROTOCOL, you, match_id: format!("solo-{}", self.settings.seed), tick_ms: TICK_MS, spawn, time: self.time as f64, bus: None, admin: false }
     }
 
     fn extent(&self) -> f32 {

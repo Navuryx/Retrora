@@ -1,6 +1,7 @@
 use crate::bridge;
 use crate::game::{is_game_key, FrameInput, Game};
 use crate::link::{self, Link};
+use crate::online::Online;
 use crate::pad::{Pad, PadSettings};
 use crate::remote::PakSource;
 use crate::solo::Settings;
@@ -558,6 +559,10 @@ struct App {
     live: Option<Rc<RefCell<Live>>>,
     link: Option<Link>,
     game: Option<Game>,
+    online: Option<Online>,
+    /// The match as the `?fly=1&bridge=` viewer sees it.
+    watch: bridge::Match,
+    last_view_move: f64,
     paused: bool,
     sensitivity: f32,
     invert_y: bool,
@@ -587,26 +592,52 @@ impl App {
         self.camera.fly(input, dt);
     }
 
+    /// Keyboard, mouse, touch and controller together, as one frame's input.
+    fn merged(controls: &Controls, pad: &PadInput, input: FrameInput) -> FrameInput {
+        let mut held = controls.held.clone();
+        held.extend(pad.held.iter().map(|c| c.to_string()));
+        let mut pressed = input.pressed;
+        pressed.extend(pad.pressed.iter().map(|c| c.to_string()));
+        let stick = ((controls.stick.0 + pad.stick.0).clamp(-1.0, 1.0), (controls.stick.1 + pad.stick.1).clamp(-1.0, 1.0));
+        FrameInput { held, pressed, stick, fire: controls.fire || pad.fire, wheel: input.wheel + pad.wheel, ..input }
+    }
+
+    fn aim_fov(&self, controls: &Controls, pad: &PadInput) -> f32 {
+        if controls.aim || pad.aim { self.fov * AIM_ZOOM } else { self.fov }
+    }
+
     fn play(&mut self, controls: &Controls, pad: PadInput, input: FrameInput, dt: f32) {
+        let fov = self.aim_fov(controls, &pad);
+        let paused = self.paused;
         let Some(game) = self.game.as_mut() else { return };
         game.sensitivity = self.sensitivity;
         game.invert_y = self.invert_y;
-        let aiming = controls.aim || pad.aim;
-        let fov = if aiming { self.fov * AIM_ZOOM } else { self.fov };
-        if !self.paused {
-            let mut held = controls.held.clone();
-            held.extend(pad.held.iter().map(|c| c.to_string()));
-            let mut pressed = input.pressed;
-            pressed.extend(pad.pressed.iter().map(|c| c.to_string()));
-            let stick = ((controls.stick.0 + pad.stick.0).clamp(-1.0, 1.0), (controls.stick.1 + pad.stick.1).clamp(-1.0, 1.0));
-            let input = FrameInput { held, pressed, stick, fire: controls.fire || pad.fire, wheel: input.wheel + pad.wheel, ..input };
-            game.frame(&input, dt, fov);
+        if !paused {
+            game.frame(&Self::merged(controls, &pad, input), dt, fov);
         }
         self.camera = game.camera(fov);
         let (instances, draws) = game.instances();
         let storm = game.storm();
+        self.draw_match(&instances, draws, storm);
+    }
+
+    /// The online match never pauses: with the menu open your pawn just stands still.
+    fn play_online(&mut self, controls: &Controls, pad: PadInput, input: FrameInput, dt: f32) {
+        let fov = self.aim_fov(controls, &pad);
+        let input = if self.paused { FrameInput::default() } else { Self::merged(controls, &pad, input) };
+        let Some(online) = self.online.as_mut() else { return };
+        online.sensitivity = self.sensitivity;
+        online.invert_y = self.invert_y;
+        online.frame(&input, dt, fov, link::seconds());
+        self.camera = online.camera(fov);
+        let (instances, draws) = online.instances();
+        let storm = online.storm();
+        self.draw_match(&instances, draws, storm);
+    }
+
+    fn draw_match(&mut self, instances: &[f32], draws: Vec<crate::stream::Draw>, storm: Option<bridge::StormView>) {
         let r = &mut self.renderer;
-        r.layer.set_actors(&r.device, &r.queue, &instances, draws);
+        r.layer.set_actors(&r.device, &r.queue, instances, draws);
         let (wall, draws) = bridge::wall_instances(storm.as_ref(), r.sea_level - WALL_DEPTH);
         r.layer.set_translucent(&r.device, &r.queue, &wall, draws);
         r.storm = storm.map(|s| [s.center[0], s.center[1], s.radius.max(1.0), 1.0]).unwrap_or([0.0; 4]);
@@ -621,7 +652,9 @@ impl App {
         look.0 += pad.look.0 / sens;
         look.1 += pad.look.1 / sens * flip;
         let input = FrameInput { pressed: std::mem::take(&mut controls.pressed), look, wheel: std::mem::take(&mut controls.wheel), ..Default::default() };
-        if self.game.is_some() {
+        if self.online.is_some() {
+            self.play_online(controls, pad, input, dt);
+        } else if self.game.is_some() {
             self.play(controls, pad, input, dt);
         } else {
             let saved = controls.stick;
@@ -647,18 +680,32 @@ impl App {
         }
     }
 
+    /// Trades messages with the match server: into the online match, or into the viewer's picture of it.
     fn step_link(&mut self) {
-        let Some(link) = self.link.as_mut() else { return };
-        link.send_move(self.camera.position, self.camera.yaw, self.camera.pitch);
-        let game = link.game.borrow();
-        let actors = game.snapshots.sample(link::seconds());
-        let (instances, draws) = bridge::actor_instances(&actors, &game.items, game.you);
-        self.visible_actors = actors.iter().filter(|a| a.alive && Some(a.id) != game.you).count();
-        let r = &mut self.renderer;
-        r.layer.set_actors(&r.device, &r.queue, &instances, draws);
-        let (wall, draws) = bridge::wall_instances(game.storm.as_ref(), r.sea_level - WALL_DEPTH);
-        r.layer.set_translucent(&r.device, &r.queue, &wall, draws);
-        r.storm = game.storm.filter(|s| s.radius > 0.0).map(|s| [s.center[0], s.center[1], s.radius, 1.0]).unwrap_or([0.0; 4]);
+        let Some(link) = self.link.as_ref() else { return };
+        let now = link::seconds();
+        if let Some(online) = self.online.as_mut() {
+            for message in link.take() {
+                online.receive(message, now);
+            }
+            for message in online.take_outbox() {
+                link.send(&message);
+            }
+            return;
+        }
+        for message in link.take() {
+            self.watch.apply(message, now);
+        }
+        if self.watch.you.is_some() && now - self.last_view_move >= bridge::MOVE_INTERVAL {
+            self.last_view_move = now;
+            let c = &self.camera;
+            link.send(&bridge::ClientMessage::Move { seq: self.frames as u32, pos: c.position, yaw: c.yaw, pitch: c.pitch });
+        }
+        let actors = self.watch.snapshots.sample(now);
+        let (instances, draws) = bridge::actor_instances(&actors, &self.watch.items, self.watch.you);
+        self.visible_actors = actors.iter().filter(|a| a.alive && Some(a.id) != self.watch.you).count();
+        let storm = self.watch.storm.filter(|s| s.radius > 0.0);
+        self.draw_match(&instances, draws, storm);
     }
 
     fn stats(&self) -> String {
@@ -703,9 +750,9 @@ impl App {
                 self.renderer.triangles as f64 / 1e6
             ));
         }
-        if let Some(link) = &self.link {
-            let g = link.game.borrow();
-            text.push_str(&format!("  |  match: {} in view, {} left", self.visible_actors, g.players_left));
+        if self.link.is_some() {
+            let left = self.online.as_ref().map(|o| o.feed.players_left).unwrap_or(self.watch.players_left);
+            text.push_str(&format!("  |  match: {} in view, {} left", self.visible_actors, left));
         }
         text
     }
@@ -776,7 +823,48 @@ impl TerrainView {
         }
         add_match_meshes(&mut app.renderer);
         app.link = Some(link);
+        app.watch = bridge::Match::default();
         Ok(())
+    }
+
+    /// Joins the shared online match at `url` as `name`, signed in with `token`.
+    pub fn start_online(&self, url: &str, token: &str, name: &str) -> Result<(), JsValue> {
+        let link = Link::connect(url, token, name)?;
+        let name: String = name.chars().filter(|c| !c.is_control()).take(24).collect();
+        let mut app = self.app.borrow_mut();
+        if let Some(old) = app.link.take() {
+            old.close();
+        }
+        app.game = None;
+        add_match_meshes(&mut app.renderer);
+        app.online = Some(Online::new(app.map.clone(), if name.trim().is_empty() { "Player" } else { &name }));
+        app.link = Some(link);
+        app.paused = false;
+        self.controls.borrow_mut().release_all();
+        Ok(())
+    }
+
+    /// `{"state": connecting|open|closed, "reason", "welcomed", "waiting", "error"}`, or null outside an online match.
+    pub fn online_status(&self) -> String {
+        let app = self.app.borrow();
+        let (Some(link), Some(online)) = (app.link.as_ref(), app.online.as_ref()) else { return "null".into() };
+        let (state, reason) = link.status();
+        serde_json::json!({ "state": state, "reason": reason, "welcomed": online.welcomed(), "waiting": online.waiting(), "error": online.feed.error, "url": link.url() }).to_string()
+    }
+
+    pub fn leave_online(&self) {
+        let mut app = self.app.borrow_mut();
+        if app.online.take().is_none() {
+            return;
+        }
+        if let Some(link) = app.link.take() {
+            link.close();
+        }
+        app.paused = false;
+        let r = &mut app.renderer;
+        r.layer.set_actors(&r.device, &r.queue, &[], Vec::new());
+        r.layer.set_translucent(&r.device, &r.queue, &[], Vec::new());
+        r.storm = [0.0; 4];
     }
 
     pub fn start_solo(&self, actors_json: Option<String>, seed: f64, bots: u32, storm_speed: f32, name: &str) -> Result<(), JsValue> {
@@ -804,9 +892,14 @@ impl TerrainView {
         r.storm = [0.0; 4];
     }
 
-    /// An admin panel command for your own offline match (see `Game::admin`): `{"ok":..,"message":..}`.
+    /// An admin panel command: offline it runs at once (see `Game::admin`), online it goes to the server, which answers
+    /// with the new switches (shown in the HUD). `{"ok":..,"message":..}`.
     pub fn admin(&self, command: &str) -> String {
         let mut app = self.app.borrow_mut();
+        if let Some(online) = app.online.as_mut() {
+            online.admin(command);
+            return serde_json::json!({ "ok": true, "message": "Sent to the match server" }).to_string();
+        }
         let result = match app.game.as_mut() {
             Some(game) => game.admin(command),
             None => Err("not in a match".to_string()),
@@ -819,11 +912,19 @@ impl TerrainView {
     }
 
     pub fn hud_state(&self) -> String {
-        self.app.borrow().game.as_ref().map(|g| g.hud_json()).unwrap_or_else(|| "null".into())
+        let app = self.app.borrow();
+        if let Some(online) = app.online.as_ref() {
+            return online.hud_json();
+        }
+        app.game.as_ref().map(|g| g.hud_json()).unwrap_or_else(|| "null".into())
     }
 
     pub fn debug_state(&self) -> String {
-        self.app.borrow().game.as_ref().map(|g| g.debug_json()).unwrap_or_else(|| "null".into())
+        let app = self.app.borrow();
+        if let Some(online) = app.online.as_ref() {
+            return online.debug_json();
+        }
+        app.game.as_ref().map(|g| g.debug_json()).unwrap_or_else(|| "null".into())
     }
 
     pub fn pause(&self, on: bool) {
@@ -886,7 +987,10 @@ impl TerrainView {
 
     pub fn bridge_status(&self) -> String {
         let app = self.app.borrow();
-        app.link.as_ref().map(|l| l.status_json(app.visible_actors)).unwrap_or_else(|| "null".into())
+        let Some(link) = app.link.as_ref() else { return "null".into() };
+        let (state, reason) = link.status();
+        let w = &app.watch;
+        serde_json::json!({ "url": link.url(), "state": state, "reason": reason, "you": w.you, "match": w.match_id, "messages": w.messages, "players_left": w.players_left, "visible_actors": app.visible_actors, "items": w.items.len(), "storm": w.storm, "feed": w.feed, "ended": w.ended, "error": w.error }).to_string()
     }
 
     pub fn set_storm(&self, x: f32, y: f32, radius: f32) {
@@ -916,6 +1020,9 @@ pub async fn start_terrain(canvas_id: String, data_url: String, hud_id: Option<S
         live: None,
         link: None,
         game: None,
+        online: None,
+        watch: bridge::Match::default(),
+        last_view_move: 0.0,
         paused: false,
         sensitivity: 1.0,
         invert_y: false,

@@ -1,4 +1,4 @@
-use crate::bridge::{self, ClientMessage, Match, MOVE_INTERVAL, PROTOCOL};
+use crate::bridge::{self, ClientMessage, ServerMessage, PROTOCOL};
 use crate::world::now;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -27,13 +27,12 @@ struct Status {
     reason: Option<String>,
 }
 
+/// The match socket. What the server says waits in `inbox` for the page's frame to take.
 pub(crate) struct Link {
     socket: web_sys::WebSocket,
-    pub game: Rc<RefCell<Match>>,
+    inbox: Rc<RefCell<Vec<ServerMessage>>>,
     status: Rc<RefCell<Status>>,
     url: String,
-    seq: u32,
-    last_move: f64,
 }
 
 pub(crate) fn seconds() -> f64 {
@@ -47,10 +46,10 @@ fn hook<E: JsCast + wasm_bindgen::convert::FromWasmAbi + 'static>(handler: impl 
 impl Link {
     pub(crate) fn connect(url: &str, token: &str, name: &str) -> Result<Link, JsValue> {
         if !(url.starts_with("ws://") || url.starts_with("wss://")) {
-            return Err(JsValue::from_str("the bridge address must start with ws:// or wss://"));
+            return Err(JsValue::from_str("the match address must start with ws:// or wss://"));
         }
         let socket = web_sys::WebSocket::new(url)?;
-        let game = Rc::new(RefCell::new(Match::default()));
+        let inbox = Rc::new(RefCell::new(Vec::new()));
         let status = Rc::new(RefCell::new(Status { phase: Phase::Connecting, reason: None }));
 
         let join = bridge::encode(&ClientMessage::Join { protocol: PROTOCOL, token: token.to_string(), name: name.to_string(), build: "1.8.1".into() });
@@ -60,11 +59,15 @@ impl Link {
             let _ = s.send_with_str(&join);
         })));
 
-        let (g, st) = (game.clone(), status.clone());
+        let (q, st) = (inbox.clone(), status.clone());
         socket.set_onmessage(Some(&hook(move |e: web_sys::MessageEvent| {
             let Some(text) = e.data().as_string() else { return };
             match bridge::decode_server(&text) {
-                Ok(message) => g.borrow_mut().apply(message, seconds()),
+                Ok(ServerMessage::Error { reason }) => {
+                    st.borrow_mut().reason = Some(reason.clone());
+                    q.borrow_mut().push(ServerMessage::Error { reason });
+                }
+                Ok(message) => q.borrow_mut().push(message),
                 Err(why) => st.borrow_mut().reason = Some(why),
             }
         })));
@@ -80,45 +83,33 @@ impl Link {
 
         let st = status.clone();
         socket.set_onerror(Some(&hook(move |_: web_sys::Event| {
-            st.borrow_mut().reason.get_or_insert_with(|| "the bridge could not be reached".into());
+            st.borrow_mut().reason.get_or_insert_with(|| "the match server could not be reached".into());
         })));
 
-        Ok(Link { socket, game, status, url: url.to_string(), seq: 0, last_move: 0.0 })
+        Ok(Link { socket, inbox, status, url: url.to_string() })
     }
 
-    pub(crate) fn send_move(&mut self, pos: [f32; 3], yaw: f32, pitch: f32) {
-        let t = seconds();
-        if self.status.borrow().phase != Phase::Open || t - self.last_move < MOVE_INTERVAL || self.game.borrow().you.is_none() {
-            return;
+    pub(crate) fn take(&self) -> Vec<ServerMessage> {
+        std::mem::take(&mut self.inbox.borrow_mut())
+    }
+
+    pub(crate) fn send(&self, message: &ClientMessage) {
+        if self.status.borrow().phase == Phase::Open {
+            let _ = self.socket.send_with_str(&bridge::encode(message));
         }
-        self.last_move = t;
-        self.seq = self.seq.wrapping_add(1);
-        let _ = self.socket.send_with_str(&bridge::encode(&ClientMessage::Move { seq: self.seq, pos, yaw, pitch }));
     }
 
     pub(crate) fn close(&self) {
-        let _ = self.socket.send_with_str(&bridge::encode(&ClientMessage::Leave));
+        self.send(&ClientMessage::Leave);
         let _ = self.socket.close();
     }
 
-    pub(crate) fn status_json(&self, visible: usize) -> String {
-        let g = self.game.borrow();
+    pub(crate) fn status(&self) -> (&'static str, Option<String>) {
         let s = self.status.borrow();
-        serde_json::json!({
-            "url": self.url,
-            "state": s.phase.name(),
-            "reason": s.reason,
-            "you": g.you,
-            "match": g.match_id,
-            "messages": g.messages,
-            "players_left": g.players_left,
-            "visible_actors": visible,
-            "items": g.items.len(),
-            "storm": g.storm,
-            "feed": g.feed,
-            "ended": g.ended,
-            "error": g.error,
-        })
-        .to_string()
+        (s.phase.name(), s.reason.clone())
+    }
+
+    pub(crate) fn url(&self) -> &str {
+        &self.url
     }
 }

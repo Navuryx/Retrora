@@ -1,9 +1,8 @@
 use crate::mesh::Mesh;
 use crate::stream::{pack_vertices, Draw};
-use serde::{Deserialize, Serialize};
+pub use crate::protocol::*;
 use std::collections::{HashMap, VecDeque};
 
-pub const PROTOCOL: u32 = 1;
 pub const INTERPOLATION_DELAY: f64 = 0.25;
 pub const MOVE_INTERVAL: f64 = 0.1;
 pub const BOX_MESH: u32 = u32::MAX - 1;
@@ -20,97 +19,6 @@ const OPENED_TINT: [f32; 4] = [0.45, 0.4, 0.3, 1.0];
 const PICKUP_TINT: [f32; 4] = [0.3, 0.95, 0.85, 1.0];
 const AMMO_TINT: [f32; 4] = [0.4, 0.75, 0.3, 1.0];
 const WALL_TINT: [f32; 4] = [0.6, 0.3, 1.0, 0.38];
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-#[serde(tag = "t", rename_all = "snake_case")]
-pub enum ClientMessage {
-    Join { protocol: u32, token: String, name: String, build: String },
-    Move { seq: u32, pos: [f32; 3], yaw: f32, pitch: f32 },
-    Leave,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ActorKind {
-    Player,
-    Bot,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct Actor {
-    pub id: u32,
-    pub kind: ActorKind,
-    pub name: String,
-    pub pos: [f32; 3],
-    pub yaw: f32,
-    pub health: f32,
-    pub shield: f32,
-    pub alive: bool,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
-pub struct StormView {
-    pub center: [f32; 2],
-    pub radius: f32,
-    pub next_center: [f32; 2],
-    pub next_radius: f32,
-    pub phase: u32,
-    pub shrinking: bool,
-    pub ends_in: f32,
-    pub damage: f32,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ItemKind {
-    Chest,
-    AmmoBox,
-    Pickup,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct Item {
-    pub id: u32,
-    pub kind: ItemKind,
-    pub pos: [f32; 3],
-    #[serde(default)]
-    pub asset: String,
-    #[serde(default)]
-    pub count: u32,
-    #[serde(default)]
-    pub opened: bool,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Cause {
-    Player,
-    Bot,
-    Storm,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-#[serde(tag = "t", rename_all = "snake_case")]
-pub enum ServerMessage {
-    Welcome { protocol: u32, you: u32, match_id: String, tick_ms: u32, spawn: [f32; 3] },
-    State { tick: u64, time: f64, actors: Vec<Actor>, storm: Option<StormView>, players_left: u32 },
-    Items { items: Vec<Item> },
-    Eliminated { victim: u32, by: Option<u32>, cause: Cause },
-    End { winner: Option<u32> },
-    Error { reason: String },
-}
-
-pub fn encode<T: Serialize>(message: &T) -> String {
-    serde_json::to_string(message).unwrap_or_default()
-}
-
-pub fn decode_server(text: &str) -> Result<ServerMessage, String> {
-    serde_json::from_str(text).map_err(|e| format!("unreadable bridge message: {e}"))
-}
-
-pub fn decode_client(text: &str) -> Result<ClientMessage, String> {
-    serde_json::from_str(text).map_err(|e| format!("unreadable client message: {e}"))
-}
 
 #[derive(Default)]
 pub struct Snapshots {
@@ -136,6 +44,18 @@ fn blend(a: &Actor, b: &Actor, t: f32) -> Actor {
 }
 
 impl Snapshots {
+    /// Lines the server clock up with ours before the first state arrives.
+    pub fn sync(&mut self, server_time: f64, local_time: f64) {
+        if self.offset.is_none() && server_time > 0.0 {
+            self.offset = Some(server_time - local_time);
+        }
+    }
+
+    /// The server's time now, by our clock.
+    pub fn server_time(&self, local_time: f64) -> Option<f64> {
+        self.offset.map(|o| local_time + o)
+    }
+
     pub fn push(&mut self, server_time: f64, local_time: f64, actors: Vec<Actor>) {
         if self.frames.back().is_some_and(|(t, _)| server_time <= *t) {
             return;
@@ -185,6 +105,8 @@ pub struct Match {
     pub ended: Option<Option<u32>>,
     pub error: Option<String>,
     pub messages: u64,
+    pub bus: Option<BusView>,
+    pub admin: bool,
     names: HashMap<u32, String>,
 }
 
@@ -198,13 +120,16 @@ impl Match {
     pub fn apply(&mut self, message: ServerMessage, local_time: f64) {
         self.messages += 1;
         match message {
-            ServerMessage::Welcome { protocol, you, match_id, spawn, .. } => {
+            ServerMessage::Welcome { protocol, you, match_id, spawn, time, bus, admin, .. } => {
                 if protocol != PROTOCOL {
-                    self.error = Some(format!("the bridge speaks protocol {protocol}, this page speaks {PROTOCOL}"));
+                    self.error = Some(format!("the match server speaks protocol {protocol}, this page speaks {PROTOCOL}"));
                 }
                 self.you = Some(you);
                 self.match_id = match_id;
                 self.spawn = Some(spawn);
+                self.bus = bus;
+                self.admin = admin;
+                self.snapshots.sync(time, local_time);
             }
             ServerMessage::State { time, actors, storm, players_left, .. } => {
                 for a in &actors {
@@ -215,6 +140,19 @@ impl Match {
                 self.players_left = players_left;
             }
             ServerMessage::Items { items } => self.items = items,
+            ServerMessage::ItemsChanged { items } => {
+                for changed in items {
+                    let taken = changed.kind == ItemKind::Pickup && changed.opened;
+                    match self.items.iter().position(|i| i.id == changed.id) {
+                        Some(k) if taken => {
+                            self.items.remove(k);
+                        }
+                        Some(k) => self.items[k] = changed,
+                        None if !taken => self.items.push(changed),
+                        None => {}
+                    }
+                }
+            }
             ServerMessage::Eliminated { victim, by, cause } => {
                 let line = match (by, cause) {
                     (_, Cause::Storm) => format!("{} was lost in the storm", self.name_of(victim)),
@@ -228,6 +166,7 @@ impl Match {
             }
             ServerMessage::End { winner } => self.ended = Some(winner),
             ServerMessage::Error { reason } => self.error = Some(reason),
+            ServerMessage::Inventory { .. } | ServerMessage::Hit { .. } | ServerMessage::Teleport { .. } | ServerMessage::Cheats { .. } => {}
         }
     }
 }
@@ -361,7 +300,7 @@ mod tests {
     #[test]
     fn the_match_keeps_a_kill_feed_and_skips_your_own_pawn() {
         let mut m = Match::default();
-        m.apply(ServerMessage::Welcome { protocol: PROTOCOL, you: 7, match_id: "m".into(), tick_ms: 100, spawn: [0.0; 3] }, 0.0);
+        m.apply(ServerMessage::Welcome { protocol: PROTOCOL, you: 7, match_id: "m".into(), tick_ms: 100, spawn: [0.0; 3], time: 0.0, bus: None, admin: false }, 0.0);
         let mut me = actor(7, 0.0, 0.0);
         me.kind = ActorKind::Player;
         m.apply(ServerMessage::State { tick: 1, time: 1.0, actors: vec![actor(1, 0.0, 0.0), me], storm: None, players_left: 2 }, 0.0);

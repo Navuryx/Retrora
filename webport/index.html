@@ -254,7 +254,7 @@
     <div id="tab-play">
       <div id="mm" class="mm hidden"><div class="t">Matchmaking</div><div class="s" id="mm-status">Connecting</div></div>
       <div class="plate"><span class="lvl">1</span><span id="lobby-name"></span></div>
-      <div class="playlist"><div class="k">Playlist</div><div class="v">Solo</div><div class="s" id="pl-sub">Online with other players when a match is open, else against bots</div></div>
+      <div class="playlist"><div class="k">Playlist</div><div class="v">Solo</div><div class="s" id="pl-sub"></div></div>
       <button id="ready" class="yellow">Ready up</button>
     </div>
     <div id="tab-other" class="tabpanel-other hidden"><div class="card"><h2 id="other-title"></h2><p id="other-text"></p></div></div>
@@ -353,6 +353,15 @@ const touch = params.get("touch") === "1" || (params.get("touch") !== "0" && mat
 const terrainUrls = [params.get("data") || new URL("heights-1.8.1.bin", new URL(files, location.href)).href];
 const bridgeUrl = /^wss?:\/\//.test(params.get("bridge") || "") ? params.get("bridge") : null;
 const flyMode = params.get("fly") === "1";
+// The shared online match: this site's /match/ socket, or ?match= on a local test page. Elsewhere matches are offline.
+const matchUrl = (() => {
+  const asked = params.get("match");
+  if (asked === "off") return null;
+  if (asked && fe.isLocal() && /^wss?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(asked)) return asked;
+  if (location.hostname === "retrora.org" || location.hostname.endsWith(".retrora.org")) return `wss://${location.host}/match/`;
+  return null;
+})();
+const BUS_SOON = 4;
 const stormSpeed = Math.min(20, Math.max(0.1, Number(params.get("storm") || 1)));
 const botCount = Math.min(99, Math.max(0, Math.round(Number(params.get("bots") || 24))));
 const SETTINGS_KEY = "retrora.settings";
@@ -619,6 +628,7 @@ function wireFrontEnd() {
 }
 
 function signedIn() {
+  $("pl-sub").textContent = matchUrl ? "Online with other players when a match is open, else against bots" : "Against bots (no match server on this page)";
   $("modes-user").textContent = `Signed in as ${auth.user}`;
   $("lobby-name").textContent = auth.user;
   $("admin-who").textContent = `${auth.user} (admin)`;
@@ -677,15 +687,17 @@ function matchmaking(text) {
   if (text != null) $("mm-status").textContent = text;
 }
 
+function cancelReady() {
+  if (!state.mm) return;
+  state.mm.cancelled = true;
+  state.mm = null;
+  state.view.leave_online();
+  matchmaking(null);
+  resetReady();
+}
+
 async function readyUp() {
-  if (state.mm) {
-    state.mm.cancelled = true;
-    state.mm = null;
-    matchmaking(null);
-    $("ready").textContent = "Ready up";
-    $("ready").classList.remove("cancel");
-    return;
-  }
+  if (state.mm) return cancelReady();
   const mm = { cancelled: false };
   state.mm = mm;
   $("ready").textContent = "Cancel";
@@ -694,31 +706,92 @@ async function readyUp() {
   const online = await findOnlineMatch(mm);
   if (mm.cancelled) return;
   if (!online) {
-    matchmaking("No online match right now. Starting a match against bots");
-    await new Promise((r) => setTimeout(r, 900));
+    matchmaking(mm.why || "No online match right now. Starting a match against bots");
+    await new Promise((r) => setTimeout(r, 1400));
     if (mm.cancelled) return;
+  } else {
+    // In the match: wait in the lobby for the bus, as with matchmaking in the real game.
+    for (;;) {
+      if (mm.cancelled) return;
+      const h = JSON.parse(state.view.hud_state() || "null");
+      const s = JSON.parse(state.view.online_status() || "null");
+      if (!h || !s || s.state === "closed") {
+        state.view.leave_online();
+        matchmaking((s && (s.error || s.reason)) || "The match server went away. Starting a match against bots");
+        await new Promise((r) => setTimeout(r, 1400));
+        if (mm.cancelled) return;
+        state.mm = null;
+        matchmaking(null);
+        resetReady();
+        return startMatch(false);
+      }
+      if (h.waiting == null || h.waiting <= BUS_SOON) break;
+      matchmaking(`Waiting for players: the bus leaves in ${Math.ceil(h.waiting)} s (${h.players_left} players and bots)`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
   }
   state.mm = null;
   matchmaking(null);
-  $("ready").textContent = "Ready up";
-  $("ready").classList.remove("cancel");
+  resetReady();
   await startMatch(online);
 }
 
-/// The shared online match; null when there is none to join (filled in with the match socket).
+function resetReady() {
+  $("ready").textContent = "Ready up";
+  $("ready").classList.remove("cancel");
+}
+
+/// Joins the shared online match; false (with `mm.why`) when there is none to join, and the match is played offline.
 async function findOnlineMatch(mm) {
-  return null;
+  if (!matchUrl) return false;
+  let token = "";
+  try {
+    token = fe.isLocal() && params.get("auth") === "0" ? "" : await auth.token();
+  } catch (e) {
+    mm.why = "Your sign-in ran out. Starting a match against bots";
+    return false;
+  }
+  try {
+    state.view.start_online(matchUrl, token, auth.user || "Player");
+  } catch (e) {
+    mm.why = "Could not reach the match server. Starting a match against bots";
+    return false;
+  }
+  const started = performance.now();
+  while (performance.now() - started < 8000) {
+    if (mm.cancelled) { state.view.leave_online(); return false; }
+    const s = JSON.parse(state.view.online_status() || "null");
+    if (s && s.welcomed) return true;
+    if (!s || s.state === "closed" || s.error) {
+      const reason = (s && (s.error || s.reason)) || "";
+      state.view.leave_online();
+      mm.why = /in progress/.test(reason) ? "A match is already under way. Starting a match against bots"
+        : /sign in/.test(reason) ? "Sign in again to play online. Starting a match against bots"
+        : /full/.test(reason) ? "The online match is full. Starting a match against bots"
+        : "Could not reach the match server. Starting a match against bots";
+      return false;
+    }
+    matchmaking(s.state === "open" ? "Joining the match" : "Connecting");
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  state.view.leave_online();
+  mm.why = "The match server did not answer. Starting a match against bots";
+  return false;
 }
 
 async function startMatch(online) {
   show("matchload");
   $("ml-tip").textContent = tip();
   progress("ml-fill", "ml-text", 0.1, "Joining the match");
-  const seed = Math.floor(Math.random() * 1e9) + 1;
-  state.view.leave_solo();
-  state.view.start_solo(state.actors, seed, botCount, stormSpeed, auth.user || "Player");
+  state.online = online;
+  if (!online) {
+    const seed = Math.floor(Math.random() * 1e9) + 1;
+    state.view.leave_solo();
+    state.view.start_solo(state.actors, seed, botCount, stormSpeed, auth.user || "Player");
+  }
   applySettings(state.view);
   state.view.pause(true);
+  $("ml-mode").textContent = online ? "Solo, online" : "Solo, against bots";
   state.playing = true;
   state.ended = false;
   state.career.matches += 1;
@@ -728,7 +801,9 @@ async function startMatch(online) {
     const w = state.stats && state.stats.world;
     const settled = w ? w.in_flight <= 2 && w.meshes_ready > 0 : true;
     progress("ml-fill", "ml-text", Math.min(0.95, 0.1 + waited / 6000), "Loading the island");
-    if ((waited > 2500 && settled) || waited > 8000) break;
+    const h = online ? JSON.parse(state.view.hud_state() || "null") : null;
+    const busGone = !online || !h || h.waiting == null;
+    if (((waited > 2500 && settled) || waited > 8000) && busGone) break;
     await new Promise((r) => setTimeout(r, 200));
   }
   progress("ml-fill", "ml-text", 1, "Boarding the battle bus");
@@ -742,7 +817,9 @@ async function startMatch(online) {
 function leaveMatch() {
   if (!state.view) return;
   state.view.leave_solo();
+  state.view.leave_online();
   state.view.clear_pad();
+  state.online = false;
   state.playing = false;
   state.ended = false;
   $("minimap-box").classList.remove("big");
@@ -884,6 +961,10 @@ function renderHud() {
   }
   if (!$("admin").classList.contains("hidden")) renderAdmin(h);
   if (h.ended && !state.ended) showEnd(h.ended);
+  if (h.online && !state.ended) {
+    const s = JSON.parse(state.view.online_status() || "null");
+    if (!s || s.state === "closed") showEnd({ won: false, lost: s && (s.error || s.reason), kills: h.kills });
+  }
 }
 
 // Esc menu, admin panel, end screen.
@@ -934,7 +1015,7 @@ function goBack() {
     else resume();
     return;
   }
-  if (state.screen === "lobby" && state.mm) return readyUp();
+  if (state.screen === "lobby" && state.mm) return cancelReady();
   if (state.screen === "lobby") return openMenu();
 }
 
@@ -995,10 +1076,10 @@ function showEnd(e) {
   if (document.pointerLockElement) { state.unlocking = true; document.exitPointerLock(); }
   $("touch-buttons").classList.remove("on");
   $("minimap-box").classList.remove("big");
-  $("end-title").textContent = e.won ? "#1 Victory Royale" : `Eliminated by ${e.by || "the storm"}`;
-  $("end-title").classList.toggle("win", e.won);
+  $("end-title").textContent = e.won ? "#1 Victory Royale" : e.lost ? "Disconnected" : e.over ? `${e.by || "Someone"} won` : `Eliminated by ${e.by || "the storm"}`;
+  $("end-title").classList.toggle("win", Boolean(e.won));
   const kills = `${e.kills} ${e.kills === 1 ? "elimination" : "eliminations"}`;
-  $("end-text").textContent = e.won ? kills : `Placed #${e.place}, ${kills}`;
+  $("end-text").textContent = e.won ? kills : e.lost ? `The match server closed the connection (${e.lost}). ${kills}` : `Placed #${e.place || "?"}, ${kills}`;
   state.career.kills += e.kills;
   if (e.won) state.career.wins += 1;
   $("end").classList.remove("hidden");
