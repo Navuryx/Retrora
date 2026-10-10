@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Retrora | Fortnite 1.8.1 in your browser</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<link rel="modulepreload" href="./pkg/retrora_web.js?v=39479285f388">
-<link rel="modulepreload" href="./frontend.js?v=39479285f388">
-<link rel="preload" as="fetch" crossorigin href="./pkg/retrora_web_bg.wasm?v=39479285f388">
+<link rel="modulepreload" href="./pkg/retrora_web.js?v=2ff4b69b9627">
+<link rel="modulepreload" href="./frontend.js?v=2ff4b69b9627">
+<link rel="preload" as="fetch" crossorigin href="./pkg/retrora_web_bg.wasm?v=2ff4b69b9627">
 <style>
   :root {
     --blue: #0b1c4d; --blue2: #13308a; --panel: rgba(9, 22, 64, 0.88); --line: rgba(120, 170, 255, 0.35);
@@ -131,7 +131,7 @@
   #feed div { margin-bottom: 3px; padding: 3px 8px; background: rgba(13, 20, 38, 0.55); width: fit-content; }
   #toasts { position: fixed; left: 16px; bottom: 120px; font-size: 15px; color: #b2f2bb; }
   #cheat-line { position: fixed; left: 16px; bottom: 96px; font-size: 13px; color: var(--yellow); }
-  #vitals { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); width: min(420px, 60vw); }
+  #vitals { position: fixed; left: 24px; bottom: 22px; width: min(360px, calc(100vw - 480px)); min-width: 160px; }
   .meter { position: relative; height: 20px; margin-top: 5px; background: rgba(13, 20, 38, 0.65); overflow: hidden; }
   .meter span { position: absolute; inset: 0 auto 0 0; }
   .meter b { position: relative; padding-left: 8px; font: 900 16px/20px var(--big); }
@@ -141,8 +141,8 @@
   #ammo { font: 900 30px var(--big); margin-bottom: 4px; }
   #ammo small { font-size: 18px; color: var(--dim); }
   #slots { display: flex; gap: 6px; pointer-events: auto; }
-  #slots div { width: 64px; height: 52px; padding: 4px; box-sizing: border-box; background: rgba(13, 20, 38, 0.6); border: 2px solid rgba(255, 255, 255, 0.25); font-size: 10px; line-height: 1.15; text-align: left; overflow: hidden; }
-  #slots div.on { border-color: var(--yellow); background: rgba(255, 240, 74, 0.18); }
+  #slots div { width: 64px; height: 52px; padding: 4px; box-sizing: border-box; background-color: rgba(13, 20, 38, 0.6); border: 2px solid rgba(255, 255, 255, 0.25); font-size: 10px; line-height: 1.15; text-align: left; overflow: hidden; }
+  #slots div.on { border-color: var(--yellow); background-color: rgba(255, 240, 74, 0.18); }
   #slots div i { display: block; font-style: normal; color: var(--dim); }
   #slots div { position: relative; background-size: 80% auto; background-position: center 60%; background-repeat: no-repeat; }
   #slots div b { position: absolute; right: 4px; bottom: 2px; font: 900 15px var(--big); }
@@ -196,6 +196,9 @@
     .playlist { right: 12px; left: 12px; width: auto; bottom: 140px; }
     #ready { right: 12px; left: 12px; width: auto; }
     .plate { bottom: 230px; }
+    #vitals { left: 76px; top: 12px; bottom: auto; width: 40vw; min-width: 0; }
+    #slots { gap: 4px; }
+    #slots div { width: 46px; height: 44px; }
   }
 </style>
 </head>
@@ -330,9 +333,9 @@
 </section>
 
 <script type="module">
-import * as fe from "./frontend.js?v=39479285f388";
+import * as fe from "./frontend.js?v=2ff4b69b9627";
 
-const BUILD = "39479285f388";
+const BUILD = "2ff4b69b9627";
 // The build's minimap, north up: across is world +Y from yLeft, down is world -X from xTop (fitted to the coastline).
 const MAP = { xTop: 161600, yLeft: -157300, size: 258400 };
 const MINIMAP = "/game/athena/hud/minimap/minimapathena";
@@ -869,10 +872,12 @@ async function startMatch(online) {
     const waited = performance.now() - started;
     const w = state.stats && state.stats.world;
     const settled = w ? w.in_flight <= 2 && w.meshes_ready > 0 : true;
-    progress("ml-fill", "ml-text", Math.min(0.95, 0.1 + waited / 6000), "Loading the island");
+    // The real character and the bus before the drop, so nobody sees a stand-in.
+    const cast = !w || (w.characters && w.bus);
+    progress("ml-fill", "ml-text", Math.min(0.95, 0.1 + waited / 9000), cast ? "Loading the island" : "Loading the characters");
     const h = online ? JSON.parse(state.view.hud_state() || "null") : null;
     const busGone = !online || !h || h.waiting == null;
-    if (((waited > 2500 && settled) || waited > 8000) && busGone) break;
+    if (((waited > 2500 && settled && cast) || waited > 20000) && busGone) break;
     await new Promise((r) => setTimeout(r, 200));
   }
   progress("ml-fill", "ml-text", 1, "Boarding the battle bus");

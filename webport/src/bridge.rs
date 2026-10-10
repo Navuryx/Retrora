@@ -196,7 +196,25 @@ pub const BUS: [&str; 3] = [
     "/game/athena/aircraft/meshes/vehicle_athena_bus_apparatus",
     "/game/athena/aircraft/meshes/vehicle_athena_bus_balloon_full",
 ];
-pub const PROPS: [&str; 9] = [BODY, HEAD, CHEST, CHEST_SEARCHED, AMMO, AMMO_SEARCHED, BUS[0], BUS[1], BUS[2]];
+/// Each weapon's pickup mesh (its item definition's `PickupSkeletalMesh`): pickaxe, assault rifle, pump shotgun, pistol.
+pub const WEAPONS: [&str; 4] = [
+    "/game/weapons/fort_melee/meshes/sk_pick",
+    "/game/weapons/fort_rifles/mesh/sk_machinegun_01",
+    "/game/weapons/fort_shotguns/mesh/sk_crusader",
+    "/game/weapons/fort_pistols/mesh/sk_vigilante",
+];
+pub const PROPS: [&str; 13] = [BODY, HEAD, CHEST, CHEST_SEARCHED, AMMO, AMMO_SEARCHED, BUS[0], BUS[1], BUS[2], WEAPONS[0], WEAPONS[1], WEAPONS[2], WEAPONS[3]];
+
+/// The mesh a dropped item shows: its weapon's own model.
+pub fn pickup_mesh(asset: &str) -> Option<&'static str> {
+    use crate::weapons::WeaponKind;
+    Some(match WeaponKind::from_asset(asset)? {
+        WeaponKind::Pickaxe => WEAPONS[0],
+        WeaponKind::AssaultRifle => WEAPONS[1],
+        WeaponKind::Shotgun => WEAPONS[2],
+        WeaponKind::Pistol => WEAPONS[3],
+    })
+}
 /// The character meshes face +Y; a pawn's yaw is along +X.
 pub const CHARACTER_YAW: f32 = -90.0;
 /// The bus model's nose points along +Y as well.
@@ -214,6 +232,8 @@ fn place(out: &mut Vec<f32>, draws: &mut Vec<Draw>, props: Props, paths: &[&str]
     if places.is_empty() {
         return;
     }
+    // Once the build's meshes stream (`props` answers anything), a prop still loading is not drawn rather than drawn as a box.
+    let streaming = props(BODY, 0, 0).is_some() || props(CHEST, 0, 0).is_some();
     let first = (out.len() / crate::stream::INSTANCE_FLOATS) as u32;
     let n = places.len() as u32;
     let found: Option<Vec<Draw>> = if paths.is_empty() { None } else { paths.iter().map(|p| props(p, first, n)).collect::<Option<Vec<_>>>().map(|d| d.concat()) };
@@ -224,6 +244,7 @@ fn place(out: &mut Vec<f32>, draws: &mut Vec<Draw>, props: Props, paths: &[&str]
             }
             draws.extend(real);
         }
+        None if streaming && !paths.is_empty() => {}
         None => {
             for (yaw, at) in places {
                 push_instance(out, *yaw, size, *at, tint);
@@ -255,8 +276,15 @@ pub fn prop_scene(actors: &[Actor], items: &[Item], skip: Option<u32>, bus: Opti
     place(&mut out, &mut draws, props, &[CHEST_SEARCHED], &at(ItemKind::Chest, true), [80.0, 50.0, 30.0], OPENED_TINT, 0.0);
     place(&mut out, &mut draws, props, &[AMMO], &at(ItemKind::AmmoBox, false), [70.0, 45.0, 40.0], AMMO_TINT, 0.0);
     place(&mut out, &mut draws, props, &[AMMO_SEARCHED], &at(ItemKind::AmmoBox, true), [80.0, 50.0, 30.0], OPENED_TINT, 0.0);
-    let pickups: Vec<(f32, [f32; 3])> = items.iter().filter(|i| i.kind == ItemKind::Pickup).map(|i| (0.0, i.pos)).collect();
-    place(&mut out, &mut draws, props, &[], &pickups, [40.0, 40.0, 40.0], PICKUP_TINT, 0.0);
+    let mut pickups: std::collections::BTreeMap<Option<&str>, Vec<(f32, [f32; 3])>> = Default::default();
+    for i in items.iter().filter(|i| i.kind == ItemKind::Pickup && !i.opened) {
+        // Turned by its id, so a row of loot does not all point one way.
+        pickups.entry(pickup_mesh(&i.asset)).or_default().push(((i.id.wrapping_mul(137) % 360) as f32, i.pos));
+    }
+    for (mesh, at) in pickups {
+        let paths: Vec<&str> = mesh.into_iter().collect();
+        place(&mut out, &mut draws, props, &paths, &at, [40.0, 40.0, 40.0], PICKUP_TINT, 0.0);
+    }
     if let Some((pos, yaw)) = bus {
         place(&mut out, &mut draws, props, &BUS, &[(yaw, pos)], BUS_BOX, BUS_TINT, BUS_YAW);
     }

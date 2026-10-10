@@ -199,6 +199,8 @@ pub struct World {
     /// When each placement was last looked at, so a query visits it once without sorting (`stamp` counts queries).
     seen: RefCell<Vec<u32>>,
     stamp: Cell<u32>,
+    /// Counts the island's placements added (not built pieces): new ground may have streamed in under or over someone.
+    island_version: u64,
 }
 
 fn largest_scale(x: &Xform) -> f32 {
@@ -254,6 +256,9 @@ impl World {
             }
         };
         self.by_mesh.entry(mesh).or_default().push(k);
+        if tag == 0 {
+            self.island_version += 1;
+        }
         for gy in cells[1]..=cells[3] {
             for gx in cells[0]..=cells[2] {
                 self.grid.entry((gx, gy)).or_default().push(k);
@@ -343,6 +348,10 @@ impl World {
     /// The highest surface under `(x, y)` from height `top` down to `top - depth`.
     pub fn floor(&self, x: f32, y: f32, top: f32, depth: f32) -> Option<f32> {
         self.segment([x, y, top], [x, y, top - depth]).map(|t| top - t * depth)
+    }
+
+    pub fn island_version(&self) -> u64 {
+        self.island_version
     }
 }
 

@@ -28,6 +28,8 @@ const MAX_PITCH: f32 = 80.0;
 /// How high a step up you can walk (stairs, kerbs, a POI's ground plates over the landscape edge).
 pub const STEP_UP: f32 = 60.0;
 const TELEPORT_REACH: f32 = 1_200.0;
+/// How far over the landscape a town's ground plate can stream in and still lift someone standing under it.
+const PLATE_REACH: f32 = 600.0;
 const KNEE: f32 = STEP_UP + 15.0;
 const CHEST: f32 = 130.0;
 
@@ -52,6 +54,33 @@ impl Terrain {
         let Some(solid) = &self.solid else { return land };
         let top = z.max(land) + STEP_UP;
         solid.borrow().floor(x, y, top, top - land + 10.0).map_or(land, |f| f.max(land))
+    }
+
+    /// The lowest mesh surface between the landscape and `reach` over it at `(x, y)`: a town's ground plate rather than
+    /// the roofs above it.
+    pub fn lowest_floor(&self, x: f32, y: f32, reach: f32) -> Option<f32> {
+        let solid = self.solid.as_ref()?.borrow();
+        let land = self.floor(x, y);
+        let mut top = land + reach;
+        let mut lowest = None;
+        for _ in 0..16 {
+            match solid.floor(x, y, top, top - land + 10.0) {
+                Some(f) if f >= land - 10.0 => {
+                    lowest = Some(f.max(land));
+                    top = f - 20.0;
+                    if top <= land {
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+        lowest
+    }
+
+    /// Changes whenever more of the island's meshes have streamed in.
+    pub fn version(&self) -> u64 {
+        self.solid.as_ref().map_or(0, |s| s.borrow().island_version())
     }
 
     /// Whether a mesh stands between `from` and `to`.
@@ -170,6 +199,8 @@ pub struct Player {
     pub cheats: Cheats,
     /// Building materials: wood, stone, metal.
     pub materials: [u32; 3],
+    /// The island's collision version last checked for ground that streamed in over you.
+    pub(crate) solid_seen: u64,
 }
 
 impl Player {
@@ -194,6 +225,7 @@ impl Player {
             hurt_at: f32::NEG_INFINITY,
             cheats: Cheats::default(),
             materials: [0; 3],
+            solid_seen: 0,
         }
     }
 
@@ -261,7 +293,27 @@ impl Player {
                     self.land(floor);
                 }
             }
-            Phase::Ground => self.walk(input, wish, dt, terrain),
+            Phase::Ground => {
+                self.climb_onto_new_ground(terrain);
+                self.walk(input, wish, dt, terrain);
+            }
+        }
+    }
+
+    /// A town's ground plate that streams in after you landed on the landscape under it puts you on top, not beneath.
+    fn climb_onto_new_ground(&mut self, terrain: &Terrain) {
+        let version = terrain.version();
+        if version == self.solid_seen {
+            return;
+        }
+        self.solid_seen = version;
+        let [x, y, z] = self.pos;
+        if z > terrain.floor(x, y) + 30.0 {
+            return;
+        }
+        if let Some(f) = terrain.lowest_floor(x, y, PLATE_REACH).filter(|&f| f > z + 30.0) {
+            self.pos[2] = f;
+            self.vel = [0.0; 3];
         }
     }
 
@@ -286,7 +338,7 @@ impl Player {
             return;
         }
         // A town's ground plates sit a few hundred units over the landscape; land on them rather than under them.
-        self.pos = [x, y, terrain.floor_under(x, y, terrain.floor(x, y) + TELEPORT_REACH)];
+        self.pos = [x, y, terrain.lowest_floor(x, y, TELEPORT_REACH).unwrap_or_else(|| terrain.floor(x, y))];
         self.vel = [0.0; 3];
         self.phase = Phase::Ground;
         self.on_ground = true;
@@ -484,6 +536,33 @@ pub mod tests {
         let mut q = Player::standing(2, "q", [0.0; 3]);
         q.teleport(6_000.0, 5_000.0, &t);
         assert_eq!(q.pos[2], 140.0, "a teleport lands on the plate, not under it");
+    }
+
+    #[test]
+    fn ground_that_streams_in_over_you_lifts_you_but_a_roof_does_not() {
+        use crate::collide::Shape;
+        let t = flat(100, None);
+        let world = Rc::new(RefCell::new(crate::collide::World::default()));
+        let mut t = t;
+        t.solid = Some(world.clone());
+        let mut p = Player::standing(1, "p", [6_000.0, 5_000.0, 100.0]);
+        run(&mut p, Input::default(), 0.2, &t);
+        let quad = |z: f32| Shape::new(&[-1_000.0, -1_000.0, z, 1_000.0, -1_000.0, z, 1_000.0, 1_000.0, z, -1_000.0, 1_000.0, z], &[0, 1, 2, 0, 2, 3]).unwrap();
+        let at = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 6_000.0, 5_000.0, 0.0];
+        world.borrow_mut().add_mesh(1, quad(400.0), &[at]);
+        world.borrow_mut().add_mesh(2, quad(1_000.0), &[at]);
+        run(&mut p, Input::default(), 0.2, &t);
+        assert_eq!(p.pos[2], 400.0, "on the plate that streamed in, not on the roof over it");
+        let mut q = Player::standing(2, "q", [0.0; 3]);
+        q.teleport(6_000.0, 5_000.0, &t);
+        assert_eq!(q.pos[2], 400.0, "a teleport lands on the lowest floor");
+        let tag = world.borrow_mut().add_tagged(1, &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 6_000.0, 5_000.0, 300.0], 7);
+        assert!(tag.is_some());
+        let mut r = Player::standing(3, "r", [6_000.0, 5_000.0, 400.0]);
+        r.solid_seen = t.version();
+        let before = r.pos;
+        run(&mut r, Input::default(), 0.2, &t);
+        assert_eq!(r.pos, before, "a piece you build over your head does not lift you");
     }
 
     #[test]

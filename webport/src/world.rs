@@ -424,7 +424,7 @@ pub(crate) fn stats_json(l: &Live, layer: &MeshLayer, triangles: u64) -> String 
             "\"budget_bytes\":{},\"used_bytes\":{},\"mesh_bytes\":{},\"texture_bytes\":{},\"placement_bytes\":{},\"extra_bytes\":{},\"gpu_bytes\":{},",
             "\"meshes_ready\":{},\"meshes_known\":{},\"textures_ready\":{},\"textures_known\":{},\"placements\":{},\"map_levels\":{},",
             "\"gpu_meshes\":{},\"gpu_textures\":{},\"draws\":{},\"triangles\":{},\"in_flight\":{},\"queued_jobs\":{},\"evictions\":{},",
-            "\"stream_started_ms\":{:.0},\"first_mesh_ms\":{},\"settled_ms\":{},\"errors\":{}}}"
+            "\"stream_started_ms\":{:.0},\"first_mesh_ms\":{},\"settled_ms\":{},\"characters\":{},\"bus\":{},\"errors\":{}}}"
         ),
         fetched.requests,
         fetched.bytes,
@@ -453,6 +453,8 @@ pub(crate) fn stats_json(l: &Live, layer: &MeshLayer, triangles: u64) -> String 
         l.started_at,
         ms(l.first_mesh_at),
         ms(l.settled_at),
+        l.streamer.has_poses(),
+        crate::bridge::BUS.iter().all(|p| l.streamer.prop_draws(p, 0, 0).is_some()),
         serde_json::to_string(&l.errors).unwrap_or_else(|_| "[]".into()),
     )
 }

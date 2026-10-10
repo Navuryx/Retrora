@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 pub const DEFAULT_BUDGET: u64 = 1536 * 1024 * 1024;
 pub const DEFAULT_RADIUS: f32 = 40_000.0;
-pub const TEXTURE_SIDE: usize = 256;
+pub const TEXTURE_SIDE: usize = 512;
 pub const VERTEX_BYTES: usize = 24;
 pub const INSTANCE_FLOATS: usize = 16;
 const PLACEMENT_BYTES: u64 = 64;
@@ -126,6 +126,13 @@ pub struct Request {
     pub kind: Kind,
     pub bulk: bool,
     pub distance: f32,
+}
+
+impl Request {
+    /// The package to fetch: a tinted texture's key carries its tint after `#`.
+    pub fn package(&self) -> &str {
+        materials::split_tint(&self.path).0
+    }
 }
 
 pub enum Job {
@@ -420,7 +427,7 @@ impl Streamer {
     }
 
     fn surface_texture(&self, material: Option<&String>) -> Option<String> {
-        self.surfaces.get(material?)?.as_ref()?.diffuse.clone()
+        self.surfaces.get(material?)?.as_ref()?.texture()
     }
 
     fn intern_overrides(&mut self, set: Vec<Option<String>>) -> usize {
@@ -473,8 +480,8 @@ impl Streamer {
             };
             match materials::resolve(&mat, lookup) {
                 Chain::Ready(surface) => {
-                    if let Some(t) = &surface.diffuse {
-                        self.texture_id(t);
+                    if let Some(t) = surface.texture() {
+                        self.texture_id(&t);
                     }
                     self.surfaces.insert(mat, Some(surface));
                 }
@@ -869,8 +876,12 @@ impl Streamer {
 
     fn add_texture(&mut self, path: &str, bulk: bool, pkg: Option<&Package>) {
         let Some(&id) = self.texture_ids.get(path) else { return };
-        match pkg.and_then(|p| scene::decode_texture_max(p, TEXTURE_SIDE)) {
-            Some((w, h, rgba)) => {
+        let made = (path == materials::WATER_TEXTURE).then(materials::water_texture);
+        match made.or_else(|| pkg.and_then(|p| scene::decode_texture_max(p, TEXTURE_SIDE))) {
+            Some((w, h, mut rgba)) => {
+                if let (_, Some(tint)) = materials::split_tint(path) {
+                    materials::apply_tint(&mut rgba, tint);
+                }
                 let mips = mip_chain(w, h, rgba);
                 let t = &mut self.textures[id];
                 t.bytes = mips.iter().map(|m| m.2.len() as u64).sum();

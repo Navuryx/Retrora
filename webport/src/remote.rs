@@ -437,7 +437,7 @@ mod web {
         if matches!(request.kind, Kind::Level | Kind::Material) {
             return level_package(state, &request.path).await;
         }
-        let Some([header, uexp, ubulk]) = whole_parts(state, &request.path, request.kind.needs_body(), request.bulk).await? else { return Ok(None) };
+        let Some([header, uexp, ubulk]) = whole_parts(state, request.package(), request.kind.needs_body(), request.bulk).await? else { return Ok(None) };
         Ok(crate::package::Package::parse(header, uexp, ubulk))
     }
 

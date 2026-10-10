@@ -9,8 +9,8 @@ use std::time::Instant;
 struct Source {
     files: Vec<File>,
     library: Library,
-    bytes: [u64; 6],
-    requests: [u64; 6],
+    bytes: [u64; Kind::ALL.len()],
+    requests: [u64; Kind::ALL.len()],
 }
 
 fn read_at(file: &mut File, start: u64, len: u64) -> std::io::Result<Vec<u8>> {
@@ -28,7 +28,7 @@ impl Source {
             .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("pak"))
             .collect();
         paths.sort();
-        let mut source = Source { files: Vec::new(), library: Library::default(), bytes: [0; 6], requests: [0; 6] };
+        let mut source = Source { files: Vec::new(), library: Library::default(), bytes: [0; Kind::ALL.len()], requests: [0; Kind::ALL.len()] };
         for path in paths {
             let mut file = File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let size = file.metadata().map_err(|e| e.to_string())?.len();
@@ -118,7 +118,7 @@ fn settle(streamer: &mut Streamer, source: &mut Source, camera: [f32; 3], o: Opt
         }
         rounds += 1;
         for r in wanted {
-            let pkg = if r.kind == Kind::Level && !o.full_levels { source.level(&r.path, o.verbose) } else { source.package(&r.path, r.bulk, r.kind, o.verbose) };
+            let pkg = if r.kind == Kind::Level && !o.full_levels { source.level(&r.path, o.verbose) } else { source.package(r.package(), r.bulk, r.kind, o.verbose) };
             streamer.add(&r, pkg.as_ref());
         }
         streamer.take_jobs();

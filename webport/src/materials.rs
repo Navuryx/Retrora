@@ -8,6 +8,8 @@ pub struct MaterialInfo {
     pub mask: Option<String>,
     pub masked: Option<bool>,
     pub water: bool,
+    /// The foliage master's `Gradient_BottomColor` and `Gradient_TopColor` (linear): it paints grey leaf textures with them.
+    pub gradient: Option<([f32; 3], [f32; 3])>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -16,9 +18,89 @@ pub struct Surface {
     pub mask: Option<String>,
     pub masked: bool,
     pub water: bool,
+    pub gradient: Option<([f32; 3], [f32; 3])>,
+}
+
+/// What a grey texel is multiplied by (linear, 0-255 of full): mostly the top colour, some of the bottom, at the top's brightness.
+fn tint_of((bottom, top): ([f32; 3], [f32; 3])) -> [u8; 3] {
+    let peak = top.iter().cloned().fold(1e-4, f32::max);
+    let c = |k: usize| ((0.35 * bottom[k] + 0.65 * top[k]) / peak).clamp(0.0, 1.0);
+    [0, 1, 2].map(|k| (c(k) * 255.0).round() as u8)
+}
+
+/// A texture key with a tint (`path#rrggbb`) back into the package path and the tint.
+pub fn split_tint(key: &str) -> (&str, Option<[u8; 3]>) {
+    let Some((path, hex)) = key.split_once('#') else { return (key, None) };
+    let byte = |k: usize| hex.get(k..k + 2).and_then(|h| u8::from_str_radix(h, 16).ok());
+    match (byte(0), byte(2), byte(4)) {
+        (Some(r), Some(g), Some(b)) => (path, Some([r, g, b])),
+        _ => (path, None),
+    }
+}
+
+/// Paints a grey texture with `tint`, in linear light; a texture that already has colour is left alone.
+pub fn apply_tint(rgba: &mut [u8], tint: [u8; 3]) {
+    let texels = rgba.len() / 4;
+    if texels == 0 {
+        return;
+    }
+    let chroma: u64 = rgba.chunks_exact(4).map(|p| (p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2])) as u64).sum();
+    if chroma / texels as u64 > 12 {
+        return;
+    }
+    let to_linear: Vec<f32> = (0..256).map(|v| (v as f32 / 255.0).powf(2.2)).collect();
+    let lut: Vec<[u8; 256]> = tint
+        .iter()
+        .map(|&t| {
+            let f = t as f32 / 255.0;
+            let mut row = [0u8; 256];
+            for (v, out) in row.iter_mut().enumerate() {
+                *out = ((to_linear[v] * f).powf(1.0 / 2.2) * 255.0).round() as u8;
+            }
+            row
+        })
+        .collect();
+    for p in rgba.chunks_exact_mut(4) {
+        for k in 0..3 {
+            p[k] = lut[k][p[k] as usize];
+        }
+    }
+}
+
+/// Water's texture: cooked water materials keep no colour of their own (it is all shader), so one is made.
+pub const WATER_TEXTURE: &str = "/retrora/water";
+
+/// Lake water: 1.8.1's Loot Lake teal, with a faint ripple so it does not read as a flat sheet.
+pub fn water_texture() -> (u32, u32, Vec<u8>) {
+    let side = 32u32;
+    let mut rgba = Vec::with_capacity((side * side * 4) as usize);
+    for y in 0..side {
+        for x in 0..side {
+            let a = (x as f32 / side as f32 * std::f32::consts::TAU).sin();
+            let b = ((x + 2 * y) as f32 / side as f32 * std::f32::consts::TAU).cos();
+            let v = 0.5 * (a + b) * 9.0;
+            rgba.extend_from_slice(&[(46.0 + v) as u8, (128.0 + v) as u8, (158.0 + v) as u8, 255]);
+        }
+    }
+    (side, side, rgba)
 }
 
 impl Surface {
+    /// The texture this surface draws with: its diffuse, plus the tint when the material paints it.
+    pub fn texture(&self) -> Option<String> {
+        if self.water {
+            return Some(WATER_TEXTURE.to_string());
+        }
+        let diffuse = self.diffuse.clone()?;
+        Some(match self.gradient {
+            Some(g) => {
+                let [r, gr, b] = tint_of(g);
+                format!("{diffuse}#{r:02x}{gr:02x}{b:02x}")
+            }
+            None => diffuse,
+        })
+    }
+
     pub fn texture_key(&self) -> Option<String> {
         let diffuse = self.diffuse.clone()?;
         match (&self.mask, self.masked) {
@@ -93,7 +175,17 @@ fn read_instance(pkg: &Package, props: &Props) -> MaterialInfo {
             info.mask = Some(lower(&t));
         }
     }
-    info.water = parameters(props, "VectorParameterValues").iter().any(|(n, _)| n.eq_ignore_ascii_case("Water_Color"));
+    let vectors = parameters(props, "VectorParameterValues");
+    info.water = vectors.iter().any(|(n, _)| n.eq_ignore_ascii_case("Water_Color"));
+    let colour = |name: &str| {
+        vectors.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).and_then(|(_, v)| match v {
+            Value::Vec4(r, g, b, _) => Some([*r, *g, *b]),
+            _ => None,
+        })
+    };
+    if let (Some(bottom), Some(top)) = (colour("Gradient_BottomColor"), colour("Gradient_TopColor")) {
+        info.gradient = Some((bottom, top));
+    }
     if let Some(Value::Struct(o)) = props.get("BasePropertyOverrides") {
         if matches!(o.get("bOverride_BlendMode"), Some(Value::Bool(true))) {
             if let Some(Value::Name(b)) = o.get("BlendMode") {
@@ -112,10 +204,16 @@ fn read_base(pkg: &Package, props: &Props) -> MaterialInfo {
         Some(Value::Name(b)) => blend_masked(b),
         _ => false,
     };
-    let water = pkg.exports.iter().filter(|e| pkg.class_name(e) == "MaterialExpressionVectorParameter").any(|e| {
-        pkg.properties(pkg.export_bytes(e)).is_some_and(|(p, _)| matches!(p.get("ParameterName"), Some(Value::Name(n)) if n.eq_ignore_ascii_case("Water_Color")))
+    // A cooked material keeps no expressions, so its name is the other sign (Water_Shallow_New, M_Athena_Water_Ocean).
+    let named_water = pkg.exports.iter().any(|e| {
+        let n = e.name.to_ascii_lowercase();
+        pkg.class_name(e) == "Material" && (n.starts_with("water_") || n.contains("_water_") || n.ends_with("_water"))
     });
-    MaterialInfo { parent: None, diffuse: diffuse.map(|t| lower(t)), mask: None, masked: Some(masked), water }
+    let water = named_water
+        || pkg.exports.iter().filter(|e| pkg.class_name(e) == "MaterialExpressionVectorParameter").any(|e| {
+            pkg.properties(pkg.export_bytes(e)).is_some_and(|(p, _)| matches!(p.get("ParameterName"), Some(Value::Name(n)) if n.eq_ignore_ascii_case("Water_Color")))
+        });
+    MaterialInfo { parent: None, diffuse: diffuse.map(|t| lower(t)), mask: None, masked: Some(masked), water, gradient: None }
 }
 
 /// An instance whose own export was not read (too big to fetch): its parent and diffuse guessed from what it imports.
@@ -125,7 +223,7 @@ fn from_imports(pkg: &Package) -> MaterialInfo {
     let textures = imported(&["Texture2D"]);
     let name = |t: &String| t.rsplit(['.', '/']).next().unwrap_or("").to_string();
     let diffuse = textures.iter().find(|t| diffuse_by_name(&name(t)) && !is_data_texture(t)).map(|t| lower(t));
-    MaterialInfo { parent, diffuse, mask: None, masked: None, water: false }
+    MaterialInfo { parent, diffuse, mask: None, masked: None, water: false, gradient: None }
 }
 
 pub fn read(pkg: &Package) -> Option<MaterialInfo> {
@@ -170,6 +268,9 @@ pub fn resolve(start: &str, lookup: impl Fn(&str) -> Option<Option<MaterialInfo>
             masked = info.masked;
         }
         surface.water |= info.water;
+        if surface.gradient.is_none() {
+            surface.gradient = info.gradient;
+        }
         let complete = surface.diffuse.is_some() && masked.is_some() && (masked == Some(false) || surface.mask.is_some());
         match info.parent {
             Some(p) if walks_on(complete, surface.water, &p) => current = p,
@@ -186,7 +287,7 @@ mod tests {
     use std::collections::HashMap;
 
     fn info(parent: Option<&str>, diffuse: Option<&str>, mask: Option<&str>, masked: Option<bool>) -> MaterialInfo {
-        MaterialInfo { parent: parent.map(String::from), diffuse: diffuse.map(String::from), mask: mask.map(String::from), masked, water: false }
+        MaterialInfo { parent: parent.map(String::from), diffuse: diffuse.map(String::from), mask: mask.map(String::from), masked, water: false, gradient: None }
     }
 
     #[test]
@@ -249,5 +350,22 @@ mod tests {
         assert!(surface.masked);
         let ocean = read("/game/athena/environments/materials/m_athena_water_ocean").unwrap();
         assert!(ocean.water);
+    }
+
+    #[test]
+    fn grey_leaves_are_painted_with_the_gradient_and_coloured_ones_are_not() {
+        let surface = Surface { diffuse: Some("/game/t_canopy_d".into()), gradient: Some(([0.018, 0.065, 0.0125], [0.08, 0.19, 0.0456])), ..Default::default() };
+        let key = surface.texture().unwrap();
+        let (path, tint) = split_tint(&key);
+        assert_eq!(path, "/game/t_canopy_d");
+        let tint = tint.unwrap();
+        assert!(tint[1] > tint[0] && tint[1] > tint[2], "green leads: {tint:?}");
+        let mut grey = vec![190, 190, 190, 255, 120, 120, 120, 255];
+        apply_tint(&mut grey, tint);
+        assert!(grey[1] > grey[0] && grey[1] > grey[2] && grey[3] == 255, "{grey:?}");
+        let mut green = vec![40, 160, 30, 255];
+        apply_tint(&mut green, tint);
+        assert_eq!(green, vec![40, 160, 30, 255]);
+        assert_eq!(Surface { diffuse: Some("/game/t_d".into()), ..Default::default() }.texture().as_deref(), Some("/game/t_d"));
     }
 }

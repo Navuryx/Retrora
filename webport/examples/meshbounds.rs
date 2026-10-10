@@ -8,7 +8,7 @@ fn main() {
         let f = inspect::package_files(&stem);
         let Some(h) = f.get("uasset").cloned() else { println!("{stem}: missing"); continue };
         let pkg = retrora_web::package::Package::parse(h, f.get("uexp").cloned().unwrap_or_default(), f.get("ubulk").cloned().unwrap_or_default()).unwrap();
-        let Some(m) = retrora_web::mesh::read(&pkg) else { println!("{stem}: not a mesh"); continue };
+        let Some(m) = retrora_web::mesh::read(&pkg).or_else(|| retrora_web::skeletal::read(&pkg).map(|s| s.into_static())) else { println!("{stem}: not a mesh"); continue };
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
         for p in m.positions.chunks(3) {
             for k in 0..3 {
