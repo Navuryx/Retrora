@@ -130,7 +130,7 @@ fn read_keys(stream: &[u8], offset: usize, frames: u32, rotation: bool) -> Optio
 
 /// The byte stream is the last length-prefixed array, four bytes before the end of the export.
 fn byte_stream(data: &[u8], from: usize) -> Option<&[u8]> {
-    let q = (from..data.len().saturating_sub(8)).find(|&q| u32_at(data, q).is_some_and(|v| v > 0 && q + 4 + v as usize + 4 == data.len()))?;
+    let q = (from..=data.len().saturating_sub(8)).find(|&q| u32_at(data, q).is_some_and(|v| q + 4 + v as usize + 4 == data.len()))?;
     data.get(q + 4..data.len() - 4)
 }
 

@@ -20,6 +20,46 @@ pub struct SkelHeader {
     pub lod_offset: usize,
 }
 
+/// A `Skeleton` asset's bones (names, parents, reference pose): what an animation's track numbers refer to.
+pub fn skeleton_bones(pkg: &Package) -> Option<Vec<Bone>> {
+    let e = pkg.exports.iter().find(|e| pkg.class_name(e) == "Skeleton")?;
+    let data = pkg.export_bytes(e);
+    let (_, end) = pkg.properties(data)?;
+    let mut r = Reader::new(data, end);
+    if r.i32()? != 0 {
+        r.guid()?;
+    }
+    read_bones(pkg, &mut r)
+}
+
+fn read_bones(pkg: &Package, r: &mut Reader) -> Option<Vec<Bone>> {
+    let nb = r.i32()?.max(0) as usize;
+    if nb > 2_000 {
+        return None;
+    }
+    let mut bones = Vec::with_capacity(nb);
+    for _ in 0..nb {
+        let name = pkg.fname(r)?;
+        let parent = r.i32()?;
+        bones.push(Bone { name, parent, rotation: [0.0, 0.0, 0.0, 1.0], translation: [0.0; 3], scale: [1.0; 3] });
+    }
+    let np = r.i32()?.max(0) as usize;
+    for k in 0..np {
+        let f: Vec<f32> = (0..10).map(|_| r.f32()).collect::<Option<Vec<_>>>()?;
+        if let Some(b) = bones.get_mut(k) {
+            b.rotation = [f[0], f[1], f[2], f[3]];
+            b.translation = [f[4], f[5], f[6]];
+            b.scale = [f[7], f[8], f[9]];
+        }
+    }
+    let nm = r.i32()?.max(0) as usize;
+    for _ in 0..nm {
+        pkg.fname(r)?;
+        r.i32()?;
+    }
+    Some(bones)
+}
+
 /// Everything up to the LOD models: bounds, materials, the reference skeleton.
 pub fn read_header(pkg: &Package, data: &[u8]) -> Option<SkelHeader> {
     let (_, end) = pkg.properties(data)?;
@@ -36,27 +76,7 @@ pub fn read_header(pkg: &Package, data: &[u8]) -> Option<SkelHeader> {
         pkg.fname(&mut r)?; // slot name
         r.take(8 + 16)?; // UV channel data: two flags, four densities
     }
-    let nb = r.i32()?.max(0) as usize;
-    let mut bones = Vec::with_capacity(nb);
-    for _ in 0..nb {
-        let name = pkg.fname(&mut r)?;
-        let parent = r.i32()?;
-        bones.push(Bone { name, parent, rotation: [0.0, 0.0, 0.0, 1.0], translation: [0.0; 3], scale: [1.0; 3] });
-    }
-    let np = r.i32()?.max(0) as usize;
-    for k in 0..np {
-        let f: Vec<f32> = (0..10).map(|_| r.f32()).collect::<Option<Vec<_>>>()?;
-        if let Some(b) = bones.get_mut(k) {
-            b.rotation = [f[0], f[1], f[2], f[3]];
-            b.translation = [f[4], f[5], f[6]];
-            b.scale = [f[7], f[8], f[9]];
-        }
-    }
-    let nm = r.i32()?.max(0) as usize;
-    for _ in 0..nm {
-        pkg.fname(&mut r)?;
-        r.i32()?;
-    }
+    let bones = read_bones(pkg, &mut r)?;
     Some(SkelHeader { materials, bones, lod_offset: r.p })
 }
 
@@ -142,6 +162,12 @@ pub struct SkelMesh {
 }
 
 impl SkelMesh {
+    /// LOD 0 with `positions` and `normals` in place of its own (a pose), as a plain mesh.
+    pub fn as_static(&self, positions: Vec<f32>, normals: Vec<f32>) -> crate::mesh::Mesh {
+        let sections = self.sections.iter().map(|s| crate::mesh::Section { material: s.material as i32, first_index: s.base_index, triangles: s.triangles }).collect();
+        crate::mesh::Mesh { positions, normals, uvs: self.uvs.clone(), indices: self.indices.clone(), sections, materials: vec![-1; self.material_paths.len()], material_paths: self.material_paths.clone() }
+    }
+
     /// LOD 0 in its reference pose, as a plain mesh the streamer draws like any static one.
     pub fn into_static(self) -> crate::mesh::Mesh {
         let sections = self.sections.iter().map(|s| crate::mesh::Section { material: s.material as i32, first_index: s.base_index, triangles: s.triangles }).collect();

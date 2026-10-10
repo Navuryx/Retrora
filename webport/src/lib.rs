@@ -21,6 +21,7 @@ pub mod package;
 pub mod protocol;
 pub mod pad;
 pub mod player;
+pub mod pose;
 pub mod remote;
 pub mod scene;
 pub mod skeletal;
