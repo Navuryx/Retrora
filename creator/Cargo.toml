@@ -21,3 +21,5 @@ zip = "8.6.0"
 retrora-web = { path = "../webport" }
 # Writing the painted textures and the icon (the same version the engine uses).
 png = "0.18"
+# Reading PNG and JPEG textures for the Model Maker (the version already in the workspace lock).
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }

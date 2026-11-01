@@ -7881,3 +7881,24 @@ Lighting correction in source: compiled M_TransylvaniaFlame description explicit
 - `skin::render` drew outfits mirrored (its depth was the turn's -y, a reflection). Depth is now +y and yaw 0 is the front
   (`studio.rs` starts there). New test `the_front_view_is_not_a_mirror`: the outfit's left (+X) is on the picture's right.
   Pack icons saved before this were mirrored too. Captured on Renegade Raider in the release exe. Private copy updated.
+
+## Claude: Model Maker textures (2026-11-01, later)
+
+- Owner: "Model Maker textures". Every shape can carry a picture (`Shape.texture`, `modeler::Texture`: RGBA up to 1024 a side,
+  bigger scaled down; compared by a pixel hash; saved in the project as a base64 PNG). The shape's colour tints it (choosing a
+  texture sets the colour to white).
+  - Texture coordinates on every shape (`Mesh.uvs`, from `unit`): each flat face of a box or wedge shows the picture once,
+    upright and not mirrored as seen from outside; spheres, cylinders, cones and rings wrap it once, left to right from the
+    front; caps take it flat. Tested on a box's front face with a 2x2 picture.
+  - The view samples the picture (a pixel under 96 alpha is a cut-out, as in the Skin Studio).
+  - Shape panel: Texture > Choose... (PNG or JPEG) and Clear.
+  - glTF out: `TEXCOORD_0`, one embedded PNG per distinct texture, `baseColorTexture`, alpha mask. glTF in: a primitive's
+    `baseColorTexture` (from the binary chunk, a data URI, or a file beside the .gltf) with its `TEXCOORD_0`. OBJ in: `vt` and the
+    material's `map_Kd` (only the file name is used, looked for beside the model: Blender often writes its own absolute path);
+    OBJ's v is flipped to picture rows.
+  - `creator/Cargo.toml` gained `image` 0.25.10 (png, jpeg) for decoding: the version already in the workspace lock (its JPEG
+    decoder `zune-jpeg` too); built `--offline`, nothing downloaded.
+- Checked: creator 31 passed (new: a textured box's front face, a texture through .glb and back and through a project save, an
+  OBJ texture found by file name with flipped v). A generated OBJ (the test robot plus a textured tabard, an original generated
+  fabric picture, `map_Kd` pointing at another PC's path) imported in the release exe with the fabric shown. Private copy updated.
+- Not done: painting on a model in 3D, and the PC pak or browser game drawing these packs.

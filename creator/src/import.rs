@@ -1,6 +1,7 @@
 //! Importing models made elsewhere (Blender's File > Export > glTF 2.0 or Wavefront OBJ) into the Model Maker: one part per
 //! material (glTF primitive, OBJ object and material), each with its colour, turned into the game's axes and centimetres.
-//! Textures, UVs, bones and animation are not read: the parts take the material's flat colour, and rigging is the Model Maker's.
+//! Each part keeps its colour texture and texture coordinates (PNG or JPEG). Bones and animation are not read: rigging is the
+//! Model Maker's.
 
 use std::path::Path;
 
@@ -11,6 +12,10 @@ pub struct Part {
     pub color: [u8; 3],
     pub positions: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
+    /// Texture coordinates per vertex, when the part has a texture (origin top left, as glTF and images have it).
+    pub uvs: Vec<[f32; 2]>,
+    /// The material's colour picture (glTF `baseColorTexture`, OBJ `map_Kd`), PNG or JPEG.
+    pub texture: Option<crate::skin::Image>,
 }
 
 /// More than this and the CPU view would crawl: decimate in Blender first.
@@ -22,11 +27,14 @@ pub fn read(path: &Path) -> Result<Vec<Part>, String> {
     let data = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
     let parts = match ext.as_str() {
         "glb" | "gltf" => gltf(&data, path.parent())?,
-        "obj" => obj(&String::from_utf8_lossy(&data), |name| {
-            // Only a file beside the model: a .mtl names a plain file, never a path out of its folder.
-            let safe = !name.contains(['/', '\\', ':']) && !name.starts_with('.');
-            safe.then(|| path.parent().map(|d| d.join(name))).flatten().and_then(|p| std::fs::read_to_string(p).ok())
-        })?,
+        "obj" => {
+            // Only files beside the model: a .mtl or a picture is a plain file name, never a path out of its folder.
+            let beside = |name: &str| {
+                let safe = !name.contains(['/', '\\', ':']) && !name.starts_with('.');
+                safe.then(|| path.parent().map(|d| d.join(name))).flatten()
+            };
+            obj_with(&String::from_utf8_lossy(&data), |n| beside(n).and_then(|p| std::fs::read_to_string(p).ok()), |n| beside(n).and_then(|p| std::fs::read(p).ok()))?
+        }
         "fbx" | "blend" => return Err("Export it from Blender as glTF 2.0 (.glb) or OBJ: File > Export. FBX and .blend files are not read.".into()),
         _ => return Err("Choose a .glb, .gltf or .obj file.".into()),
     };
@@ -61,7 +69,24 @@ fn from_gltf(g: [f32; 3]) -> [f32; 3] {
     [g[2] * 100.0, -g[0] * 100.0, g[1] * 100.0]
 }
 
-fn base64(text: &str) -> Option<Vec<u8>> {
+pub fn base64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for k in 0..4 {
+            out.push(if k > c.len() { '=' } else { TABLE[(n >> (18 - 6 * k) & 63) as usize] as char });
+        }
+    }
+    out
+}
+
+/// A PNG or JPEG's pixels.
+fn picture(data: &[u8]) -> Option<crate::skin::Image> {
+    crate::modeler::Texture::decode(data).ok().map(|t| t.image)
+}
+
+pub fn base64(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() * 3 / 4);
     let (mut acc, mut bits) = (0u32, 0u32);
     for c in text.bytes() {
@@ -137,6 +162,24 @@ struct Gltf<'a> {
 }
 
 impl Gltf<'_> {
+    /// An image's bytes: from a buffer view, a data URI, or a file beside the .gltf.
+    fn image_bytes(&self, image: usize, folder: Option<&Path>) -> Option<Vec<u8>> {
+        let img = &self.json["images"][image];
+        if let Some(view_index) = img["bufferView"].as_u64() {
+            let view = &self.json["bufferViews"][view_index as usize];
+            let buffer = self.buffers.get(view["buffer"].as_u64()? as usize)?;
+            let start = view["byteOffset"].as_u64().unwrap_or(0) as usize;
+            return buffer.get(start..start + view["byteLength"].as_u64()? as usize).map(<[u8]>::to_vec);
+        }
+        let uri = img["uri"].as_str()?;
+        if uri.starts_with("data:") {
+            return base64(uri.split_once(";base64,")?.1);
+        }
+        let name = uri.replace("%20", " ");
+        (!name.contains(['/', '\\', ':']) && !name.starts_with('.')).then_some(())?;
+        std::fs::read(folder?.join(name)).ok()
+    }
+
     /// An accessor's elements as floats, `width` per element (any component type, normalized or not).
     fn read(&self, accessor: usize, width: usize) -> Option<Vec<f32>> {
         let a = &self.json["accessors"][accessor];
@@ -284,16 +327,26 @@ pub fn gltf(data: &[u8], folder: Option<&Path>) -> Result<Vec<Part>, String> {
             }
             wind_for_the_game(&mut indices);
             let material = prim["material"].as_u64().map(|m| &json["materials"][m as usize]);
+            let texture = material
+                .and_then(|m| m["pbrMetallicRoughness"]["baseColorTexture"]["index"].as_u64())
+                .and_then(|t| json["textures"][t as usize]["source"].as_u64())
+                .and_then(|i| file.image_bytes(i as usize, folder))
+                .and_then(|bytes| picture(&bytes));
+            let uvs: Vec<[f32; 2]> = match (texture.is_some(), prim["attributes"]["TEXCOORD_0"].as_u64()) {
+                (true, Some(a)) => file.read(a as usize, 2).map(|v| v.chunks_exact(2).map(|c| [c[0], c[1]]).collect()).unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            let texture = texture.filter(|_| uvs.len() == positions.len());
             let factor = material
                 .and_then(|m| m["pbrMetallicRoughness"]["baseColorFactor"].as_array())
                 .map(|f| [0, 1, 2].map(|k| f.get(k).and_then(|x| x.as_f64()).unwrap_or(1.0) as f32))
-                .unwrap_or([0.8, 0.8, 0.8]);
+                .unwrap_or(if texture.is_some() { [1.0, 1.0, 1.0] } else { [0.8, 0.8, 0.8] });
             let name = match material.and_then(|m| m["name"].as_str()) {
                 Some(m) if m != mesh_name => format!("{mesh_name} {m}"),
                 _ if pi > 0 => format!("{mesh_name} {}", pi + 1),
                 _ => mesh_name.clone(),
             };
-            parts.push(Part { name: name.chars().take(40).collect(), color: srgb(factor), positions, indices });
+            parts.push(Part { name: name.chars().take(40).collect(), color: srgb(factor), positions, indices, uvs, texture });
         }
     }
     Ok(parts)
@@ -306,13 +359,20 @@ fn from_obj(v: [f32; 3]) -> [f32; 3] {
     [-v[2] * 100.0, v[0] * 100.0, v[1] * 100.0]
 }
 
-/// A .obj: a part per object (or group) and material; colours from the .mtl it names, read with `mtl`.
+/// A .obj: a part per object (or group) and material; colours and colour pictures (`Kd`, `map_Kd`) from the .mtl it names, read
+/// with `mtl` (a picture is looked for by its file name beside the model, wherever Blender wrote it was).
 pub fn obj(text: &str, mtl: impl Fn(&str) -> Option<String>) -> Result<Vec<Part>, String> {
+    obj_with(text, mtl, |_| None)
+}
+
+pub fn obj_with(text: &str, mtl: impl Fn(&str) -> Option<String>, file: impl Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<Part>, String> {
     let mut vertices: Vec<[f32; 3]> = Vec::new();
+    let mut coords: Vec<[f32; 2]> = Vec::new();
     let mut colors: std::collections::HashMap<String, [u8; 3]> = Default::default();
-    // (object, material) -> its triangles as indices into `vertices`.
+    let mut maps: std::collections::HashMap<String, String> = Default::default();
+    // (object, material) -> its triangles as (vertex, texture coordinate) pairs.
     let mut order: Vec<(String, String)> = Vec::new();
-    let mut faces: std::collections::HashMap<(String, String), Vec<u32>> = Default::default();
+    let mut faces: std::collections::HashMap<(String, String), Vec<(u32, Option<u32>)>> = Default::default();
     let (mut object, mut material) = ("Part".to_string(), String::new());
     for (n, line) in text.lines().enumerate() {
         let mut words = line.split_whitespace();
@@ -325,11 +385,16 @@ pub fn obj(text: &str, mtl: impl Fn(&str) -> Option<String>) -> Result<Vec<Part>
                 }
                 vertices.push([c[0], c[1], c[2]]);
             }
+            "vt" => {
+                let c: Vec<f32> = words.take(2).filter_map(|w| w.parse().ok()).collect();
+                // OBJ's v runs up from the bottom; pictures run down from the top.
+                coords.push([c.first().copied().unwrap_or(0.0), 1.0 - c.get(1).copied().unwrap_or(0.0)]);
+            }
             "o" | "g" => object = words.collect::<Vec<_>>().join(" ").chars().take(30).collect(),
             "usemtl" => material = words.collect::<Vec<_>>().join(" "),
             "mtllib" => {
-                for file in words {
-                    let Some(text) = mtl(file) else { continue };
+                for name in words {
+                    let Some(text) = mtl(name) else { continue };
                     let mut current = String::new();
                     for l in text.lines() {
                         let mut w = l.split_whitespace();
@@ -341,17 +406,35 @@ pub fn obj(text: &str, mtl: impl Fn(&str) -> Option<String>) -> Result<Vec<Part>
                                     colors.insert(current.clone(), srgb([c[0], c[1], c[2]]));
                                 }
                             }
+                            Some("map_Kd") => {
+                                // The last word is the path (options such as -s come first); only its file name is used.
+                                if let Some(path) = w.last() {
+                                    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+                                    maps.insert(current.clone(), name);
+                                }
+                            }
                             _ => {}
                         }
                     }
                 }
             }
             "f" => {
-                let corners: Option<Vec<u32>> = words
+                let corners: Option<Vec<(u32, Option<u32>)>> = words
                     .map(|w| {
-                        let i: i64 = w.split('/').next()?.parse().ok()?;
-                        let i = if i < 0 { vertices.len() as i64 + i } else { i - 1 };
-                        (0..vertices.len() as i64).contains(&i).then_some(i as u32)
+                        let mut it = w.split('/');
+                        let index = |s: Option<&str>, len: usize| -> Option<Option<u32>> {
+                            match s.filter(|s| !s.is_empty()) {
+                                None => Some(None),
+                                Some(s) => {
+                                    let i: i64 = s.parse().ok()?;
+                                    let i = if i < 0 { len as i64 + i } else { i - 1 };
+                                    (0..len as i64).contains(&i).then_some(Some(i as u32))
+                                }
+                            }
+                        };
+                        let v = index(it.next(), vertices.len())??;
+                        let t = index(it.next(), coords.len())?;
+                        Some((v, t))
                     })
                     .collect();
                 let corners = corners.ok_or_else(|| format!("Line {} of the OBJ has a face that does not read.", n + 1))?;
@@ -370,22 +453,29 @@ pub fn obj(text: &str, mtl: impl Fn(&str) -> Option<String>) -> Result<Vec<Part>
     let mut parts = Vec::new();
     for key in order {
         let global = &faces[&key];
-        // Only the vertices this part uses, renumbered.
-        let mut local: std::collections::HashMap<u32, u32> = Default::default();
-        let mut positions = Vec::new();
+        let (object, material) = key.clone();
+        let texture = maps.get(&material).and_then(|name| file(name)).and_then(|bytes| picture(&bytes));
+        let textured = texture.is_some() && global.iter().all(|c| c.1.is_some());
+        // Only the corners this part uses, renumbered; a corner is its vertex and, textured, its coordinate.
+        let mut local: std::collections::HashMap<(u32, Option<u32>), u32> = Default::default();
+        let (mut positions, mut uvs) = (Vec::new(), Vec::new());
         let mut indices: Vec<u32> = global
             .iter()
-            .map(|&g| {
-                *local.entry(g).or_insert_with(|| {
-                    positions.push(from_obj(vertices[g as usize]));
+            .map(|&(v, t)| {
+                let key = (v, if textured { t } else { None });
+                *local.entry(key).or_insert_with(|| {
+                    positions.push(from_obj(vertices[v as usize]));
+                    if let (true, Some(t)) = (textured, t) {
+                        uvs.push(coords[t as usize]);
+                    }
                     positions.len() as u32 - 1
                 })
             })
             .collect();
         wind_for_the_game(&mut indices);
-        let (object, material) = key;
         let name = if material.is_empty() || material == "None" { object.clone() } else { format!("{object} {material}") };
-        parts.push(Part { name: name.chars().take(40).collect(), color: colors.get(&material).copied().unwrap_or([200, 200, 200]), positions, indices });
+        let color = if textured { [255, 255, 255] } else { colors.get(&material).copied().unwrap_or([200, 200, 200]) };
+        parts.push(Part { name: name.chars().take(40).collect(), color, positions, indices, uvs, texture: texture.filter(|_| textured) });
     }
     Ok(parts)
 }
@@ -420,6 +510,25 @@ mod tests {
         let xs: Vec<f32> = p.positions.iter().map(|v| v[0]).collect();
         assert!(xs.iter().all(|&x| (50.0..=150.0).contains(&x)), "{xs:?}");
         assert!(p.positions.iter().all(|v| (0.0..=100.0).contains(&v[2])));
+    }
+
+    #[test]
+    fn an_obj_brings_its_texture_by_file_name_wherever_blender_wrote_it() {
+        // Blender writes map_Kd with the full path it saved from; only the file name, beside the model, is read.
+        let png = crate::skin::Image { w: 1, h: 1, rgba: vec![10, 200, 30, 255] }.png().unwrap();
+        let text = "mtllib t.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Skin\nf 1/1 2/2 3/3\n";
+        let parts = obj_with(
+            text,
+            |n| (n == "t.mtl").then(|| "newmtl Skin\nKd 0.5 0.5 0.5\nmap_Kd -s 1 1 1 C:\\Users\\me\\Desktop\\skin.png\n".to_string()),
+            |n| (n == "skin.png").then(|| png.clone()),
+        )
+        .unwrap();
+        let p = &parts[0];
+        assert_eq!(p.texture.as_ref().map(|t| t.rgba.clone()), Some(vec![10, 200, 30, 255]));
+        assert_eq!(p.color, [255, 255, 255], "a textured part shows its picture untinted");
+        // OBJ's v is flipped to the picture's top-down rows.
+        assert_eq!(p.uvs, vec![[0.0, 1.0], [1.0, 1.0], [0.0, 0.0]]);
+        assert!(base64(&base64_encode(b"any bytes!")).unwrap() == b"any bytes!");
     }
 
     #[test]

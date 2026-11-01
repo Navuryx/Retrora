@@ -529,7 +529,7 @@ pub mod tests {
                 pose[i] = Joint { rotation: pose::compose(turn, r).rotation, translation: [pivot[0] + off[0], pivot[1] + off[1], pivot[2] + off[2]] };
             }
         }
-        let point = Mesh { positions: vec![elbow], normals: vec![[0.0, 0.0, 1.0]], indices: Vec::new(), split: 1 };
+        let point = Mesh { positions: vec![elbow], normals: vec![[0.0, 0.0, 1.0]], indices: Vec::new(), uvs: Vec::new(), split: 1 };
         let a = posed(&point, &[from_upper], &s, &pose).positions[0];
         let b = posed(&point, &[from_lower], &s, &pose).positions[0];
         assert!((0..3).all(|k| (a[k] - b[k]).abs() < 1e-3), "{a:?} {b:?}");
@@ -541,7 +541,7 @@ pub mod tests {
         let s = skeleton();
         let (head, shin) = (s.at("head").unwrap(), s.at("calf_r").unwrap());
         let shin = [shin[0], shin[1], shin[2] - 15.0];
-        let part = crate::import::Part { name: "Body".into(), color: [1, 2, 3], positions: vec![head, shin, [0.0, 0.0, 0.0]], indices: vec![0, 1, 2] };
+        let part = crate::import::Part { name: "Body".into(), color: [1, 2, 3], positions: vec![head, shin, [0.0, 0.0, 0.0]], indices: vec![0, 1, 2], ..Default::default() };
         let shape = crate::modeler::shapes_from(&[part], false, false).remove(0);
         let mesh = crate::modeler::mesh(&shape);
         let binds = bindings(&s, &shape, &mesh, 0.0);
@@ -576,7 +576,7 @@ pub mod tests {
             to_model([elbow[0], elbow[1] + 5.0 * a.cos(), elbow[2] + 5.0 * a.sin()])
         }).collect();
         let half_and_half = Influence { bones: [upper as u16, lower as u16, 0, 0], weights: [0.5, 0.5, 0.0, 0.0] };
-        let mesh = Mesh { positions: ring.clone(), normals: vec![[0.0, 0.0, 1.0]; 12], indices: Vec::new(), split: 12 };
+        let mesh = Mesh { positions: ring.clone(), normals: vec![[0.0, 0.0, 1.0]; 12], indices: Vec::new(), uvs: Vec::new(), split: 12 };
         let bent = posed(&mesh, &vec![half_and_half; 12], &s, &pose).positions;
         let centre = bent.iter().fold([0.0f32; 3], |c, p| [c[0] + p[0] / 12.0, c[1] + p[1] / 12.0, c[2] + p[2] / 12.0]);
         for p in &bent {
@@ -634,7 +634,7 @@ pub mod tests {
         let crouch = retrora_web::anim::read(&paks.package(POSES[3].1).unwrap()).unwrap();
         let bent = s.pose(&crouch, 0.0);
         let knee = s.at("calf_r").unwrap();
-        let point = Mesh { positions: vec![knee], normals: vec![[0.0, 0.0, 1.0]], indices: Vec::new(), split: 1 };
+        let point = Mesh { positions: vec![knee], normals: vec![[0.0, 0.0, 1.0]], indices: Vec::new(), uvs: Vec::new(), split: 1 };
         let gap = |radius: f32| {
             let a = posed(&point, &[s.influence(s.index("thigh_r").unwrap(), knee, radius)], &s, &bent).positions[0];
             let b = posed(&point, &[s.influence(s.index("calf_r").unwrap(), knee, radius)], &s, &bent).positions[0];

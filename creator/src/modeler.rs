@@ -76,7 +76,62 @@ pub struct Shape {
     /// An imported model's triangles (`Kind::Imported`), shared between copies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<std::sync::Arc<Imported>>,
+    /// A picture on the shape, tinted by `color` (white shows it as it is).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texture: Option<std::sync::Arc<Texture>>,
 }
+
+/// A picture painted on a shape, at most 1024 a side. Saved in the project as a base64 PNG; compared by a hash of its pixels.
+#[derive(Clone, Debug)]
+pub struct Texture {
+    pub id: u64,
+    pub image: Image,
+}
+
+impl PartialEq for Texture {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Texture {
+    pub fn new(image: Image) -> Texture {
+        use std::hash::{Hash, Hasher};
+        let image = if image.w > 1024 || image.h > 1024 { image.fit(1024) } else { image };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (image.w, image.h).hash(&mut h);
+        image.rgba.hash(&mut h);
+        Texture { id: h.finish(), image }
+    }
+
+    /// A PNG or JPEG file's pixels.
+    pub fn decode(data: &[u8]) -> Result<Texture, String> {
+        let img = image::load_from_memory(data).map_err(|e| format!("That picture does not read ({e}). Use a PNG or JPEG."))?.to_rgba8();
+        Ok(Texture::new(Image { w: img.width() as usize, h: img.height() as usize, rgba: img.into_raw() }))
+    }
+
+    /// The colour at a texture coordinate, wrapped.
+    fn sample(&self, u: f32, v: f32) -> [u8; 4] {
+        self.image.sample(u, v)
+    }
+}
+
+impl Serialize for Texture {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let png = self.image.png().map_err(serde::ser::Error::custom)?;
+        serde_json::json!({ "png": crate::import::base64_encode(&png) }).serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Texture {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Texture, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        let text = v["png"].as_str().ok_or_else(|| serde::de::Error::custom("a texture without its png"))?;
+        let png = crate::import::base64(text).ok_or_else(|| serde::de::Error::custom("a texture's png is not base64"))?;
+        Texture::decode(&png).map_err(serde::de::Error::custom)
+    }
+}
+
 
 /// An imported part's triangles in the unit box (-0.5 to 0.5 each way, like every shape), wound outward.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -85,6 +140,9 @@ pub struct Imported {
     pub id: u64,
     pub positions: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
+    /// Texture coordinates per vertex (none: the part had no texture).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uvs: Vec<[f32; 2]>,
 }
 
 impl PartialEq for Imported {
@@ -94,12 +152,12 @@ impl PartialEq for Imported {
 }
 
 impl Imported {
-    pub fn new(positions: Vec<[f32; 3]>, indices: Vec<u32>) -> Imported {
+    pub fn new(positions: Vec<[f32; 3]>, indices: Vec<u32>, uvs: Vec<[f32; 2]>) -> Imported {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        positions.iter().flatten().for_each(|f| f.to_bits().hash(&mut h));
+        positions.iter().flatten().chain(uvs.iter().flatten()).for_each(|f| f.to_bits().hash(&mut h));
         indices.hash(&mut h);
-        Imported { id: h.finish(), positions, indices }
+        Imported { id: h.finish(), positions, indices, uvs }
     }
 }
 
@@ -130,7 +188,11 @@ pub fn shapes_from(parts: &[crate::import::Part], fit: bool, floor: bool) -> Vec
             // A flat part (a plane) keeps a sliver of thickness, so its unit box has no zero side.
             let size = [0, 1, 2].map(|k| (b[k] - a[k]).max(0.01));
             let unit: Vec<[f32; 3]> = placed.iter().map(|p| [0, 1, 2].map(|k| (p[k] - centre[k]) / size[k])).collect();
-            Shape { model: Some(std::sync::Arc::new(Imported::new(unit, part.indices.clone()))), ..Shape::new(Kind::Imported, &part.name, centre, size, part.color) }
+            Shape {
+                model: Some(std::sync::Arc::new(Imported::new(unit, part.indices.clone(), part.uvs.clone()))),
+                texture: part.texture.clone().map(|img| std::sync::Arc::new(Texture::new(img))),
+                ..Shape::new(Kind::Imported, &part.name, centre, size, part.color)
+            }
         })
         .collect()
 }
@@ -149,7 +211,7 @@ fn segments() -> u32 {
 
 impl Shape {
     pub fn new(kind: Kind, name: &str, position: [f32; 3], size: [f32; 3], color: [u8; 3]) -> Shape {
-        Shape { name: name.into(), kind, position, rotation: [0.0; 3], size, taper: 1.0, color, glow: false, mirror: false, segments: segments(), bone: None, bend: true, model: None }
+        Shape { name: name.into(), kind, position, rotation: [0.0; 3], size, taper: 1.0, color, glow: false, mirror: false, segments: segments(), bone: None, bend: true, model: None, texture: None }
     }
 
     fn turned(mut self, rotation: [f32; 3]) -> Shape {
@@ -205,6 +267,8 @@ pub struct Mesh {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
+    /// Texture coordinates per vertex.
+    pub uvs: Vec<[f32; 2]>,
     /// Vertices before this are the shape's own; after it, its mirror image's.
     pub split: usize,
 }
@@ -240,10 +304,12 @@ fn apply_taper(p: &mut [[f32; 3]], taper: f32) {
 /// How many rows a cylinder's side and a box's faces are cut into along each way.
 const LENGTH_ROWS: usize = 8;
 
-/// The shape's outline in a unit box (-0.5 to 0.5 each way): positions and triangles, wound outward.
-fn unit(kind: Kind, segments: u32, taper: f32) -> (Vec<[f32; 3]>, Vec<u32>) {
+/// The shape's outline in a unit box (-0.5 to 0.5 each way): positions, texture coordinates and triangles, wound outward. A
+/// texture covers each flat face of a box or wedge once, wraps once round a sphere, cylinder, cone or ring, and lies flat on caps.
+fn unit(kind: Kind, segments: u32, taper: f32) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
     let n = segments.clamp(6, 64) as usize;
     let mut p: Vec<[f32; 3]> = Vec::new();
+    let mut uv: Vec<[f32; 2]> = Vec::new();
     let mut t: Vec<u32> = Vec::new();
     let tau = std::f32::consts::TAU;
     // A grid of (rows + 1) x (columns + 1) vertices, as quads.
@@ -261,7 +327,7 @@ fn unit(kind: Kind, segments: u32, taper: f32) -> (Vec<[f32; 3]>, Vec<u32>) {
     // A flat face from its three or four corners, in order around it, cut into a grid of LENGTH_ROWS a side: a rigged shape
     // bends only where it has vertices, and a box of six bare quads cannot bend at a joint. Neighbouring faces cut their shared edge
     // at the same points, so nothing cracks open when it bends.
-    let face = |p: &mut Vec<[f32; 3]>, t: &mut Vec<u32>, corners: &[[f32; 3]]| {
+    let face = |p: &mut Vec<[f32; 3]>, uv: &mut Vec<[f32; 2]>, t: &mut Vec<u32>, corners: &[[f32; 3]]| {
         let k = LENGTH_ROWS;
         let mix = |a: [f32; 3], b: [f32; 3], f: f32| [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
         let base = p.len();
@@ -271,7 +337,10 @@ fn unit(kind: Kind, segments: u32, taper: f32) -> (Vec<[f32; 3]>, Vec<u32>) {
                     let f = r as f32 / k as f32;
                     let (left, right) = (mix(*a, *d, f), mix(*b, *c, f));
                     for col in 0..=k {
-                        p.push(mix(left, right, col as f32 / k as f32));
+                        let g = col as f32 / k as f32;
+                        p.push(mix(left, right, g));
+                        // The corners run right to left as seen from outside, top to bottom: the picture reads upright.
+                        uv.push([1.0 - g, f]);
                     }
                 }
                 grid(t, base, k, k);
@@ -285,7 +354,9 @@ fn unit(kind: Kind, segments: u32, taper: f32) -> (Vec<[f32; 3]>, Vec<u32>) {
                     let start = p.len() as u32;
                     let count = k - r;
                     for col in 0..=count {
-                        p.push(if count == 0 { left } else { mix(left, right, col as f32 / count as f32) });
+                        let g = if count == 0 { 0.0 } else { col as f32 / count as f32 };
+                        p.push(if count == 0 { left } else { mix(left, right, g) });
+                        uv.push([1.0 - g * (1.0 - f), f]);
                     }
                     rows.push(start);
                 }
@@ -303,13 +374,15 @@ fn unit(kind: Kind, segments: u32, taper: f32) -> (Vec<[f32; 3]>, Vec<u32>) {
             _ => {}
         }
     };
-    // A disc cap at height z with radius 0.5 (its own vertices, so its edge is sharp).
-    let cap = |p: &mut Vec<[f32; 3]>, t: &mut Vec<u32>, z: f32| {
+    // A disc cap at height z with radius 0.5 (its own vertices, so its edge is sharp), the texture laid flat on it.
+    let cap = |p: &mut Vec<[f32; 3]>, uv: &mut Vec<[f32; 2]>, t: &mut Vec<u32>, z: f32| {
         let base = p.len() as u32;
         p.push([0.0, 0.0, z]);
+        uv.push([0.5, 0.5]);
         for i in 0..n {
             let a = i as f32 / n as f32 * tau;
             p.push([0.5 * a.cos(), 0.5 * a.sin(), z]);
+            uv.push([0.5 + 0.5 * a.cos(), 0.5 - 0.5 * a.sin()]);
         }
         for i in 0..n as u32 {
             t.extend_from_slice(&[base, base + 1 + i, base + 1 + (i + 1) % n as u32]);
@@ -318,22 +391,23 @@ fn unit(kind: Kind, segments: u32, taper: f32) -> (Vec<[f32; 3]>, Vec<u32>) {
     match kind {
         Kind::Box => {
             let c = |x: f32, y: f32, z: f32| [x * 0.5, y * 0.5, z * 0.5];
-            face(&mut p, &mut t, &[c(-1., -1., -1.), c(1., -1., -1.), c(1., 1., -1.), c(-1., 1., -1.)]);
-            face(&mut p, &mut t, &[c(-1., -1., 1.), c(1., -1., 1.), c(1., 1., 1.), c(-1., 1., 1.)]);
-            face(&mut p, &mut t, &[c(-1., -1., -1.), c(1., -1., -1.), c(1., -1., 1.), c(-1., -1., 1.)]);
-            face(&mut p, &mut t, &[c(-1., 1., -1.), c(1., 1., -1.), c(1., 1., 1.), c(-1., 1., 1.)]);
-            face(&mut p, &mut t, &[c(-1., -1., -1.), c(-1., 1., -1.), c(-1., 1., 1.), c(-1., -1., 1.)]);
-            face(&mut p, &mut t, &[c(1., -1., -1.), c(1., 1., -1.), c(1., 1., 1.), c(1., -1., 1.)]);
+            face(&mut p, &mut uv, &mut t, &[c(-1., -1., -1.), c(1., -1., -1.), c(1., 1., -1.), c(-1., 1., -1.)]);
+            face(&mut p, &mut uv, &mut t, &[c(-1., -1., 1.), c(1., -1., 1.), c(1., 1., 1.), c(-1., 1., 1.)]);
+            // The four sides upright: the texture's top at the shape's top.
+            face(&mut p, &mut uv, &mut t, &[c(-1., -1., 1.), c(1., -1., 1.), c(1., -1., -1.), c(-1., -1., -1.)]);
+            face(&mut p, &mut uv, &mut t, &[c(1., 1., 1.), c(-1., 1., 1.), c(-1., 1., -1.), c(1., 1., -1.)]);
+            face(&mut p, &mut uv, &mut t, &[c(-1., 1., 1.), c(-1., -1., 1.), c(-1., -1., -1.), c(-1., 1., -1.)]);
+            face(&mut p, &mut uv, &mut t, &[c(1., -1., 1.), c(1., 1., 1.), c(1., 1., -1.), c(1., -1., -1.)]);
         }
         Kind::Wedge => {
             // Full at the bottom, sloping up to the back edge: a blade's edge, a coat tail, a roof.
             let (a, b, c, d) = ([-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5]);
             let (e, f) = ([-0.5, -0.5, 0.5], [-0.5, 0.5, 0.5]);
-            face(&mut p, &mut t, &[a, b, c, d]);
-            face(&mut p, &mut t, &[a, d, f, e]);
-            face(&mut p, &mut t, &[b, c, f, e]);
-            face(&mut p, &mut t, &[a, b, e]);
-            face(&mut p, &mut t, &[d, c, f]);
+            face(&mut p, &mut uv, &mut t, &[a, b, c, d]);
+            face(&mut p, &mut uv, &mut t, &[f, e, a, d]);
+            face(&mut p, &mut uv, &mut t, &[e, f, c, b]);
+            face(&mut p, &mut uv, &mut t, &[a, b, e]);
+            face(&mut p, &mut uv, &mut t, &[d, c, f]);
         }
         Kind::Sphere => {
             let rows = (n / 2).max(3);
@@ -342,6 +416,8 @@ fn unit(kind: Kind, segments: u32, taper: f32) -> (Vec<[f32; 3]>, Vec<u32>) {
                 for c in 0..=n {
                     let lon = c as f32 / n as f32 * tau;
                     p.push([0.5 * lat.sin() * lon.cos(), 0.5 * lat.sin() * lon.sin(), 0.5 * lat.cos()]);
+                    // Round the way the eye goes from the front, left to right.
+                    uv.push([1.0 - c as f32 / n as f32, r as f32 / rows as f32]);
                 }
             }
             grid(&mut t, 0, rows, n);
@@ -355,12 +431,13 @@ fn unit(kind: Kind, segments: u32, taper: f32) -> (Vec<[f32; 3]>, Vec<u32>) {
                 for c in 0..=n {
                     let a = c as f32 / n as f32 * tau;
                     p.push([r * a.cos(), r * a.sin(), z]);
+                    uv.push([1.0 - c as f32 / n as f32, 1.0 - f]);
                 }
             }
             grid(&mut t, 0, LENGTH_ROWS, n);
-            cap(&mut p, &mut t, -0.5);
+            cap(&mut p, &mut uv, &mut t, -0.5);
             if kind == Kind::Cylinder {
-                cap(&mut p, &mut t, 0.5);
+                cap(&mut p, &mut uv, &mut t, 0.5);
             }
         }
         Kind::Ring => {
@@ -372,6 +449,7 @@ fn unit(kind: Kind, segments: u32, taper: f32) -> (Vec<[f32; 3]>, Vec<u32>) {
                     let b = c as f32 / tube as f32 * tau;
                     let w = major + minor * b.cos();
                     p.push([w * a.cos(), w * a.sin(), minor * b.sin() / 0.3]);
+                    uv.push([1.0 - r as f32 / n as f32, c as f32 / tube as f32]);
                 }
             }
             grid(&mut t, 0, n, tube);
@@ -397,7 +475,7 @@ fn unit(kind: Kind, segments: u32, taper: f32) -> (Vec<[f32; 3]>, Vec<u32>) {
             tri.swap(1, 2);
         }
     }
-    (p, t)
+    (p, uv, t)
 }
 
 /// The rotation matrix for (roll, pitch, yaw) in degrees: rows, applied as `m * v`.
@@ -431,13 +509,15 @@ fn normals_of(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
 
 /// The shape in the world, with its mirror image when it has one.
 pub fn mesh(shape: &Shape) -> Mesh {
-    let (unit_p, unit_t) = match (shape.kind, &shape.model) {
+    let (unit_p, unit_uv, unit_t) = match (shape.kind, &shape.model) {
         (Kind::Imported, Some(model)) => {
             let mut p = model.positions.clone();
             apply_taper(&mut p, shape.taper);
-            (p, model.indices.clone())
+            let mut uv = model.uvs.clone();
+            uv.resize(p.len(), [0.0, 0.0]);
+            (p, uv, model.indices.clone())
         }
-        (Kind::Imported, None) => (Vec::new(), Vec::new()),
+        (Kind::Imported, None) => (Vec::new(), Vec::new(), Vec::new()),
         _ => unit(shape.kind, shape.segments, shape.taper),
     };
     let m = rotation(shape.rotation);
@@ -463,6 +543,7 @@ pub fn mesh(shape: &Shape) -> Mesh {
             let w = place(v);
             if mirror { [w[0], -w[1], w[2]] } else { w }
         }));
+        out.uvs.extend_from_slice(&unit_uv);
         for tri in unit_t.chunks_exact(3) {
             let (a, mut b, mut c) = (tri[0] + base, tri[1] + base, tri[2] + base);
             if flip != mirror {
@@ -676,7 +757,7 @@ pub fn render(shapes: &[(Shape, Mesh)], guide: Option<&[Mesh]>, selected: Option
     let mut ids = vec![-1i32; size * size];
     let scale = size as f32 * 0.5 / camera.reach.max(1.0);
     let light = normalize([-0.45, 0.6, 0.65]);
-    let mut draw = |mesh: &Mesh, id: i32, colour: [u8; 3], glow: bool, ghost: bool, image: &mut Image| {
+    let mut draw = |mesh: &Mesh, id: i32, colour: [u8; 3], texture: Option<&Texture>, glow: bool, ghost: bool, image: &mut Image| {
         let projected: Vec<[f32; 3]> = mesh
             .positions
             .iter()
@@ -722,6 +803,18 @@ pub fn render(shapes: &[(Shape, Mesh)], guide: Option<&[Mesh]>, selected: Option
                         continue;
                     }
                     let l = (w0 * lit[a] + w1 * lit[b] + w2 * lit[c]).min(1.25);
+                    // A textured shape: the picture at this point, tinted by the colour; a see-through bit is not drawn.
+                    let colour = match texture {
+                        Some(tex) if !ghost && mesh.uvs.len() == mesh.positions.len() => {
+                            let (ua, ub, uc) = (mesh.uvs[a], mesh.uvs[b], mesh.uvs[c]);
+                            let s = tex.sample(w0 * ua[0] + w1 * ub[0] + w2 * uc[0], w0 * ua[1] + w1 * ub[1] + w2 * uc[1]);
+                            if s[3] < 96 {
+                                continue;
+                            }
+                            [0, 1, 2].map(|ch| (s[ch] as u32 * colour[ch] as u32 / 255) as u8)
+                        }
+                        _ => colour,
+                    };
                     let i = k * 4;
                     if ghost {
                         // Over what is there, without hiding it from later ghost triangles or from clicks.
@@ -748,11 +841,11 @@ pub fn render(shapes: &[(Shape, Mesh)], guide: Option<&[Mesh]>, selected: Option
             colour = colour.map(|c| (c as f32 * 0.7 + 255.0 * 0.3) as u8);
             colour[2] = colour[2].max(150);
         }
-        draw(mesh, i as i32, colour, shape.glow, false, &mut image);
+        draw(mesh, i as i32, colour, shape.texture.as_deref(), shape.glow, false, &mut image);
     }
     if let Some(guide) = guide {
         for mesh in guide {
-            draw(mesh, -1, [150, 190, 255], false, true, &mut image);
+            draw(mesh, -1, [150, 190, 255], None, false, true, &mut image);
         }
     }
     Frame { image, ids }
@@ -778,7 +871,12 @@ pub fn glb(name: &str, shapes: &[Shape], rig: Option<(&crate::rig::Skeleton, f32
         while bin.len() % 4 != 0 {
             bin.push(0);
         }
-        views.push(serde_json::json!({ "buffer": 0, "byteOffset": bin.len(), "byteLength": bytes.len(), "target": target }));
+        let mut v = serde_json::json!({ "buffer": 0, "byteOffset": bin.len(), "byteLength": bytes.len() });
+        // 0: no target (an image).
+        if target != 0 {
+            v["target"] = serde_json::json!(target);
+        }
+        views.push(v);
         bin.extend_from_slice(bytes);
         views.len() - 1
     };
@@ -798,6 +896,8 @@ pub fn glb(name: &str, shapes: &[Shape], rig: Option<(&crate::rig::Skeleton, f32
         }
     }
     let joints = nodes.len();
+    // Each texture once, as an embedded PNG, by its id.
+    let (mut images, mut textures): (Vec<serde_json::Value>, Vec<u64>) = (Vec::new(), Vec::new());
     for (i, shape) in shapes.iter().enumerate() {
         let m = mesh(shape);
         let positions: Vec<[f32; 3]> = m.positions.iter().map(|&p| to_gltf(p, 0.01)).collect();
@@ -827,6 +927,19 @@ pub fn glb(name: &str, shapes: &[Shape], rig: Option<(&crate::rig::Skeleton, f32
         accessors.push(serde_json::json!({ "bufferView": nv, "componentType": 5126, "count": normals.len(), "type": "VEC3" }));
         accessors.push(serde_json::json!({ "bufferView": iv, "componentType": 5125, "count": indices.len(), "type": "SCALAR" }));
         let mut attributes = serde_json::json!({ "POSITION": base, "NORMAL": base + 1 });
+        let texture_index = match &shape.texture {
+            Some(tex) => Some(match textures.iter().position(|&id| id == tex.id) {
+                Some(k) => k,
+                None => {
+                    let png = tex.image.png()?;
+                    let iv = view(&mut bin, &png, 0);
+                    images.push(serde_json::json!({ "bufferView": iv, "mimeType": "image/png" }));
+                    textures.push(tex.id);
+                    textures.len() - 1
+                }
+            }),
+            None => None,
+        };
         if let Some(skeleton) = rig {
             let binds = crate::rig::bindings(skeleton, shape, &m, smooth);
             let jv = view(&mut bin, &binds.iter().flat_map(|b| b.bones).flat_map(u16::to_le_bytes).collect::<Vec<u8>>(), 34962);
@@ -836,6 +949,11 @@ pub fn glb(name: &str, shapes: &[Shape], rig: Option<(&crate::rig::Skeleton, f32
             attributes["JOINTS_0"] = serde_json::json!(base + 3);
             attributes["WEIGHTS_0"] = serde_json::json!(base + 4);
         }
+        if texture_index.is_some() {
+            let tv = view(&mut bin, &m.uvs.iter().flatten().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>(), 34962);
+            accessors.push(serde_json::json!({ "bufferView": tv, "componentType": 5126, "count": m.uvs.len(), "type": "VEC2" }));
+            attributes["TEXCOORD_0"] = serde_json::json!(accessors.len() - 1);
+        }
         // glTF colours are linear.
         let linear = shape.color.map(|c| (c as f32 / 255.0).powf(2.2));
         let mut material = serde_json::json!({
@@ -844,6 +962,10 @@ pub fn glb(name: &str, shapes: &[Shape], rig: Option<(&crate::rig::Skeleton, f32
         });
         if shape.glow {
             material["emissiveFactor"] = serde_json::json!(linear);
+        }
+        if let Some(k) = texture_index {
+            material["pbrMetallicRoughness"]["baseColorTexture"] = serde_json::json!({ "index": k });
+            material["alphaMode"] = serde_json::json!("MASK");
         }
         materials.push(material);
         meshes.push(serde_json::json!({ "name": shape.name, "primitives": [{ "attributes": attributes, "indices": base + 2, "material": i }] }));
@@ -879,6 +1001,11 @@ pub fn glb(name: &str, shapes: &[Shape], rig: Option<(&crate::rig::Skeleton, f32
     });
     if !skins.is_empty() {
         json["skins"] = serde_json::json!(skins);
+    }
+    if !images.is_empty() {
+        json["images"] = serde_json::json!(images);
+        json["samplers"] = serde_json::json!([{ "magFilter": 9729, "minFilter": 9729 }]);
+        json["textures"] = serde_json::json!((0..textures.len()).map(|k| serde_json::json!({ "source": k, "sampler": 0 })).collect::<Vec<_>>());
     }
     let mut json = serde_json::to_vec(&json).map_err(|e| e.to_string())?;
     while json.len() % 4 != 0 {
@@ -955,6 +1082,8 @@ pub struct Modeler {
     guide_binds: Vec<Vec<crate::rig::Influence>>,
     import_fit: bool,
     import_floor: bool,
+    /// A texture that did not read, for the status line.
+    texture_status: Option<String>,
 }
 
 impl Default for Modeler {
@@ -989,6 +1118,7 @@ impl Default for Modeler {
             guide_binds: Vec::new(),
             import_fit: false,
             import_floor: true,
+            texture_status: None,
         }
     }
 }
@@ -997,6 +1127,9 @@ impl Modeler {
     pub fn show(&mut self, ui: &mut egui::Ui, status: &mut String) {
         heading(ui, "Model Maker", "Build an outfit, pickaxe or glider from shapes. Drag to turn the view, right-drag to pan, scroll to zoom, click a shape to pick it, Ctrl-drag to move it.");
         self.keys(ui, status);
+        if let Some(e) = self.texture_status.take() {
+            *status = e;
+        }
         if !self.looked {
             self.looked = true;
             if let Some(folder) = crate::paks::find_181() {
@@ -1308,6 +1441,7 @@ impl Modeler {
             return;
         };
         let (mut duplicate, mut delete) = (false, false);
+        let mut texture_error = None;
         panel(ui, "Shape", |ui| {
             let s = &mut self.project.shapes[i];
             ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(f32::INFINITY));
@@ -1364,6 +1498,29 @@ impl Modeler {
                 changed |= ui.checkbox(&mut s.mirror, "Both sides").on_hover_text("Also draws it reflected left to right, as for arms and legs.").changed();
             });
             ui.horizontal(|ui| {
+                ui.label(RichText::new("Texture").color(TEXT_DIM));
+                if ui.button("Choose...").on_hover_text("A PNG or JPEG, up to 1024 a side (bigger is scaled down). The colour above tints it; white shows it as it is.").clicked() {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Picture", &["png", "jpg", "jpeg"]).pick_file() {
+                        match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|d| Texture::decode(&d)) {
+                            Ok(tex) => {
+                                // Shown as it is: a coloured shape would tint the picture.
+                                s.color = [255, 255, 255];
+                                s.texture = Some(std::sync::Arc::new(tex));
+                                changed = true;
+                            }
+                            Err(e) => texture_error = Some(e),
+                        }
+                    }
+                }
+                if let Some(tex) = &s.texture {
+                    ui.label(RichText::new(format!("{}x{}", tex.image.w, tex.image.h)).color(TEXT_DIM).size(12.0));
+                    if ui.small_button("Clear").clicked() {
+                        s.texture = None;
+                        changed = true;
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
                 duplicate = ui.button("Duplicate").on_hover_text("Ctrl+D").clicked();
                 delete = ui.button(RichText::new("Delete").color(DANGER)).on_hover_text("Delete key").clicked();
             });
@@ -1373,6 +1530,9 @@ impl Modeler {
         }
         if delete {
             self.delete();
+        }
+        if let Some(e) = texture_error {
+            self.texture_status = Some(e);
         }
         if changed {
             self.stale = true;
@@ -1769,6 +1929,48 @@ mod tests {
         std::fs::write(out.join("NightglassRonin.rmodel.json"), serde_json::to_string_pretty(&project).unwrap()).unwrap();
         std::fs::write(out.join("NightglassRonin-icon.png"), icon.png().unwrap()).unwrap();
         std::fs::write(out.join("NightglassRonin.glb"), &files.iter().find(|f| f.0 == "model.glb").unwrap().1).unwrap();
+    }
+
+    /// A 2x2 picture: red, green / blue, white.
+    fn checker() -> Texture {
+        Texture::new(Image { w: 2, h: 2, rgba: vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255] })
+    }
+
+    #[test]
+    fn a_textured_box_shows_its_picture_on_its_front() {
+        // Seen from the front, a box's front face shows the picture upright: red top left, white bottom right.
+        let shape = Shape { texture: Some(std::sync::Arc::new(checker())), glow: true, ..Shape::new(Kind::Box, "Crate", [0.0, 0.0, 0.0], [20.0, 40.0, 40.0], [255, 255, 255]) };
+        let shapes = vec![(shape.clone(), mesh(&shape))];
+        let frame = render(&shapes, None, None, &Camera { yaw: 0.0, pitch: 0.0, reach: 30.0, target: [0.0; 3] }, 64);
+        let at = |x, y| frame.image.at(x, y);
+        let (top_left, bottom_right) = (at(18, 18), at(45, 45));
+        assert!(top_left[0] > 200 && top_left[1] < 60 && top_left[2] < 60, "red: {top_left:?}");
+        assert!(bottom_right.iter().take(3).all(|&c| c > 200), "white: {bottom_right:?}");
+        // Every shape has a coordinate for every vertex.
+        for kind in Kind::ALL {
+            let m = mesh(&Shape::new(kind, "x", [0.0; 3], [10.0; 3], [0, 0, 0]).mirrored());
+            assert_eq!(m.uvs.len(), m.positions.len(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_texture_goes_out_in_the_glb_and_comes_back() {
+        let shape = Shape { texture: Some(std::sync::Arc::new(checker())), ..Shape::new(Kind::Box, "Crate", [10.0, 0.0, 20.0], [20.0, 20.0, 20.0], [255, 255, 255]) };
+        let data = glb("Crate", &[shape.clone()], None).unwrap();
+        let json_len = u32::from_le_bytes(data[12..16].try_into().unwrap()) as usize;
+        let json: serde_json::Value = serde_json::from_slice(&data[20..20 + json_len]).unwrap();
+        assert_eq!(json["images"][0]["mimeType"], "image/png");
+        assert!(json["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"].is_u64());
+        let parts = crate::import::gltf(&data, None).unwrap();
+        let back = parts[0].texture.as_ref().expect("the picture came back");
+        assert_eq!(back, &checker().image);
+        assert_eq!(parts[0].uvs.len(), parts[0].positions.len());
+        assert_eq!(parts[0].color, [255, 255, 255]);
+        // And it survives a project save, as a PNG inside the JSON.
+        let project = Project { format: PROJECT_FORMAT, name: "Crate".into(), kind: "outfit".into(), rig: false, smooth: smooth(), shapes: shapes_from(&parts, false, false) };
+        let text = serde_json::to_string(&project).unwrap();
+        let again: Project = serde_json::from_str(&text).unwrap();
+        assert_eq!(again.shapes[0].texture.as_ref().unwrap().image, checker().image);
     }
 
     #[test]
