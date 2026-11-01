@@ -13,6 +13,34 @@ pub const RARITIES: [&str; 18] = [
     "shadow", "slurp", "starwars", "gaminglegends",
 ];
 pub const TEXTURE_MAX_BYTES: usize = 1 << 20;
+
+/// The audio formats a pack's `audio` payload may be (the server's `cosmetic_packs.rs` checks the same), by extension: MP3, Ogg (Vorbis or Opus), WAV, FLAC, M4A/AAC.
+pub const AUDIO_EXTENSIONS: [&str; 8] = ["mp3", "ogg", "oga", "opus", "wav", "flac", "m4a", "aac"];
+/// A whole song as WAV or FLAC is tens of MB; a long one more.
+pub const MAX_AUDIO_BYTES: usize = 64 * 1024 * 1024;
+
+/// What audio the bytes are, read from their start (never from the name): "mp3", "ogg", "wav", "flac", "m4a" or "aac".
+pub fn audio_format(data: &[u8]) -> Option<&'static str> {
+    let at = |i: usize, s: &[u8]| data.get(i..i + s.len()) == Some(s);
+    if at(0, b"ID3") || (data.len() > 2 && data[0] == 0xFF && data[1] & 0xE6 == 0xE2) {
+        // An ID3 tag, or an MPEG audio frame (sync bits, layer III or II).
+        Some("mp3")
+    } else if at(0, b"OggS") {
+        Some("ogg")
+    } else if at(0, b"RIFF") && at(8, b"WAVE") {
+        Some("wav")
+    } else if at(0, b"fLaC") {
+        Some("flac")
+    } else if at(4, b"ftyp") {
+        Some("m4a")
+    } else if data.len() > 2 && data[0] == 0xFF && data[1] & 0xF6 == 0xF0 {
+        // ADTS AAC.
+        Some("aac")
+    } else {
+        None
+    }
+}
+
 pub const TEXTURE_MAX_SIDE: u32 = 1024;
 
 /// The official item a kind is drawn on when a build has no assets of the pack's own.
@@ -21,6 +49,8 @@ pub fn default_base(kind: &str) -> &'static str {
         "outfit" => "AthenaCharacter:CID_005_Athena_Commando_M_Default",
         "pickaxe" => "AthenaPickaxe:DefaultPickaxe",
         "glider" => "AthenaGlider:DefaultGlider",
+        // The lobby music every Retrora player has (the server's own default).
+        "music" => "AthenaMusicPack:Retrora_Default",
         _ => "",
     }
 }
@@ -97,6 +127,21 @@ pub fn check(meta: &Meta, files: &[(String, Vec<u8>)]) -> Vec<String> {
         }
         if !files.iter().any(|(name, _)| name == &p.file) {
             problems.push(format!("{} is missing from the pack.", p.file));
+        }
+    }
+    let audio: Vec<&Payload> = meta.payloads.iter().filter(|p| p.kind == "audio").collect();
+    if audio.len() > 1 {
+        problems.push("At most one audio file per pack.".into());
+    }
+    if let Some((name, data)) = audio.first().and_then(|a| files.iter().find(|(n, _)| n == &a.file)) {
+        let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+        if !AUDIO_EXTENSIONS.contains(&ext.as_str()) {
+            problems.push(format!("The audio must be one of: {}.", AUDIO_EXTENSIONS.join(", ")));
+        } else if audio_format(data).is_none() {
+            problems.push("The audio file is not MP3, Ogg, WAV, FLAC or M4A/AAC inside.".into());
+        }
+        if data.len() > MAX_AUDIO_BYTES {
+            problems.push(format!("The audio is over {} MB.", MAX_AUDIO_BYTES / (1024 * 1024)));
         }
     }
     let textures: Vec<&Payload> = meta.payloads.iter().filter(|p| p.kind == "texture").collect();
@@ -210,5 +255,13 @@ mod tests {
         assert!(!check(&Meta { base: "CID_005".into(), ..meta() }, &ok).is_empty());
         assert!(!check(&Meta { payloads: vec![Payload { kind: "texture".into(), file: "../x.png".into(), material: None }], ..meta() }, &ok).is_empty());
         assert_eq!(png_size(&png(8, 4)), Some((8, 4)));
+        // A music pack's track: a real MP3 is fine; a renamed program, or a .mid, is not.
+        let music = |file: &str, data: &[u8]| {
+            let meta = Meta { kind: "music".into(), base: "AthenaMusicPack:MusicPack_000_Default".into(), payloads: vec![Payload { kind: "audio".into(), file: file.into(), material: None }], ..meta() };
+            check(&meta, &[(file.to_string(), data.to_vec())])
+        };
+        assert!(music("theme.mp3", b"ID3\x04\x00").is_empty(), "{:?}", music("theme.mp3", b"ID3\x04\x00"));
+        assert!(!music("theme.mp3", b"MZ\x90").is_empty());
+        assert!(!music("theme.mid", b"MThd").is_empty());
     }
 }

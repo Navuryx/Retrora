@@ -60,6 +60,7 @@ struct App {
     texture: Option<Picked>,
     icon: Option<Picked>,
     model: Option<Picked>,
+    audio: Option<Picked>,
 }
 
 impl App {
@@ -81,6 +82,7 @@ impl App {
             texture: None,
             icon: None,
             model: None,
+            audio: None,
         }
     }
 
@@ -92,6 +94,13 @@ impl App {
                 payloads.push(pack::Payload { kind: kind.into(), file: file.into(), material: None });
                 files.push((file.to_string(), p.data.clone()));
             }
+        }
+        // The audio keeps its own extension: the format is in the name as well as the bytes.
+        if let Some(p) = &self.audio {
+            let ext = p.path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            let file = format!("audio.{ext}");
+            payloads.push(pack::Payload { kind: "audio".into(), file: file.clone(), material: None });
+            files.push((file, p.data.clone()));
         }
         let base = if self.base.trim().is_empty() { pack::default_base(&self.kind).to_string() } else { self.base.trim().to_string() };
         let meta = pack::Meta {
@@ -228,6 +237,7 @@ impl App {
                             self.texture = take("texture");
                             self.icon = take("icon");
                             self.model = take("gltf");
+                            self.audio = take("audio");
                             self.kind = meta.kind.clone();
                             self.name = meta.name.clone();
                             self.description = meta.description.clone();
@@ -267,6 +277,7 @@ impl App {
             pick_row(ui, "Texture (PNG, 256, 512 or 1024 square)", &mut self.texture, "PNG", &["png"], &mut self.status);
             pick_row(ui, "Icon (PNG, optional)", &mut self.icon, "PNG", &["png"], &mut self.status);
             pick_row(ui, "Model (glTF .glb, optional)", &mut self.model, "glTF", &["glb"], &mut self.status);
+            pick_row(ui, "Audio (MP3, Ogg, WAV, FLAC, M4A)", &mut self.audio, "Audio", &pack::AUDIO_EXTENSIONS, &mut self.status);
         });
         let (meta, files) = self.pack_meta();
         let problems = pack::check(&meta, &files);

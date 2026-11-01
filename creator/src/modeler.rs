@@ -537,6 +537,67 @@ fn knight(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
     shapes
 }
 
+/// Nightglass Ronin, an original Retrora outfit: a charcoal coat with split tails and glowing teal trim, a wide travel hat, a teal
+/// scarf, one armoured shoulder, and a katana sheathed at the left hip with a glowing teal edge.
+pub fn ronin(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
+    const COAT: [u8; 3] = [50, 54, 68];
+    const DARK: [u8; 3] = [24, 25, 30];
+    const TEAL: [u8; 3] = [40, 220, 200];
+    const DEEP_TEAL: [u8; 3] = [18, 104, 104];
+    const HAT: [u8; 3] = [66, 58, 46];
+    const STEEL: [u8; 3] = [120, 128, 140];
+    let mut shapes = base_body(skeleton);
+    let at = |shapes: &[Shape], name: &str, fallback: [f32; 3]| shapes.iter().find(|s| s.name == name).map_or(fallback, |s| s.position);
+    let head = at(&shapes, "Head", [0.0, 0.0, 164.0]);
+    let chest = shapes.iter().find(|s| s.name == "Chest").cloned();
+    let hips = at(&shapes, "Hips", [0.0, 0.0, 99.0]);
+    let shoulder = skeleton.and_then(|s| s.at("upperarm_r")).map_or([0.0, 21.0, 141.0], |p| [p[0], p[1] + 4.0, p[2] + 7.0]);
+    let thigh = shapes.iter().find(|s| s.name == "Thigh").map_or([0.0, 9.5, 72.0], |s| s.position);
+    // The sheath at the left hip, and points along it (its axis points forward and up at 50 degrees).
+    let sheath = [hips[0] - 6.0, -hips[1] - 19.0, hips[2] - 4.0];
+    let (sp, cp) = 50f32.to_radians().sin_cos();
+    let along = |d: f32| [sheath[0] + sp * d, sheath[1], sheath[2] + cp * d];
+    for s in &mut shapes {
+        s.color = match s.name.as_str() {
+            "Head" | "Neck" => s.color,
+            "Hand" => DARK,
+            "Foot" => [20, 20, 24],
+            "Thigh" | "Shin" | "Hips" => [30, 31, 38],
+            _ => COAT,
+        };
+    }
+    // The coat over the chest: the chest's own box, a little bigger, so it bends as the chest does.
+    let mut coat = Shape::new(Kind::Box, "Coat", [1.0, 0.0, 126.0], [26.0, 38.0, 36.0], COAT).tapered(1.1);
+    if let Some(c) = &chest {
+        coat = Shape { name: "Coat".into(), color: COAT, size: [c.size[0] + 3.0, c.size[1] + 3.0, c.size[2] + 2.0], ..c.clone() };
+    }
+    let trim_y = coat.size[1] / 2.0 * 0.45;
+    let stiff = |s: Shape, bone: &str| Shape { bone: skeleton.map(|_| bone.to_string()), bend: false, ..s };
+    shapes.extend([
+        coat,
+        // Split tails hang behind each leg from the hips to the knees, and swing with them.
+        Shape { bone: skeleton.map(|_| "thigh_r".to_string()), ..Shape::new(Kind::Wedge, "Coat tail", [thigh[0] - 9.0, thigh[1] + 1.0, hips[2] - 24.0], [5.0, 18.0, 52.0], COAT).turned([0.0, 8.0, 180.0]).tapered(1.25).mirrored() },
+        stiff(Shape::new(Kind::Box, "Coat trim", [head[0] + 13.0, trim_y, hips[2] + 26.0], [1.2, 2.0, 44.0], TEAL).glowing().mirrored(), "spine_03"),
+        Shape::new(Kind::Box, "Belt", [hips[0], hips[1], hips[2] + 9.0], [25.0, 35.0, 6.0], DARK),
+        Shape::new(Kind::Box, "Belt clasp", [hips[0] + 12.8, hips[1], hips[2] + 9.0], [1.0, 6.0, 4.0], TEAL).glowing(),
+        Shape::new(Kind::Ring, "Scarf", [head[0] - 1.0, head[1], head[2] - 15.0], [22.0, 22.0, 9.0], DEEP_TEAL),
+        Shape::new(Kind::Wedge, "Scarf tail", [head[0] - 12.0, head[1] - 6.0, head[2] - 30.0], [3.0, 9.0, 30.0], DEEP_TEAL).turned([4.0, 10.0, 180.0]),
+        Shape::new(Kind::Sphere, "Shoulder guard", shoulder, [20.0, 19.0, 11.0], STEEL),
+        Shape::new(Kind::Box, "Guard edge", [shoulder[0], shoulder[1] + 2.0, shoulder[2] - 3.0], [21.0, 15.0, 1.5], TEAL).glowing(),
+        // The hat sits on the head and stays stiff.
+        stiff(Shape::new(Kind::Cone, "Travel hat", [head[0], head[1], head[2] + 13.0], [64.0, 64.0, 16.0], HAT).tapered(0.9), "head"),
+        stiff(Shape::new(Kind::Ring, "Hat band", [head[0], head[1], head[2] + 8.5], [28.0, 28.0, 4.0], TEAL).glowing(), "head"),
+        // The katana, sheathed at the left hip with its hilt forward and up, a glowing teal edge along the scabbard. Worn, not held:
+        // the game's poses turn the hand, and a blade held up out of it ends inside the coat.
+        stiff(Shape::new(Kind::Box, "Sheath", sheath, [4.0, 3.0, 62.0], DARK).turned([0.0, 50.0, 0.0]), "pelvis"),
+        stiff(Shape::new(Kind::Box, "Sheath glow", [sheath[0], sheath[1] - 1.8, sheath[2]], [1.0, 0.6, 58.0], TEAL).turned([0.0, 50.0, 0.0]).glowing(), "pelvis"),
+        stiff(Shape::new(Kind::Ring, "Hilt guard", along(31.0), [9.0, 9.0, 2.5], STEEL).turned([0.0, 50.0, 0.0]), "pelvis"),
+        stiff(Shape::new(Kind::Cylinder, "Hilt", along(39.0), [3.2, 3.2, 15.0], DARK).turned([0.0, 50.0, 0.0]), "pelvis"),
+        stiff(Shape::new(Kind::Sphere, "Hilt cap", along(47.0), [3.8, 3.8, 3.0], TEAL).turned([0.0, 50.0, 0.0]).glowing(), "pelvis"),
+    ]);
+    shapes
+}
+
 /// A pickaxe: handle, head and a glowing gem.
 fn pickaxe() -> Vec<Shape> {
     vec![
@@ -1082,7 +1143,7 @@ impl Modeler {
             ui.label(RichText::new("Start from").color(TEXT_DIM));
             egui::ComboBox::from_id_salt("model-preset").selected_text("a preset").show_ui(ui, |ui| {
                 let mut pick = None;
-                for label in ["Plain body", "Knight", "Pickaxe", "Empty"] {
+                for label in ["Plain body", "Knight", "Nightglass Ronin", "Pickaxe", "Empty"] {
                     if ui.selectable_label(false, label).clicked() {
                         pick = Some(label);
                     }
@@ -1092,6 +1153,7 @@ impl Modeler {
                     let shapes = match label {
                         "Plain body" => base_body(skeleton),
                         "Knight" => knight(skeleton),
+                        "Nightglass Ronin" => ronin(skeleton),
                         "Pickaxe" => pickaxe(),
                         _ => Vec::new(),
                     };
@@ -1345,7 +1407,9 @@ impl Modeler {
         // Screenshot runs (`RETRORA_CREATOR_POSE=Jog`) start rigged as the knight, in that pose.
         if let Ok(label) = std::env::var("RETRORA_CREATOR_POSE") {
             if let Some(i) = crate::rig::POSES.iter().position(|(l, _)| l.eq_ignore_ascii_case(&label)) {
-                self.project.shapes = knight(self.skeleton.as_ref());
+                // `RETRORA_CREATOR_PRESET=ronin` for the Nightglass Ronin; the knight otherwise.
+                let ronin_wanted = std::env::var("RETRORA_CREATOR_PRESET").is_ok_and(|p| p.eq_ignore_ascii_case("ronin"));
+                self.project.shapes = if ronin_wanted { ronin(self.skeleton.as_ref()) } else { knight(self.skeleton.as_ref()) };
                 // `RETRORA_CREATOR_IMPORT=<file>`: that model instead, fitted to the player and stood on the floor.
                 if let Some(parts) = std::env::var_os("RETRORA_CREATOR_IMPORT").and_then(|f| crate::import::read(std::path::Path::new(&f)).ok()) {
                     self.project.shapes = shapes_from(&parts, true, true);
@@ -1355,7 +1419,8 @@ impl Modeler {
                 self.set_pose(i + 1, status);
                 self.time = 0.4;
                 self.playing = false;
-                self.show_bones = true;
+                // A preset is shown as it looks; the knight with its bones.
+                self.show_bones = !ronin_wanted;
                 if let Some(smooth) = std::env::var("RETRORA_CREATOR_SMOOTH").ok().and_then(|v| v.parse().ok()) {
                     // Comparing smoothing: the legs from the side, no bones.
                     self.project.smooth = smooth;
@@ -1663,6 +1728,47 @@ mod tests {
         assert_eq!(back, project);
         let again: Vec<Mesh> = back.shapes.iter().map(mesh).collect();
         assert_eq!(again[3].positions, meshes[3].positions);
+    }
+
+    #[test]
+    fn the_ronin_is_rigged_whole_and_makes_a_valid_pack() {
+        let skeleton = crate::rig::tests::skeleton();
+        let shapes = ronin(Some(&skeleton));
+        for s in &shapes {
+            assert!(s.size.iter().all(|&v| v > 0.0) && s.position.iter().all(|v| v.is_finite()), "{}", s.name);
+            assert!(!mesh(s).indices.is_empty(), "{} has no triangles", s.name);
+        }
+        let hilt = shapes.iter().find(|s| s.name == "Hilt").unwrap();
+        assert!(!hilt.bend);
+        assert_eq!(skeleton.names[crate::rig::bones_of(&skeleton, hilt).0], "pelvis");
+        assert!(hilt.position[1] < 0.0 && hilt.position[0] > 0.0, "worn on the left, hilt forward: {:?}", hilt.position);
+        let tail = shapes.iter().find(|s| s.name == "Coat tail").unwrap();
+        let (own, other) = crate::rig::bones_of(&skeleton, tail);
+        assert_eq!((skeleton.names[own].as_str(), skeleton.names[other].as_str()), ("thigh_r", "thigh_l"));
+        let project = Project { format: PROJECT_FORMAT, name: "Nightglass Ronin".into(), kind: "outfit".into(), rig: true, smooth: smooth(), shapes };
+        let (meta, files) = pack_files(&project, Some((&skeleton, 8.0)), "", "epic", &Image::solid(64, 64, [0, 0, 0, 0])).unwrap();
+        assert!(pack::check(&meta, &files).is_empty(), "{:?}", pack::check(&meta, &files));
+    }
+
+    /// Writes the Nightglass Ronin as a project and an upload-ready pack, rigged to this PC's 1.8.1 skeleton, into
+    /// `RETRORA_CREATOR_OUT` (a folder).
+    #[test]
+    #[ignore]
+    fn write_the_ronin() {
+        let Some(out) = std::env::var_os("RETRORA_CREATOR_OUT") else { return };
+        let out = std::path::PathBuf::from(out);
+        let paks = crate::paks::Paks::open(&crate::paks::find_181().expect("an installed 1.8.1")).unwrap();
+        let skeleton = crate::rig::Skeleton::read(&paks).unwrap();
+        let project = Project { format: PROJECT_FORMAT, name: "Nightglass Ronin".into(), kind: "outfit".into(), rig: true, smooth: smooth(), shapes: ronin(Some(&skeleton)) };
+        let meshes: Vec<(Shape, Mesh)> = project.shapes.iter().map(|s| (s.clone(), mesh(s))).collect();
+        let icon = render(&meshes, None, None, &Camera { yaw: 0.45, pitch: -0.1, reach: 105.0, target: [0.0, 0.0, 100.0] }, 256).image;
+        let description = "A wandering blade of the night. Charcoal coat, teal glass edge.";
+        let (meta, files) = pack_files(&project, Some((&skeleton, project.smooth)), description, "epic", &icon).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        pack::write(&out.join("NightglassRonin.zip"), &meta, &files).unwrap();
+        std::fs::write(out.join("NightglassRonin.rmodel.json"), serde_json::to_string_pretty(&project).unwrap()).unwrap();
+        std::fs::write(out.join("NightglassRonin-icon.png"), icon.png().unwrap()).unwrap();
+        std::fs::write(out.join("NightglassRonin.glb"), &files.iter().find(|f| f.0 == "model.glb").unwrap().1).unwrap();
     }
 
     #[test]
