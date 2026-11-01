@@ -1,0 +1,70 @@
+# Retrora - build output and local runtime state.
+#
+# Two separate things live under `data/`, which is why the patterns below are not just "/data":
+#   * `server/src/main.rs::data_dir()` defaults to `./data`, so running the server from the repo
+#     root recreates `signing.key`, `retrora.db*` and `builds/` here on every single run. Deleting
+#     them achieves nothing; ignoring them is the fix.
+#   * `tools/extract_cosmetics.py` writes the per-build content it reads out of a build's paks.
+#     The two that carry real data are kept - see the negations below.
+
+# Build output
+/target/
+/target-*/
+
+# The server's runtime directory.
+/data/*
+!/data/cosmetics-1.8.1.json
+!/data/banners-1.8.1.json
+
+# Credentials. Rule 1: never store or commit these. `signing.key` is regenerated on first run, and
+# `secrets.dat` holds account secrets - both are listed here by name as well as by extension so that
+# moving one does not silently un-ignore it.
+/data/signing.key
+signing.key
+secrets.dat
+*.key
+*.pem
+*.p12
+*.pfx
+
+# SQLite, in whatever directory it is pointed at.
+*.db
+*.db-shm
+*.db-wal
+
+# Editor and OS noise
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+*.swp
+*~
+
+# Python bytecode from tools/
+__pycache__/
+*.py[cod]
+
+# Logs written beside the binaries
+*.log
+tools/build-backup/target
+installer/target
+
+# Xbox UWP package: downloaded dependencies, intermediates and signed output
+/xbox/.deps/
+/xbox/.build/
+/xbox/out/
+
+/discord-bots/retrora-bot/cookies.txt
+
+# Server environment files and account lists hold real credentials; the examples are kept.
+*.env
+!*.env.example
+accounts.txt
+
+# Build output and bundled tools under qa/ (the evidence itself, screenshots and notes, is kept):
+# per-run cargo targets, debug symbols, a downloaded headless browser and the publish tarballs.
+/qa/*-target/
+/qa/**/target/
+/qa/browser-runtime/
+/qa/publish-*/
+*.pdb

@@ -7870,3 +7870,14 @@ Lighting correction in source: compiled M_TransylvaniaFlame description explicit
   - `RETRORA_CREATOR_PRESET=ronin` (with `RETRORA_CREATOR_POSE`) opens on it, bones hidden.
 - Checked: creator 27 passed; server `cosmetic` tests 26 passed (new: audio known by its bytes, bad audio manifests refused,
   the default music is a known base). The Ronin was captured in Idle and Jog. Not uploaded; nothing in-game draws model packs.
+
+## Claude: git ignores secrets and QA build output; Skin Studio preview unmirrored (2026-11-01, later)
+
+- `.gitignore`: `*.env` (keeping `*.env.example`), `accounts.txt`, `*.pdb`, and under `qa/` the per-run cargo targets
+  (`/qa/*-target/`, `/qa/**/target/`), the downloaded headless browser (`/qa/browser-runtime/`) and the publish tarballs
+  (`/qa/publish-*/`). The QA screenshots, notes and scripts stay visible. Checked with `git check-ignore`: `deploy/pc/server.env`,
+  `deploy/vps/server.env` and `dist/Retrora/accounts.txt` are now ignored; nothing already committed matches the new rules.
+  `.gitignore` itself was untracked until this commit.
+- `skin::render` drew outfits mirrored (its depth was the turn's -y, a reflection). Depth is now +y and yaw 0 is the front
+  (`studio.rs` starts there). New test `the_front_view_is_not_a_mirror`: the outfit's left (+X) is on the picture's right.
+  Pack icons saved before this were mirrored too. Captured on Renegade Raider in the release exe. Private copy updated.

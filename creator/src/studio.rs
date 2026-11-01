@@ -60,7 +60,8 @@ impl Default for Studio {
             preview: None,
             preview_stale: true,
             preview_side: 320,
-            yaw: std::f32::consts::PI,
+            // The front (`skin::render`).
+            yaw: 0.0,
             pitch: 0.0,
             undo: Vec::new(),
             last: None,

@@ -422,7 +422,7 @@ pub fn recolor(img: &mut Image, original: &Image, from: [u8; 3], to: [u8; 3], to
 // ---- The preview ----------------------------------------------------------------------------------------------------------------
 
 /// Draws the outfit into a `size` square, turned by `yaw` and tilted by `pitch` (radians), lit from the viewer, with a z-buffer.
-/// The background is transparent, so the same picture is the pack's icon.
+/// Yaw 0 is the front. The background is transparent, so the same picture is the pack's icon.
 pub fn render(model: &Model, yaw: f32, pitch: f32, size: usize) -> Image {
     let mut img = Image::solid(size, size, [0, 0, 0, 0]);
     let mut depth = vec![f32::MIN; size * size];
@@ -443,7 +443,8 @@ pub fn render(model: &Model, yaw: f32, pitch: f32, size: usize) -> Image {
             .iter()
             .map(|&p| {
                 let v = view(p);
-                [size as f32 / 2.0 + v[0] * scale, size as f32 / 2.0 - v[2] * scale, -v[1]]
+                // Nearer is +y: a turn, not a mirror (with -y the outfit's left showed on the left, as in a mirror).
+                [size as f32 / 2.0 + v[0] * scale, size as f32 / 2.0 - v[2] * scale, v[1]]
             })
             .collect();
         let light: Vec<f32> = part.normals.iter().map(|&n| 0.35 + 0.65 * (-turn(n)).abs().min(1.0)).collect();
@@ -613,12 +614,12 @@ mod tests {
             let layer = &mut model.layers[main];
             let changed = recolor(&mut layer.painted, &layer.original.clone(), [target[0], target[1], target[2]], [120, 60, 220], 0.2);
             let started = std::time::Instant::now();
-            let front = render(&model, std::f32::consts::PI, 0.0, 360);
+            let front = render(&model, 0.0, 0.0, 360);
             println!("  recoloured {changed} pixels; rendered 360 in {:?}", started.elapsed());
             std::fs::write(out.join(format!("{id}-front.png")), front.png().unwrap()).unwrap();
-            std::fs::write(out.join(format!("{id}-side.png")), render(&model, std::f32::consts::PI * 1.5, 0.2, 360).png().unwrap()).unwrap();
+            std::fs::write(out.join(format!("{id}-side.png")), render(&model, std::f32::consts::FRAC_PI_2, 0.2, 360).png().unwrap()).unwrap();
             std::fs::write(out.join(format!("{id}-texture.png")), model.layers[main].painted.png().unwrap()).unwrap();
-            let (meta, files) = pack_files(&model, &format!("{} Remix", outfit.name), "", "epic", &render(&model, std::f32::consts::PI, 0.0, 256)).unwrap();
+            let (meta, files) = pack_files(&model, &format!("{} Remix", outfit.name), "", "epic", &render(&model, 0.0, 0.0, 256)).unwrap();
             assert!(pack::check(&meta, &files).is_empty(), "{:?}", pack::check(&meta, &files));
         }
     }
@@ -647,6 +648,27 @@ mod tests {
         let (meta, files) = pack_files(&model, "Green", "", "rare", &img).unwrap();
         assert!(pack::check(&meta, &files).is_empty(), "{:?}", pack::check(&meta, &files));
         assert_eq!(meta.base, "AthenaCharacter:CID_X");
+    }
+
+    #[test]
+    fn the_front_view_is_not_a_mirror() {
+        // A small square on the outfit's left (+X in the mesh, facing +Y) shows on the viewer's right, as when facing someone.
+        let square = |x: f32| Part {
+            positions: vec![[x - 5.0, 0.0, -5.0], [x + 5.0, 0.0, -5.0], [x + 5.0, 0.0, 5.0], [x - 5.0, 0.0, 5.0]],
+            normals: vec![[0.0, 1.0, 0.0]; 4],
+            uvs: vec![[0.0, 0.0]; 4],
+            triangles: vec![(None, [0, 1, 2]), (None, [0, 2, 3])],
+        };
+        let model = Model {
+            outfit: Outfit { template: "AthenaCharacter:CID_X".into(), name: "X".into(), meshes: vec![], parts: vec![] },
+            parts: vec![square(40.0)],
+            layers: vec![],
+            center: [0.0; 3],
+            radius: 60.0,
+        };
+        let img = render(&model, 0.0, 0.0, 64);
+        let lit = |x0: usize, x1: usize| (x0..x1).any(|x| img.at(x, 32)[3] == 255);
+        assert!(lit(40, 64) && !lit(0, 24), "the left of the outfit is on the right of the picture");
     }
 }
 
