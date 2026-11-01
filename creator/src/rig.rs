@@ -333,6 +333,15 @@ pub fn grip(skeleton: &Skeleton, pose: &[Joint]) -> Option<Joint> {
     }
 }
 
+/// The `backpack` socket in `pose` (on `spine_05`, in the middle of the chest; its axes are the Model Maker's), where a back
+/// bling hangs. Without the socket, the bone itself.
+pub fn back(skeleton: &Skeleton, pose: &[Joint]) -> Option<Joint> {
+    match skeleton.sockets.get("backpack") {
+        Some((bone, local)) => skeleton.index(bone).and_then(|b| pose.get(b)).map(|parent| pose::compose(*parent, *local)),
+        None => ["spine_05", "spine_04"].iter().find_map(|b| skeleton.index(b)).and_then(|b| pose.get(b)).copied(),
+    }
+}
+
 /// How far each glider grip sits from the bar's middle (the Model Maker's ±Y), in cm.
 pub const GLIDER_GRIP: f32 = 25.0;
 
@@ -732,5 +741,6 @@ pub mod tests {
         }
     }
 }
+
 
 

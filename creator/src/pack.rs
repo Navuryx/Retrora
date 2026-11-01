@@ -49,6 +49,8 @@ pub fn default_base(kind: &str) -> &'static str {
         "outfit" => "AthenaCharacter:CID_005_Athena_Commando_M_Default",
         "pickaxe" => "AthenaPickaxe:DefaultPickaxe",
         "glider" => "AthenaGlider:DefaultGlider",
+        // The first back bling (Season 2), which the server knows.
+        "backpack" => "AthenaBackpack:BID_001_BlueSquire",
         // The lobby music every Retrora player has (the server's own default).
         "music" => "AthenaMusicPack:Retrora_Default",
         _ => "",

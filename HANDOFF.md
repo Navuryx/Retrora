@@ -7920,3 +7920,17 @@ Lighting correction in source: compiled M_TransylvaniaFlame description explicit
     edge, stripes, tail fin). `RETRORA_CREATOR_PRESET=pickaxe|glider` opens on them.
 - Checked: creator 32 passed (new: a pickaxe's origin lands in the hand, a glider's grips straddle the middle of the hands on
   their line, right grip on the right). The release exe captured the pickaxe in Pickaxe swing and the glider in Glide.
+
+## Claude: Model Maker back blings (2026-11-01, later)
+
+- Owner: "Back blings". `modeler::Space::Back` (kind `backpack`): made around the skeleton's `backpack` socket, measured on
+  this PC's 1.8.1: on `spine_05`, in the middle of the chest (model space (-2.7, 0, 124)), its axes the Model Maker's own, so
+  the back's surface is about 12 cm behind the origin (-X). Previewed on the player (`rig::back`, falling back to `spine_05`),
+  starting in Jog; the body drawn solid under it.
+  - `pack::default_base("backpack")` = `AthenaBackpack:BID_001_BlueSquire` (Season 2's first back bling); the server knows it
+    (asserted in `cosmetic_packs.rs`'s `audio_is_known_by_its_bytes`, uncommitted with the rest of that file). "Save as a pack"
+    now offers backpack.
+  - Preset (original): "Back bling", a traveller's satchel with a flap and buckle, shoulder straps, a rolled blanket on top and
+    a glowing lantern. `RETRORA_CREATOR_PRESET=backpack` opens on it from behind.
+- Checked: creator 33 passed (new: the satchel hangs behind the back, and its pack passes the server's checks with that base);
+  server `audio_is_known_by_its_bytes` passes. The release exe captured it on the jogging player. Private copy updated.

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub const PROJECT_FORMAT: u32 = 1;
 const UNDO_STEPS: usize = 64;
 /// What a model pack can be: the kinds that have an official base to fall back on.
-const MODEL_KINDS: [&str; 3] = ["outfit", "pickaxe", "glider"];
+const MODEL_KINDS: [&str; 4] = ["outfit", "backpack", "pickaxe", "glider"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -718,14 +718,34 @@ pub enum Space {
     Worn,
     Hand,
     Glider,
+    Back,
 }
 
 pub fn space(kind: &str) -> Space {
     match kind {
         "pickaxe" => Space::Hand,
         "glider" => Space::Glider,
+        "backpack" => Space::Back,
         _ => Space::Worn,
     }
+}
+
+/// A back bling, made as the game hangs one: the origin is the `backpack` socket in the middle of the chest, the back's surface
+/// about 12 cm behind it (-X). An original design: a traveller's satchel with a rolled blanket on top and a glowing lantern.
+fn back_bling() -> Vec<Shape> {
+    const LEATHER: [u8; 3] = [112, 72, 44];
+    const STRAP: [u8; 3] = [60, 40, 26];
+    vec![
+        Shape::new(Kind::Box, "Satchel", [-20.0, 0.0, -6.0], [14.0, 28.0, 32.0], LEATHER).tapered(0.92),
+        Shape::new(Kind::Box, "Flap", [-27.4, 0.0, 2.0], [1.4, 26.0, 16.0], [96, 60, 36]),
+        Shape::new(Kind::Box, "Buckle", [-28.3, 0.0, -4.0], [0.8, 5.0, 4.0], [200, 170, 80]),
+        Shape::new(Kind::Box, "Strap", [-6.0, 10.0, 4.0], [26.0, 3.0, 2.0], STRAP).turned([0.0, -35.0, 0.0]).mirrored(),
+        Shape::new(Kind::Cylinder, "Blanket roll", [-19.0, 0.0, 15.0], [10.0, 10.0, 34.0], [150, 40, 50]).turned([90.0, 0.0, 0.0]),
+        Shape::new(Kind::Ring, "Roll tie", [-19.0, 9.0, 15.0], [11.5, 11.5, 2.0], STRAP).turned([90.0, 0.0, 0.0]).mirrored(),
+        Shape::new(Kind::Cylinder, "Lantern", [-24.0, -17.0, -18.0], [6.0, 6.0, 8.0], [255, 200, 90]).glowing(),
+        Shape::new(Kind::Cone, "Lantern cap", [-24.0, -17.0, -12.5], [7.5, 7.5, 4.0], [70, 70, 76]),
+        Shape::new(Kind::Ring, "Lantern hook", [-24.0, -17.0, -9.5], [3.0, 3.0, 1.0], [70, 70, 76]).turned([90.0, 0.0, 0.0]),
+    ]
 }
 
 // ---- Drawing --------------------------------------------------------------------------------------------------------------------
@@ -1188,6 +1208,7 @@ impl Modeler {
             let pose = match space(&self.project.kind) {
                 Space::Hand => crate::rig::POSES.iter().position(|p| p.0 == "Pickaxe swing"),
                 Space::Glider => crate::rig::POSES.iter().position(|p| p.0 == "Glide"),
+                Space::Back => crate::rig::POSES.iter().position(|p| p.0 == "Jog"),
                 Space::Worn => None,
             };
             if let Some(i) = pose {
@@ -1342,7 +1363,7 @@ impl Modeler {
             ui.label(RichText::new("Start from").color(TEXT_DIM));
             egui::ComboBox::from_id_salt("model-preset").selected_text("a preset").show_ui(ui, |ui| {
                 let mut pick = None;
-                for label in ["Plain body", "Knight", "Nightglass Ronin", "Pickaxe", "Glider", "Empty"] {
+                for label in ["Plain body", "Knight", "Nightglass Ronin", "Pickaxe", "Glider", "Back bling", "Empty"] {
                     if ui.selectable_label(false, label).clicked() {
                         pick = Some(label);
                     }
@@ -1355,13 +1376,15 @@ impl Modeler {
                         "Nightglass Ronin" => ronin(skeleton),
                         "Pickaxe" => pickaxe(),
                         "Glider" => glider(),
+                        "Back bling" => back_bling(),
                         _ => Vec::new(),
                     };
-                    let rigged = skeleton.is_some() && !matches!(label, "Pickaxe" | "Glider" | "Empty");
+                    let rigged = skeleton.is_some() && !matches!(label, "Pickaxe" | "Glider" | "Back bling" | "Empty");
                     self.replace(shapes);
                     self.project.kind = match label {
                         "Pickaxe" => "pickaxe".into(),
                         "Glider" => "glider".into(),
+                        "Back bling" => "backpack".into(),
                         _ => "outfit".into(),
                     };
                     self.project.rig = rigged;
@@ -1455,9 +1478,13 @@ impl Modeler {
             let item = space(&self.project.kind);
             let frame = match (&self.skeleton, item) {
                 // A pickaxe or glider on the player: the body solid and posed, the item where the game would hold it.
-                (Some(skeleton), Space::Hand | Space::Glider) if self.on_player => {
+                (Some(skeleton), Space::Hand | Space::Glider | Space::Back) if self.on_player => {
                     let joints = pose.clone().unwrap_or_else(|| skeleton.rest.clone());
-                    let at = if item == Space::Hand { crate::rig::grip(skeleton, &joints) } else { crate::rig::glider_place(skeleton, &joints) };
+                    let at = match item {
+                        Space::Hand => crate::rig::grip(skeleton, &joints),
+                        Space::Glider => crate::rig::glider_place(skeleton, &joints),
+                        _ => crate::rig::back(skeleton, &joints),
+                    };
                     let shapes: Vec<(Shape, Mesh)> = match at {
                         Some(at) => self.meshes.iter().map(|(s, m)| (s.clone(), crate::rig::placed(m, at))).collect(),
                         None => self.meshes.clone(),
@@ -1661,13 +1688,18 @@ impl Modeler {
                     "ronin" => ronin(self.skeleton.as_ref()),
                     "pickaxe" => pickaxe(),
                     "glider" => glider(),
+                    "backpack" => back_bling(),
                     _ => knight(self.skeleton.as_ref()),
                 };
-                if matches!(preset.as_str(), "pickaxe" | "glider") {
+                if matches!(preset.as_str(), "pickaxe" | "glider" | "backpack") {
                     self.project.kind = preset.clone();
                     self.last_kind = preset.clone();
                     self.camera.target = [0.0, 0.0, if preset == "glider" { 150.0 } else { 100.0 }];
                     self.camera.reach = if preset == "glider" { 150.0 } else { 110.0 };
+                    // A back bling is seen from behind, over the shoulder.
+                    if preset == "backpack" {
+                        self.camera.yaw = std::f32::consts::PI - 0.6;
+                    }
                 }
                 // `RETRORA_CREATOR_IMPORT=<file>`: that model instead, fitted to the player and stood on the floor.
                 if let Some(parts) = std::env::var_os("RETRORA_CREATOR_IMPORT").and_then(|f| crate::import::read(std::path::Path::new(&f)).ok()) {
@@ -1743,14 +1775,18 @@ impl Modeler {
                     return;
                 }
             } else {
-                let label = if item == Space::Hand { "Show it in the player's hand" } else { "Show it over the player, gliding" };
+                let label = match item {
+                    Space::Hand => "Show it in the player's hand",
+                    Space::Glider => "Show it over the player, gliding",
+                    _ => "Show it on the player's back",
+                };
                 if ui.checkbox(&mut self.on_player, label).changed() {
                     self.stale = true;
                 }
-                ui.label(RichText::new(if item == Space::Hand {
-                    "Make it upright: the hand holds it at the middle of the view (0, 0, 0), the handle runs up, the head points forward."
-                } else {
-                    "Make it upright: the hands hold the bar at 25 cm either side of the middle (0, 0, 0), the wing above."
+                ui.label(RichText::new(match item {
+                    Space::Hand => "Make it upright: the hand holds it at the middle of the view (0, 0, 0), the handle runs up, the head points forward.",
+                    Space::Glider => "Make it upright: the hands hold the bar at 25 cm either side of the middle (0, 0, 0), the wing above.",
+                    _ => "The middle of the view (0, 0, 0) is inside the chest; the back is about 12 cm behind it. Build behind that, facing back.",
                 }).color(TEXT_DIM).size(12.0));
                 if !self.on_player {
                     return;
@@ -2088,6 +2124,22 @@ mod tests {
         let text = serde_json::to_string(&project).unwrap();
         let again: Project = serde_json::from_str(&text).unwrap();
         assert_eq!(again.shapes[0].texture.as_ref().unwrap().image, checker().image);
+    }
+
+    #[test]
+    fn a_back_bling_hangs_behind_the_chest_and_makes_a_valid_pack() {
+        let s = crate::rig::tests::skeleton();
+        // No socket in the small skeleton: it hangs from the top spine bone it has.
+        let at = crate::rig::back(&s, &s.rest).unwrap();
+        let shapes = back_bling();
+        let satchel = shapes.iter().find(|x| x.name == "Satchel").unwrap();
+        let placed = crate::rig::placed(&mesh(satchel), at);
+        let spine = s.at("spine_04").unwrap();
+        assert!(placed.positions.iter().all(|p| p[0] < spine[0] - 10.0), "the satchel is behind the back");
+        let project = Project { format: PROJECT_FORMAT, name: "Lantern Pack".into(), kind: "backpack".into(), rig: false, smooth: smooth(), shapes };
+        let (meta, files) = pack_files(&project, None, "", "rare", &Image::solid(64, 64, [0, 0, 0, 0])).unwrap();
+        assert_eq!(meta.base, "AthenaBackpack:BID_001_BlueSquire");
+        assert!(pack::check(&meta, &files).is_empty(), "{:?}", pack::check(&meta, &files));
     }
 
     #[test]
