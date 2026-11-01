@@ -424,6 +424,28 @@ pub fn recolor(img: &mut Image, original: &Image, from: [u8; 3], to: [u8; 3], to
 /// Draws the outfit into a `size` square, turned by `yaw` and tilted by `pitch` (radians), lit from the viewer, with a z-buffer.
 /// Yaw 0 is the front. The background is transparent, so the same picture is the pack's icon.
 pub fn render(model: &Model, yaw: f32, pitch: f32, size: usize) -> Image {
+    render_hits(model, yaw, pitch, size).0
+}
+
+/// What a pixel of the preview shows: a texture (its layer) at a texture coordinate, wrapped into 0..1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub layer: usize,
+    pub u: f32,
+    pub v: f32,
+}
+
+impl Hit {
+    /// The texel this is on its layer's texture.
+    pub fn pixel(&self, img: &Image) -> (f32, f32) {
+        (self.u * img.w as f32, self.v * img.h as f32)
+    }
+}
+
+/// `render`, and for every pixel the texture point it shows (`None`: background, or a part with no texture). Painting on the
+/// preview paints there.
+pub fn render_hits(model: &Model, yaw: f32, pitch: f32, size: usize) -> (Image, Vec<Option<Hit>>) {
+    let mut hits: Vec<Option<Hit>> = vec![None; size * size];
     let mut img = Image::solid(size, size, [0, 0, 0, 0]);
     let mut depth = vec![f32::MIN; size * size];
     let (sy, cy, sp, cp) = (yaw.sin(), yaw.cos(), pitch.sin(), pitch.cos());
@@ -473,8 +495,9 @@ pub fn render(model: &Model, yaw: f32, pitch: f32, size: usize) -> Image {
                     if z <= depth[k] {
                         continue;
                     }
-                    let colour = match layer.and_then(|l| model.layers.get(l)) {
-                        Some(l) => {
+                    let mut hit = None;
+                    let colour = match layer.and_then(|l| model.layers.get(l).map(|tex| (l, tex))) {
+                        Some((index, l)) => {
                             let u = w0 * part.uvs[a][0] + w1 * part.uvs[b][0] + w2 * part.uvs[c][0];
                             let v = w0 * part.uvs[a][1] + w1 * part.uvs[b][1] + w2 * part.uvs[c][1];
                             let s = l.painted.sample(u, v);
@@ -482,11 +505,13 @@ pub fn render(model: &Model, yaw: f32, pitch: f32, size: usize) -> Image {
                             if s[3] < 96 {
                                 continue;
                             }
+                            hit = Some(Hit { layer: index, u: u - u.floor(), v: v - v.floor() });
                             s
                         }
                         None => [150, 150, 160, 255],
                     };
                     depth[k] = z;
+                    hits[k] = hit;
                     let lit = w0 * light[a] + w1 * light[b] + w2 * light[c];
                     let i = k * 4;
                     for ch in 0..3 {
@@ -497,7 +522,7 @@ pub fn render(model: &Model, yaw: f32, pitch: f32, size: usize) -> Image {
             }
         }
     }
-    img
+    (img, hits)
 }
 
 // ---- The pack -------------------------------------------------------------------------------------------------------------------
@@ -648,6 +673,34 @@ mod tests {
         let (meta, files) = pack_files(&model, "Green", "", "rare", &img).unwrap();
         assert!(pack::check(&meta, &files).is_empty(), "{:?}", pack::check(&meta, &files));
         assert_eq!(meta.base, "AthenaCharacter:CID_X");
+    }
+
+    #[test]
+    fn the_preview_knows_which_texel_each_pixel_shows() {
+        // A square facing the viewer, its texture across it: the picture's middle shows the texture's middle, the corner its corner.
+        let part = Part {
+            positions: vec![[-50.0, 0.0, -50.0], [50.0, 0.0, -50.0], [50.0, 0.0, 50.0], [-50.0, 0.0, 50.0]],
+            normals: vec![[0.0, 1.0, 0.0]; 4],
+            uvs: vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+            triangles: vec![(Some(0), [0, 1, 2]), (Some(0), [0, 2, 3])],
+        };
+        let img = Image::solid(8, 8, [200, 200, 200, 255]);
+        let layer = Layer { material: "M".into(), texture: "T".into(), original: img.clone(), painted: img };
+        let model = Model {
+            outfit: Outfit { template: "AthenaCharacter:CID_X".into(), name: "X".into(), meshes: vec![], parts: vec![] },
+            parts: vec![part],
+            layers: vec![layer],
+            center: [0.0; 3],
+            radius: 60.0,
+        };
+        let (_, hits) = render_hits(&model, 0.0, 0.0, 120);
+        let mid = hits[60 * 120 + 60].expect("the middle is on the texture");
+        assert_eq!(mid.layer, 0);
+        assert!((mid.u - 0.5).abs() < 0.02 && (mid.v - 0.5).abs() < 0.02, "{mid:?}");
+        // Upper left of the picture: the texture's top left (u 0, v 0).
+        let corner = hits[18 * 120 + 18].unwrap();
+        assert!(corner.u < 0.1 && corner.v < 0.1, "{corner:?}");
+        assert!(hits[0].is_none(), "background");
     }
 
     #[test]

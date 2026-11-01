@@ -361,6 +361,7 @@ fn from_obj(v: [f32; 3]) -> [f32; 3] {
 
 /// A .obj: a part per object (or group) and material; colours and colour pictures (`Kd`, `map_Kd`) from the .mtl it names, read
 /// with `mtl` (a picture is looked for by its file name beside the model, wherever Blender wrote it was).
+#[cfg(test)]
 pub fn obj(text: &str, mtl: impl Fn(&str) -> Option<String>) -> Result<Vec<Part>, String> {
     obj_with(text, mtl, |_| None)
 }

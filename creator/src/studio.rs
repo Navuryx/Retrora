@@ -30,6 +30,12 @@ pub struct Studio {
     stale: Vec<bool>,
     preview: Option<egui::TextureHandle>,
     preview_stale: bool,
+    /// The texture point under each pixel of the preview, from its last drawing.
+    hits: Vec<Option<skin::Hit>>,
+    /// Where the last dab on the preview landed (layer and texel), to join a stroke while it stays on one texture.
+    last_hit: Option<(usize, f32, f32)>,
+    /// The screenshot stroke is painted once.
+    painted_3d: bool,
     /// The preview's side in pixels this frame (it takes about a third of the room beside the list).
     preview_side: usize,
     yaw: f32,
@@ -59,6 +65,9 @@ impl Default for Studio {
             stale: Vec::new(),
             preview: None,
             preview_stale: true,
+            hits: Vec::new(),
+            last_hit: None,
+            painted_3d: false,
             preview_side: 320,
             // The front (`skin::render`).
             yaw: 0.0,
@@ -154,7 +163,7 @@ impl Studio {
             ui.add_space(12.0);
             ui.allocate_ui_with_layout(egui::vec2(side as f32, height), column(side as f32), |ui| {
                 ui.set_max_width(side as f32);
-                self.preview(ui);
+                self.preview(ui, status);
                 self.export(ui, status);
             });
         });
@@ -331,18 +340,91 @@ impl Studio {
         }
     }
 
-    fn preview(&mut self, ui: &mut egui::Ui) {
-        let Some(model) = self.model.as_ref() else { return };
+    /// The current tool at a point on the model: the same dab, eraser, recolour or colour pick as on the flat texture, on the
+    /// texture that point shows. A stroke joins its dabs while it stays on one texture and does not jump across a seam.
+    fn paint_at(&mut self, h: skin::Hit, click: bool, status: &mut String) {
+        let Some(model) = self.model.as_mut() else { return };
+        let Some(layer) = model.layers.get_mut(h.layer) else { return };
+        let (x, y) = h.pixel(&layer.painted);
+        let [r, g, b, a] = self.color.to_srgba_unmultiplied();
+        match self.tool {
+            Tool::Brush | Tool::Eraser => {
+                let near = |(l, lx, ly): (usize, f32, f32)| l == h.layer && ((lx - x).powi(2) + (ly - y).powi(2)).sqrt() < (layer.painted.w as f32 * 0.08).max(self.size * 4.0);
+                let from = self.last_hit.filter(|&last| near(last)).map_or((x, y), |(_, lx, ly)| (lx, ly));
+                let (img, original, size, hardness, tool) = (&mut layer.painted, &layer.original, self.size, self.hardness, self.tool);
+                skin::stroke(from, (x, y), size, |px, py| match tool {
+                    Tool::Brush => skin::dab(img, px, py, size, [r, g, b, a], hardness),
+                    _ => skin::restore(img, original, px, py, size),
+                });
+                self.last_hit = Some((h.layer, x, y));
+            }
+            Tool::Picker if click => {
+                let c = layer.painted.at(x as usize, y as usize);
+                self.color = Color32::from_rgb(c[0], c[1], c[2]);
+                *status = format!("Picked #{:02x}{:02x}{:02x}.", c[0], c[1], c[2]);
+                return;
+            }
+            Tool::Recolor if click => {
+                let from = layer.original.at(x as usize, y as usize);
+                push_undo(&mut self.undo, h.layer, &layer.painted);
+                let changed = skin::recolor(&mut layer.painted, &layer.original, [from[0], from[1], from[2]], [r, g, b], self.tolerance);
+                *status = format!("Recoloured {changed} pixels like #{:02x}{:02x}{:02x}.", from[0], from[1], from[2]);
+            }
+            _ => return,
+        }
+        // Show the texture it landed on, so the flat view follows the brush.
+        self.layer = h.layer;
+        self.stale[h.layer] = true;
+        self.preview_stale = true;
+    }
+
+    fn preview(&mut self, ui: &mut egui::Ui, status: &mut String) {
+        if self.model.is_none() {
+            return;
+        }
         let side = self.preview_side;
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(side as f32, side as f32), egui::Sense::drag());
-        if response.dragged() {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(side as f32, side as f32), egui::Sense::click_and_drag());
+        // Right (or middle) drag turns it; the left button paints with the current tool, as on the flat texture.
+        if response.dragged_by(egui::PointerButton::Secondary) || response.dragged_by(egui::PointerButton::Middle) {
             let d = response.drag_delta();
             self.yaw -= d.x * 0.012;
             self.pitch = (self.pitch + d.y * 0.008).clamp(-0.7, 0.7);
             self.preview_stale = true;
         }
+        let hit = response.interact_pointer_pos().and_then(|p| {
+            let (x, y) = ((p.x - rect.min.x) as isize, (p.y - rect.min.y) as isize);
+            (x >= 0 && y >= 0 && (x as usize) < side && (y as usize) < side).then(|| self.hits.get(y as usize * side + x as usize).copied().flatten()).flatten()
+        });
+        let painting = response.dragged_by(egui::PointerButton::Primary) || response.clicked();
+        if response.drag_started_by(egui::PointerButton::Primary) || response.clicked() {
+            self.last_hit = None;
+            if let (Some(h), Tool::Brush | Tool::Eraser) = (hit, self.tool) {
+                push_undo(&mut self.undo, h.layer, &self.model.as_ref().unwrap().layers[h.layer].painted);
+            }
+        }
+        if let (true, Some(h)) = (painting, hit) {
+            self.paint_at(h, response.clicked(), status);
+        }
+        if response.drag_stopped() {
+            self.last_hit = None;
+        }
+        let Some(model) = self.model.as_ref() else { return };
         if self.preview_stale || self.preview.is_none() {
-            let img = skin::render(model, self.yaw, self.pitch, side);
+            let (img, hits) = skin::render_hits(model, self.yaw, self.pitch, side);
+            self.hits = hits;
+            // Screenshot runs (`RETRORA_CREATOR_PAINT3D=1`): one stroke across the model's middle, as a left-drag there paints.
+            if std::env::var_os("RETRORA_CREATOR_PAINT3D").is_some() && !self.painted_3d {
+                self.painted_3d = true;
+                let row = side * 45 / 100;
+                let stroke: Vec<skin::Hit> = (side / 4..side * 3 / 4).filter_map(|x| self.hits[row * side + x]).collect();
+                self.color = Color32::from_rgb(40, 220, 200);
+                self.size = 10.0;
+                for h in stroke {
+                    self.paint_at(h, false, status);
+                }
+                self.preview_stale = true;
+                ui.ctx().request_repaint();
+            }
             match &mut self.preview {
                 Some(handle) => handle.set(color_image(&img), egui::TextureOptions::LINEAR),
                 None => self.preview = Some(ui.ctx().load_texture("skin-preview", color_image(&img), egui::TextureOptions::LINEAR)),
@@ -354,7 +436,7 @@ impl Studio {
         if let Some(handle) = &self.preview {
             painter.image(handle.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
         }
-        ui.label(RichText::new("Drag to turn it.").color(TEXT_DIM).size(12.0));
+        ui.label(RichText::new("Paint on it with the left button; right-drag to turn it.").color(TEXT_DIM).size(12.0));
         ui.add_space(6.0);
     }
 

@@ -7934,3 +7934,16 @@ Lighting correction in source: compiled M_TransylvaniaFlame description explicit
     a glowing lantern. `RETRORA_CREATOR_PRESET=backpack` opens on it from behind.
 - Checked: creator 33 passed (new: the satchel hangs behind the back, and its pack passes the server's checks with that base);
   server `audio_is_known_by_its_bytes` passes. The release exe captured it on the jogging player. Private copy updated.
+
+## Claude: Skin Studio paints on the 3D view (2026-11-01, later)
+
+- Owner: "Paint in 3D". The Skin Studio's 3D preview is now a canvas: the left button paints with the current tool (brush,
+  eraser, recolour, pick colour) on the texture the point shows, right or middle drag turns it (it used to be any drag).
+  - `skin::render_hits` returns, with the picture, the texture point under every pixel (`skin::Hit`: layer, u, v wrapped),
+    recorded when the pixel is drawn, so a cut-out or a hidden part is never painted. `render` is `render_hits(..).0`.
+  - `Studio::paint_at`: the same dab, restore and recolour as on the flat texture. A stroke joins its dabs while it stays on one
+    texture and does not jump across a UV seam (8% of the texture or 4 brush sizes); otherwise it dabs where it is. One undo
+    step per stroke. The flat view switches to the texture being painted.
+  - `RETRORA_CREATOR_PAINT3D=1` (with `RETRORA_CREATOR_OUTFIT`) paints one teal stroke across the model at 45% height.
+- Checked: creator 34 passed (new: the preview's middle and corner pixels show the texture's middle and corner). Captured on
+  Renegade Raider: the 3D stroke landed on her trousers and hand in the flat texture. Private copy updated.
