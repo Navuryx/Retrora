@@ -7902,3 +7902,21 @@ Lighting correction in source: compiled M_TransylvaniaFlame description explicit
   OBJ texture found by file name with flipped v). A generated OBJ (the test robot plus a textured tabard, an original generated
   fabric picture, `map_Kd` pointing at another PC's path) imported in the release exe with the fabric shown. Private copy updated.
 - Not done: painting on a model in 3D, and the PC pak or browser game drawing these packs.
+
+## Claude: Model Maker pickaxes and gliders (2026-11-01, later)
+
+- Owner: "Pickaxes and gliders". `modeler::space(kind)`: an outfit is worn (and can be rigged); a pickaxe and a glider are made in
+  their own space and previewed on the player (Rig panel: "Show it in the player's hand" / "...over the player, gliding"),
+  the body drawn solid and grey under them (`render_with`), not rigged. Choosing the kind starts the game's Pickaxe swing or
+  Glide animation.
+  - Pickaxe space: the grip at the origin, handle up along Z, head forward (+X). Measured (not copied) from this PC's 1.8.1:
+    `sk_pick` and `sk_pickaxe_icepick` run Z -59..+48 with the head along their +Y, which is the Model Maker's +X through
+    `rig::to_skel`. Held at the skeleton's `righthand` socket (bone `weapon_r`), else `hand_r`, as `characters.rs` holds
+    pickaxes (`rig::grip`; `Skeleton::sockets` now read with `pose::sockets`).
+  - Glider space: the bar's hand grips at (0, ±`rig::GLIDER_GRIP` = 25 cm, 0), the wing above. Placed between the hands by the
+    least turn that lays the grips on the hand-to-hand line (`rig::glider_place`). The browser game finds a real glider's grips
+    from a `handles` bone (`glider_grips`); for ChatGPT: a Model Maker glider .glb has no bones, its grips are those two points.
+  - Presets (original): "Pickaxe" (crystal pick, now grip-centred) and "Glider" (a kite wing: bar, grips, struts, keel, leading
+    edge, stripes, tail fin). `RETRORA_CREATOR_PRESET=pickaxe|glider` opens on them.
+- Checked: creator 32 passed (new: a pickaxe's origin lands in the hand, a glider's grips straddle the middle of the hands on
+  their line, right grip on the right). The release exe captured the pickaxe in Pickaxe swing and the glider in Glide.

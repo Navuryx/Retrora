@@ -58,6 +58,8 @@ pub struct Skeleton {
     bones: Vec<retrora_web::skeletal::Bone>,
     /// The main bones' indices.
     main: Vec<usize>,
+    /// The skeleton's sockets by name: the bone each hangs from and its place on it (`righthand` holds the pickaxe).
+    pub sockets: std::collections::HashMap<String, (String, Joint)>,
 }
 
 impl Skeleton {
@@ -78,17 +80,19 @@ impl Skeleton {
                 }
             }
         }
-        Skeleton { names, parents, local, rest, bones: Vec::new(), main }
+        Skeleton { names, parents, local, rest, bones: Vec::new(), main, sockets: Default::default() }
     }
 
     /// The player skeleton from the build's paks (`retrora_web::characters::SKELETON`).
     pub fn read(paks: &Paks) -> Option<Skeleton> {
-        let bones = retrora_web::skeletal::skeleton_bones(&paks.package(retrora_web::characters::SKELETON)?)?;
+        let package = paks.package(retrora_web::characters::SKELETON)?;
+        let bones = retrora_web::skeletal::skeleton_bones(&package)?;
         let names = bones.iter().map(|b| b.name.clone()).collect();
         let parents = bones.iter().map(|b| b.parent).collect();
         let local = bones.iter().map(|b| Joint { rotation: b.rotation, translation: b.translation }).collect();
         let mut skeleton = Skeleton::new(names, parents, local);
         skeleton.bones = bones;
+        skeleton.sockets = pose::sockets(&package);
         (skeleton.main.len() > 10).then_some(skeleton)
     }
 
@@ -315,6 +319,52 @@ pub fn posed(mesh: &Mesh, binds: &[Influence], skeleton: &Skeleton, pose: &[Join
         let moved = pose::rotate(real, to_skel(*p));
         *p = to_model([moved[0] + 2.0 * t[0], moved[1] + 2.0 * t[1], moved[2] + 2.0 * t[2]]);
         *n = to_model(pose::rotate(real, to_skel(*n)));
+    }
+    out
+}
+
+/// The right hand's grip in `pose`: the `righthand` socket (on `weapon_r`), else the hand itself, as the browser game holds a
+/// pickaxe (`characters.rs`).
+pub fn grip(skeleton: &Skeleton, pose: &[Joint]) -> Option<Joint> {
+    let socket = ["righthand", "weapon_r"].iter().find_map(|name| skeleton.sockets.get(*name));
+    match socket {
+        Some((bone, local)) => skeleton.index(bone).and_then(|b| pose.get(b)).map(|parent| pose::compose(*parent, *local)),
+        None => skeleton.index("hand_r").and_then(|b| pose.get(b)).copied(),
+    }
+}
+
+/// How far each glider grip sits from the bar's middle (the Model Maker's ±Y), in cm.
+pub const GLIDER_GRIP: f32 = 25.0;
+
+/// Where a glider goes in `pose`: its grips (the Model Maker's (0, ±`GLIDER_GRIP`, 0)) turned onto the line between the hands, and
+/// their middle between them. The least turn, so its top stays up.
+pub fn glider_place(skeleton: &Skeleton, pose: &[Joint]) -> Option<Joint> {
+    let right = pose.get(skeleton.index("hand_r")?)?.translation;
+    let left = pose.get(skeleton.index("hand_l")?)?.translation;
+    // From the right grip to the left one: the item's own -Y (in the skeleton's space, +X).
+    let from = to_skel([0.0, -1.0, 0.0]);
+    let d = [left[0] - right[0], left[1] - right[1], left[2] - right[2]];
+    let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if l < 1e-3 {
+        return None;
+    }
+    let to = [d[0] / l, d[1] / l, d[2] / l];
+    let axis = [from[1] * to[2] - from[2] * to[1], from[2] * to[0] - from[0] * to[2], from[0] * to[1] - from[1] * to[0]];
+    let w = 1.0 + from[0] * to[0] + from[1] * to[1] + from[2] * to[2];
+    let q = [axis[0], axis[1], axis[2], w];
+    let n = q.iter().map(|x| x * x).sum::<f32>().sqrt();
+    // Opposite directions: half a turn about up.
+    let rotation = if n < 1e-5 { [0.0, 0.0, 1.0, 0.0] } else { q.map(|x| x / n) };
+    Some(Joint { rotation, translation: [(left[0] + right[0]) / 2.0, (left[1] + right[1]) / 2.0, (left[2] + right[2]) / 2.0] })
+}
+
+/// A mesh made in an item's own space moved to `at` (in the skeleton's space).
+pub fn placed(mesh: &Mesh, at: Joint) -> Mesh {
+    let mut out = mesh.clone();
+    for (p, n) in out.positions.iter_mut().zip(out.normals.iter_mut()) {
+        let s = pose::rotate(at.rotation, to_skel(*p));
+        *p = to_model([s[0] + at.translation[0], s[1] + at.translation[1], s[2] + at.translation[2]]);
+        *n = to_model(pose::rotate(at.rotation, to_skel(*n)));
     }
     out
 }
@@ -551,6 +601,28 @@ pub mod tests {
     }
 
     #[test]
+    fn a_pickaxe_sits_in_the_hand_and_a_glider_between_the_hands() {
+        let s = skeleton();
+        // No sockets in the small skeleton: the grip is the hand itself, as the game falls back.
+        let grip = grip(&s, &s.rest).unwrap();
+        let hand = s.at("hand_r").unwrap();
+        let origin = Mesh { positions: vec![[0.0; 3]], normals: vec![[0.0, 0.0, 1.0]], ..Default::default() };
+        let held = placed(&origin, grip).positions[0];
+        assert!((0..3).all(|k| (held[k] - hand[k]).abs() < 1e-3), "{held:?} {hand:?}");
+        // A glider's grips land either side of the middle between the hands, on the line between them.
+        let at = glider_place(&s, &s.rest).unwrap();
+        let grips = Mesh { positions: vec![[0.0, GLIDER_GRIP, 0.0], [0.0, -GLIDER_GRIP, 0.0]], normals: vec![[0.0, 0.0, 1.0]; 2], ..Default::default() };
+        let g = placed(&grips, at).positions;
+        let (r, l) = (s.at("hand_r").unwrap(), s.at("hand_l").unwrap());
+        let mid = [(r[0] + l[0]) / 2.0, (r[1] + l[1]) / 2.0, (r[2] + l[2]) / 2.0];
+        for k in 0..3 {
+            assert!(((g[0][k] + g[1][k]) / 2.0 - mid[k]).abs() < 1e-3, "middle");
+        }
+        // The right grip is on the right hand's side.
+        assert!(g[0][1] > g[1][1], "{g:?}");
+    }
+
+    #[test]
     fn a_deep_bend_keeps_the_limb_thick() {
         // A ring round the forearm right at the elbow, half upper arm, half forearm; fold the elbow 120 degrees. Blended straight
         // the ring would shrink to half its size; it keeps it.
@@ -660,4 +732,5 @@ pub mod tests {
         }
     }
 }
+
 

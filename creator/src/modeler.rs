@@ -679,15 +679,53 @@ pub fn ronin(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
     shapes
 }
 
-/// A pickaxe: handle, head and a glowing gem.
+/// A pickaxe, made as the game holds one: the hand's grip at the origin, the handle up along Z, the head pointing forward (+X)
+/// (the game's own pickaxes run their handle along Z and point their head the same way). An original design: a crystal pick.
 fn pickaxe() -> Vec<Shape> {
     vec![
-        Shape::new(Kind::Cylinder, "Handle", [0.0, 0.0, 45.0], [4.0, 4.0, 90.0], [96, 64, 40]),
-        Shape::new(Kind::Cylinder, "Grip", [0.0, 0.0, 12.0], [5.0, 5.0, 22.0], [30, 30, 36]),
-        Shape::new(Kind::Cone, "Head", [12.0, 0.0, 88.0], [9.0, 7.0, 30.0], [170, 176, 186]).turned([0.0, 90.0, 0.0]),
-        Shape::new(Kind::Cone, "Back spike", [-10.0, 0.0, 88.0], [8.0, 6.0, 22.0], [170, 176, 186]).turned([0.0, -90.0, 0.0]),
-        Shape::new(Kind::Sphere, "Gem", [0.0, 0.0, 88.0], [9.0, 9.0, 9.0], [80, 220, 255]).glowing(),
+        Shape::new(Kind::Cylinder, "Handle", [0.0, 0.0, -4.0], [4.0, 4.0, 92.0], [96, 64, 40]),
+        Shape::new(Kind::Cylinder, "Grip", [0.0, 0.0, 0.0], [5.2, 5.2, 22.0], [30, 30, 36]),
+        Shape::new(Kind::Sphere, "Pommel", [0.0, 0.0, -51.0], [7.0, 7.0, 7.0], [170, 176, 186]),
+        Shape::new(Kind::Box, "Collar", [0.0, 0.0, 40.0], [12.0, 8.0, 10.0], [120, 126, 138]),
+        Shape::new(Kind::Cone, "Head", [16.0, 0.0, 40.0], [9.0, 7.0, 30.0], [170, 176, 186]).turned([0.0, 90.0, 0.0]),
+        Shape::new(Kind::Cone, "Back spike", [-13.0, 0.0, 40.0], [8.0, 6.0, 22.0], [170, 176, 186]).turned([0.0, -90.0, 0.0]),
+        Shape::new(Kind::Sphere, "Gem", [0.0, 0.0, 46.0], [8.0, 8.0, 10.0], [80, 220, 255]).glowing(),
     ]
+}
+
+/// A glider, made as the game holds one: the bar's two hand grips at (0, ±`rig::GLIDER_GRIP`, 0), the wing above. An original
+/// design: a kite wing with a keel, struts, a leading edge, two stripes and a tail fin.
+fn glider() -> Vec<Shape> {
+    const FABRIC: [u8; 3] = [30, 150, 150];
+    const FRAME: [u8; 3] = [60, 64, 74];
+    const STRIPE: [u8; 3] = [240, 150, 40];
+    vec![
+        Shape::new(Kind::Cylinder, "Bar", [0.0, 0.0, 0.0], [3.0, 3.0, 64.0], FRAME).turned([90.0, 0.0, 0.0]),
+        Shape::new(Kind::Sphere, "Grip", [0.0, crate::rig::GLIDER_GRIP, 0.0], [4.5, 9.0, 4.5], [30, 30, 36]).mirrored(),
+        Shape::new(Kind::Cylinder, "Strut", [0.0, 34.0, 38.0], [2.5, 2.5, 77.0], FRAME).turned([-9.0, 0.0, 0.0]).mirrored(),
+        Shape::new(Kind::Cylinder, "Keel", [0.0, 0.0, 39.0], [2.5, 2.5, 78.0], FRAME),
+        Shape::new(Kind::Box, "Wing", [0.0, 0.0, 79.0], [70.0, 190.0, 3.0], FABRIC).tapered(1.0),
+        Shape::new(Kind::Cylinder, "Leading edge", [35.0, 0.0, 79.0], [5.0, 5.0, 192.0], FRAME).turned([90.0, 0.0, 0.0]),
+        Shape::new(Kind::Box, "Stripe", [0.0, 42.0, 80.8], [68.0, 14.0, 0.8], STRIPE).mirrored(),
+        Shape::new(Kind::Wedge, "Tail fin", [-30.0, 0.0, 91.0], [24.0, 2.0, 22.0], STRIPE),
+    ]
+}
+
+/// What a project makes: an outfit is worn (and can be rigged); a pickaxe sits in the right hand's grip; a glider hangs from both
+/// hands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Space {
+    Worn,
+    Hand,
+    Glider,
+}
+
+pub fn space(kind: &str) -> Space {
+    match kind {
+        "pickaxe" => Space::Hand,
+        "glider" => Space::Glider,
+        _ => Space::Worn,
+    }
 }
 
 // ---- Drawing --------------------------------------------------------------------------------------------------------------------
@@ -752,6 +790,11 @@ pub struct Frame {
 /// Draws the shapes into a `size` square with a z-buffer, then the guide body see-through on top (hidden behind shapes). The
 /// selected shape is tinted. The background is transparent, so the same picture is the pack's icon.
 pub fn render(shapes: &[(Shape, Mesh)], guide: Option<&[Mesh]>, selected: Option<usize>, camera: &Camera, size: usize) -> Frame {
+    render_with(shapes, guide, &[], selected, camera, size)
+}
+
+/// `render` with a body drawn solid and grey under the shapes (holding a pickaxe or a glider), never picked by a click.
+pub fn render_with(shapes: &[(Shape, Mesh)], guide: Option<&[Mesh]>, body: &[Mesh], selected: Option<usize>, camera: &Camera, size: usize) -> Frame {
     let mut image = Image::solid(size, size, [0, 0, 0, 0]);
     let mut depth = vec![f32::MIN; size * size];
     let mut ids = vec![-1i32; size * size];
@@ -842,6 +885,9 @@ pub fn render(shapes: &[(Shape, Mesh)], guide: Option<&[Mesh]>, selected: Option
             colour[2] = colour[2].max(150);
         }
         draw(mesh, i as i32, colour, shape.texture.as_deref(), shape.glow, false, &mut image);
+    }
+    for mesh in body {
+        draw(mesh, -1, [118, 122, 136], None, false, false, &mut image);
     }
     if let Some(guide) = guide {
         for mesh in guide {
@@ -1084,6 +1130,10 @@ pub struct Modeler {
     import_floor: bool,
     /// A texture that did not read, for the status line.
     texture_status: Option<String>,
+    /// A pickaxe or glider drawn where the player holds it.
+    on_player: bool,
+    /// The kind the last frame had: a new pickaxe or glider starts in its own pose.
+    last_kind: String,
 }
 
 impl Default for Modeler {
@@ -1119,6 +1169,8 @@ impl Default for Modeler {
             import_fit: false,
             import_floor: true,
             texture_status: None,
+            on_player: true,
+            last_kind: "outfit".into(),
         }
     }
 }
@@ -1129,6 +1181,20 @@ impl Modeler {
         self.keys(ui, status);
         if let Some(e) = self.texture_status.take() {
             *status = e;
+        }
+        // Turning the project into a pickaxe or glider: it is not worn, so not rigged, and it is shown in its own pose.
+        if self.project.kind != self.last_kind {
+            self.last_kind = self.project.kind.clone();
+            let pose = match space(&self.project.kind) {
+                Space::Hand => crate::rig::POSES.iter().position(|p| p.0 == "Pickaxe swing"),
+                Space::Glider => crate::rig::POSES.iter().position(|p| p.0 == "Glide"),
+                Space::Worn => None,
+            };
+            if let Some(i) = pose {
+                self.project.rig = false;
+                self.set_pose(i + 1, status);
+            }
+            self.stale = true;
         }
         if !self.looked {
             self.looked = true;
@@ -1276,7 +1342,7 @@ impl Modeler {
             ui.label(RichText::new("Start from").color(TEXT_DIM));
             egui::ComboBox::from_id_salt("model-preset").selected_text("a preset").show_ui(ui, |ui| {
                 let mut pick = None;
-                for label in ["Plain body", "Knight", "Nightglass Ronin", "Pickaxe", "Empty"] {
+                for label in ["Plain body", "Knight", "Nightglass Ronin", "Pickaxe", "Glider", "Empty"] {
                     if ui.selectable_label(false, label).clicked() {
                         pick = Some(label);
                     }
@@ -1288,11 +1354,16 @@ impl Modeler {
                         "Knight" => knight(skeleton),
                         "Nightglass Ronin" => ronin(skeleton),
                         "Pickaxe" => pickaxe(),
+                        "Glider" => glider(),
                         _ => Vec::new(),
                     };
-                    let rigged = skeleton.is_some() && label != "Pickaxe" && label != "Empty";
+                    let rigged = skeleton.is_some() && !matches!(label, "Pickaxe" | "Glider" | "Empty");
                     self.replace(shapes);
-                    self.project.kind = if label == "Pickaxe" { "pickaxe".into() } else { "outfit".into() };
+                    self.project.kind = match label {
+                        "Pickaxe" => "pickaxe".into(),
+                        "Glider" => "glider".into(),
+                        _ => "outfit".into(),
+                    };
                     self.project.rig = rigged;
                     *status = format!("Started from {label}. Undo brings the last model back.");
                 }
@@ -1381,14 +1452,30 @@ impl Modeler {
         }
         let pose = self.current_pose();
         if self.stale || self.view.is_none() {
-            let (shapes, guide) = match (&pose, &self.skeleton) {
-                (Some(pose), Some(skeleton)) => (
-                    self.meshes.iter().zip(&self.binds).map(|((s, m), b)| (s.clone(), crate::rig::posed(m, b, skeleton, pose))).collect(),
-                    self.guide_meshes.iter().zip(&self.guide_binds).map(|(m, b)| crate::rig::posed(m, b, skeleton, pose)).collect(),
-                ),
-                _ => (self.meshes.clone(), self.guide_meshes.clone()),
+            let item = space(&self.project.kind);
+            let frame = match (&self.skeleton, item) {
+                // A pickaxe or glider on the player: the body solid and posed, the item where the game would hold it.
+                (Some(skeleton), Space::Hand | Space::Glider) if self.on_player => {
+                    let joints = pose.clone().unwrap_or_else(|| skeleton.rest.clone());
+                    let at = if item == Space::Hand { crate::rig::grip(skeleton, &joints) } else { crate::rig::glider_place(skeleton, &joints) };
+                    let shapes: Vec<(Shape, Mesh)> = match at {
+                        Some(at) => self.meshes.iter().map(|(s, m)| (s.clone(), crate::rig::placed(m, at))).collect(),
+                        None => self.meshes.clone(),
+                    };
+                    let body: Vec<Mesh> = self.guide_meshes.iter().zip(&self.guide_binds).map(|(m, b)| crate::rig::posed(m, b, skeleton, &joints)).collect();
+                    render_with(&shapes, None, &body, self.selected, &self.camera, side)
+                }
+                _ => {
+                    let (shapes, guide) = match (&pose, &self.skeleton) {
+                        (Some(pose), Some(skeleton)) => (
+                            self.meshes.iter().zip(&self.binds).map(|((s, m), b)| (s.clone(), crate::rig::posed(m, b, skeleton, pose))).collect(),
+                            self.guide_meshes.iter().zip(&self.guide_binds).map(|(m, b)| crate::rig::posed(m, b, skeleton, pose)).collect(),
+                        ),
+                        _ => (self.meshes.clone(), self.guide_meshes.clone()),
+                    };
+                    render(&shapes, self.guide.then_some(guide.as_slice()), self.selected, &self.camera, side)
+                }
             };
-            let frame = render(&shapes, self.guide.then_some(guide.as_slice()), self.selected, &self.camera, side);
             let image = egui::ColorImage::from_rgba_unmultiplied([side, side], &frame.image.rgba);
             match &mut self.view {
                 Some(handle) => handle.set(image, egui::TextureOptions::LINEAR),
@@ -1568,14 +1655,26 @@ impl Modeler {
         if let Ok(label) = std::env::var("RETRORA_CREATOR_POSE") {
             if let Some(i) = crate::rig::POSES.iter().position(|(l, _)| l.eq_ignore_ascii_case(&label)) {
                 // `RETRORA_CREATOR_PRESET=ronin` for the Nightglass Ronin; the knight otherwise.
-                let ronin_wanted = std::env::var("RETRORA_CREATOR_PRESET").is_ok_and(|p| p.eq_ignore_ascii_case("ronin"));
-                self.project.shapes = if ronin_wanted { ronin(self.skeleton.as_ref()) } else { knight(self.skeleton.as_ref()) };
+                let preset = std::env::var("RETRORA_CREATOR_PRESET").unwrap_or_default().to_ascii_lowercase();
+                let ronin_wanted = !preset.is_empty();
+                self.project.shapes = match preset.as_str() {
+                    "ronin" => ronin(self.skeleton.as_ref()),
+                    "pickaxe" => pickaxe(),
+                    "glider" => glider(),
+                    _ => knight(self.skeleton.as_ref()),
+                };
+                if matches!(preset.as_str(), "pickaxe" | "glider") {
+                    self.project.kind = preset.clone();
+                    self.last_kind = preset.clone();
+                    self.camera.target = [0.0, 0.0, if preset == "glider" { 150.0 } else { 100.0 }];
+                    self.camera.reach = if preset == "glider" { 150.0 } else { 110.0 };
+                }
                 // `RETRORA_CREATOR_IMPORT=<file>`: that model instead, fitted to the player and stood on the floor.
                 if let Some(parts) = std::env::var_os("RETRORA_CREATOR_IMPORT").and_then(|f| crate::import::read(std::path::Path::new(&f)).ok()) {
                     self.project.shapes = shapes_from(&parts, true, true);
                 }
                 self.committed = self.project.shapes.clone();
-                self.project.rig = true;
+                self.project.rig = space(&self.project.kind) == Space::Worn;
                 self.set_pose(i + 1, status);
                 self.time = 0.4;
                 self.playing = false;
@@ -1615,9 +1714,11 @@ impl Modeler {
         }
     }
 
-    /// The bones in the chosen pose at the current time, when the model is rigged and posed.
+    /// The bones in the chosen pose at the current time, when the model is rigged and posed, or is a pickaxe or glider shown on the
+    /// player.
     fn current_pose(&self) -> Option<Vec<retrora_web::pose::Joint>> {
-        let skeleton = self.rig()?;
+        let held = space(&self.project.kind) != Space::Worn && self.on_player;
+        let skeleton = if held { self.skeleton.as_ref()? } else { self.rig()? };
         let (_, path) = crate::rig::POSES.get(self.pose.checked_sub(1)?)?;
         let anim = self.anims.get(path)?.as_ref()?;
         Some(skeleton.pose(anim, self.time % anim.length.max(0.01)))
@@ -1632,12 +1733,28 @@ impl Modeler {
                 pick_folder = ui.button("Choose the build's folder...").clicked();
                 return;
             };
-            if ui.checkbox(&mut self.project.rig, "Follow the game's player skeleton").changed() {
-                self.stale = true;
-            }
-            if !self.project.rig {
-                ui.label(RichText::new("Off: the model is one still piece. On: each shape follows a bone, so it moves with the game's animations.").color(TEXT_DIM).size(12.0));
-                return;
+            let item = space(&self.project.kind);
+            if item == Space::Worn {
+                if ui.checkbox(&mut self.project.rig, "Follow the game's player skeleton").changed() {
+                    self.stale = true;
+                }
+                if !self.project.rig {
+                    ui.label(RichText::new("Off: the model is one still piece. On: each shape follows a bone, so it moves with the game's animations.").color(TEXT_DIM).size(12.0));
+                    return;
+                }
+            } else {
+                let label = if item == Space::Hand { "Show it in the player's hand" } else { "Show it over the player, gliding" };
+                if ui.checkbox(&mut self.on_player, label).changed() {
+                    self.stale = true;
+                }
+                ui.label(RichText::new(if item == Space::Hand {
+                    "Make it upright: the hand holds it at the middle of the view (0, 0, 0), the handle runs up, the head points forward."
+                } else {
+                    "Make it upright: the hands hold the bar at 25 cm either side of the middle (0, 0, 0), the wing above."
+                }).color(TEXT_DIM).size(12.0));
+                if !self.on_player {
+                    return;
+                }
             }
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Pose").color(TEXT_DIM));
@@ -1657,7 +1774,7 @@ impl Modeler {
                     self.stale = true;
                 }
             });
-            if ui.add(egui::Slider::new(&mut self.project.smooth, 0.0..=20.0).text("cm joint smoothing")).on_hover_text("How far from each elbow, knee, shoulder and hip a shape blends into the next bone. 0: rigid.").changed() {
+            if item == Space::Worn && ui.add(egui::Slider::new(&mut self.project.smooth, 0.0..=20.0).text("cm joint smoothing")).on_hover_text("How far from each elbow, knee, shoulder and hip a shape blends into the next bone. 0: rigid.").changed() {
                 // The bindings rebuild with the meshes.
                 self.meshes.clear();
                 self.stale = true;
