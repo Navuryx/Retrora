@@ -1,0 +1,23 @@
+[package]
+name = "retrora-creator"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Retrora Creator Suite: make seasons and cosmetic packs for Retrora"
+
+[[bin]]
+name = "retrora-creator"
+path = "src/main.rs"
+
+# The launcher's own versions, so the workspace builds one copy of each.
+[dependencies]
+eframe = "0.36.2"
+rfd = "0.17.2"
+serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde_json = "1.0.151"
+zip = "8.6.0"
+# The Skin Studio: the browser game's engine as a library, reading the player's own 1.8.1 paks (meshes, materials, textures).
+# ChatGPT's crate (webport/); used, never edited from here.
+retrora-web = { path = "../webport" }
+# Writing the painted textures and the icon (the same version the engine uses).
+png = "0.18"
