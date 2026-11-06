@@ -927,6 +927,12 @@ fn to_gltf(v: [f32; 3], scale: f32) -> [f32; 3] {
 /// The model as a binary glTF: a mesh, a material and a node per shape (its mirror image in the same mesh). Rigged, it also carries
 /// the player skeleton as joint nodes (the game's bone names) and one skin, each vertex weighted wholly to its shape's bone.
 pub fn glb(name: &str, shapes: &[Shape], rig: Option<(&crate::rig::Skeleton, f32)>) -> Result<Vec<u8>, String> {
+    let (json, bin) = gltf_doc(name, shapes, rig)?;
+    pack_glb(&json, bin)
+}
+
+/// The glTF document and its binary buffer, before packing: an emote adds its animation to it.
+pub fn gltf_doc(name: &str, shapes: &[Shape], rig: Option<(&crate::rig::Skeleton, f32)>) -> Result<(serde_json::Value, Vec<u8>), String> {
     let (rig, smooth) = (rig.map(|r| r.0), rig.map_or(0.0, |r| r.1));
     if shapes.is_empty() {
         return Err("Add a shape first.".into());
@@ -1073,6 +1079,16 @@ pub fn glb(name: &str, shapes: &[Shape], rig: Option<(&crate::rig::Skeleton, f32
         json["samplers"] = serde_json::json!([{ "magFilter": 9729, "minFilter": 9729 }]);
         json["textures"] = serde_json::json!((0..textures.len()).map(|k| serde_json::json!({ "source": k, "sampler": 0 })).collect::<Vec<_>>());
     }
+    Ok((json, bin))
+}
+
+/// A glTF document and its buffer as one .glb (the buffer's length is set here).
+pub fn pack_glb(json: &serde_json::Value, mut bin: Vec<u8>) -> Result<Vec<u8>, String> {
+    while bin.len() % 4 != 0 {
+        bin.push(0);
+    }
+    let mut json = json.clone();
+    json["buffers"] = serde_json::json!([{ "byteLength": bin.len() }]);
     let mut json = serde_json::to_vec(&json).map_err(|e| e.to_string())?;
     while json.len() % 4 != 0 {
         json.push(b' ');
@@ -1947,12 +1963,12 @@ impl Modeler {
     }
 }
 
-fn file_stem(name: &str) -> String {
+pub fn file_stem(name: &str) -> String {
     let s: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
     if s.is_empty() { "Model".into() } else { s }
 }
 
-fn panel(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
+pub fn panel(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new().fill(SURFACE).stroke(egui::Stroke::new(1.0, OUTLINE)).inner_margin(12.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(RichText::new(title).size(16.0).strong());

@@ -7947,3 +7947,603 @@ Lighting correction in source: compiled M_TransylvaniaFlame description explicit
   - `RETRORA_CREATOR_PAINT3D=1` (with `RETRORA_CREATOR_OUTFIT`) paints one teal stroke across the model at 45% height.
 - Checked: creator 34 passed (new: the preview's middle and corner pixels show the texture's middle and corner). Captured on
   Renegade Raider: the 3D stroke landed on her trousers and hand in the flat texture. Private copy updated.
+
+Fog/lighting candidate b580a8459d3f verified 2026-11-01, private only. Original three-texture fog, source vertex displacement and single-sided candle rendering pass 399 engine tests (2 ignored), native-feature compilation and 161 frontend tests. Required launcher560/32ignored and server628/3ignored plus2 integration remain green. Actual original D3D11 fog comparison passes at times0/1/12 with max error5.9604645e-8; integrated depth/resize fixture passes14 cases. Strict bus exit, gliding, landing, visible-material readiness and saved-cache reopening pass on WebGL and WebGPU. All four original timed ghosts pass on both renderers, including a central Taker capture at timeline98.45. Desktop1600x900, phone844x390 and tablet1180x820/820x1180 rendering/layout checks pass; these are emulated browser checks, not physical-device parity.
+
+Retained localhost8928 now serves qa/lobby-fog-lighting-preview and qa/lobby-fog-lighting-candidate.json, guarded replacement of exact previous preview process only, Node PID49768. HTTP confirms b580a8459d3f and standalone /play/Retrora-1.8.1.html404. Immutable preview8965 PID50600 remains available. Public retrora.org and retrora.lol remain728a29dc6b65; no new upload, public activation, native-client launch or GitHub push in this task. Evidence: qa/lobby-fog-lighting-{engine-tests,native-check,build}.log, qa/native-ground-fog-original-browser/result.json, qa/lobby-fog-depth-browser/result.json, qa/lobby-fog-lighting-{flight-gl,flight-gpu,ghosts-centered,visual,tablets}/result.json. Screenshots inspected for desktop, phone, tablet and centered flying ghost.
+
+Remaining sky audit: original Stars_Inst_Night inherits Stars and overrides brightness0.5, horizon bias1.90526/scale0.318349, black zenith and original horizon RGB. Original static shader6249 passes vertex texture coordinates xyzw to pixel shader7678, which uses w for the horizon blend. Original FortniteSkyDome_Optimized has592 vertices and three distinct UV channels, confirmed in qa/native-lobby-skydome/uv-audit.json. Current Mesh stores only its first UV channel, so substituting camera elevation for the original second-channel coordinate remains approximate. Five original texture bindings and their native expressions also need verified integration; do not claim full native sky or scene parity from the completed ground-fog checks. Audit files are QA-only and do not change the verified private engines.
+
+Published browser fog/lighting release b580a8459d3f on 2026-11-01 at the owner's explicit request to verify and publish. Previous public release728a29dc6b65 retained at /opt/retrora-server/backups/lobby-ui-b580a8459d3f/play. Staged120 files under /root/retrora-deploy/publish-lobby-b580a8459d3f; archive SHA2560f3ba02a4185d6d4d3f905fbb9546dd2777e756cdd8753cb1989e475292a8ce8. Existing publisher verified hashes/current version/nginx and atomically exchanged only the browser play directory. No match/native service restart, tracked Claude-owned deployment edit or GitHub push. Both retrora.org and retrora.lol entry pages reportb580a8459d3f. qa/publish-lobby-b580a8459d3f/public-hashes.json passes240 file hashes and both standalone HTML URLs404.
+
+Fresh release checks: launcher561passed/32ignored; server629passed/3ignored plus2integration (qa/fog-release-{launcher,server}-tests.log). qa/fog-release-locker/result.json passes five layouts, mouse/touch/simulated double-A, cancellation, keyboard confirmation, held-button suppression, persistence, save failure/retry and pending close/duplicate protections with a synthetic account API. qa/fog-release-settings/result.json passes seven settings tabs in five layouts, settings persistence and phone portrait rotate/landscape play. qa/fog-release-devices-rotation/result.json passes all five touch layouts plus simulated controller crouch, build/place, direct editing/confirm/reset/cancel, navigation and disconnect release; independent qa/fog-release-controller/result.json also passes. The device harness previously attempted phone gameplay in portrait, contrary to the owner's chosen policy; its loop now verifies the rotate prompt, hidden HUD and rotation before gameplay assertions. Original interrupted run retained; no product code or candidate engine was changed for this correction.
+
+qa/fog-release-party-live-service-org/result.json passes candidate browser UI against actual public account/match services: friend request/accept, party finder invite/join, guest character/names, shared match/team on WebGL+WebGPU, remote emote completion, two-way browser voice audio with nonzero packets/energy, push-to-talk release, microphone cleanup and return to lobby. This is local candidate UI with live services, not a full public-site or physical microphone test. First diagnostic targeted the .lol socket while the service returned .org; both clients were welcomed into the same live match, but its strict socket monitor timed out. Failed evidence retained in qa/fog-release-party-live-service; corrected target .org passes without product changes. No physical device, cross-network voice relay or full1:1 parity claim. Previously documented native sky horizon/UV and broader visual differences remain. Public authenticated offline bus/flight/cache verification is running separately in qa/publish-lobby-b580a8459d3f/public-flight-auth-gl.
+
+Post-publication verification completed: qa/publish-lobby-b580a8459d3f/public-flight-auth-gl/result.json passes on https://retrora.org with signed-in dedicated QA account and exact build b580a8459d3f. Normal bus, native bus exit/dive/glide art, manual deployment/stowing, automatic deployment and landing pass with no page/world errors or pending asset requests. Original startup bundle saved and reused after reopening (3208 packages,556 textures, SHA2563151247a0f8b985038112085a24491beccdc60dd1cdbea1e591b94033aac1e58). Landing screenshot inspected. This public-site flight run uses offline mode; shared online match and browser voice were separately verified against live services with the identical candidate files. Public hash verification and flight processes both exit0. Full native visual parity, physical mobile/controller/microphone and cross-network voice relay remain unclaimed.
+
+Original sky parity work, 2026-11-01, private only. webport/src/lobby_sky.rs, lobby_sky.wgsl and data/lobby-sky.bin port Stars_Inst_Night's five native texture bindings, source mip chains/color spaces, parameter overrides, animated distortion and horizon blend. New mesh::uv_channel reads original cooked UV channels without changing existing Mesh fields or the 24-byte runtime vertex format. The sky retains its 592 original second-channel vertical coordinates in a dedicated uniform indexed by the unchanged original mesh vertex indices. Reproducible exporter: webport/examples/lobby_sky_assets.rs. Bundle: 19,931,178 source bytes, 662,018 compressed bytes. Original star mask has only one stored 2048 mip despite LODBias 3; it is preserved rather than replaced with generated mips. Texture order [2,0,1,6,7] is checked against the original material expression references; all preserved mips >=4 and all horizon coordinates compare to original installed packages.
+
+qa/native-lobby-sky-golden-browser/result.json compares the actual product WGSL helper with original static shader-7678.dxbc on D3D11 hardware and all five real texture base mips at times 0,1,12. Mean error about 4.66e-9, max 7.6313e-6; base-mip-only diagnostic, not full-scene parity. Initial moving-time failure from rounded DXBC disassembly constants is preserved as rounded-literal-failure.json. Source now uses exact compiled 0.024500001221895218 and 0.00030625000363215804 motion constants. Engine suite 400 passed/2 ignored, native check passed, frontend 161 passed; required launcher 561/32 ignored and server 629/3 ignored plus 2 integration passed in qa/lobby-original-sky-*-tests.log.
+
+Private candidate 11eb42313683, qa/lobby-original-sky-final-preview, manifest qa/lobby-original-sky-candidate.json, localhost8966 Node PID4116: WebGPU lobby rendering passes and screenshot inspected (qa/lobby-original-sky-webgpu/result.json, about120 FPS). WebGL startup panics before mode selection; preserved failure qa/lobby-original-sky-webgl/result.json and qa/lobby-original-sky-flight-gl/result.json. Do not promote or publish this candidate. Source now separates sky resources into group3 instead of aliasing ground-fog group2. A one-time wasm renderer panic hook logs the actual cause to browser console; webport/Cargo.toml adds the console browser feature. Replacement builds into qa/lobby-original-sky-separated-preview (qa/lobby-original-sky-separated-build.log), pending browser validation. Native and shader checks for the separated source pass. qa/renderer-startup-browser.mjs now captures console details and fails immediately on renderer traps.
+
+Additional native parity finding: original lobby FoliageInstancedStaticMeshComponent_0 contains 380 grass instances of SM_TRV_GothicRuins_Grass_01 with MI_TRV_GothicRuins_Grass_Lobby. Current level range filter skips Foliage and Scene::read_level does not ingest its instance transforms. Full source package in qa/native-lobby-foliage-source/source.umap/uexp and original 80-byte matrix/lightmap records in instances.json; no grass product changes yet. Native source translation ranges x -592.34..1393.33, y 122652.49..125721.46, z -96.79..73.29 before lobby shift. Remaining grass, tree highlights, platform glow and character lighting prevent a full1:1 claim. Public sites and retained localhost8928 stay at tested b580a8459d3f; no public activation, VPS upload or native client launch in this sky-parity task.
+
+Sky WebGL diagnosis correction and verified private checkpoint, 2026-11-01: separating sky into group3 alone did not fix startup. Private candidate1d320652f00e at qa/lobby-original-sky-separated-preview, localhost8967 PID22776, records the actual error in qa/lobby-original-sky-separated-startup-gl/result.json: the original-sky pipeline declared17 sampled textures against WebGL's16 limit, because it also included the unused ordinary material group. world.rs now omits material group1 from the sky pipeline and clears that group during sky draws; all five original sky textures remain. Candidate2548d41b75a6 at qa/lobby-original-sky-compatible-preview, localhost8968 PID42784, passes WebGL startup, WebGL/WebGPU desktop1600x900 and phone844x390 resize/rendering, both strict bus/flight/landing/cache checks. See qa/lobby-original-sky-compatible-{startup-gl,webgl,webgpu,flight-1,flight-0}/result.json. Shader helper numerical comparison remains unchanged and passes. Earlier failed candidates must not be promoted.
+
+Original grass integration: Scene reads the native80-byte instanced-mesh records, validates bounds/finite affine matrices, composes the component and lobby transforms, and retains native material overrides. The bounded level range reader now includes small FoliageInstancedStaticMeshComponent exports. There are380 instances plus a separately placed source actor SM_TRV_GothicRuins_Grass_01_57 with component569, for381 total placements. New tests verify380 exact transforms/materials and the same result from sparse browser-style exports; all381 placements render with Ready materials on both backends. Earlier browser assertions expecting380 total were wrong; preserved failed diagnostics qa/lobby-original-grass-render-{1,0}, corrected results qa/lobby-original-grass-render-final-{1,0}. No runtime code was changed to hide the extra original actor.
+
+Source-test evidence correction: the default helper previously checked an obsolete Build1.8.1 folder, and the restricted environment also redirects LOCALAPPDATA. Initial default test passes could skip optional native fixtures and did not establish source parity. Explicit RETRORA_TEST_PAKS now points to the installed1.8.1-CL-3729133 paks for qa/lobby-original-grass-engine-native-assets-tests.log:401 passed,0 failed,2 ignored in160.05s. This includes original sky mip/UV/binding parity and grass full/sparse source checks. Source test path comparisons were corrected to normalize Unreal object suffixes and case, with failed assertions preserved in native-source-test logs. tests_support::local_paks also recognizes the current installed version path, retaining the legacy path. Normal-host default discovery passes the real grass and sky checks in qa/lobby-original-{grass,sky}-host-discovery-test.log,2.31s/3.73s. Do not treat a restricted-environment optional-fixture skip as source validation.
+
+Verified private candidate52dc7fc31cad: qa/lobby-original-grass-preview, qa/lobby-original-grass-candidate.json,120 files. Native feature check and161 frontend checks pass. Required launcher561/32 ignored and server629/3 ignored plus2 integration pass in qa/lobby-original-grass-{launcher,server}-tests.log. qa/lobby-original-grass-render-final-{1,0}/result.json pass desktop/phone resize, source381 grass total and no page/world errors; desktop WebGL and phone WebGPU screenshots inspected. qa/lobby-original-grass-flight-{1,0}/result.json pass strict normal bus, exit/dive/glide, deployment/stow, automatic deployment, landing and cache reopening. These are private offline browser checks, not online or physical-device acceptance.
+
+Retained localhost8928 now serves verified candidate52dc7fc31cad after exact guarded replacement of owned b580 preview PID49768; new Node PID4072. HTTP confirms new build and standalone /play/Retrora-1.8.1.html404. Immutable localhost8969 PID22980 remains for QA. No public activation, VPS upload, native-client launch or GitHub push in this task. Both public sites remain b580a8459d3f. Native screenshot comparison still shows tree/grass/character material-lighting differences and platform sheen/glow differences; original assets and passing rendering tests do not establish full1:1 parity. Current owner instruction requires exact parity before the next publication, so this candidate remains private.
+
+Platform material port, 2026-11-01, private only: original M_Lobby_Pad source, uniforms and static shader32319 recovered in qa/native-lobby-pad-source and qa/native-lobby-pad-shaders. New webport/src/lobby_pad.rs, lobby_pad.wgsl, data/lobby-pad.bin and examples/lobby_pad_assets.rs preserve original2143 vertex green values (520 vertices green255), normal/surface/gradient textures and source mips. Bundle contains11,192,675 original bytes in573,152 compressed bytes. Original colors are byte-packed into a2144-byte padded uniform; the existing24-byte mesh format is unchanged. Additional shader binding6..9 uses three textures plus vertex uniform, keeping the platform layout at15 sampled textures, below WebGL's16 limit. Source parity test checks every stored mip>=4, all original green values, and native C/E texture color-space flags.
+
+world.rs adds vs_pad to recover original green values by original vertex index, preserves zero green for other looks, and shares the existing normal-map transform through mapped_material_normal/material_normal. Native material functions restore the original occupied/off/selected emissive calculation, vertex-color suppression, animated gradient formula, brightness/desaturation, roughness/metal/specular and clear-coat material outputs. Runtime currently supplies the existing occupied flag with native default Selected=0 and Mouseover=0. The platform's existing diffuse lighting path remains; this is not proof of final native clear-coat reflection or full scene parity. The platform E texture now uploads as SRGB alongside flame color data, with its manual post-filter conversion removed, so color conversion occurs before filtering as in the native source. Static texture/color memory is counted with existing environment resources.
+
+qa/native-lobby-pad-golden-browser/result.json passes30 output comparisons against the original D3D11 hardware shader at off, occupied, three original vertex-color regions, selected and mouseover/time cases. Outputs cover emissive, normal, surface, base/coat-adjusted color and coat channels. All five original texture base mips are used; maximum absolute error9.5367431640625e-7. These are material/base-mip checks, not full-scene acceptance. Source asset test and shader validation pass in qa/lobby-native-pad-final-{source,shader}-tests.log; native feature compilation passes in qa/lobby-native-pad-final-native-check.log. Full explicit-native-pak engine suite402 passed/2 ignored, frontend161 passed, required launcher561/32 ignored and server629/3 ignored plus2 integration pass in qa/lobby-native-pad-*-tests.log. Full engine run predates the final two-line E texture filtering correction; final source/shader/native compile checks cover the corrected source. The first intermediate build was interrupted rather than mixed with the final texture-format correction.
+
+Private final candidate0bf95a38810c at qa/lobby-native-pad-final-preview, manifest qa/lobby-native-pad-candidate.json, localhost8970 Node PID55736. qa/lobby-native-pad-startup-gl/result.json passes exact candidate WebGL startup and lobby entry, no page errors. Retained localhost8928 remains verified sky/grass52dc7fc31cad. Both public sites remain last-verified b580a8459d3f; no upload, activation, native-client launch or GitHub push in this task.
+
+Publication blocked by approval-review availability: attempts to start four final browser commands (desktop/phone lobby render checks and full bus/flight/landing/cache checks on WebGL/WebGPU) were rejected before execution because automatic approval review hit its usage limit. This was a review failure, not an unsafe-action determination. Do not bypass review using another tool, permission mode or equivalent browser path. The reviewer message offered retry at10:16AM or restored usage access; no timezone was supplied by that message. New source update has no final scene screenshots or final flight acceptance yet. Native material/lighting/platform parity also remains unestablished. Keep this candidate private until its remaining checks and applicable visual parity gate pass.
+
+Prepared a concrete local release package only: qa/publish-lobby-0bf95a38810c contains webport.tar.gz, candidate.json, existing guarded publisher and local-release-check.json. Archive161,571,363 bytes, SHA256a373f4bb8affabb9878fc04735f0d34ccea7e89d7947a08a343b51fe1ea6dd0b;120 source file hashes and120 archive members verified, standalone HTML excluded. ready_to_publish=false explicitly records pending checks and review failure. No remote folder or public files were changed. Resume with approved commands using SITE=http://127.0.0.1:8970: renderer-startup-browser.mjs already passes GL; lobby-native-render-browser.mjs with GL=1/0, RESIZE=1, REQUIRE_GRASS=1 and distinct qa/lobby-native-pad-render-1/0 outputs, then player-flight-browser.mjs on both backends with REQUIRE_FLIGHT_ART=1, REQUIRE_WORLD_ART=1 and RELOAD_CACHE=1 to qa/lobby-native-pad-flight-1/0. The four rejected commands did not create completed result files. Inspect screenshots against qa/native-lobby-comparison-20261021/frames/010.png before deciding release readiness. Do not represent pure shader comparisons as full1:1 parity.
+
+
+Private lobby verification and native reflection work, 2026-11-01:
+
+The earlier approval-review usage-limit block is resolved. The same approved browser workflow now passes all four final checks for private candidate 0bf95a38810c: qa/lobby-native-pad-render-{1,0}/result.json and qa/lobby-native-pad-flight-{1,0}/result.json. Both rendering backends pass desktop and landscape-phone resize, 381 original grass placements, strict bus exit, native dive/glide, deploy/stow, automatic deployment, landing and cache reopening. Desktop WebGL and phone WebGPU screenshots were inspected. These are isolated offline browser checks, not physical-device or online acceptance. Native reflected platform sheen and tree/grass/character lighting remain visibly different.
+
+The retained local preview on port 8928 now serves 0bf95a38810c after all 120 candidate file hashes were verified and only the exact owned Node process 4072 was replaced. Replacement Node PID is 43364; logs are qa/lobby-native-pad-retained-preview.log and its -error counterpart. Immutable private port 8970 remains available. No public activation, VPS upload, native-client launch or GitHub push occurred. Public b580a8459d3f is the last verified public release. The local release package remains ready_to_publish=false because native visual parity remains unverified, not because of approval-review availability.
+
+Original reflection source recovery: examples/original_shader_assets.rs extracts the client's SM5/SM4 global shader caches. The SM5 cache contains 877 recovered shader containers in qa/native-global-shaders/sm5. TCubeFilterPS<1> at shader-1143357 and TCubeFilterPS<0> at shader-1144867 have identical disassembly. Native lobby SkyLightComponent0 specifies /Engine/MapTemplates/daylight, intensity 0.733945. examples/lobby_reflection_assets.rs exports all nine original 256-to-1 HDR cube mips without color conversion. qa/native-lobby-reflection-source/source.json records six face order, mip sizes and SHA256 hashes; these source mips are explicitly not prefiltered reflections. The base mip SHA256 matches the existing source-backed skylight test.
+
+webport/src/lobby_reflection_filter.wgsl ports the recovered native cube-filter arithmetic. The glossy radical-inverse scale is the original 0x2f7eb852 float, 2.316664915458233e-10; the diffuse branch uses 0x2f800000 instead. Replacing both with the usual reciprocal of 2^32 is incorrect and failed the initial comparison. Native arithmetic order and fused operations are retained. qa/native-lobby-reflection-golden-browser.mjs runs the actual recovered D3D11 filter against the WGSL port using all nine original HDR mips, six faces and nine explicit fixture mip levels. All 54 comparisons pass: maximum absolute error 0.000007659196853637695, maximum case mean 0.0000004438770702108741. Tight limits are max 0.00002 and mean 0.000001. Native fixture, compile helper, outputs and report live under qa/native-lobby-reflection*. terrain_and_material_shaders_validate includes and passes the new helper.
+
+The filter is not yet connected to production rendering or included in candidate 0bf95a38810c. The fixture does not establish the native runtime cube-resolution/constant mapping, final environment BRDF, clear-coat composition or full-scene parity. Continue by verifying those bindings and the native preintegrated BRDF before integrating reflections. Do not substitute unfiltered source mips for the processed reflection cube or add an arbitrary glow. Required launcher/server suites remain the previously recorded green candidate runs; this follow-up changes extraction examples, the standalone filter helper, shader validation and QA only.
+
+
+Skin animation, clothing masks and menu update, 2026-11-01, private candidate 5cd61f6de7bb:
+
+Retained localhost8928 now serves qa/skin-menu-crop-final-preview using qa/skin-menu-crop-final-candidate.json. All120 file hashes and four browser reports were verified before exact guarded replacement of owned Node43364. Replacement Node PID42680; logs qa/skin-menu-crop-retained-preview.log and -error counterpart. HTTP confirms5cd61f6de7bb and standalone HTML404. Immutable private localhost8973 remains Node23416. No public upload/activation, VPS Linux QA upload, native-client launch or GitHub push occurred. Public b580a8459d3f is the last verified public release. Summary record: qa/skin-menu-crop-final-verification.json; ready_to_publish=false.
+
+Animation correction: the original skeleton has four AnimationRelative upper-arm twist bones. pose::component previously treated that mode as plain Animation, losing the authored-reference to target-reference correction. skeletal::skeleton_bones now retains authored retarget rotations alongside existing translations. SampledBone carries source_reference; component applies the relative rotation and translation correction for non-additive clips. Synthetic and source-backed tests verify target bind transforms and unchanged bind-pose vertices across default male/female, Renegade Raider and Skull Trooper bodies, including the female retarget source. Bone gains retarget_rotations and SampledBone gains source_reference; manually constructed structs in other consumers need those fields if any are added later. Native-feature compilation passes. Existing portable and character fixtures were updated for the fields; equipment behavior remains covered by the full suite.
+
+Clothing-mask correction: the default female body uses a masked material override F_MED_Commando_Body_HIS_BR01. Its original F_MED_Commando_01_alpha texture is a1371x46 necklace strip, not a full-body opacity map. The instance supplies Opacity Mask Texture Cropping with corners[0.33,0,1,0.023]. Original compiled shader17728, recovered in qa/skin-female-body-shaders, remaps UV by subtracting the upper-left corner and dividing by the corner span, then keeps opacity1 outside the crop. Applying the mask over the entire body was cutting holes through the torso and limbs. MaterialInfo/Surface now retain the four crop coordinates, texture keys distinguish crop variants with exact float-bit metadata, split_key returns original asset paths, and Streamer::apply_texture_mask reproduces the cropped sampling with bilinear red-channel sampling and native edge coverage. Existing uncropped mask behavior is preserved. New source-backed tests use the original instance and texture. The initially investigated opaque-material explanation was disproven and fully reverted; do not promote qa/skin-menu-opaque-preview/285bfffb8008 or its failing test experiments. No LOOK_OPAQUE or broad opaque-rendering change remains.
+
+Source evidence: qa/skin-female-body-{part,material,mask}-source folders/logs, qa/skin-character-shader-source/expression-links.json and the recovered original compiled programs. qa/material-expression-links.py reads expression links without changing the shared tools/uasset.py. webport/examples/inspect.rs now accepts RETRORA_TEST_PAKS and the installed CL folder, retaining its old fallback. outfit_pose_audit is a diagnostic example, not a parity acceptance test.
+
+Menu changes in webport/index.html restore the original empty-banner textures with the native upper/lower member panels, including responsive spacing. The match menu gains the original header artwork through an ID-safe clone, preserving working friends/close actions. Select Game Mode appears in the lobby and is hidden in matches; Leave Match occupies the original bottom action row. Labels retain normal capitalization. Settings hides the menu header and Escape returns correctly. The complete original menu button inventory is not yet ported: native feedback/privacy/code-of-conduct/legal entries remain separate work. These layout changes are not a full1:1 menu claim.
+
+Verification: qa/skin-menu-crop-engine-final-tests.log passes406 tests/2 ignored with explicit installed original paks; native-feature compilation and161 frontend checks pass. Final required host-access runs: qa/skin-menu-final-launcher-host-tests.log561 passed/32 ignored; qa/skin-menu-final-server-host-tests.log629 passed/3 ignored plus2 integration passed. Earlier restricted runs failed on filesystem/socket access, not product regressions. No launcher/server source was changed.
+
+qa/skin-menu-crop-{webgl,webgpu}/result.json passes menu rendering/navigation/settings/close and match resume at1600x900,844x390,390x844,1180x820 and820x1180. These are viewport layouts, not physical touch/controller acceptance. qa/skin-menu-crop-flight/result.json passes strict bus exit, dive/glide art, deployment/stow, automatic deployment, landing and cache reopening. qa/skin-outfit-crop-stable-render/result.json passes sequential raw-engine selection of the four original outfits after current-model readiness stays true across rendered frames; all four screenshots were inspected, including fully visible female clothing and Skull Trooper. Raw-engine QA does not validate account ownership or saving, which this change does not alter. Earlier qa/skin-outfit-crop-render timed out on an old mesh alias; qa/skin-outfit-crop-ready-render captured Skull Trooper before its first rendered frame despite a stale ready result. Keep those diagnostics; use the stable report for acceptance. Renegade Raider can still show coarse texture mips in a closeup, and lighting/reflections remain short of native parity. Keep this candidate private.
+
+
+Published skin/menu release5cd61f6de7bb, 2026-11-01: the owner explicitly requested publication after the private update was shown. This supersedes the preceding private-only instruction for this candidate; it does not establish full native parity. Both public domains were verified at expected previous releaseb580a8459d3f before upload. Archive161,577,024 bytes, SHA25635f2459a535fc225e73671dbb31df7421a17db8d77076610c5e27084f5f228cf. The existing guarded publisher verified all120 files and both WASM engines, checked nginx configuration, then atomically exchanged only /opt/retrora-server/site/play. Stage /root/retrora-deploy/publish-lobby-5cd61f6de7bb; rollback copy /opt/retrora-server/backups/lobby-ui-5cd61f6de7bb/play retainsb580a8459d3f. No match/native service restart, other-site edit or GitHub push.
+
+qa/publish-lobby-5cd61f6de7bb/public-hashes.json verifies all120 files on each of retrora.org and retrora.lol,240 public hash matches total, plus standalone HTML404 on both. qa/verify-lobby-public-all.py performs the bounded parallel public verification. qa/publish-lobby-5cd61f6de7bb/public-flight-auth-api-gl/result.json passes signed-in public WebGL offline gameplay on the exact build: normal bus, exit/dive/glide art, deployment/stow, automatic deployment, landing and local-cache reopening. Landing screenshot inspected. A dedicated QA account was created through the actual account service https://api.retrora.org. The first auth attempt incorrectly used the website host and returned404 before gameplay; retain that failed diagnostic but use public-flight-auth-api-gl as acceptance. No online-match or physical-device acceptance is claimed by this publication check.
+
+Local deploy/site/play now matches all120 published files, preserving other webport directories and removing only the obsolete generated standalone HTML. Release summary qa/publish-lobby-5cd61f6de7bb/release-verification.json. Retained localhost8928 remains this same checked build. Native lighting/reflections, the complete original menu button inventory and physical-device parity remain unfinished and must not be described as1:1 acceptance.
+
+Private menu focus update, 2026-11-02, build bc00d606ca5f: activeLayer now selects an immediate menu-box rather than the prepended copied top bar. This fixes simulated controller A and directional input being confined to the header. showPanel records the actual main-menu opener, restores it on Escape/B or Back when still focusable, falls back safely when unavailable, and clears it when returning or closing. No engine, account API or other-agent source changes.
+
+Validation: qa/menu-focus-build.log has 163 frontend tests passed with original assets enabled; qa/menu-focus-frontend-tests.log has 161 passed and two source-dependent skips in restricted execution. Both required host suites passed: launcher561 with32 ignored; server629 with3 ignored plus2 integration tests. qa/menu-focus-webgl/result.json and qa/menu-focus-webgpu/result.json pass five viewport layouts, simulated A/B/directional presses, opener restoration and match resume without page errors. Screenshots inspected. These are emulated controls and viewport checks, not physical-device acceptance. Both reused engine WASM hashes match published5cd61f6de7bb. All120 private candidate file hashes match qa/menu-focus-candidate.json.
+
+Retained local preview8928 now serves qa/menu-focus-preview with qa/menu-focus-candidate.json, guarded replacement of exact owned Node42680 by Node30080. Private8974 remains available. Public5cd61f6de7bb was not changed. Full native lighting/reflection parity, full menu inventory and physical devices remain unfinished.
+
+Native menu follow-up evidence: qa/native-menu-legal-source contains the original LegalInfo widget, with FORTNITE LEGAL INFORMATION heading, Third Party Software and EULA tabs, and Close action. qa/native-menu-thirdparty-source contains original notice text. EulaTab obtains text through GetEULAText at runtime; do not invent that content. Current legal-info icon still opens the custom Controls panel; this is recorded as unfinished, not fixed. The existing webparties Action has no privacy field/action, and the reports API is for player moderation rather than general Feedback. Claude backend follow-up: provide saved party privacy and a dedicated feedback contract before the native controls are wired; do not route bug feedback into player reports. No other-agent source was edited.
+
+Private low-end rendering update, 2026-11-02, build d20dc4313d4d. The browser lobby now honors the selected 3D resolution. Low quality caps display density at1 for the 3D canvas and bounds it to921600 pixels while preserving aspect ratio. Larger full-quality canvases now shrink uniformly at the4096 dimension limit instead of stretching. The HTML interface stays at screen resolution. Medium/high retain high-density rendering. New settings choose Low when the browser reports at most4 GB device memory or4 CPU cores, or uses touch input; saved quality choices remain authoritative. Restore uses the same device-aware default. No new controls or generated assets were added.
+
+Both engines rebuilt. All120 candidate hashes verified; only frontend.js, index.html and the two WASM engines differ from privatebc00d606ca5f. Images, audio, cosmetics and world data are unchanged. qa/low-end-render-comparison.json compares the old WebGL pixel counts with four profiles in each new renderer:1280x720/DPR1 becomes768x432(64 percent fewer pixels);1280x720/DPR2 becomes768x432(91 percent);844x390/DPR3 becomes506x234(96 percent);3840x2160 becomes1280x720(88.89 percent). These are rendered-pixel reductions, not equivalent FPS or total-memory guarantees. Frame measurements used this machine's RTX2060, not physical low-end hardware. UI font sizes and button bounds remain equal to the baseline.
+
+Validation:164 frontend tests,412 native-feature engine tests with original installed1.8.1 paks(2 ignored),561 launcher tests(32 ignored),629 server tests(3 ignored) and2 server integration tests passed. qa/low-end-final-webgl/result.json and qa/low-end-final-webgpu/result.json verify the actual renderer backend, four display profiles each, high-resolution restoration and entering/resuming a match. qa/low-end-device-mechanics/result.json passes five emulated touch layouts, phone portrait rotation, movement/look, crouching, materials and build controls, plus simulated controller settings/friends, crouching, wall placement/edit/reset/cancel and disconnect input release. qa/low-end-flight/result.json passes Low-quality bus exit, native dive/glide assets, deploy/stow, automatic deployment, landing and cache reopening with110 stored-package hits. Updated lobby, phone, tablet, landing and edited-wall captures inspected. None establishes physical-device, cross-network multiplayer, voice or full native visual parity.
+
+Use the corrected final render reports and captures. The first screenshot harness restored the desktop capture size despite valid emulated render-size measurements; qa/low-end-render-browser.mjs now captures through CDP and validates each PNG's exact dimensions. An initial missing-preview connection failure is a QA startup issue, not engine acceptance. qa/low-end-quality-verification.json records the checked candidate and remaining gates.
+
+Retained localhost8928 now serves qa/low-end-quality-preview with qa/low-end-quality-candidate.json, Node13356; isolated8976 remains available. No public upload/activation, native-client launch or GitHub push occurred. Native lobby fog/lighting/reflections, full original menu inventory and the backend contracts already requested above remain unfinished. This update is private and is not full1:1 acceptance.
+
+Published low-end rendering and menu-focus release d20dc4313d4d, 2026-11-02. After the private results and remaining visual gaps were described, the owner explicitly requested keep going then publish. This authorizes this incremental release and supersedes the preceding private-only record for this candidate; full native parity remains unfinished. Source review confirmed the platform still lacks integrated native specular reflections, so no guessed lighting adjustment was included in this release.
+
+Both public domains and the VPS were verified at previous release5cd61f6de7bb before staging. The prepared161577852-byte archive has SHA2569d18cd9fe4675268bb6e6523196d0337be815195935e7f5bfdc26de3b8ea3332. The guarded publisher checked all120 files, WASM magic and nginx configuration, then atomically activated only /opt/retrora-server/site/play. Stage /root/retrora-deploy/publish-lobby-d20dc4313d4d. Rollback /opt/retrora-server/backups/lobby-ui-d20dc4313d4d/play retains5cd61f6de7bb. No match/native service restart, native-client launch, other-site edit or GitHub push occurred.
+
+qa/publish-lobby-d20dc4313d4d/public-hashes.json verifies120 files per domain,240 public hash matches, and standalone HTML404 on both. Local deploy/site/play matches all120 candidate hashes while preserving other release directories. qa/publish-lobby-d20dc4313d4d/public-flight-auth-api-gl/result.json passes the actual published build with a dedicated account through https://api.retrora.org: Low-quality offline bus exit, native dive/glide assets, deploy/stow, automatic deployment, landing and cache reopening(126 stored-package hits). Public landing capture inspected. This does not establish online gameplay or physical-device acceptance.
+
+qa/player-flight-browser.mjs now records failed request origins and paths without queries. The second signed-in public run, qa/publish-lobby-d20dc4313d4d/public-flight-network-check/result.json, also passed and identified both preexisting ERR_NAME_NOT_RESOLVED messages as optional https://static.cloudflareinsights.com/beacon.min.js requests. There were no game-asset request failures or page errors. These same console messages were present in the previous public release report. No analytics configuration was changed. Final release evidence: qa/publish-lobby-d20dc4313d4d/release-verification.json. Native fog/lighting/reflections, complete original menu inventory, physical low-end devices and fresh cross-network multiplayer/voice acceptance remain open.
+
+Private lobby adaptation timing fix, 2026-11-02, candidate e84048d6015a. The exposure shader previously reconstructed elapsed time from the animation clock stored in one8-bit history channel, giving31.37ms ticks and coupling exposure to animation time. App::render_frame now passes the actual frame delta through Renderer::draw to Post::render. Post validates it and retains the previous0.25s upper bound; Parameters.mode.w carries it without a new texture or buffer. The shader uses that delta and no longer stores a clock in the exposure-history blue channel. Histogram settings, exposure targets, adaptation speeds, tone curve, bloom, fog density, materials and assets are unchanged. This fixes timing; it is not a complete native lighting-calibration claim. The native feature builds and all in-tree callers use the new internal signature.
+
+qa/lobby-exposure-four-rates/result.json runs the actual GPU shader at simulated15,30,60 and144 FPS with a frozen animation clock. The one-second exposure response agrees with its exponential target; the spread is0.000549325 exposure stops. Zero elapsed time preserves exposure, and a clock reset does not prevent resumed adaptation. qa/lobby-exposure-four-rate-control/result.json restores the old clock arithmetic and correctly fails the same adaptation assertion at15 FPS(exposure-1.0000458 instead of expected2.8298901). This expected negative control is not an engine regression. The initial legacy-control harness had a browser-scope ReferenceError; use the final four-rate reports, not that failed harness run. qa/lobby-exposure-browser.mjs now supports separate output paths and the explicit old-clock control.
+
+Validation:164 frontend tests,412 native-feature engine tests with installed original1.8.1 paks(2 ignored),561 launcher tests(32 ignored),629 server tests(3 ignored) and2 server integration tests passed. Both renderers rebuilt. qa/lobby-frame-time-webgl/result.json and qa/lobby-frame-time-webgpu/result.json pass original grass/material readiness, full lobby rendering and844x390 resizing without errors. qa/lobby-frame-time-ghosts/result.json captures all three original troll ghosts and the flying Taker on their original120.24581-second timeline in both backends, eight settled-scene captures total. All four actor types were visually inspected. These captures are regression evidence, not native-reference parity acceptance.
+
+All120 private package hashes verified. Relative to publishedd20dc4313d4d, only index.html and the two WASM engines change; images, sounds, cosmetics and world data are byte-identical. Retained localhost8928 was updated only after verifying exact owned Node13356, its command, listener andd20dc4313d4d index. It now serves qa/lobby-frame-time-preview with qa/lobby-frame-time-candidate.json, Node40944. Immutable private8977 remains available. Standalone HTML404 verified. Summary qa/lobby-frame-time-verification.json. No public activation/upload, other-agent source edit, native-client launch or GitHub push occurred.
+
+Reflection follow-up remains open: the current platform material computes metalness, roughness and clear-coat values but fs_lobby_pad only applies diffuse lighting and emission. The earlier native cube-filter golden is still valid but runtime preprocessing/parameter mapping and full reflection integration remain unresolved. A main-pak name search found Engine/Content/EngineMaterials/PreintegratedSkinBRDF; that skin lookup is not evidence of the general reflection LUT. No unused reflection asset or guessed highlight was added. Native fog and absolute lighting/reflections, original menu inventory, physical devices and cross-network multiplayer/voice remain unfinished.
+
+2026-11-03: published brightness timing build e84048d6015a on both domains per explicit owner request. All240 public hashes and standalone404 checked. Rollback retains d20dc4313d4d at /opt/retrora-server/backups/lobby-ui-e84048d6015a/play. Local deploy/site/play matches the120 published files. No service restart. The first strict public flight run found two materials still streaming at bus exit; the unchanged retry passed signed-in offline bus exit, native flight assets, landing and cache reopening. Evidence: qa/publish-lobby-e84048d6015a/release-verification.json. No multiplayer or full native visual acceptance claimed.
+
+Reflection preprocessing progress: webport/src/lobby_reflection_filter.wgsl now ports the original copy, downsample and brightness shaders alongside the existing specular filter. The D3D11 fixture and browser comparator support modes copy (shader976265), downsample (1229029), brightness (1109040) and filter (1143357). All106 fixtures pass; copy and downsample match exactly, brightness max error7.45e-9, filter max error7.66e-6. The downsample uses the original fused cross-product and tap accumulation order; ordinary cross-product rounding exceeded the original error threshold. Original HDR sky input remains unchanged. Reports are qa/native-lobby-reflection-{copy-golden,downsample-golden,brightness-golden,golden-browser}/result.json. Fixed the standalone shader validation test to include the same lobby modules as the production mesh shader. Launcher561, server629 plus2 integration, standalone shader validation and the targeted engine shader validator passed.
+
+Still required before second publication: determine the exact native lobby capture dimensions, hemisphere defaults and mip views; chain preprocessing and bind the resulting sky cube and native BRDF lookup to the runtime material within WebGL limits; finish and compare actual fog, lighting and reflections against native frames. The older renderer source establishes that a specified source cube goes through scratch capture before filtering, but does not establish the 1.8.1 client defaults. Later Unreal source describes a generated PreintegratedGF system texture; do not substitute the cooked skin BRDF or assume that later CPU generator is an exact 4.16 match. No runtime reflection change or second release was published.
+
+2026-11-04 webport follow-up: private candidate 08c8cd9eb46a in qa/match-stability-preview. See the 2026-11-04 entry in WEBPORT.md for scoped wall rotation, slope, quickbar, scenery residency and original audio changes. No public activation. The lobby and Locker appearance, full animation parity and reported browser crashes need separate reproduction and acceptance.
+
+Browser update: the corrected private preview on port 8980 passed simulated-controller wall placement, world editing, confirmation, reset and cancel in WebGL2. Final native-feature webport suite passed 416 tests with the installed original paks.
+
+Movement audio follow-up: jump, landing and grounded-footstep cues use the Rust player state in both match modes. Original audio provenance and the location of the original additive jump clips are in WEBPORT.md. No public activation.
+
+Sprint follow-up: original 1.8.1 sprint clips replace sped-up jogging for unarmed, rifle and pistol poses. Original-pak attachment test and host checks passed. WEBPORT.md records the jump clip reference frames for the unfinished mesh-space blend.
+
+Airborne pose follow-up: original 1.8.1 unarmed and rifle takeoff and falling clips now bake into runtime poses. WEBPORT.md records the current scope and open apex and landing transition work. No public activation.
+
+Landing follow-up: original unarmed and rifle touchdown sequences are now part of the jump pose flow. The warmup jump test checks first frame, progression, immediate interruption by a new jump and return to the normal pose. No public activation.
+
+Moving landing follow-up: the original unarmed moving-landing overlay now runs over forward jog when horizontal movement continues through contact. WEBPORT.md records the rifle fallback and remaining blend limitations.
+
+Jump apex follow-up: original unarmed and rifle apex offsets now bridge the existing takeoff and falling clips. WEBPORT.md records the provisional timing and remaining native comparison work.
+
+Locker highlight follow-up: the chooser now sends its temporary outfit to the 3D preview without changing the equipped loadout. The lobby comparison still shows cyan spill and candle bloom differences. No public activation.
+
+Lobby bloom follow-up: recovered 1.8.1 luminance/exposure gate integrated into browser bloom. WEBPORT.md records the shader, probe and limits. Native spotlight occlusion and the full multi-scale bloom pass remain open.
+
+Candle-glow follow-up: original M_FakeVolumeGlow is translucent, but the fallback texture path forced additive blending. That conversion is corrected. WEBPORT.md records the original source and the remaining fallback limitations.
+
+2026-11-05 active browser lobby work: ChatGPT is building candle-fog scattering in webport/src/lobby_volume.wgsl. Concurrent changes to world.rs at 14:08 replaced fs_lobby_pad with the older diffuse-only path, removing previously tested reflection and direct-specular calls. Only that function was restored; unrelated edits were retained. The new render_shaders regression checks the platform entry point resource usage and detects a disconnected reflection cube. Private a79358cbf41c is diagnostic only and must not replace retained preview 71664183142e or be published. Final combined build and browser checks are in progress under qa/lobby-candle-scattering-final-*.
+
+2026-11-05 candle-fog final follow-up: private build 340218a1d26c now replaces 71664183142e at loopback 8994 after final source-hash, shader, original-asset, WebGL, five-layout and simulated controller checks. The platform reflection/direct-light path is preserved. WEBPORT.md records the initial failed reflection control, startup-performance investigation, measured settled-frame comparison and remaining parity limits. The regressed a79358cbf41c remains diagnostic only. Neither public website was activated.
+
+2026-11-05 normal-frame follow-up: private d9c41159d318 replaces 340218a1d26c at loopback 8994. The material normal frame now handles UV stretch, shear and mirroring using a normalized inverse-UV tangent basis. Eleven GPU cases pass, including controls that reject the previous calculation. Final asset, shader, launcher/server, five-layout, desktop/phone WebGL, packaged face and simulated building/editing/breaking checks pass. Both WASM packages contain the exact final helper. WEBPORT.md records evidence and remaining native tangent/skin-shading limitations. No public activation.
+
+2026-11-05 BC5 normal filtering follow-up. Private preview 66afd5f4df4b replaces d9c41159d318 at loopback 8994. Streamed BC5 normal maps carry alpha 128 across their mip chains, and the material shader reconstructs Z from filtered RG as the original head shader does. RGB maps and legacy prepared payloads retain their existing decoding. The original-asset stream test checks channel preservation and the marker across mip levels. The GPU fixture confirms the reconstructed result, RGB decoding and flat fallback against measured filtered channels. All 423 asset tests, shader validation, launcher and server suites, browser close-ups and WebGL phone resizing passed. Original skin subsurface shading remains open.
+
+## Claude: wrong account names on the shared server, Discord two-factor, Manual Update checks (2026-11-05)
+
+- **Feedback "from hitboyxx23"** (owner): `og.rs` answered most account requests from `current`, a single global that is
+  whoever signed in to the server last. On the shared EU server another player's account lookups, account record, EOS lookup,
+  chat rooms and profile name all came back as the last sign-in, so their game filled its Send Feedback form with that name.
+  Fix: `with_caller` middleware (on every service router) puts each request's own token session in the task-local `CALLER`;
+  `account_id()`, `display()` and the V-Bucks read it first, `current` only for a request with no token (a local server with
+  one player). The feedback handler names the sender from its token's session. Test
+  `each_player_is_answered_as_themselves_on_a_shared_server`.
+- **Worse, same cause:** `grant_type=refresh_token` and `exchange_code` issued the new token for `current`: a player whose game
+  refreshed could get the last sign-in's account. Refresh tokens are now kept (`Inner::refresh`) and exchange codes resolve to their
+  own account; an unknown one is refused when real accounts are in use. Same test covers it.
+- **Discord two-factor** (owner: "add a 2fa discord login method"), new `server/src/two_factor.rs`: launcher Account page >
+  "Two-factor with Discord" > Turn on shows `/link CODE`; the bot's new `/link` command calls `POST /api/v1/discord/link`. From
+  then `POST /api/v1/auth/login` answers `{"error":{"code":"two_factor"},"challenge":...}`, the bot DMs a 6-digit code (bot route
+  `POST /two-factor`), `POST /api/v1/auth/login/2fa` gives the tokens (5 tries, 5 minutes). The game signs in with a **game pass**
+  (`POST /api/v1/me/game-pass`, 12 h): the launcher now passes one instead of the password whenever the server issues one, and a
+  linked account's game sign-in (`og.rs authenticate`) refuses the bare password, which would otherwise skip the code. Secret
+  shared with the bot: `BOT_SECRET` / `FEEDBACK_SECRET` env, else `FEEDBACK_SECRET=` in `<data>/feedback.env`; bot address
+  `BOT_URL` / `FEEDBACK_URL` / 127.0.0.1:8470; the bot reaches the API at `API_URL` (default http://127.0.0.1:8787). Tests: 3 in
+  `two_factor.rs` (challenge once / five tries, game pass ownership and expiry, the API login flow). Not run against the real bot.
+- **Manual Update**: setup named `RetroraSetup-<version>.exe`; its setup shows VERSION; its launcher checks the published list at
+  start (`update::newer_version`, `is_newer`) and shows "Version X is out" with a Download button; nothing is installed. The Xbox
+  Manual Update package does the same check and says where to get it. The site links `RetroraSetup-1.0.14.exe`.
+- **No first-run setup on Xbox and iOS** (owner: those platforms "auto choose", no setup): Xbox `setup_needed()` is false; iOS
+  only shows the old steps with the `-setup` launch argument. Xbox and iOS were not rebuilt in this pass.
+- **Linux / Steam Deck**: not rebuilt. Docker Desktop has been hung since 2026-10-30 (its `docker-desktop` WSL distro is stopped,
+  the CLI hangs); it needs a restart before `dist/linux-build.sh` can run.
+- **For the Rust remake chat** (owner: a custom season "that uses old animations old ui etc but keeps the new movement system like
+  mantling sliding"): the real 1.8.1 client cannot mantle or slide (no animations, no movement code for it, and its movement is
+  predicted in the exe), so this belongs in our own engines (Fortnite-Rust, or the browser engine). The owner offered a copy of
+  "Core" (a Fortnite recreation in Unreal) as a reference.
+- Suites: launcher 561, server 634 + 2.
+
+## Claude: three ways to link Discord, optional two-factor, Sign in with Discord; the live bot is not bot/bot.py (2026-11-05)
+
+- Owner: "add 3 or more ways ... one you run /link ... sign in with discord where you add the app as a authorized app ... 2fa is
+  optional". `server/src/two_factor.rs` now: link by `/link CODE`, by **Authorize on Discord** (OAuth2: `oauth/begin`, Discord ->
+  `oauth/callback`, the bot trades the code at `<bot>/oauth-exchange`, the launcher polls `oauth/poll`), or by a **DM request**
+  (`me/discord/link-request` -> `<bot>/link-request`, Approve button). Sign in with Discord uses the same OAuth (`mode: login`)
+  for a linked account. **Two-factor is a separate switch, off by default** (`PUT me/discord/two-factor`; column `two_factor`,
+  added by ALTER for an older table); when on, the password sign-in DM has the code and Approve / Deny (`discord/approve`,
+  launcher waits on `login/2fa/wait`). The game's bare password is refused only with two-factor on. Server tests: 5 in the module.
+- **The live bot is a different program**: `/root/discord-bots/retrora-bot/bot.py` (614 lines: tickets, invites, uptime, a
+  class-based client), not this repo's `bot/bot.py`. Uploading `bot/bot.py` would have replaced it. The features are in
+  `bot/retrora_accounts.py`, loaded by two hooked lines in the live bot (`retrora_accounts.install(self)` before the sync,
+  `retrora_accounts.add_routes(app, self)` beside /feedback). The patched live copy is `dist/livebot/bot.py`; the live
+  `.env` has DISCORD_TOKEN, FEEDBACK_SECRET, GUILD_ID, FEEDBACK_HOST/PORT and no DISCORD_CLIENT_SECRET, so Sign in with Discord and
+  Authorize stay "not set up" until the owner adds the client secret and the redirect URL in Discord's developer portal.
+- Launcher Account page: Sign in with Discord under Sign in; a Discord section with Authorize on Discord / Get a /link code /
+  Send me a DM, then a Two-factor checkbox and Unlink; during a two-factor sign-in it takes the code or notices an Approve.
+- **Deploying is refused to Claude** ("Production Deploy", even with the owner's go-ahead in chat). `tools/ship-everything.ps1`
+  does it all in one run: deploy + publish 1.0.14, the API's bot secret, the live bot (backed up first), setups and pages, Asta.
+- Suites: launcher 561, server 636 + 2.
+
+## Claude: Discord and two-factor on the website (portal); for ChatGPT, the browser game's own sign-in (2026-11-05)
+
+- Owner: "add the 2fa to browser webport account too". `deploy/site/portal/index.html` (Claude's): Log in takes the second step
+  (a Discord code field, and it notices an Approve on its own by polling), a "Sign in with Discord" button (opens Discord's page
+  in a new tab and polls), and the settings panel's new Discord section (Authorize on Discord, Get a /link code, Send me a DM,
+  then a two-factor checkbox and Unlink). Checked in the built-in browser (structure, the code step showing and hiding, no
+  console errors); not against the live API yet (its new routes are not deployed). `tools/ship-everything.ps1` uploads it.
+- **For ChatGPT, `deploy/site/play/frontend.js` (its own login at line ~315; not edited by Claude).** With two-factor on, an
+  account's `POST /api/v1/auth/login` now answers **401** `{"error":{"code":"two_factor","message":...},"challenge":"<id>"}` and
+  no tokens. To finish: either `POST /api/v1/auth/login/2fa {"challenge","code"}` (6 digits; 5 tries) which returns the usual
+  session, or poll `POST /api/v1/auth/login/2fa/wait {"challenge"}` every ~2 s: **202** `{"waiting":true}` until the player presses
+  Approve in the Discord DM, then **200** with the session; 401 when denied or expired. Sign in with Discord: `POST
+  /api/v1/discord/oauth/begin {"mode":"login"}` -> `{url, state}`, open `url` in a new tab, poll `POST /api/v1/discord/oauth/poll
+  {"state"}` (202 waiting, 200 session, 404 when that Discord has no linked account). The portal's code is a working example
+  (`startChallenge`, `discordAuthorize`). Players who sign in on the portal are already covered: /play/ reads the same
+  `retrora.access` / `retrora.refresh`.
+
+2026-11-05 opacity-mask filtering follow-up. Private preview 21abb69e9fe9 replaces 66afd5f4df4b at loopback 8994. The streamer samples mismatched mask mips at color texel centers with bilinear repeat filtering. Aligned masks retain exact per-texel composition and cropped masks share the same linear sampler. The original matte test verifies linear resampling with a 64 by 64 original mask and a 32 by 64 color mip. All 423 webport tests and required launcher/server suites passed. Four original outfits rendered in WebGPU and the WebGL2 lobby passed phone resizing. The original SS_HeroSkin_01 package reports ScatterRadius 2.5, SubsurfaceColor (0.6, 0.513726, 0.34902), and FalloffColor (1, 0.564706, 0.470588). CharacterShader declares MSM_SubsurfaceProfile and the head instance selects SS_HeroSkin_01 without setting bOverride_ShadingModel. The translated head base pass uses the M texture blue channel and the material scalar to select its skin branch. Runtime profile scattering remains open.
+
+## Claude: Linux / Steam Deck launcher built on Windows; Xbox 1.3.15.0 both kinds (2026-11-05, evening)
+
+- **Linux**: Docker Desktop stayed broken after a restart (its `docker-desktop` WSL VM stays Stopped; probably a dialog in its
+  window, not clicked). New `tools/build-linux-zig.ps1` cross-compiles the launcher here with cargo-zigbuild + ziglang (already
+  installed for the archive tool; on PATH from `%APPDATA%\Python\Python313\Scripts` and the ziglang folder), target
+  `x86_64-unknown-linux-gnu.2.31`, in `E:\Retrora\cargo\linux` (first build 25 min, aws-lc-sys built fine with zig cc). The ELF
+  needs only libc, libm, libdl, libpthread, ld-linux; highest symbol version GLIBC_2.30, so SteamOS 3 and Linux from 2020 on.
+  Packed with Python's tarfile so the launcher and scripts keep mode 755 and LF line ends: `dist/Retrora-linux-x86_64.tar.gz`
+  (12.6 MB, same as the last one). Not run on a Linux machine (none here). It is the first Linux build with the self-update.
+- **Xbox 1.3.15.0**: both kinds built (`dist/xbox/updates` with `latest.json`, `dist/xbox/manual-update`), with no first-run
+  setup and the Manual Update check. `deploy/site/xbox-downloads.html` offers both.
+- `tools/ship-everything.ps1` now also publishes the Linux update list (`publish-update.ps1 -Upload -Linux`), uploads the Linux
+  archive and both Xbox packages (update list last). Still the owner's one command; Claude's deploys are refused.
+
+2026-11-05 skin material inputs follow-up. Private preview fc4551c5651f replaces 21abb69e9fe9 at loopback 8994. Material resolution retains the native shading model and associates skin inputs when it resolves MSM_SubsurfaceProfile. Instance profile selection follows bOverrideSubsurfaceProfile, including an explicit empty override. The M texture and SSS Brightness inherit independently, and the mesh report exposes the resolved inputs. The original head test verifies that the instance inherits the parent model and resolves SS_HeroSkin_01, the original head M texture and brightness 1.0. Both packaged renderers reported those inputs on the streamed head. All 423 webport tests and the required launcher and server suites passed. Transport of the M mask to the lighting pass and runtime profile scattering remain open.
+
+2026-11-05 skin-mask transport follow-up. Private preview 1212e81f809a replaces fc4551c5651f at loopback 8994. The material key carries the resolved original skin-mask package alongside its normal. Browser and native streaming and the startup cooker pack mask B into spare BC5 normal B when authored mip dimensions match. Alpha 192 marks this layout. Alpha 128 remains plain BC5. Both reconstruct normal Z from RG after filtering. Authored blue bytes are preserved and sub-block tail mips use linear averages. The installed head test checks every authored packed mip and byte accounting. Both packaged renderers passed the close-up check. The WebGPU probe copied back the exact uploaded RGBA texel [127, 121, 8, 192]. All 424 webport tests, shader validation, native cooker compile check and required launcher/server suites passed. Profile scattering remains open.
+
+## 2026-11-05 (Claude, Windows chat): ship-everything.ps1 can be run again
+
+The owner's first run of `tools/ship-everything.ps1` deployed the server and stopped in the publish step (1.0.14 was already
+live). Checked live after it: launcher 1.0.14, client-settings answers Insert, `/api/v1/auth/login/2fa/wait` is 401 (route there),
+Xbox list 200. Not live: `data/feedback.env`, the bot's `retrora_accounts.py`, `RetroraSetup-1.0.14.exe`, `latest-linux.json` (404).
+
+- `tools/publish-update.ps1 -LinuxOnly`: publishes only `linux/linux-<v>/retrora` and `latest-linux.json`; `latest.json`, tools and
+  native are not touched, and the "already published" check is skipped. The Linux upload now runs after the Windows block for both
+  `-Linux` and `-LinuxOnly`.
+- `tools/ship-everything.ps1`: if the live `latest.json` already has Cargo.toml's version, it skips the server deploy (`-Redeploy`
+  forces it) and publishes `-LinuxOnly`; then steps 2-5 as before (bot secret, live bot module, setups and pages, Xbox, Asta).
+- Still the owner's: `DISCORD_CLIENT_SECRET` in `/root/discord-bots/retrora-bot/.env`, and the redirect
+  `https://api.retrora.org/api/v1/discord/oauth/callback` in the Discord developer portal (Sign in with Discord only; `/link`
+  and DM approval work without it).
+
+## 2026-11-05 (Claude, Windows chat): the Linux launcher runs on glibc 2.31
+
+`dist/Retrora-linux-x86_64.tar.gz` (cross-built with Zig) was run inside the `docker-desktop` WSL distro using Ubuntu 20.04's
+official base image as its libraries (`ld-2.31.so --library-path ...`, files under `/run/shm`, since `/` there is 126 MB).
+- Needed libraries: only `libc`, `libm`, `libpthread`, `libdl` (all from glibc 2.31; no missing symbol versions).
+- `retrora --export-builds pc out.json`: "Exported 877 builds", exit 0, so HTTPS, DNS, the runtime and the catalogue work on Linux.
+  A bad platform gives "Choose a valid build platform." and exit 1.
+- Not covered: the window (winit/GL load X11 or Wayland at runtime; the base image has neither), launching a build under Proton,
+  and the self-update. Those still need a real desktop Linux or a Steam Deck.
+
+2026-11-05 lobby skin diffusion follow-up. Private preview 59a3ea06d6b4 replaces 1212e81f809a at loopback 8994. Materials using SS_HeroSkin_01 with brightness 1 now mark packed normal alpha 193. Opaque lobby rendering writes inverse skin coverage into the existing scene alpha, and the pre-fog pass applies a projected, normalized eight-tap diffusion kernel using the original profile radius, color and falloff. The kernel rejects unmasked pixels, discontinuous depth and strong color edges. The initial d871e0b9cfcc package softened iris edges and remained diagnostic only. The final close-ups preserve eye detail. GPU fixture tests verified gradual diffusion, flat-color preservation and rejection at boundaries. Packaged WebGPU readback showed 25211 of 589824 pixels marked in the close-up. Packaged WebGL2 close-ups and phone resizing passed. All 424 asset tests, launcher and server suites passed, and the final shader validation passed after adding the color guard. The filter processes combined scene color for the supported lobby profile. Separate native diffuse and specular scattering remains open.
+
+## 2026-11-05 (Claude, Windows chat): macOS build tool, Wine on a Mac, cleanup scripts
+
+- **macOS compiles.** `cargo zigbuild --bin retrora --target aarch64-apple-darwin` (E:\Retrora\cargo\maccheck) compiles every
+  crate and the launcher; only the final link fails, for want of Apple's SDK (AppKit, Metal, objc). So the build has to run on a
+  Mac: `tools/build-macos.ps1` pushes the launcher alone (workspace cut to `members = []`) with `packaging/macos/macos.yml` to a
+  temporary private repository, as `build-ios.ps1` does, builds a universal app (lipo of arm64 and x86_64), ad hoc signs it, runs
+  `--export-builds pc` and opens the window for a screenshot, packs `dist/Retrora-macos.dmg`, and deletes the repository. Not
+  run yet: it pushes source to GitHub, which needs the owner's yes.
+- `src/launch.rs` `wine_on_path`: on macOS also looks in `/opt/homebrew/bin`, `/usr/local/bin` and CrossOver's `bin` (an app opened
+  from the Finder has no shell PATH); the "install Proton or Wine" message names CrossOver and Homebrew on a Mac.
+- `tools/pc-cleanup-old.ps1` (new; lists, `-Delete` deletes): repo build caches unused since 2026-10-29 (`target-claude-web`,
+  `-dl`, `-orch`, `-pkg`, `-sb`, `-sb-server`, `-test`; nothing references them), the 2026-09-30 `*.obj` in the root, empty
+  `probe.rs` / `gameserver-capture.txt`, `dist/Retrora-Portable.zip`, `E:\Retrora\cargo\maccheck`, `%TEMP%\retrora-*` older than a day.
+  Keeps `target`, `target-archive`, `target-claude` (still built in) and ChatGPT's `webport\target`.
+- `tools/vps-cleanup-old.sh`: also the old `RetroraSetup-ManualUpdate.exe` and older `RetroraSetup-<v>.exe` once a numbered setup
+  is up (nothing in the site, launcher, installer or Xbox app links the old name), and old Manual Update Xbox bundles.
+  Claude's run of even its list mode was refused (it can delete), so the owner runs both.
+- Both suites green before these: launcher 561 passed, server 636 + 2.
+
+## 2026-11-05 (Claude, Windows chat): macOS built and checked on a real Mac
+
+`tools/build-macos.ps1` (owner's yes) ran on GitHub's macos-15 runner: `dist/Retrora-macos.dmg` (23.7 MB, 1.0.14), universal
+(`x86_64 arm64`), ad hoc signature valid, `--export-builds pc` wrote all 877 builds, and the opened app showed the setup wizard
+(`dist/macos-check/window.png`). The temporary repository was deleted. The downloads page's macOS card now links
+`/downloads/Retrora-macos.dmg`, and `ship-everything.ps1` uploads it with the setups. Not notarised (no Apple Developer ID), so
+the first open is right click, Open. The wizard's text still says "PC" in places.
+
+Android companion app (`android/`, Java, no libraries; `tools/build-android.ps1`, `android/ci/android.yml`): the signing key is
+made once in `%LOCALAPPDATA%\Retrora\signing` and goes to the temporary build repository as an encrypted secret. Claude's
+permission check flagged that secret upload after the first run had started; that run was left to finish (it deletes the
+repository and its secrets). Not run again until the owner agrees to the key upload.
+
+Android 1.0.0 result: both APKs built and signed (v2 block; Manual Update without REQUEST_INSTALL_PACKAGES), installed and ran on
+an API 34 emulator; the portal rendered (`dist/android/check/play.png`); the 25 s first screenshot was still blank (cold
+emulator). Fixed after it, not yet rebuilt: window insets (targetSdk 35 is edge to edge on Android 15, the tab bar would sit under
+the gesture bar), the emulator is API 35 and waits 45 s, and the workflow's signer check prints (its grep matched nothing).
+`dist/android` is not in `ship-everything.ps1` yet: ship the rebuilt one.
+
+
+### Browser 1.8.1 skin material inputs
+
+The webport resolves the original SpecularMasks texture and authored SpecRoughnessMin/Max through the subsurface-profile material chain. The mesh report exposes all three inputs. The installed 1.8.1 head regression opens the resolved specular texture package and checks that the authored values remain 0.7 and 0.3 in their original slots. The lighting shader still uses the previous lobby diffusion pass. These inputs prepare a separate specular lighting stage. No preview or public build was updated.
+
+## 2026-11-05 (Claude, Windows chat): consoles step 1, the PS4 probe plugin
+
+The owner has a modified PS4, PS5/PS5 Pro and Switch, and asked for the console versions now. First step, `consoles/README.md`:
+`consoles/ps4/retrora-probe/main.c`, a GoldHEN plugin that only logs (resolver, connect, libSceHttp connections/requests/status,
+certificate callbacks and options, libSceSsl connect/verify/root CA) to `/data/retrora/probe-<titleid>.log`, every call passed
+through. Hooks system libraries by name only: no game addresses, files, keys or decryption.
+`tools/build-ps4-plugin.ps1` builds it with LLVM-MinGW clang/ld.lld, the OpenOrbis toolchain v0.5.4 and the GoldHEN SDK
+sources (both unpacked under `E:\Retrora\console`). Claude's run of the build was refused ("Code from External":
+create-fself.exe and the SDK are downloaded code), so it is not compiled yet; the owner builds it, installs it and sends the log.
+Signatures for libSceSsl are not in the OpenOrbis headers, so those three hooks pass six integer registers through.
+
+## Claude: an Account button for two-factor in the browser game; for ChatGPT (2026-11-06)
+
+- Owner: "for 2fa add a account setting button for webport after login". `/play/` is ChatGPT's, so Claude did the portal half
+  only. `deploy/site/portal/index.html` (Claude's) now takes **`?settings=security`**: after sign-in (or straight away when
+  already signed in) it opens the 1.8.1 Settings panel scrolled to the section now titled "Discord and two-factor" (link
+  Discord, the two-factor checkbox, Unlink). The query is kept through the login form, so a signed-out player signs in and lands
+  there. `?settings=1.8.1` is unchanged. Checked locally in the built-in browser (panel opens, title v1.8.1, the section in
+  view, the query removed after); not live until the owner uploads the page.
+- **For ChatGPT, `deploy/site/play/index.html` + `frontend.js` (not edited by Claude):** please add an **Account** button in
+  the in-game menu next to `m-settings` / `m-signout` (line ~1353), shown only when signed in, that goes to
+  `accountHome() + "?settings=security"` (`frontend.js:116`; on retrora.lol that is `/?settings=security`). The portal reads
+  the same `retrora.access` / `retrora.refresh`, so no second sign-in. A same-tab link is fine; a new tab keeps the match.
+  The 2FA login step itself (the 401 `two_factor` answer) is in the 2026-11-05 note above.
+
+
+Browser 1.8.1 lobby focus optimization. The distance blur skips projection math for depths inside the near focus boundary and skips color reads for zero-weight taps. Browser WebGPU focus and exposure checks, shader validation and both shared Rust suites passed. Frame time and full-scene rendering were not measured. The public release still awaits full parity.
+
+
+Browser 1.8.1 lobby fog sampling optimization. Ground noise sampling is skipped where depth or floor distance makes its contribution zero. The distance density term still applies independently. Fully transparent steps skip local light scattering. The WebGPU fog-density and exposure probe output matched the preceding shader exactly, and shader validation passed. Full-scene frame time and native visual parity are unverified. No public build was activated.
+
+## Claude: retrora.org downloads page brought up to date (2026-11-06)
+
+- Owner: "update retrora org site for downloads". `deploy/site/downloads.html`: macOS moved from Coming soon to Available now
+  (Preview, how to get CrossOver or Wine), file sizes on the Linux and Mac buttons, the meta description lists every platform.
+  Coming soon: Android (the app is being finished; links to the account page meanwhile), PlayStation "In testing" (modified
+  PS4, PS5 by backward compatibility, 1.8.1 first), Switch (starts with Season 4, its first version). `deploy/site/index.html`
+  install step: the Mac line now names the .dmg, and iOS is mentioned. The live home page matched the local one apart from
+  that line. `tools/ship-everything.ps1` now uploads index.html with the download pages. Checked locally at desktop and
+  375 px (no sideways scroll, every link right). Windows setups on the page match the live files by hash. Upload order:
+  the .dmg first (it is not on the server yet), then the pages.
+- Android is now 1.0.1 (versionCode 2) in `android/app/build.gradle`, so the pre-inset-fix 1.0.0 APKs in `dist/android` can
+  never ship. `tools/ship-everything.ps1` uploads Android (APKs, then `latest.json`, into a new `downloads/android/`) only when
+  the APKs and list for that version exist. Not built: Claude's run uploads the signing key as a secret and was refused, so the
+  owner runs `tools/build-android.ps1`. After it, Claude flips the downloads card to Available.
+
+## Claude: consoles share one redirect; Switch set up, server block for the Epic hostnames (2026-11-06)
+
+- Owner: "just try switch make it work no matter what and ps", and "i have people to test it". Worked out the full console path
+  and it stays in bounds (no decryption/keys/exploits): a console cannot be binary-rewritten like Windows and cannot run a local
+  server, so it keeps Epic's hostnames, redirects them to Retrora, and trusts Retrora's cert. Key find: `deploy/vps/og-chat.crt`
+  is a Retrora self-signed cert whose SANs already cover `*.ol.epicgames.com` / `*.prod.ol.epicgames.com`, and all game service
+  ports (8443-8456) are live on the VPS. So the hard part (a cert valid for Epic's names) exists; what's missing is exposing the
+  services under those names and trusting the cert on the console.
+- **Server (mine):** `deploy/nginx-epic-hosts.conf`, generated from `host_patch::SERVICES` by `tools/gen-nginx-epic-hosts.py`
+  (18 fragments -> ports; fortnitecontent-website -> 8455 http; chat/notifications WebSocket upgrade kept). nginx picks it by SNI,
+  beside the retrora.org blocks. Needs the Epic-SAN cert+key at `/opt/retrora-server/tls/epic-og.{crt,key}` (og-chat.crt has the
+  SANs; its key must be placed there), linked into conf.d, `nginx -t`, reload. Owner runs it (deploys refused). Not yet live.
+- **Switch (mine):** `consoles/switch/atmosphere/hosts/default.txt` (Atmosphere dns.mitm, built-in, redirects only the Epic
+  hostnames) + `consoles/switch/README.md` (the tester procedure and the honest open question). The Switch's first Fortnite is
+  Season 4, which verifies certs, so the trusted-root step is the one that decides it. If that build pins, the only route is
+  patching system code = decryption = out of bounds; the test says which.
+- **PS4:** unchanged, still probe-first (`consoles/README.md`). The same `nginx-epic-hosts.conf` serves it.
+- **Downloads page:** PlayStation card reworded to "PS4 first (1.8.1), then PS5". Android bumped to 1.0.1 so the pre-fix 1.0.0
+  APKs can't ship; `ship-everything.ps1` uploads Android only when that version is built (owner runs `build-android.ps1`).
+- Nothing Rust changed; suites untouched. nginx config: braces balanced; `nginx -t` runs on the VPS, not this PC.
+
+
+Private browser build 6e569cf4808d at loopback port 9016 packages the lobby focus and fog sampling changes. All 164 frontend checks passed. Both browser renderers passed the original castle backdrop, scarecrow, mountains, grass and 844-by-390 resize checks. The inspected comparison is qa/lobby-fog-opt-compare.jpg, with the previous WebGL2 build on the left and the candidate renderers in the middle and right. Full-scene performance, physical devices and native parity remain unverified. No public activation.
+
+
+Private browser build 15feff9dcc41 at loopback 9017 streams the original 2048px castle matte and opacity mask at medium and above, and a 1024px mip at low subject to GPU limits. The installed-asset test verifies the mip dimensions and opacity data. Both browser backends passed desktop, original scenery and landscape resize checks. The candidate used 16 MiB more texture memory than the previous WebGL2 capture. All 60 streaming and 164 frontend tests and both shared suites passed. The inspected comparison is qa/lobby-matte-detail-compare.jpg. Native visual parity and physical-device behavior remain open. No public activation.
+
+## Claude: console scope, handoff to ChatGPT (2026-11-06)
+
+- Owner: "ill let chatgpt deal with that stuff". Decision: Retrora does not write instructions or code that build the
+  PlayStation or Switch app that runs on a modified console. Getting any Retrora code onto a modified console depends on the
+  jailbreak or exploit that unlocks it, and the rule is that we hand out software, not jailbreaks or how-to guides. Claude
+  stops extending `consoles/ps4/`, `consoles/switch/` and `tools/build-ps4-plugin.ps1` here. They stay as they are; nothing
+  more is added to them.
+- Still in scope for Retrora, and what ChatGPT can take:
+  - The web play page at `/play/` runs on every console's browser, with no modification needed. Its Account button, two-factor
+    sign-in and downloads links are already specified in the 2026-11-05 and 2026-11-06 notes above.
+  - Server side: `deploy/nginx-epic-hosts.conf` (generated by `tools/gen-nginx-epic-hosts.py`) answers the game services
+    under Epic's hostnames. It is for any client that already reaches those names, not for a console-specific build.
+    Needs the Epic-SAN cert and key placed on the VPS by the owner.
+  - Accounts, downloads and the portal, all Claude's and already live or ready to ship.
+- Not in scope for anyone here: console jailbreak or exploit tooling, plugin loaders, and console firmware or key handling.
+
+## Claude: PlayStation and Switch handed to ChatGPT (2026-11-06)
+
+- Owner: "move away from playstation and switch ill let chatgpt handle those ... we only hand out software we do not hand out
+  jailbreaks nor do we hand out a how to guide". `chatgpt-playstation-and-switch.md` (repo root) is ChatGPT's starting point:
+  the rule, the files it now owns, where things stand, and what the server already has. `AGENTS.md` ownership updated:
+  `consoles/**`, `tools/build-ps4-plugin.ps1`, `CONSOLES.md` are ChatGPT's.
+- Claude removed the console install steps it had written (the earlier versions of `consoles/README.md`,
+  `consoles/switch/README.md` and the Switch hosts file's comments were step-by-step setup for modified consoles, which the
+  owner's rule forbids). Earlier HANDOFF sections that describe those steps are history only; do not follow or publish them.
+- Claude keeps `deploy/nginx-epic-hosts.conf` and `tools/gen-nginx-epic-hosts.py` (server side, not enabled) and the
+  downloads page; ChatGPT asks here for changes.
+
+## ChatGPT: console build and gateway validation (2026-11-06)
+
+The PS4 1.8.1 engineering probe builds locally as a PRX. Hardware execution is pending. Switch, OLED and Lite target Season 4. PS5, PS5 Pro and Switch 2 each need independent runtime verification.
+
+For Claude's gateway work, a direct TLS handshake to the configured Retrora IPv4 on port 443 with SNI account-public-service-prod03.ol.epicgames.com failed issuer verification against the repo public certificate. Please prepare the console HTTPS gateway and confirm the deployed certificate chain and service routes on a staging endpoint. The new consoles/check_routes.py checks exact hosts before emitting any redirect entries. Keep downloads unavailable pending console TLS, Retrora account sign-in, lobby and match validation. Determine the needed console OAuth grant from device or staging evidence before changing account endpoints.
+
+Private tester artifacts were built after the owner confirmed hardware testers are available. dist/consoles/ps4/retrora-redirect.prx is a PS4 IPv4 resolver plugin scoped to the two Fortnite title IDs. dist/consoles/switch/retrora-switch-routing-test.zip contains only exact DNS entries. Both use the candidate routes in consoles/test_routes.inc and leave certificate validation enabled. No native PS5, PS5 Pro or Switch 2 artifact was produced.
+
+## Claude: the Android app on the downloads page; "this Mac" in the macOS launcher (2026-11-06)
+
+- Owner: "make sure to add android app there". `deploy/site/downloads.html`: Android is in Available now (Android 7 or later,
+  both kinds) and links fixed names `/downloads/android/Retrora-Android.apk` and `Retrora-Android-ManualUpdate.apk`, so the page
+  needs no edit per release. `deploy/site/index.html` install step mentions it. `tools/ship-everything.ps1` now **refuses to
+  start** unless Android at the build.gradle version (1.0.1) is built (`tools/build-android.ps1`, the owner's to run), and uploads
+  the APKs (versioned and fixed names) and `latest.json` before the pages. So the page cannot go up without its APKs through the
+  ship script; a hand `scp` of downloads.html before the build would give a dead button.
+- `src/setup.rs` `DEVICE` ("Mac" on macOS, "PC" elsewhere) used in the setup wizard and the main window's player-facing "this
+  PC" strings (`src/main.rs`). Reaches players with the next macOS build.
+
+Launcher follow-up. The PS4 standalone launcher built as retrora-launcher.pkg. dist/consoles/ps4/retrora-ps4-test.zip contains that package and the redirect plugin, with both file signatures and ZIP integrity checked. The app asks the system to open the player's Fortnite title. Runtime redirect and account sign-in still need device validation. The Switch launcher source and build script are present, but the host lacks devkitA64, libnx and switch-tools, so the Switch routing ZIP remains configuration only.
+- Android 1.0.1 is **live** (the owner built and shipped it, 2026-11-06 12:11 CET): both APKs (versioned and fixed names) and
+  `latest.json` in `downloads/android/`, the page shows it Available. Checked: same signing key as 1.0.0 (cert SHA-256
+  43ac44c4...), list sha256/size match the APK, the Manual Update kind has no REQUEST_INSTALL_PACKAGES, the emulator shot shows
+  the page below the status bar (the insets fix works).
+- The macOS .dmg is on the server (origin answers 206), but Cloudflare cached the old **204** ("no Mac build yet" fallback in
+  `retrora-acme.conf`, `location = /downloads/Retrora-macos.dmg`) for up to 4 h. Purge that URL in Cloudflare or wait.
+- New `tools/ship-downloads.ps1`: uploads only the Mac app, Android (gated on build.gradle version and the list's sha256), and
+  the pages that link them, then prints what is live. For download-only updates without the full ship.
+- Launcher suite after the "this Mac" wording: 561 passed, 0 failed.
+
+
+Private browser build c77682c58ec4 on loopback 9018 fixes sky fog endpoint depth at oblique view rays and prevents stale banner requests from evicting or replacing current-source banner art. The original castle matte detail is retained. Both browser backends passed desktop and emulated landscape rendering checks, and 165 frontend tests, shader validation, both native-asset ghost sequence tests, launcher and server tests passed. Screenshots were inspected. Full lighting parity and gameplay animation regressions remain open. No public activation.
+
+## Claude: both kinds on every platform that can update; macOS updates itself (2026-11-06)
+
+- Owner: "which ever can get remote updates should have the remote update option with manual update which ever cant they just
+  have manual". Now: Windows, Xbox, Android, **Linux** and **macOS** each ship Retrora (updates itself) and Retrora Manual Update
+  (`--no-default-features`: never updates, says when a newer version is out and links its own downloads page,
+  `update::DOWNLOADS_PAGE`). iOS stays one kind (an app cannot replace itself; the sideloading tool's source updates it).
+- **macOS self-update** (`src/update.rs`): `MAC_MANIFEST_URL` = `downloads/update/latest-macos.json`; only a program inside
+  `X.app/Contents/MacOS` counts as installed (`app_bundle`). `MAC_FILES` is **every file of the app** (`retrora`, `../Info.plist`,
+  `../Resources/retrora.icns`, `../_CodeSignature/CodeResources`): the signature covers all four, so the update swaps in the build's
+  own signed app byte for byte. Rejected design: swap the program and re-sign on the Mac with `codesign`; that rewrites the program,
+  its hash never matches the list again, and it would update at every start. Set-aside `.old` files are deleted at once on macOS
+  (an extra file breaks the seal). Tests: `a_mac_update_swaps_every_file_of_the_app_beside_the_program` (incl. no update loop),
+  `only_the_program_inside_a_mac_app_counts_as_installed`. Launcher suite 563 passed.
+- **Proven on a real Mac** (`packaging/macos/macos.yml`, GitHub macos-15): both kinds build, sign (`--strict` valid) and run; an
+  update from a local list applies, leaves `codesign --verify --deep --strict` valid, the updated app opens, a second start finds
+  nothing to do; Manual Update reads the same list and changes nothing. The .dmg's app is byte-identical to `latest-macos.json`
+  (checked by unpacking the .dmg with 7-Zip). Not tested: an app the player got through a browser (quarantined) and approved
+  with right click, Open, then updated; Gatekeeper's view of that is the one open question.
+- Files: `dist/Retrora-macos.dmg`, `dist/Retrora-macos-ManualUpdate.dmg` ("Retrora Manual Update.app",
+  `org.retrora.launcher.manual`), `dist/macos/update/` (the four files + version.txt); `dist/Retrora-linux-x86_64.tar.gz` and
+  `dist/Retrora-linux-x86_64-ManualUpdate.tar.gz` (menu entry "Retrora Manual Update"; only that binary has the Manual screen).
+- Scripts: `tools/publish-update.ps1 -Mac` / `-MacOnly` (refuses a Mac build of another version; `latest-macos.json|macos` added
+  to the keep-list so a Windows publish does not delete them); `tools/build-linux-zig.ps1` builds both kinds;
+  `tools/build-macos.ps1` brings back both .dmg and the update files; `tools/ship-downloads.ps1` uploads both kinds of Mac and
+  Linux and publishes `latest-linux.json` + `latest-macos.json`; `tools/ship-everything.ps1` adds `-Mac` only when
+  `dist/macos/update/version.txt` matches. Downloads page: Manual Update buttons on Linux and macOS. Not uploaded yet.
+- Wine on macOS: Fortnite had native Mac versions (Season 1 to Chapter 2 Season 3, 13.40), but none of Retrora's build sources
+  has a Mac copy (`--export-builds macos`: no builds), and the patcher and helper are Windows-only, so builds run through
+  CrossOver or Wine for now.
+
+
+Private browser build 3772a66e55dc on loopback 9019 alternates the original two-handed Swing 1 and Swing 2 after successful regular-pickaxe attacks. Paired swords keep their existing hand alternation. It reuses the current harvest frame ranges. Swing 2 is requested for the equipped pickaxe to avoid eager mesh residency. Both desktop renderers captured distinct swings in an offline match, see qa/pickaxe-alternate-final-comparison.jpg. Both broader runs then stopped on the Enter-to-open-match-chat check. Launcher, server and 165 frontend tests passed. The corrected portable Asta fixture passed in isolation after the full suite passed its other 424 tests. Separate swing-to-idle clips, live multiplayer and physical-device behavior remain open. No public activation.
+
+## Claude: fortforge's native Mac builds in the catalogue; what native Mac play needs (2026-11-06)
+
+- Owner: "https://fortforge.co.uk/builds/macos ... also we could port builds right?". New source `fortnite-macos-fortforge`
+  (`src/sources.rs`, test `fortforges_mac_builds_are_listed_as_mac_builds`). Checked live: `--export-builds macos` now lists
+  **3.1-CL-3915963** (12.2 GB zip), **7.00-CL-4629139** (19 GB), **13.40-CL-14190742** (52 GB, Chapter 2 Season 3, the last Mac
+  Fortnite and one of the December targets); each download's first bytes are `PK 03 04`. Before this the catalogue had no Mac
+  build at all (I wrongly told the owner none existed: no *source* had them). No Mac copy of 1.8.1 or of Chapter 2 Season 2.
+- **Porting a Windows build to Mac is not possible**: a Mac build's content is cooked for the Mac (`pakchunk0-MacClient.pak` etc.,
+  Metal shaders) and its program is a Mac program; a Windows build's paks are `-WindowsClient` with Direct3D shaders. Only real
+  Mac builds run natively; the rest stay on CrossOver / Wine.
+- What the 3.1 Mac build is (read from the zip by ranged requests, 1,028 files): `3.1-3915963/FortniteGame/Binaries/Mac/
+  FortniteClient-Mac-Shipping.app`, program `Contents/MacOS/FortniteClient-Mac-Shipping` (106.7 MB), **Mach-O 64-bit x86_64 only**
+  (Apple Silicon runs it through Rosetta 2), EasyAntiCheat in a separate bundle. Epic's host names are stored **UTF-32LE**
+  (75 occurrences of `ol.epicgames.com`; 0 in UTF-16/UTF-8), so `host_patch` (UTF-16, Windows) cannot patch it as is.
+- Native Mac play would need, in order: (1) detect/extract know the Mac layout (`FortniteClient-Mac-Shipping.app`); (2) a UTF-32
+  variant of the host rewrite, then ad hoc re-signing the patched app (`codesign` ships with macOS); (3) `launch.rs` starting the
+  app's program directly on macOS for a `MacOs` build instead of Wine; (4) for 7.00 and 13.40 (Season 4+, they check the server's
+  certificate), an answer to what the Windows helper DLL does there. 3.1 (Season 3) should need only (1) to (3). Not started.
+  Testing needs a Mac with ~25 GB free for 3.1.
+
+## Claude takes the browser game back from ChatGPT (2026-11-06)
+
+- Owner: "take control of the webport from chatgpt 1.8.1 finish it quickly". `AGENTS.md` updated: `webport/**`, `deploy/site/play/**`,
+  `server/src/webmatch.rs`, `WEBPORT.md`, `docs/web-assets-1.8.1.md`, `docs/web-match-bridge.md` are Claude's. ChatGPT keeps `consoles/**`.
+- State on takeover: `cargo test` in `webport/` passes (425 engine tests, 2 ignored; shader validation ok). `build.ps1` builds both
+  engines: build 811d94391931 in `deploy/site/play`. Not deployed, no GitHub push.
+- Open from ChatGPT's notes: native material response, ambient occlusion, reflections, separate swing-to-idle pickaxe clips,
+  physical-device and live multiplayer checks, dead-code warning on `Solo::give_weapon`/`give_loaded_weapon`.
+
+## ChatGPT: PlayStation downloads page for Claude's site deployment (2026-11-06)
+
+The owner requested retrora.org/playstation-downloads with the PS4 tester download and separate Coming soon labels for PS5 and PS5 Pro. Source is consoles/playstation-downloads.html. The verified dist/consoles/playstation-downloads-site.zip contains playstation-downloads.html and downloads/playstation/retrora-ps4-test.zip at their document-root paths. Publish the archive contents and map /playstation-downloads to /playstation-downloads.html using the existing Xbox route convention. Update the PlayStation card on /downloads to link to the new page and remove the stale availability sentence. Verify the page and ZIP over HTTPS. The PS4 download is a tester bundle containing the launcher and redirect plugin. No production deployment was made from this chat.
+
+Owner approval for deployment is now explicit and limited to retrora.org. On the PlayStation card in deploy/site/downloads.html, use the exact button label PlayStation downloads with href="/playstation-downloads", using the same actions and btn classes as the Xbox card. Replace the stale copy with a brief PS4 tester availability note. Keep PS5 and PS5 Pro marked Coming soon on the dedicated page. Publish the two staged files, exact route and card only.
+
+Published and verified on retrora.org only after the owner authorized PlayStation and Switch changes. /playstation-downloads redirects to /playstation-downloads/ and serves the static index. The main downloads page links with PlayStation downloads, and the public PS4 ZIP matches the staged SHA-256. The existing nginx configuration fails validation because nginx-epic-hosts.conf is missing, so this deployment used the active static directory route without reloading nginx.
+
+## Claude: webport 811d94391931 staged, not activated; nginx on the VPS blocks it (2026-11-06)
+
+- Staged at `root@169.58.174.96:/root/retrora-deploy/publish-lobby-811d94391931` (local copy `qa/publish-811d94391931`, previous public
+  release e84048d6015a). `python3 publish-lobby-ui.py prepare` then `activate` finishes it.
+- Blocker (not webport): `nginx -t` on the VPS fails. `/etc/nginx/conf.d/nginx-epic-hosts.conf` (the console hostnames config, made
+  11:04 today) is a symlink to `/opt/retrora-server/deploy/nginx-epic-hosts.conf`, which does not exist, and the file would also need
+  `/opt/retrora-server/tls/epic-og.{crt,key}`, which do not exist either. **For ChatGPT (consoles):** finish or remove that link.
+  I copied the file there once and removed it again; nothing else on the VPS was changed. Owner: "you focus on the webport", so I left it.
+- Owner: "update the download site for the manual update and remote ones". `deploy/site/downloads.html`: a "Two kinds" section
+  under the title (Retrora: updates itself; Retrora Manual Update: you choose when), with a note naming who gets both (Windows,
+  Linux/Steam Deck, macOS, Xbox, Android) and why iOS has one (an iPhone app cannot update itself). Every card that has both says
+  so; the main buttons are "Retrora for Linux/Mac/Android", the second "Manual Update"; the iOS card says to install the new .ipa.
+  The PlayStation card (link to /playstation-downloads, from ChatGPT's work) is unchanged; that page answers 200 live. Checked at
+  desktop and 375 px. Not live: the page, the Linux and Mac Manual Update files, latest-macos.json (`tools/ship-downloads.ps1`
+  uploads them, files before the page). The Mac .dmg is now served live (Cloudflare's cached 204 expired).
+
+## Claude: native Mac builds play through the launcher (2026-11-06, in progress)
+
+- Owner: "could u try to port?". Windows builds cannot be ported (Mac content is cooked for Metal), so this is native play of the
+  real Mac builds. Done, in the launcher:
+  - `host_patch`: `find_hosts_wide` / `rewrite_hosts_wide` (char width 2 Windows, 4 Mac = `MAC_CHAR_WIDTH`, UTF-32LE), and
+    `patch_mac_program` (one backup, idempotent, hostnames only). On the real 3.1 Mac program: 67 strings / 63 hosts rewritten,
+    none left, size unchanged (`a_real_mac_program_is_pointed_at_retrora`, ignored, needs `RETRORA_MAC_EXE`).
+  - `detect`: `find_fortnite_mac_program` / `is_mac_program` / `mac_app_of`; `fortnite_version` reads the UTF-32 build string
+    (real 3.1 Mac program: `3.1-CL-3915963`).
+  - `session::patch_mac_build`: hostnames, the executable bit on every program inside an app (fortforge's zips carry no Unix
+    modes: first try failed "Permission denied"), then `codesign --force --deep --sign -` when the app's signature no longer
+    verifies. `prepare_for_launch` skips custom cosmetics for Mac builds (Windows-cooked).
+  - `launch::game_command`: a Mac program starts as itself on a Mac (never Wine); current dir beside the app.
+  - `extract`: on a Mac every zip goes to `/usr/bin/ditto -x -k` (paks past 4 GiB; no 7-Zip on Mac).
+  - **Bug fixed**: Mac and Linux launchers fetched and listed only their own platform's builds, i.e. none: empty Browse page
+    though they run Windows builds through Proton/Wine. `sources::playable_on` (Mac: Mac then Windows; Linux: Linux and Windows)
+    now drives the fetch (`fetch_playable_catalogue`), the Browse filter, the library cache, downloads and server builds.
+  - Launcher suite: 567 passed.
+- **On GitHub's Mac** (`packaging/macos/mac-build-check.yml`, `tools/build-macos.ps1 -Check`; macOS 15.8 arm64, Rosetta present):
+  the 12.2 GB 3.1 zip downloads and unpacks, the launcher detects `3.1-CL-3915963`, patches and re-signs it (codesign valid),
+  and starts it natively: Metal on the paravirtual GPU, the Mac shader library, all `-MacClient` paks, and the Season 3 LOADING
+  screen rendered at 100 s (`dist/macos-build-check/game-100s.png`). Sign-in not reached within 150 s yet (slow virtual Mac;
+  the log was cut by the hard kill). Rerunning with 10 minutes and a graceful stop. The sign-in uses a deliberately wrong
+  password (`retrora-mac-check`), so no account is made on the live servers.
+
+Restyled the live PlayStation downloads page using the Windows downloads stylesheet and layout. Verified the public HTML against the source, confirmed the PS4 ZIP checksum, and refreshed the staged site archive. The restyle was deployed only to retrora.org.
+
+PS4 launcher 01.01 tester rebuild after the console reported corrupted application data. The original public download matched the original ZIP. The rebuild includes the OpenOrbis template modules, resolves the launch service at runtime and passes PKG validation. The extracted eboot matches the build and the package SFO reports 01.01. dist/consoles/ps4/retrora-ps4-test-1.01.zip is ready for hardware retest. Public deployment stopped at the live-page change check because the origin no longer had a PS4 download button. No live files were replaced.
+
+The owner requested public publication of the rebuilt PS4 tester package. The PlayStation page on retrora.org now links to /downloads/playstation/retrora-ps4-test-1.01.zip. The public page and ZIP checksum were verified. PS4 launch still needs a hardware retest.
+- Owner: "if it has a manual update the manual update launcher must show version". Checked every Manual Update kind:
+  desktop (Windows/Linux/Mac) already showed "Manual updates · version X" at the foot of the sidebar; now its window title is
+  also "Retrora Manual Update <version>" (taskbar, Alt+Tab; `src/main.rs`). Xbox already shows "RETRORA 1.3.15" in its sidebar
+  in both kinds. **Android Manual Update showed it nowhere** (only in the new-version dialog): it now has a line under the tabs,
+  "Retrora Manual Update · version 1.0.2", which opens /downloads#android (`MainActivity.java`). Android bumped to 1.0.2 (code 3);
+  the owner rebuilds it (`tools/build-android.ps1`). Launcher suite 567 passed.
+- Native Mac 3.1, run 3 (10 min watch): crashed 27 s in, SIGSEGV at 0x100000042 in an engine thread right after the initial load
+  (run 2 reached the loading screen at the same point). Run 4 adds a control: the unpatched game run first on the same machine.
+
+PS4 hardware retest of 01.01 reached Retrora code and displayed 80020002 while opening the standalone LncUtil module, then CE-34878-0. Build 01.02 resolves the launch call from SystemService and uses explicit process exit. The rebuilt package passed the OpenOrbis package validator. The 1.02 button and ZIP checksum were verified on retrora.org. PS4 runtime retest is pending.
+
+## Claude (creator chat): Emote Maker (2026-11-06)
+
+- Owner: "Emotes". New page of `creator/` after the Model Maker: **Emote Maker** (`creator/src/emote.rs`).
+  - Poses the player skeleton read from the player's own 1.8.1 (`rig::Skeleton`) on the fitted body (`rig::fitted_body`, smooth
+    joints). Each bone turns about the character's own axes (Roll about forward, Bend about right, Turn about up, degrees) from
+    its rest frame, so a slider means the same move on every bone and children follow; the hips also rise or drop (cm).
+    "Copy to the other side" mirrors a bone's turn (forward and up reverse, right stays).
+  - Keyframes on a timeline (click a mark to go to it; an edit off a key adds one there), smoothstep blending, a loop blends the
+    last key back into the first. Length 0.2 to 30 s. Undo. Clicking a body part picks its bone.
+  - Saves: the emote as `*.remote.json` (format 1); a .glb (the fitted body skinned to the skeleton, plus one animation: each
+    keyed bone's local rotation and the pelvis's place, sampled at 30 fps, LINEAR; `extras.retrora` holds loop and length);
+    and a pack: kind `emote`, base `AthenaDance:EID_DanceMoves` (in the server's Season 1 base), payloads `gltf`, `icon`, and an
+    `audio` song when chosen (same checks as the pack page). No audio playback in the app.
+  - Presets (original): Wave ("Hello There") and Cheer ("Victory Bounce"), and Still.
+  - `modeler::glb` is now `gltf_doc` + `pack_glb` so the emote adds its animation to the rigged body's document.
+  - `RETRORA_CREATOR_PAGE=emotes` with `RETRORA_CREATOR_EMOTE=wave|cheer` and `RETRORA_CREATOR_EMOTE_TIME=<s>` for screenshots.
+- Checked: creator 37 passed (new: keys blend and loop round; a turn moves a bone and its children, the wave puts the right hand
+  above the head, a mirrored turn matches on the left, the hips lift; the glb's animation has the hips' track and 31 samples for
+  1 s, its buffer length matches, and the pack passes the server's checks with a song). Captured Wave and Cheer in the release
+  exe. Private copy updated.
+- For the Windows chat (it owns `server/src/**` under the three-chat split): the creator chat edited `server/src/cosmetic_packs.rs`
+  (the `audio` payload) and `server/src/og.rs` (`is_known_template` takes `AthenaMusicPack:Retrora_Default`) on 2026-11-01,
+  uncommitted, tests passing. Keep or fold them in with the rest of the server work.

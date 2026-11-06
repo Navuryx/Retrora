@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod emote;
 mod import;
 mod modeler;
 mod pack;
@@ -32,6 +33,7 @@ const OK: Color32 = Color32::from_rgb(56, 200, 140);
 enum Page {
     Skins,
     Models,
+    Emotes,
     Season,
     Pack,
     AssetViewer,
@@ -48,6 +50,7 @@ struct App {
     page: Page,
     studio: studio::Studio,
     modeler: modeler::Modeler,
+    emotes: emote::EmoteMaker,
     status: String,
     season: season::Season,
     season_path: Option<PathBuf>,
@@ -66,10 +69,15 @@ struct App {
 impl App {
     fn new() -> Self {
         Self {
-            // Screenshot runs (`RETRORA_CREATOR_PAGE=models`) open on the Model Maker.
-            page: if std::env::var("RETRORA_CREATOR_PAGE").is_ok_and(|p| p == "models") { Page::Models } else { Page::Skins },
+            // Screenshot runs (`RETRORA_CREATOR_PAGE=models` or `emotes`) open on that page.
+            page: match std::env::var("RETRORA_CREATOR_PAGE").as_deref() {
+                Ok("models") => Page::Models,
+                Ok("emotes") => Page::Emotes,
+                _ => Page::Skins,
+            },
             studio: studio::Studio::default(),
             modeler: modeler::Modeler::default(),
+            emotes: emote::EmoteMaker::default(),
             status: String::new(),
             season: season::Season::default(),
             season_path: None,
@@ -375,7 +383,7 @@ impl eframe::App for App {
                 ui.label(RichText::new("RETRORA").size(20.0).strong().color(TEXT));
                 ui.label(RichText::new("Creator Suite").color(TEXT_DIM));
                 ui.add_space(16.0);
-                for (page, label) in [(Page::Skins, "Skin Studio"), (Page::Models, "Model Maker"), (Page::Season, "Season"), (Page::Pack, "Cosmetic pack"), (Page::AssetViewer, "Asset viewer"), (Page::MapMaker, "Map and lobby maker")] {
+                for (page, label) in [(Page::Skins, "Skin Studio"), (Page::Models, "Model Maker"), (Page::Emotes, "Emote Maker"), (Page::Season, "Season"), (Page::Pack, "Cosmetic pack"), (Page::AssetViewer, "Asset viewer"), (Page::MapMaker, "Map and lobby maker")] {
                     let selected = self.page == page;
                     let text = RichText::new(label).size(15.0).color(if selected { TEXT } else { TEXT_DIM });
                     if ui.add_sized([176.0, 32.0], egui::Button::new(text).fill(if selected { SURFACE_HIGH } else { SURFACE })).clicked() {
@@ -396,8 +404,12 @@ impl eframe::App for App {
                 self.modeler.show(ui, &mut self.status);
                 return;
             }
+            if self.page == Page::Emotes {
+                self.emotes.show(ui, &mut self.status);
+                return;
+            }
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match self.page {
-                Page::Skins | Page::Models => {}
+                Page::Skins | Page::Models | Page::Emotes => {}
                 Page::Season => self.season_page(ui),
                 Page::Pack => self.pack_page(ui),
                 Page::AssetViewer => coming(ui, "Asset viewer", "Browse a build's meshes, textures, sounds and text, from the game you have installed."),
