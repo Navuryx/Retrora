@@ -8969,3 +8969,22 @@ Built the redirect that does not patch the game's code. Suites green (launcher 5
   are inside the brush, on the ground, out of the water and off the beach; nothing grows in the open sea; clearing takes only
   plants; the preset is wooded with its landing clear, exports and round-trips). Captured in the release exe. Private copy
   updated.
+
+## Claude (creator chat): Asset viewer (2026-11-08, later)
+
+- Owner: "Asset viewer". The sidebar placeholder is now a page (`creator/src/viewer.rs`): the installed 1.8.1 read in place
+  (`paks::Paks::paths` lists every package, 115,798 on this PC). Search (all words must match) and a filter guessed from the
+  build's naming (textures, meshes, sounds, animations; a folder anywhere in the path or a name prefix). The list is virtual.
+  - Opening a package: its exports and their properties as text (`describe`, values cut to 160 characters). By class: a
+    Texture2D shows as a picture over a checkerboard (`scene::decode_texture_max`, up to 1024); a StaticMesh or SkeletalMesh
+    turns in 3D, framed to its bounds (`mesh::read`, `skeletal::read`; skeletal turned into the Model Maker's space); a
+    SoundWave plays through `song::Song` (`sound::ogg_stream`) when Windows has an Ogg Vorbis codec, else it says so.
+  - View only: nothing is saved out of the game (the official assets rule).
+  - `RETRORA_CREATOR_PAGE=assets` with `RETRORA_CREATOR_ASSET=<package path>` for screenshots.
+  - `main.rs`: the unused "coming" placeholder helper is gone (both planned pages exist). A first attempt to cut it removed the
+    whole `impl eframe::App` by a bad slice; restored from the last commit and redone.
+  - `retrora creator suite/PLAN.md` marks the asset viewer and the map maker as built.
+- Checked: creator 47 passed (new: filters by the build's names; a mesh from the engine's lists is framed whole, a triangle past
+  its vertices is dropped, skeletal meshes are turned; values read as text and long ones are cut). The ignored real-build test
+  lists this PC's 1.8.1 and opens a texture (decodes), a static mesh (triangles) and a sound (a valid Ogg stream). Captured a
+  mesh and its properties in the release exe. Private copy updated.

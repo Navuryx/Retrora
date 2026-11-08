@@ -17,6 +17,7 @@ mod season;
 mod skin;
 mod song;
 mod studio;
+mod viewer;
 
 use eframe::egui::{self, Color32, RichText};
 use std::path::PathBuf;
@@ -54,6 +55,7 @@ struct App {
     modeler: modeler::Modeler,
     emotes: emote::EmoteMaker,
     maps: map::MapMaker,
+    assets: viewer::AssetViewer,
     status: String,
     season: season::Season,
     season_path: Option<PathBuf>,
@@ -77,12 +79,14 @@ impl App {
                 Ok("models") => Page::Models,
                 Ok("emotes") => Page::Emotes,
                 Ok("maps") => Page::MapMaker,
+                Ok("assets") => Page::AssetViewer,
                 _ => Page::Skins,
             },
             studio: studio::Studio::default(),
             modeler: modeler::Modeler::default(),
             emotes: emote::EmoteMaker::default(),
             maps: map::MapMaker::default(),
+            assets: viewer::AssetViewer::default(),
             status: String::new(),
             season: season::Season::default(),
             season_path: None,
@@ -371,13 +375,6 @@ fn problems_and_save(ui: &mut egui::Ui, problems: &[String], label: &str, save: 
     }
 }
 
-fn coming(ui: &mut egui::Ui, title: &str, what: &str) {
-    heading(ui, title, what);
-    card(ui, "Coming next", |ui| {
-        ui.label(RichText::new("This tool is planned in retrora creator suite/PLAN.md and is not built yet.").color(TEXT_DIM));
-    });
-}
-
 impl eframe::App for App {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::Panel::left("nav")
@@ -409,6 +406,10 @@ impl eframe::App for App {
                 self.modeler.show(ui, &mut self.status);
                 return;
             }
+            if self.page == Page::AssetViewer {
+                self.assets.show(ui, &mut self.status);
+                return;
+            }
             if self.page == Page::MapMaker {
                 self.maps.show(ui, &mut self.status);
                 return;
@@ -422,10 +423,9 @@ impl eframe::App for App {
                 return;
             }
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match self.page {
-                Page::Skins | Page::Models | Page::Emotes | Page::MapMaker => {}
+                Page::Skins | Page::Models | Page::Emotes | Page::MapMaker | Page::AssetViewer => {}
                 Page::Season => self.season_page(ui),
                 Page::Pack => self.pack_page(ui),
-                Page::AssetViewer => coming(ui, "Asset viewer", "Browse a build's meshes, textures, sounds and text, from the game you have installed."),
             });
         });
     }

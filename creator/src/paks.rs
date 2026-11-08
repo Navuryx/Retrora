@@ -56,6 +56,19 @@ impl Paks {
         retrora_web::pak::extract(*version, entry, &read_at(&self.paks[*id], start, len)?)
     }
 
+    /// Every package's path (lowercase, under Content, without its extension), sorted: the asset viewer's list.
+    pub fn paths(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .files
+            .keys()
+            .filter_map(|k| k.strip_suffix(".uasset").or_else(|| k.strip_suffix(".umap")))
+            .map(str::to_string)
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// A package by its game path (`/Game/Athena/Heroes/Meshes/Bodies/CP_001_Athena_Body`, with or without `.Object`).
     pub fn package(&self, path: &str) -> Option<Package> {
         let header = self.file(path, "uasset").or_else(|| self.file(path, "umap"))?;
