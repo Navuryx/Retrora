@@ -8939,3 +8939,33 @@ Built the redirect that does not patch the game's code. Suites green (launcher 5
   next build was clean. Nothing in webport was touched here.
 - Checked: creator 44 passed (new: a painted point shows its material and its neighbour keeps its own colour, it round-trips,
   painting Auto clears the layer, the preset's landing and path are painted). Captured the island and a close top view.
+
+## Claude: webport 485e13184a3f published, crouch walking (2026-11-07)
+
+- New poses 92..95 (`protocol::CROUCH_WALK_POSE_FIRST`, no weapon / pickaxe / rifle / pistol) play the original `Crouch_*_N_Core` clips when the
+  player is crouched and moving (`player.rs pose()`, `characters.rs` CLIPS/`equipped_pose`). They bake **on demand only** (`pose_requested`
+  excludes them from the default set): baking them for everyone put character mesh memory at 415 MB against the 384 MB test budget.
+- `server/src/webmatch.rs` now relays crouch-walk poses (was clamped to 0..6), **but that server is not deployed**. Until it is, the client sends
+  plain CROUCH to the server (`online.rs online_pose`); remove that mapping after deploying `retrora-server` (`tools/deploy-server-and-relay.ps1`).
+- Live on retrora.org and retrora.lol; rollback `/opt/retrora-server/backups/lobby-ui-485e13184a3f/play` (18177b82e1a9).
+- Not done: 8-way jog (clips exist: `Locomotion/Medium/Male/Jog`, `Crouch/*_N/NE/E/SE/S/SW/W/NW_Core`, `AdditiveTransitions/M_Jog_*_Start|Stop|Pivot`),
+  start/stop, crouch-sprint (game has no crouch sprint), aim offset, targeted weapon clips. `examples/paklist.rs` now honours `RETRORA_TEST_PAKS`.
+
+## Claude (creator chat): trees and scatter (2026-11-08, later)
+
+- Owner: "Trees and scatter". `creator/src/map.rs`:
+  - New item kind `What::Plant { kind, variant }` (`Plant`: Pine, Oak, Bush, Boulder, Flowers; original low-poly designs,
+    8 segments a shape). `plant_shapes` builds it standing on its spot; the variant (a hash) sets its height, crown, lean and
+    colour, and the same variant is always the same plant, so a map stores two numbers per plant, not its shapes. Plants are
+    scenery: they export in the .glb.
+  - Add buttons for each plant. Sculpt row: Scatter (pick a plant, "per dab" 1 to 30) lays them at random in the brush once per
+    half a brush of travel, each on the ground, turned and sized 0.8 to 1.25 at random, out of the water; growing things also
+    keep off the beach (60 cm above the sea) and steep ground (slope over 0.9). Clear removes plants and boulders under the
+    brush and nothing else. `Map::scatter` and `Map::clear_plants`.
+  - Seven Hills is wooded (seeded): pine woods on two hills, oaks on two more, bushes, flowers and boulders, with the landing
+    and the cabin path kept clear (about 170 plants).
+- Note: every plant is a row in the item list (194 on Seven Hills); grouping them would be a later tidy-up.
+- Checked: creator 45 passed (new: a variant is always the same plant and another differs; plants are low-poly; scattered plants
+  are inside the brush, on the ground, out of the water and off the beach; nothing grows in the open sea; clearing takes only
+  plants; the preset is wooded with its landing clear, exports and round-trips). Captured in the release exe. Private copy
+  updated.

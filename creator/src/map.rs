@@ -23,6 +23,8 @@ pub enum What {
     Lamp { color: [u8; 3], radius: f32, strength: f32 },
     /// Where a party member stands in the lobby (`slot` 0 is you).
     Spot { slot: u32 },
+    /// A tree, bush, boulder or flowers from the built-in set; `variant` picks its size, shape and colour.
+    Plant { kind: Plant, variant: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -109,6 +111,7 @@ impl Item {
                 Shape::new(Kind::Sphere, "Glow", [0.0, 0.0, 150.0], [18.0, 18.0, 18.0], *color).glowing(),
             ],
             What::Spot { slot } => vec![Shape::new(Kind::Cylinder, &format!("Party spot {}", slot + 1), [0.0, 0.0, 2.5], [90.0, 90.0, 5.0], if *slot == 0 { [240, 200, 80] } else { [200, 200, 210] })],
+            What::Plant { kind, variant } => plant_shapes(*kind, *variant),
         };
         let (s, c) = self.yaw.to_radians().sin_cos();
         local
@@ -132,7 +135,7 @@ impl Map {
         if self.ground > 0.0 && self.terrain.is_none() {
             out.push(Shape::new(Kind::Box, "Ground", [0.0, 0.0, -10.0], [self.ground, self.ground, 20.0], self.ground_color));
         }
-        out.extend(self.items.iter().filter(|i| matches!(i.what, What::Prop { .. })).flat_map(Item::shapes));
+        out.extend(self.items.iter().filter(|i| matches!(i.what, What::Prop { .. } | What::Plant { .. })).flat_map(Item::shapes));
         out
     }
 
@@ -196,6 +199,8 @@ pub enum Sculpt {
     Smooth,
     Flatten,
     Paint,
+    Scatter,
+    Clear,
 }
 
 impl Terrain {
@@ -301,7 +306,7 @@ impl Terrain {
                         let avg = (at(i.saturating_sub(1), j) + at(i + 1, j) + at(i, j.saturating_sub(1)) + at(i, j + 1)) / 4.0;
                         *h += (avg - *h) * (f * strength / 50.0).min(1.0);
                     }
-                    Sculpt::Off | Sculpt::Paint => {}
+                    Sculpt::Off | Sculpt::Paint | Sculpt::Scatter | Sculpt::Clear => {}
                 }
             }
         }
@@ -378,6 +383,137 @@ impl Map {
             out.push(Shape::new(Kind::Box, "Water", [0.0, 0.0, w - 1.0], [self.ground * 1.6, self.ground * 1.6, 2.0], [40, 110, 170]));
         }
         out
+    }
+}
+
+
+// ---- Plants -------------------------------------------------------------------------------------------------------------------
+
+/// The plants and stones a map can be dressed with (original low-poly designs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Plant {
+    Pine,
+    Oak,
+    Bush,
+    Boulder,
+    Flowers,
+}
+
+impl Plant {
+    pub const ALL: [Plant; 5] = [Plant::Pine, Plant::Oak, Plant::Bush, Plant::Boulder, Plant::Flowers];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Plant::Pine => "Pine",
+            Plant::Oak => "Oak",
+            Plant::Bush => "Bush",
+            Plant::Boulder => "Boulder",
+            Plant::Flowers => "Flowers",
+        }
+    }
+
+    /// Whether it grows: plants keep off steep ground and the beach; a boulder sits anywhere above the water.
+    fn grows(self) -> bool {
+        self != Plant::Boulder
+    }
+}
+
+/// A number from 0 to 1 for a plant's `variant` and a salt, the same every time.
+fn vary(variant: u32, salt: u32) -> f32 {
+    let mut h = variant.wrapping_mul(2_654_435_761) ^ salt.wrapping_mul(2_246_822_519);
+    h = (h ^ (h >> 15)).wrapping_mul(2_246_822_507);
+    ((h ^ (h >> 13)) & 0xffff) as f32 / 65535.0
+}
+
+/// A plant's shapes, standing on (0, 0, 0): its size, lean and colour vary with `variant`. Kept low-poly, as a forest is many.
+pub fn plant_shapes(kind: Plant, variant: u32) -> Vec<Shape> {
+    let v = |salt| vary(variant, salt);
+    let low = |s: Shape| Shape { segments: 8, ..s };
+    let tint = |c: [u8; 3], amount: f32| c.map(|x| (x as f32 * (1.0 - amount / 2.0 + amount * v(9))).min(255.0) as u8);
+    match kind {
+        Plant::Pine => {
+            let h = 520.0 + v(1) * 380.0;
+            let green = tint([40, 96, 54], 0.4);
+            vec![
+                low(Shape::new(Kind::Cylinder, "Trunk", [0.0, 0.0, h * 0.15], [26.0, 26.0, h * 0.3], [92, 64, 42])),
+                low(Shape::new(Kind::Cone, "Needles", [0.0, 0.0, h * 0.42], [h * 0.5, h * 0.5, h * 0.5], green)),
+                low(Shape::new(Kind::Cone, "Needles top", [0.0, 0.0, h * 0.7], [h * 0.34, h * 0.34, h * 0.42], green)),
+            ]
+        }
+        Plant::Oak => {
+            let h = 420.0 + v(1) * 260.0;
+            let green = tint([70, 120, 50], 0.4);
+            let crown = h * (0.55 + v(2) * 0.2);
+            vec![
+                low(Shape::new(Kind::Cylinder, "Trunk", [0.0, 0.0, h * 0.25], [38.0, 38.0, h * 0.5], [100, 72, 46]).tapered(0.7)),
+                low(Shape::new(Kind::Sphere, "Crown", [0.0, 0.0, h * 0.7], [crown, crown * 0.9, crown * 0.7], green)),
+                low(Shape::new(Kind::Sphere, "Crown side", [crown * 0.25, crown * 0.2, h * 0.62], [crown * 0.6, crown * 0.6, crown * 0.45], green)),
+            ]
+        }
+        Plant::Bush => {
+            let s = 90.0 + v(1) * 80.0;
+            vec![low(Shape::new(Kind::Sphere, "Bush", [0.0, 0.0, s * 0.35], [s, s * 0.9, s * 0.7], tint([60, 110, 48], 0.5)))]
+        }
+        Plant::Boulder => {
+            let s = 80.0 + v(1) * 220.0;
+            vec![low(Shape::new(Kind::Sphere, "Boulder", [0.0, 0.0, s * 0.25], [s, s * (0.7 + v(2) * 0.3), s * 0.6], tint([120, 116, 110], 0.3)).turned([v(3) * 20.0 - 10.0, v(4) * 20.0 - 10.0, 0.0]))]
+        }
+        Plant::Flowers => {
+            let petals = [[230, 90, 110], [240, 200, 70], [150, 110, 230], [245, 245, 245]][(v(1) * 3.99) as usize];
+            (0..5)
+                .map(|k| {
+                    let (a, r) = (v(10 + k) * std::f32::consts::TAU, 10.0 + v(20 + k) * 40.0);
+                    low(Shape::new(Kind::Sphere, "Flower", [r * a.cos(), r * a.sin(), 18.0 + v(30 + k) * 10.0], [12.0, 12.0, 8.0], petals))
+                })
+                .chain(std::iter::once(low(Shape::new(Kind::Sphere, "Leaves", [0.0, 0.0, 6.0], [90.0, 90.0, 14.0], [70, 130, 55]))))
+                .collect()
+        }
+    }
+}
+
+impl Map {
+    /// How steep the ground is at (x, y): rise over run across a metre.
+    fn slope_at(&self, x: f32, y: f32) -> f32 {
+        let d = 50.0;
+        ((self.height_at(x + d, y) - self.height_at(x - d, y)).abs() + (self.height_at(x, y + d) - self.height_at(x, y - d)).abs()) / (2.0 * d)
+    }
+
+    /// Scatters up to `count` of `kind` at random within `radius` of (x, y), each on the ground, turned and sized at random,
+    /// keeping out of the water (and, for growing things, off steep ground and the beach). Returns how many it placed.
+    pub fn scatter(&mut self, kind: Plant, x: f32, y: f32, radius: f32, count: u32, rng: &mut u32) -> u32 {
+        let mut next = || {
+            *rng ^= *rng << 13;
+            *rng ^= *rng >> 17;
+            *rng ^= *rng << 5;
+            *rng
+        };
+        let water = self.water.unwrap_or(f32::MIN);
+        let mut placed = 0;
+        for _ in 0..count * 4 {
+            if placed == count {
+                break;
+            }
+            let (a, r) = ((next() % 10_000) as f32 / 10_000.0 * std::f32::consts::TAU, ((next() % 10_000) as f32 / 10_000.0).sqrt() * radius);
+            let (px, py) = (x + r * a.cos(), y + r * a.sin());
+            let z = self.height_at(px, py);
+            let shore = if kind.grows() { 60.0 } else { 5.0 };
+            if z < water + shore || (kind.grows() && self.slope_at(px, py) > 0.9) || px.abs() > self.ground / 2.0 || py.abs() > self.ground / 2.0 {
+                continue;
+            }
+            let variant = next();
+            let scale = 0.8 + (next() % 1000) as f32 / 1000.0 * 0.45;
+            self.items.push(Item { yaw: (next() % 360) as f32, scale, ..Item::new(kind.label(), [px, py, z], What::Plant { kind, variant }) });
+            placed += 1;
+        }
+        placed
+    }
+
+    /// Removes the plants (and boulders) within `radius` of (x, y); returns how many.
+    pub fn clear_plants(&mut self, x: f32, y: f32, radius: f32) -> usize {
+        let before = self.items.len();
+        self.items.retain(|i| !(matches!(i.what, What::Plant { .. }) && (i.position[0] - x).powi(2) + (i.position[1] - y).powi(2) < radius * radius));
+        before - self.items.len()
     }
 }
 
@@ -504,6 +640,20 @@ pub fn hills() -> Map {
         let p = map.items[i].position;
         map.items[i].position[2] = map.height_at(p[0], p[1]);
     }
+    // Woods on the hills, bushes and flowers lower down, boulders here and there, kept off the landing and the path.
+    let mut rng = 0x5EED_0007u32;
+    for (kind, count, x, y, r) in [
+        (Plant::Pine, 40, 2600.0, -1800.0, 1800.0),
+        (Plant::Pine, 30, -2400.0, 2200.0, 1600.0),
+        (Plant::Oak, 25, 2000.0, 2200.0, 1500.0),
+        (Plant::Oak, 20, -2600.0, -1600.0, 1500.0),
+        (Plant::Bush, 30, 0.0, 0.0, 3800.0),
+        (Plant::Flowers, 25, 1200.0, 800.0, 1400.0),
+        (Plant::Boulder, 15, 0.0, 0.0, 4200.0),
+    ] {
+        map.scatter(kind, x, y, r, count, &mut rng);
+    }
+    map.items.retain(|i| !matches!(i.what, What::Plant { .. }) || (i.position[0].powi(2) + i.position[1].powi(2)).sqrt() > 500.0 && ((i.position[0] + 150.0).powi(2) + (i.position[1] - 250.0).powi(2)).sqrt() > 450.0);
     map
 }
 
@@ -527,6 +677,11 @@ pub struct MapMaker {
     brush: f32,
     /// What the paint brush lays down (0: back to automatic).
     material: u8,
+    /// What the scatter brush plants, how many per dab, and the random numbers it draws from.
+    plant: Plant,
+    density: u32,
+    rng: u32,
+    last_scatter: Option<[f32; 2]>,
     strength: f32,
     /// The height a flatten stroke started at.
     flat_to: f32,
@@ -555,6 +710,10 @@ impl Default for MapMaker {
             flat_to: 0.0,
             seed: 7,
             material: 4,
+            plant: Plant::Pine,
+            density: 6,
+            rng: 0x9E37_79B9,
+            last_scatter: None,
         }
     }
 }
@@ -667,6 +826,12 @@ impl MapMaker {
             if ui.button("Lamp").clicked() {
                 self.add(Item::new("Lamp", here, What::Lamp { color: [255, 200, 130], radius: 400.0, strength: 0.9 }));
             }
+            for p in Plant::ALL {
+                if ui.button(p.label()).clicked() {
+                    let variant = self.map.items.len() as u32 * 7919;
+                    self.add(Item::new(p.label(), here, What::Plant { kind: p, variant }));
+                }
+            }
             if ui.button("Party spot").clicked() {
                 let slot = self.map.items.iter().filter(|i| matches!(i.what, What::Spot { .. })).count() as u32;
                 self.add(Item::new(&format!("Party spot {}", slot + 1), here, What::Spot { slot }));
@@ -700,6 +865,7 @@ impl MapMaker {
                     What::Loot { .. } => "  (loot)",
                     What::Lamp { .. } => "  (lamp)",
                     What::Spot { .. } => "  (party)",
+                    What::Plant { .. } => "  (plant)",
                 };
                 if ui.add_sized([206.0, 22.0], egui::Button::selectable(self.selected == Some(i), format!("{}{tag}", item.name))).clicked() {
                     self.selected = Some(i);
@@ -714,6 +880,9 @@ impl MapMaker {
         let scale = side as f32 * 0.5 / self.camera.reach;
         let ctrl = ui.input(|i| i.modifiers.command);
         let sculpting = self.sculpt != Sculpt::Off && self.map.terrain.is_some();
+        if !response.dragged() {
+            self.last_scatter = None;
+        }
         if sculpting && (response.dragged_by(egui::PointerButton::Primary) || response.clicked()) {
             if let Some(p) = response.interact_pointer_pos() {
                 if let Some([x, y]) = self.ground_under(p.x - rect.min.x, p.y - rect.min.y) {
@@ -722,10 +891,26 @@ impl MapMaker {
                     }
                     let (ground, brush, strength, mode, flat_to) = (self.map.ground, self.brush, self.strength, self.sculpt, self.flat_to);
                     let material = self.material;
-                    if let Some(t) = &mut self.map.terrain {
-                        match mode {
-                            Sculpt::Paint => t.paint(ground, x, y, brush, material),
-                            _ => t.sculpt(ground, x, y, brush, strength, mode, flat_to),
+                    match mode {
+                        // Scatter once per half a brush of travel, so a drag lays an even band and holding still adds no more.
+                        Sculpt::Scatter => {
+                            let moved = self.last_scatter.is_none_or(|[lx, ly]: [f32; 2]| ((lx - x).powi(2) + (ly - y).powi(2)).sqrt() > brush * 0.5);
+                            if moved {
+                                self.map.scatter(self.plant, x, y, brush, self.density, &mut self.rng);
+                                self.last_scatter = Some([x, y]);
+                            }
+                        }
+                        Sculpt::Clear => {
+                            self.map.clear_plants(x, y, brush);
+                            self.selected = None;
+                        }
+                        _ => {
+                            if let Some(t) = &mut self.map.terrain {
+                                match mode {
+                                    Sculpt::Paint => t.paint(ground, x, y, brush, material),
+                                    _ => t.sculpt(ground, x, y, brush, strength, mode, flat_to),
+                                }
+                            }
                         }
                     }
                 }
@@ -880,6 +1065,10 @@ impl MapMaker {
                     ui.add(egui::Slider::new(radius, 50.0..=3000.0).text("reach (cm)"));
                     ui.add(egui::Slider::new(strength, 0.1..=3.0).text("brightness"));
                 }
+                What::Plant { kind, variant } => {
+                    ui.label(RichText::new(kind.label()).color(TEXT_DIM));
+                    ui.add(egui::DragValue::new(variant).prefix("variant "));
+                }
                 What::Spot { slot } => {
                     ui.add(egui::Slider::new(slot, 0..=15).text("party slot (0 is you)"));
                 }
@@ -956,12 +1145,25 @@ impl MapMaker {
                 });
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("Sculpt").color(TEXT_DIM));
-                    for (mode, label) in [(Sculpt::Off, "Off"), (Sculpt::Raise, "Raise"), (Sculpt::Lower, "Lower"), (Sculpt::Smooth, "Smooth"), (Sculpt::Flatten, "Flatten"), (Sculpt::Paint, "Paint")] {
+                    for (mode, label) in [(Sculpt::Off, "Off"), (Sculpt::Raise, "Raise"), (Sculpt::Lower, "Lower"), (Sculpt::Smooth, "Smooth"), (Sculpt::Flatten, "Flatten"), (Sculpt::Paint, "Paint"), (Sculpt::Scatter, "Scatter"), (Sculpt::Clear, "Clear")] {
                         if ui.add(egui::Button::selectable(self.sculpt == mode, label)).clicked() {
                             self.sculpt = mode;
                         }
                     }
                 });
+                if self.sculpt == Sculpt::Scatter {
+                    ui.horizontal_wrapped(|ui| {
+                        for p in Plant::ALL {
+                            if ui.add(egui::Button::selectable(self.plant == p, p.label())).clicked() {
+                                self.plant = p;
+                            }
+                        }
+                    });
+                    ui.add(egui::Slider::new(&mut self.density, 1..=30).text("per dab"));
+                }
+                if self.sculpt == Sculpt::Clear {
+                    ui.label(RichText::new("Removes plants and boulders under the brush; nothing else.").color(TEXT_DIM).size(12.0));
+                }
                 if self.sculpt == Sculpt::Paint {
                     ui.horizontal_wrapped(|ui| {
                         if ui.add(egui::Button::selectable(self.material == 0, "Auto")).on_hover_text("Back to colours by height and slope").clicked() {
@@ -1153,6 +1355,42 @@ mod tests {
         let cell = h.ground / (ht.n - 1) as f32;
         let on = |x: f32, y: f32| ht.paint[(((y + h.ground / 2.0) / cell).round() as usize) * ht.n + ((x + h.ground / 2.0) / cell).round() as usize];
         assert_eq!(on(-240.0, 400.0), 4);
+    }
+
+    #[test]
+    fn plants_vary_by_variant_and_scatter_onto_dry_ground() {
+        assert_eq!(plant_shapes(Plant::Pine, 3), plant_shapes(Plant::Pine, 3), "a variant is always the same tree");
+        assert_ne!(plant_shapes(Plant::Pine, 3), plant_shapes(Plant::Pine, 4));
+        for p in Plant::ALL {
+            assert!(plant_shapes(p, 1).iter().all(|s| s.segments == 8), "{p:?} is low-poly");
+        }
+        let mut map = hills();
+        map.items.clear();
+        let mut rng = 12345;
+        let placed = map.scatter(Plant::Oak, 2000.0, 2000.0, 1200.0, 20, &mut rng);
+        assert!(placed > 0);
+        assert_eq!(map.items.len(), placed as usize);
+        for i in &map.items {
+            let d = ((i.position[0] - 2000.0).powi(2) + (i.position[1] - 2000.0).powi(2)).sqrt();
+            assert!(d <= 1200.0 + 1e-3, "inside the brush");
+            assert!((i.position[2] - map.height_at(i.position[0], i.position[1])).abs() < 1e-3, "on the ground");
+            assert!(i.position[2] > map.water.unwrap() + 60.0, "out of the water and off the beach");
+        }
+        // In the open sea nothing grows.
+        let edge = map.ground / 2.0 - 100.0;
+        assert_eq!(map.scatter(Plant::Pine, edge, edge, 80.0, 10, &mut rng), 0);
+        // Clearing takes the plants under the brush and leaves others and other items.
+        map.items.push(Item::new("Spawn", [2000.0, 2000.0, 0.0], What::Spawn { team: 0 }));
+        let removed = map.clear_plants(2000.0, 2000.0, 1300.0);
+        assert_eq!(removed, placed as usize);
+        assert_eq!(map.items.len(), 1);
+        // The preset is wooded, its trees on land, its landing and path kept clear; the plants export as scenery.
+        let h = hills();
+        let plants: Vec<&Item> = h.items.iter().filter(|i| matches!(i.what, What::Plant { .. })).collect();
+        assert!(plants.len() > 100, "{}", plants.len());
+        assert!(plants.iter().all(|i| (i.position[0].powi(2) + i.position[1].powi(2)).sqrt() > 500.0));
+        assert!(h.scenery().len() > plants.len());
+        assert_eq!(serde_json::from_str::<Map>(&serde_json::to_string(&h).unwrap()).unwrap(), h);
     }
 
     #[test]
