@@ -405,6 +405,10 @@ impl eframe::App for App {
                 return;
             }
             if self.page == Page::Emotes {
+                // "Model Maker's model": the outfit open there now.
+                if self.emotes.take_model_request() {
+                    self.emotes.use_model(self.modeler.project(), &mut self.status);
+                }
                 self.emotes.show(ui, &mut self.status);
                 return;
             }

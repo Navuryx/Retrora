@@ -8547,3 +8547,299 @@ PS4 hardware retest of 01.01 reached Retrora code and displayed 80020002 while o
 - For the Windows chat (it owns `server/src/**` under the three-chat split): the creator chat edited `server/src/cosmetic_packs.rs`
   (the `audio` payload) and `server/src/og.rs` (`is_known_template` takes `AthenaMusicPack:Retrora_Default`) on 2026-11-01,
   uncommitted, tests passing. Keep or fold them in with the rest of the server work.
+
+PS4 tester 01.03 follows the repeated 80020002 and CE-34878-0 report. The launcher imports the title launch call directly from SystemService, avoids manual module loads and waits for the console after the launch request or a versioned error notification. Verified the import, package integrity, live button and public ZIP checksum. Hardware retest remains pending.
+
+PS4 tester 01.03 reached the game launch request on hardware, which returned 8094000F. Tester 01.04 displays a Retrora launcher first and requests Fortnite only on a fresh X press. A rejected launch shows a notification and leaves the launcher visible. The package passed validation, the screen asset was extracted and visually inspected, and the public 1.04 button and ZIP checksum were verified on retrora.org. Actual PS4 display and controller behavior still need hardware confirmation.
+
+PS4 launcher package 01.05 is ready for local testing. It retries controller access after failed opens and reads, redraws on SDL expose events, and validates the package before replacing the previous local output. The package metadata and five extracted payload files matched the build. PS4 controller recovery still needs a hardware test.
+
+Console guest plan for PC-hosted matches. The owner's PS4 screenshot confirms 01.04 renders the launcher and the X action reaches the console launch request, which returns 8094000F. That rejection precedes networking. The PS4 PRX currently redirects fixed production DNS targets only. For the original PS4 client, console work needs a guest relay adapter plus title-scoped routing of service and match ports, and a verified way to trust the host's certificate and use the temporary guest account. Please share a known working PC Host for friends end-to-end trace with secrets omitted, and coordinate the console guest account and TLS contract before any server changes. Keep the PC as host, consoles as guests. The engine match socket is a separate route for a future compatible console engine.
+
+PS4 tester 1.0.6 (PS4 package metadata 01.06) adds the Retrora sidebar with My builds, Play with friends, Account and Settings. D-pad changes pages, Circle returns to My builds and X launches only there. Account sign-in and join-by-code remain pending. Package validation, extraction, all four screen assets and ZIP integrity passed. Device navigation is unverified. Local build only.
+- Native Mac 3.1, run 6 (control): the **unpatched** game, started with the launcher's arguments less the sign-in, also crashed
+  (exit 139, SIGSEGV) on GitHub's virtual Mac, after loading the frontend (`LoadMap /Game/Maps/Frontend`) and Epic's current
+  hotfixes (it reached Epic's live servers: no sign-in was sent). So the crashes in runs 3-4 are the virtual Mac (Rosetta, the
+  paravirtual GPU), not `patch_mac_program`. GitHub's Mac cannot prove the sign-in; that needs a real Mac. Run 5 lost its
+  download (fortforge reset); the workflow now resumes (`curl -C -`, 6 tries).
+
+## Claude: local server on Linux and macOS (2026-11-06, unfinished: usage limit)
+
+- Owner: "the retrora-local server.exe make that also work for linux and macos". Done in code (launcher suite 568 passed):
+  `session::SERVER_FILE` (`retrora-server` off Windows) used by `server_exe` and the messages; a leftover server is stopped with
+  `pkill -f` on its exact path (unix); `update.rs` `LINUX_SERVER_URL` / `latest-linux-server.json` (own list, old Linux launchers
+  refuse unknown names) and `MAC_FILES` now 5 with `retrora-server`; `publish-update.ps1` stages both; Linux archive and
+  install/uninstall.sh carry it; `macos.yml` builds it per arch, lipos it into both apps, and runs `retrora-server og` checking
+  port 8443; `build-macos.ps1` now sends the server, its `#[path]` borrowed files and its include_* data (never server\data, a db).
+- **macOS build failed** (run retrora-macos-build-20261106101820, deleted): no artifact; the failing step was not read. Next:
+  rerun `tools\build-macos.ps1 -Keep` and read `gh run view --log-failed` (suspect the server compile on macOS or the workspace).
+  `build-macos.ps1` should print the failed log before `gh run download` errors (it throws first). Linux build was still running.
+
+Rebuilt unpublished PS4 1.0.6 with Browse between My builds and Play with friends. Browse lists the 1.8.1 PS4 test target and opens My builds on X. Verified the version, package, five extracted screen assets and ZIP. Inspected the extracted Browse screen. Hardware navigation remains pending.
+
+PS4 1.0.6 with Browse was published on retrora.org, and the public button and ZIP checksum passed verification. For 1.0.7, the PS4 launcher handles 8094000F with a recovery screen for opening the installed title from PS4 Home. This is a tester change, not gameplay acceptance. A new direct TLS check for account-public-service-prod03.ol.epicgames.com still failed issuer verification with the repo public certificate. For Claude's account and server work, please coordinate a certificate-verified console game gateway and a short-lived, authenticated console pairing flow tied to the existing account API. Keep gameplay and account status pending until the tester reaches sign-in, lobby and a match on hardware.
+
+Console account gateway follow-up. consoles/check_routes.py --account-api verifies TLS and the expected unauthenticated OAuth JSON without credentials. The production account upstream at 8443 passed TLS 1.3 as eu.retrora.org and returned the expected OAuth rejection. The same account request cannot be sent over the console route on 443 because TLS verification for the original game hostname fails. On the VPS, nginx-epic-hosts.conf is a dangling link, both configured console TLS files are absent, and nginx -t fails. Please prepare the staging gateway and coordinate how the console client will establish trust. The existing resolver PRX changes the IPv4 address only and preserves the original TLS hostname. No production changes were made.
+
+PS4 tester 1.0.8 is live on retrora.org. The recovery screen now handles any rejected title launch, with the exact PS4 code in a notification and only the supported recovery controls in the footer. Account and PC host joining are marked unavailable in this build. Verified package metadata, six extracted screens, ZIP integrity and the public link and checksum. Hardware gameplay and account verification remain pending.
+
+Built a separate private PS4 retrora-account-route.prx to test the account HTTPS path while the console gateway remains unavailable. It hooks libSceHttp in the two supported title IDs, rewrites the three exact account origins to eu.retrora.org:8443 and leaves TLS checks enabled. Host-side URL tests and a live unauthenticated HTTPS account request to the rewritten URL passed. The PS4 game HTTP stack, console TLS trust, OAuth grant and gameplay remain unverified. Public 1.0.8 remains the tester package on retrora.org.
+
+## Claude: webport 811d94391931 published (2026-11-06)
+
+- Owner: "just publish the damn thing and delete old files on vps and this pc". Live on retrora.org and retrora.lol (`/play/` BUILD checked
+  on both). To make `nginx -t` pass I moved the broken console link to `/root/nginx-epic-hosts.conf.disabled` (it was a dangling symlink,
+  and needs `/opt/retrora-server/tls/epic-og.{crt,key}`); **ChatGPT (consoles): restore it when the cert exists.**
+- Rollback: `/opt/retrora-server/backups/lobby-ui-811d94391931/play` (e84048d6015a). Deleted on the VPS: older publish stages and
+  release backups (kept the last two). Deleted here: five old `qa/publish-lobby-*` stages. No GitHub push.
+
+## Claude: webport 47d181012406 published (2026-11-06)
+
+- Camera 35 units lower, walkable slope limit 0.7, held Med Kit and Shield Potion hidden (like bandages). Xbox downloads page wording fixed so
+  `build.ps1`'s frontend test passes. Live on retrora.org and retrora.lol; rollback `/opt/retrora-server/backups/lobby-ui-47d181012406/play`
+  (811d94391931). Still open from the owner's list: building/editing, vanishing buildings and trees, lobby/locker look, 8-way movement,
+  aim offset, HUD in-engine, Winterfest 2023.
+
+## Claude: webport 2547a5cffa21 published (2026-11-06)
+
+- Lobby: pad light column fades at its silhouette (`world.rs` `fs_lobby_cone`); Match Type / Squad Fill labels get a text shadow and dark
+  backing (`index.html`). Live on retrora.org and retrora.lol; rollback `/opt/retrora-server/backups/lobby-ui-2547a5cffa21/play`
+  (47d181012406). New `qa/lobby-shot.mjs` captures the lobby headlessly against the local preview on 8771 (`OUT=dir node qa/lobby-shot.mjs`).
+- Still open in the lobby: shadows lifted vs Windows (pad/candle region mean 128 vs 105), weaker pad glow on the character, no rim light.
+
+## Claude: why iOS Fortnite says "loading" and stops (2026-11-06, diagnosis)
+
+- Owner: "ios version when u hit play it says loading then doesnt work". Play opens the sideloaded patched Fortnite app
+  (`Store.play`, URL scheme). The server log has **no request from an iPhone game in 36 h**, so the game stalls before Retrora.
+- **Cause: the IPAs have no game content.** 12.41 (mtbr29) is 140 MB; fortforge's Chapter 2 IPAs are 0.12-0.23 GB. Fortnite on
+  iPhone downloaded its ~8 GB of cooked content from Epic on first launch; that is gone, so it sits on "loading". fortforge has the
+  missing content as **"iOS Build Files"** zips (`<ver>-IOS/fortnitegame/content/paks/pakchunk*-iosclient.pak`, metallibs,
+  movies; 116 files) for **12.21 (CL-12337779), 13.20 (CL-13778249), 13.40 (CL-14050091 and SR CL-14177627)**: the Chapter 2
+  Season 2/3 December targets. In the IPA that content belongs under `Payload/<app>.app/cookeddata/fortnitegame/content/`
+  (13.20's IPA holds only `pakchunk0-iosclient.pak` there).
+- **Second problem**: Chapter 2 IPAs are `Kairos.app` with the game in `Frameworks/FortniteClient.framework/FortniteClient`;
+  `IPAPatcher.patch` only rewrites the app's main executable (measured on 3.3, one executable), so it would find no hosts there.
+- fortforge's 13.20 IPA (127,640,217 bytes) has a damaged zip directory (Python: not a zip; 7-Zip: 1 error on the pakchunk0
+  entry). Check others before relying on them.
+- Plan (not started): (1) pair each IPA with its Build Files in the catalogue; (2) build a full IPA on the PC (ZIP64, ~8.5 GB:
+  content merged into cookeddata, hosts rewritten in FortniteClient.framework too) and sideload it from the PC (Sideloadly /
+  Navuryx iOS Tool), not on the phone; (3) prove on a real iPhone, then add those versions to `compat.json` for iOS.
+- **Fixed (needs the owner's iPhone to prove):** `src/ios_full.rs` + `retrora --make-ios-build <ipa> <build-files.zip> <out.ipa>`
+  builds the complete IPA on the PC: IPA entries copied raw except the programs holding hostnames (rewritten, UTF-16; the app
+  program and every `Frameworks/X.framework/X`) and `ue4commandline.txt` (the launcher's saved sign-in, never printed); then every
+  Build Files entry raw-copied and renamed into `Payload/<app>.app/cookeddata/`; ZIP64. Refuses Build Files of another build
+  (BuildIdentity vs the program's `++Fortnite+Release-` string; a real copy runs on into `1405Source`, so the digits are cut) and
+  still-encrypted programs (cryptid != 0); deletes a half-written output. Tests: 3 in the module; launcher suite 571.
+- Real 13.40 (CL-14050091): IPA 175,866,341 B + Build Files 9,079,686,434 B (fortforge cut the download and refused ranges 5
+  times; the zip's directory and data were checked complete) -> `E:\Retrora\ios\13.40\Fortnite-13.40-Retrora.ipa`, 9,360,759,997 B,
+  4 min: 62 hostnames in `Frameworks/FortniteClient.framework/FortniteClient`, 106 content files, sign-in hitboyxx23@retrora.local.
+  `7z t`: Everything is Ok, 260 files. **It holds the owner's password in ue4commandline.txt: never upload or share that file.**
+- Next: owner sideloads it (Sideloadly from this PC; ~11 GB free on the phone), opens Fortnite; Claude checks the server log for an
+  iPhone game request. If it plays: catalogue pairing and a launcher button, 12.21 (IPA from mtbr29) and 13.40 SR; 13.20's IPA on
+  fortforge is damaged. Discord two-factor accounts are refused in-game (the password is what the app carries).
+
+## Claude: webport 18177b82e1a9 published, grey sky fixed (2026-11-06)
+
+- In matches the sky was a flat grey and the whole scene dimmed: the map's static `/game/visualthreatmanager/stormvisuals/largeclouds/mesh_nolod/stormquadmain`
+  (28 placements, radius ~43k) drew with a placeholder lit look over the daylight sky. `stream.rs draw_list_range` now skips any `/stormvisuals/` mesh.
+  Found by bisecting draw passes with a temporary switch (removed). Tools: `qa/sky-shot.mjs` (match view at pitches), `qa/lobby-shot.mjs`.
+- Live on retrora.org and retrora.lol; rollback `/opt/retrora-server/backups/lobby-ui-18177b82e1a9/play` (2547a5cffa21).
+- Still open: distant mountains not checked, building/editing (offline harvest-and-build test passes, owner's failure not reproduced), lobby shadows/glow.
+
+Built and validated local PS4 1.0.9 as a single Retrora PKG. The build now compiles and embeds the DNS redirect PRX as an asset. The extracted asset matches the freshly built PRX and package metadata is 01.09. The launcher does not register the embedded PRX with the runtime or load it into Fortnite. No public deployment or hardware result.
+
+Published the direct Retrora PS4 1.0.9 PKG on retrora.org only. The PlayStation page links directly to the PKG and states that the embedded redirect still needs runtime registration. Verified the public button, PKG magic and SHA-256 against the local build. Refreshed the staged site archive.
+
+## Claude: the iPhone app builds the full game itself; damaged downloads; Retrora for iOS 1.1.0 (2026-11-06)
+
+- Owner: "launcher ipa where it installs fortnite yk? also fix the damaged ipas", then "add the new ipa to website".
+- `ios/Retrora/IPAPatcher.swift`: ZIP64 read (locator, record, extra id 1) and write (offsets past 4 GB, ZIP64 end records);
+  every program of the app patched (app + `Frameworks/X.framework/X`); `patch(_:content:to:...)` merges the Build Files into
+  `cookeddata/` after the BuildIdentity vs `programVersion` check; a cut-off download (no zip directory / data past the end) is
+  "damaged". `Store.swift`: content row paired by `buildKey` (version + CL); IPA then content download (`content:<id>` task key,
+  progress on the build's job), patched together, inputs deleted; damaged download -> same mirror once, then next mirror;
+  dropped download resumed from iOS resume data up to 8 times. Browse hides content rows. Built on GitHub's Mac: the app
+  compiles, 3.3 patch test passes, and **the app's own patcher built the full 13.40** (62 hosts, 260 entries, 108 cookeddata,
+  every CRC good, 8.72 GB). fortforge's link redirects to a token address that resumes (206); resuming the link itself is
+  refused, so the CI resolves a fresh token per try.
+- Catalogue: fortforge "iOS Build Files" are rows `<build> (game content)` (`sources::IOS_CONTENT_SUFFIX`) and never share mirrors
+  with their IPA (`download_mirrors`). **26 builds have content** (3.4 to 13.40). `deploy/site/downloads/catalogue/ios.json` and the
+  app's `ios/Retrora/ios-builds.json` re-exported (353 rows). `ship-downloads.ps1` uploads the catalogue and the iPhone app.
+- Damaged IPAs: fortforge's 13.20 IPA ends inside pakchunk0 (93 whole entries, the rest missing: not repairable); mtbr29 (the only
+  other host of 13.20 and 12.21) sends no ranges and drops at ~50-60 MB here. The app now skips damaged copies to the next mirror.
+- Retrora for iOS **1.1.0** (build 2): `dist\Retrora.ipa`, staged by `tools\write-ios-source.ps1` in `dist\ios\1.1.0` +
+  `dist\ios\source.json` (never published before). Not uploaded (Claude's deploys are refused). An app before 1.1.0 lists the new
+  content rows as builds; they fail to patch, harmlessly.
+
+PS4 1.0.9 was confirmed on hardware to open the launcher and report 8094000F after Play. Built local 1.0.10 with an explicit Return home action on the recovery screen. It asks System Service to close the launcher so the player can choose the installed game from Home. The package passed validation, the embedded PRX hash matched, and the extracted recovery screen was inspected. The Home action and Fortnite startup still need a PS4 test. No public update.
+
+Published direct PS4 tester 1.0.10 on retrora.org only. Verified the public button and PKG SHA-256 against the local build. The Home recovery action still needs hardware validation. Automatic Fortnite startup, account sign-in and gameplay remain unverified.
+
+## Claude: 1.8.1 on every platform (2026-11-06) — and requests for the Rust chat and ChatGPT
+
+Owner: "port 1.8.1 to all platforms working including ios macos linux etc". Epic shipped 1.8.1 for Windows (and PS4 / Xbox One)
+only, so each platform gets it the way it can:
+
+| platform | 1.8.1 today |
+|---|---|
+| Windows | the real 1.8.1 (launcher), and Season 1 (Rust) (`Retrora181.exe`) |
+| Linux / Steam Deck | the real 1.8.1 through Proton or Wine (Browse lists Windows builds there since today), and **new**: a "Season 1 (1.8.1)" card on My builds that opens Retrora's engine (`retrora.org/play/`) in the browser |
+| macOS | the real 1.8.1 through CrossOver or Wine, and the same new card |
+| iPhone / iPad | **new**: "Season 1 (1.8.1)" on My builds opens Retrora's engine full screen in the app (`ios/Retrora/PlayWeb.swift`, WKWebView), signed in with the app's account (it hands `retrora.access` / `retrora.refresh` / `retrora.user` to the page before it loads) |
+| Android | the app's Play tab (`/play/`) |
+| Xbox | the Xbox app (Retrora's engine) |
+
+Not verified on real hardware: the real 1.8.1 under Proton (Linux/Deck) and CrossOver (Mac); the engine inside the iPhone app
+(the GitHub build screenshots it in the Simulator: `dist/ios-check/*-season1.png`).
+
+**For the Rust chat (`native181/`, Fortnite-Rust):** please build Season 1 (Rust) for **macOS** (universal, wgpu Metal) and **Linux**
+(x86_64, Vulkan with a GL fallback), as files named `Retrora181` beside the launcher (the launcher looks for `Retrora181.exe`
+today: `src/main.rs` `rust_port_for`; tell Claude the file names and Claude will make the launcher find them, ship them in the
+.dmg / tar.gz and add them to the update lists). Later, iOS and Android builds of the same would replace the web view.
+
+**For ChatGPT (`/play/`):** the iPhone app now opens `https://retrora.org/play/` full screen in a WKWebView (no Safari UI), with
+the tokens already in localStorage. Please check the game in WKWebView on an iPhone and an iPad (touch controls, landscape,
+WebGPU or the WebGL2 fallback, audio after the first touch, the safe area) and in the Android app's WebView. A small "Done" button
+sits at the top left (12 pt in, 6 pt down); keep the game's own buttons clear of it, or tell Claude where it should go.
+- **Correction, same day — owner: "dont use the webport".** The Season 1 web screens are removed again: `ios/Retrora/PlayWeb.swift`
+  deleted, the My builds card, the full-screen cover, `Store.season1*`, the `-season1` screenshot and the Mac/Linux launcher card
+  all taken out. 1.8.1 on other platforms must not be the browser engine. The request to ChatGPT above about WKWebView is void.
+  Kept: the URL-scheme fix (`com.epicgames.fortnite` in LSApplicationQueriesSchemes). The older "Play on a friend's PC" join on
+  iOS still opens `/play/?friend=` (predates this; asked the owner).
+
+## For the Rust chat: 1.8.1 as an iPhone IPA and a Mac app, natively (2026-11-06, the owner)
+
+Owner: "port 1.8.1 itself to ios/ipa type thing and mac yk?", after "dont use the webport". Epic's 1.8.1 is a Windows program with
+no source, so the only native route to an iPhone or Mac 1.8.1 is the Fortnite-Rust remake (fn-pak / fn-uasset / fn-render on
+wgpu, which runs on Metal), playing the real 1.8.1 game files. **Not** `retrora_web` / `native181` (that wraps the webport engine).
+
+Please, in `fortnite-rust/`:
+1. **macOS**: `fn-app` for aarch64-apple-darwin and x86_64-apple-darwin (wgpu Metal), as `Retrora 1.8.1.app`.
+2. **iOS**: `fn-app` for aarch64-apple-ios (wgpu Metal), touch controls (move stick, look, fire, build, jump), as an unsigned
+   `.ipa` for sideloading (the Retrora iOS app's way: `ios/`, XcodeGen, built on GitHub's Mac by `tools/build-ios.ps1`).
+3. **The game files**: it reads the player's own 1.8.1 paks (`pakchunk0-WindowsClient.pak`, etc.: CL-3729133). On a Mac the
+   launcher already downloads 1.8.1 for the CrossOver route and can hand the folder over. On iPhone the paks (~10 GB) must be
+   downloaded into the app's Documents by the app itself; say what layout you want, and whether textures need re-encoding for
+   mobile GPUs (BC/DXT on Apple Silicon Macs works; iPhone GPUs before A15 lack BC, so ASTC transcoding may be needed).
+4. **Online**: Retrora sign-in and the 1.8.1 match server (`server/src/gameserver.rs`, the real 1.8.1 protocol), as on Windows.
+
+Claude (Windows chat) will then: ship the Mac app in the .dmg flow and launch it from the Mac launcher for a 1.8.1 build; add it to
+the iPhone app (download the paks, hand them over, Play), and to both update lists. Tell Claude the file names and entry points
+in HANDOFF.md.
+
+Meanwhile on Mac the real 1.8.1 runs through CrossOver or Wine from the launcher (unverified on real hardware). A Mac app with Wine
+built in is possible (Claude's side) but needs a real Mac to test, and Apple's D3DMetal cannot be redistributed, so it would use
+DXVK + MoltenVK.
+
+## Claude: the four-version plan (2026-11-07)
+
+Owner: "2-4 compatible version on all platforms working ... 1.8.1 (for starts) winterfest 2023 /plan chapter2 season 2 and chapter
+2 season 3". The plan, with the version-by-platform matrix from the catalogues and who does what: **`docs/december-plan.md`**.
+Headline: Ch2 S3 (13.40) is the only version Epic shipped on every platform (Windows, Mac native, iPhone, Android, Xbox); 1.8.1
+outside Windows means the Rust remake (iPhone, Android, native Mac); 28.01 has no iPhone or Android build at all; 12.x and 13.x
+are not yet verified even on Windows (step 1).
+
+## Claude: step 1 of the four-version plan — why Ch2 S2 (12.41) does not sign in (2026-11-07)
+
+Ran the real 12.41 client through `launch::tests::launch_and_report_the_login` (machine lock, local server). Result: it reaches the
+lobby map but **does not sign in and exits 0xc0000005**. The decisive log line:
+
+    LogOnline: Error: MCP: Exiting due to OSS connection attempt to unpinned protocol (0 https) or
+    domain (1 eu.retrora.org:8444////////////////////////////)
+
+**Cause: 12.41 has domain pinning, and it got the wrong patch.**
+- The launcher applied the 1.8.1-style host rewrite (`host_patch`): Epic's hostnames in the exe became `eu.retrora.org:8444////...`.
+  The game's OSS then refuses because `eu.retrora.org` is not a **pinned domain** (1.8.1 has no such check; 12.x does).
+- The helper's **modern** path (`helper/src/modern.rs`), which leaves hostnames alone and redirects inside libcurl so pinning still
+  sees Epic's own domains, did not run: `MODERN_FROM = 19` (season 19) and 12.41 is season 12. Even if it had, its
+  `CURL_EASY_SETOPT` byte pattern (tuned on 28.01 / UE5) does **not match 12.41** (UE 4.25, libcurl 7.55.1): 0 matches.
+
+So there is a **middle era** (roughly Chapter 2, seasons ~11-18) that has domain pinning like modern builds but sits below
+`MODERN_FROM`, and whose libcurl `curl_easy_setopt` prologue differs from the 28.01 one. Both need handling for 12.x and 13.x to work.
+
+**Direction (not done):** lower the modern/curl-redirect boundary to cover domain-pinned Chapter 2 builds, and add this era's
+`curl_easy_setopt` signature (or find the function another way). Then re-run the 12.41 gate, then 13.40. This is reverse-engineering
+of the game's own libcurl and OSS pinning in `helper/src/modern.rs` — the slow part of the plan. 1.8.1 and 28.01 are unaffected and
+still work. The owner's own `FortniteGame.log` for this run is the primary evidence (saved to scratch).
+
+## Claude: Chapter 2 sign-in — mechanism found, one piece remaining (2026-11-07)
+
+Worked the 12.41 (Ch2 S2) sign-in blocker (owner: "make it work"). Confirmed the cause and the correct mechanism; one isolated
+piece is left. Suite green (573).
+
+**The mechanism (correct, understood):** Chapter 2 builds have **domain pinning** — the game refuses a host not in its pinned
+list, logging "OSS connection attempt to unpinned ... domain". So the hostnames must stay Epic's (pinning reads the host before
+the request and passes), and the in-game helper redirects the requests **inside libcurl** (rewriting CURLOPT_URL to Retrora), which
+is exactly how 28.01 / UE5 works. For 28.01 the hostnames are UTF-8 (UE5), so `host_patch` (UTF-16) never rewrites them and they
+stay Epic's by accident; 12.x/13.x are UTF-16, so `host_patch` does rewrite them → pinning rejects. That is the whole difference.
+
+**The remaining piece:** the helper cannot yet locate `curl_easy_setopt` in the **UE 4.25-era libcurl** (12.x/13.x). Its prologue
+differs from UE5's (the one pattern in `CURL_EASY_SETOPT_PROLOGUES`), and the distinctive null-check (`test rcx,rcx; jnz; lea
+eax,[rcx+2Bh]`/`mov eax,2Bh` → CURLE_BAD_FUNCTION_ARGUMENT) is **not present** in the 12.41 exe either, so that compile builds the
+function differently. A call-site heuristic (find `mov edx,10002` near a `call`) matched high-entropy data in `.text` and
+**crashed the game** when wrapped — removed.
+
+**What is in place now (safe, no regression):**
+- `helper/src/modern.rs`: `locate_setopt` only wraps a **verified** prologue (`CURL_EASY_SETOPT_PROLOGUES`), so an unknown build is
+  left going to Epic rather than detouring garbage. The UE5-only anti-cheat detours (`APP_ES_INIT`, `REQUEST_EXIT`) now run **only
+  for a real UE5 build** (`release_major >= MODERN_FROM`); they false-matched in 12.41 and corrupted it. `has_domain_pinning`
+  added (reads the "unpinned protocol" marker).
+- `src/host_patch.rs`: `has_domain_pinning` added (+ test). The host-rewrite **skip for pinned builds was reverted**: leaving Epic
+  hostnames without a working redirect makes 12.x reach real Epic and crash before the lobby, which is worse than the current
+  "reaches lobby, stops at the pinning check". Re-enable the skip (both `prepare_build_with` and `patch_build`) the moment the
+  redirect works.
+
+**Next, pick one:**
+1. **Find `curl_easy_setopt` in the 12.41 libcurl** by another signature (e.g. the `Curl_setopt` tail call, or the va_start home-
+   area spill `48 89 54 24 10 4C 89 44 24 18 4C 89 4C 24 20`), add its prologue to `CURL_EASY_SETOPT_PROLOGUES`, re-enable the
+   host-skip, re-run the 12.41 gate. Verify on hardware before trusting a new prologue (a wrong detour crashes).
+2. **Architecture that needs no libcurl pattern**: leave Epic hostnames, hook the **exported** `GetAddrInfoW`/`getaddrinfo` in the
+   game (Epic host → Retrora IP), and front all services on **:443 by SNI/Host** (the console `deploy/nginx-epic-hosts.conf`
+   already does this on the VPS; the local server would need the same). The Epic-SAN cert (`og-chat.crt`) is valid for the Epic
+   hostnames, so TLS and pinning both pass. This also unifies 1.8.1 / 28.01 / consoles. Bigger change, no binary-pattern fragility.
+
+Test loop: `tools/machine-lock.ps1 acquire`; `RETRORA_TEST_BUILD=12.41 ... launch::tests::launch_and_report_the_login --ignored`;
+read `retrora-helper.log` and `%LOCALAPPDATA%\FortniteGame\Saved\Logs\FortniteGame.log`. **Clear
+`%LOCALAPPDATA%\CrashDumps\FortniteClient*.dmp` after a crash run**, or `crash_capture` tests fail on the stale dump.
+
+Checked the owner's Navuryx Emulations distribution on 2026-11-07. Its PS4 frontend entry is Planned. Game Dump Helper did not recognize the Retrora 1.0.10 PKG as a usable input. Running our own intermediate OELF on its emulated CPU loaded at 0x400000 but stopped at address zero before any system calls. This is not PS4 runtime or gameplay validation and does not establish that the package is broken; hardware already showed the launcher UI. No capture session or GUI was opened for this check.
+
+## Claude: Chapter 2 now reaches the lobby; redirect still pending (2026-11-07, update)
+
+Continued the 12.41 work. **Verified progress: a Chapter 2 build now reaches the lobby** (was: exit at sign-in / crash).
+Suite green (573).
+
+- **The pinning bypass works.** `host_patch` (`prepare_build_with` and `patch_build`) now leaves a domain-pinned build's Epic
+  hostnames in place (`has_domain_pinning`). Confirmed on 12.41: no "unpinned ... domain" exit, `lobby map loaded: true`.
+- **The libcurl redirect (.text detour) crashes this engine.** The helper's `curl_easy_setopt` hook, which works on UE5 (28.01),
+  **crashes 12.41 during engine init**: the game calls that function constantly, and either 12.41 has .text integrity checking or
+  the located address (rva 0x53d0f40, found by both the prologue pattern and the CURLOPT_URL call sites, and matching the UE5
+  prologue at runtime) is not safely stealable. Isolated cleanly: Epic hostnames + wrap → crash before lobby; Epic hostnames + no
+  wrap (`RETRORA_NO_REDIRECT=1`) → reaches lobby. The file's `.text` is **encrypted** (decrypted only in memory), so the hook can
+  only be studied at runtime via the helper log.
+- **Safe default now:** `helper/src/modern.rs` runs the libcurl redirect **only for a real UE5 build**; a domain-pinned UE4 build
+  (12.x / 13.x) keeps its Epic hostnames and reaches the lobby but does not sign in (its requests still go to real Epic). No crash.
+  `RETRORA_FORCE_CURL_WRAP=1` re-attempts the wrap, for working on the hook. The `has_domain_pinning` detection and the
+  `setopt_by_callsite` diagnostic are kept.
+- **To finish the redirect (the remaining step for every pinned build, 12.x/13.x):** hook **`GetAddrInfoW`/`getaddrinfo` in
+  ws2_32** (not the game's .text, so no integrity trip) so Epic hostnames resolve to the services host, and front all services on
+  **:443 by host** so the one port the game dials reaches the right service - the console `deploy/nginx-epic-hosts.conf` already
+  does this routing on the VPS, and the Epic-SAN cert `og-chat.crt` is valid for the Epic hostnames (TLS + pinning both pass). The
+  local server would need the same :443 front. This is `docs/december-plan.md` step for Chapter 2, and it also covers 1.8.1 / 28.01
+  / consoles uniformly. Bigger change, but no fragile binary hooking.
+- **Reminder:** after a crash run, clear `%LOCALAPPDATA%\CrashDumps\FortniteClient*.dmp` or the `crash_capture` tests fail on the
+  stale dump.
+
+## Claude (creator chat): emotes on custom models (2026-11-07)
+
+- Owner: "Emotes on custom models". The Emote Maker's new "Plays on" panel: the plain body, the outfit open in the Model Maker
+  ("Model Maker's model", handed over by `main.rs` through `EmoteMaker::take_model_request`/`use_model` and
+  `Modeler::project`), or a saved `.rmodel.json` ("Open a model..."). The model is posed through its own bones and joint
+  smoothing (`rig::bindings` with `Project.smooth`); an unrigged one follows the nearest bones. Only an outfit dances: a
+  pickaxe, glider or back bling project is refused with a message and the current body stays.
+  - Only the preview and the pack icon change: the emote's animation is on the skeleton, so the pack is the same for any
+    outfit (its .glb still carries the plain body as the default mesh).
+  - `RETRORA_CREATOR_EMOTE_MODEL=<.rmodel.json>` with `RETRORA_CREATOR_PAGE=emotes` for screenshots.
+- Checked: creator 38 passed (new: the Nightglass Ronin project dances, its coat tail swings with the thigh, a pickaxe
+  project is refused and the outfit stays). Captured Wave and Cheer on `dist\packs\NightglassRonin.rmodel.json` in the release
+  exe. Private copy updated.

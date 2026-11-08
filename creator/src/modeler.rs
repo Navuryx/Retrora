@@ -1212,6 +1212,11 @@ impl Default for Modeler {
 }
 
 impl Modeler {
+    /// The project being made, for the Emote Maker to dance on.
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, status: &mut String) {
         heading(ui, "Model Maker", "Build an outfit, pickaxe or glider from shapes. Drag to turn the view, right-drag to pan, scroll to zoom, click a shape to pick it, Ctrl-drag to move it.");
         self.keys(ui, status);

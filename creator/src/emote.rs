@@ -285,6 +285,9 @@ pub struct EmoteMaker {
     description: String,
     rarity: String,
     audio: Option<(String, Vec<u8>)>,
+    /// Whose body the emote plays on: the plain body, or a model's name.
+    body_name: String,
+    model_wanted: bool,
 }
 
 impl Default for EmoteMaker {
@@ -308,26 +311,66 @@ impl Default for EmoteMaker {
             description: String::new(),
             rarity: "rare".into(),
             audio: None,
+            body_name: String::new(),
+            model_wanted: false,
         }
     }
 }
 
+/// Shapes with their meshes and what each vertex follows, ready to pose.
+fn bind(skeleton: &Skeleton, shapes: Vec<Shape>, smooth: f32) -> Vec<(Shape, Mesh, Vec<rig::Influence>)> {
+    shapes
+        .into_iter()
+        .map(|s| {
+            let m = modeler::mesh(&s);
+            let b = rig::bindings(skeleton, &s, &m, smooth);
+            (s, m, b)
+        })
+        .collect()
+}
+
 impl EmoteMaker {
+    /// The Model Maker's model was asked for (the app hands it over with `use_model`).
+    pub fn take_model_request(&mut self) -> bool {
+        std::mem::take(&mut self.model_wanted)
+    }
+
+    /// Dances on a Model Maker project instead of the plain body: an outfit, posed through the same bones and joint smoothing it
+    /// is rigged with (a model that is not rigged yet follows the nearest bones, as rigging it would).
+    pub fn use_model(&mut self, project: &modeler::Project, status: &mut String) {
+        let Some(skeleton) = &self.skeleton else { return };
+        if modeler::space(&project.kind) != modeler::Space::Worn {
+            *status = format!("{} is a {}: only an outfit dances. Pickaxes, gliders and back blings go with one.", project.name, project.kind);
+            return;
+        }
+        if project.shapes.is_empty() {
+            *status = "That model has no shapes yet.".into();
+            return;
+        }
+        self.body = bind(skeleton, project.shapes.clone(), project.smooth);
+        self.body_name = project.name.clone();
+        *status = format!("The emote plays on {} ({} shapes).", project.name, project.shapes.len());
+    }
+
+    fn open_model(&mut self, path: &std::path::Path, status: &mut String) {
+        match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<modeler::Project>(&t).map_err(|e| format!("That is not a Model Maker project: {e}"))) {
+            Ok(p) => self.use_model(&p, status),
+            Err(e) => *status = e,
+        }
+    }
+
     fn open_paks(&mut self, folder: &std::path::Path, status: &mut String) {
         let skeleton = match crate::paks::Paks::open(folder).map(|p| Skeleton::read(&p)) {
             Ok(Some(s)) => s,
             Ok(None) => return *status = "That build has no player skeleton the Emote Maker can read.".into(),
             Err(e) => return *status = e,
         };
-        self.body = rig::fitted_body(&skeleton)
-            .into_iter()
-            .map(|s| {
-                let m = modeler::mesh(&s);
-                let b = rig::bindings(&skeleton, &s, &m, 8.0);
-                (s, m, b)
-            })
-            .collect();
+        self.body = bind(&skeleton, rig::fitted_body(&skeleton), 8.0);
         self.skeleton = Some(skeleton);
+        // Screenshot runs (`RETRORA_CREATOR_EMOTE_MODEL=<project .rmodel.json>`): the emote on that model.
+        if let Some(path) = std::env::var_os("RETRORA_CREATOR_EMOTE_MODEL") {
+            self.open_model(std::path::Path::new(&path), status);
+        }
         // Screenshot runs (`RETRORA_CREATOR_EMOTE=wave|cheer`, at `RETRORA_CREATOR_EMOTE_TIME` seconds).
         if let Ok(name) = std::env::var("RETRORA_CREATOR_EMOTE") {
             self.emote = if name.eq_ignore_ascii_case("cheer") { cheer() } else { wave() };
@@ -376,6 +419,7 @@ impl EmoteMaker {
             ui.allocate_ui_with_layout(egui::vec2(300.0, height), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(300.0);
                 egui::ScrollArea::vertical().id_salt("emote-side").max_height(height).auto_shrink(false).show(ui, |ui| {
+                    self.body_panel(ui, status);
                     self.bone_panel(ui);
                     self.save(ui, status);
                 });
@@ -386,6 +430,31 @@ impl EmoteMaker {
                 self.undo.remove(0);
             }
             self.undo.push(std::mem::replace(&mut self.committed, self.emote.clone()));
+        }
+    }
+
+    fn body_panel(&mut self, ui: &mut egui::Ui, status: &mut String) {
+        let (mut plain, mut open) = (false, false);
+        modeler::panel(ui, "Plays on", |ui| {
+            let who = if self.body_name.is_empty() { "the plain body".to_string() } else { self.body_name.clone() };
+            ui.label(RichText::new(who).strong());
+            ui.horizontal(|ui| {
+                plain = ui.add_enabled(!self.body_name.is_empty(), egui::Button::new("Plain body")).clicked();
+                if ui.button("Model Maker's model").on_hover_text("The outfit open in the Model Maker now").clicked() {
+                    self.model_wanted = true;
+                }
+                open = ui.button("Open a model...").clicked();
+            });
+            ui.label(RichText::new("Only the preview and icon change: the pack's animation is on the skeleton, so it plays on any outfit.").color(TEXT_DIM).size(12.0));
+        });
+        if let (true, Some(skeleton)) = (plain, &self.skeleton) {
+            self.body = bind(skeleton, rig::fitted_body(skeleton), 8.0);
+            self.body_name.clear();
+        }
+        if open {
+            if let Some(path) = rfd::FileDialog::new().add_filter("Model", &["json"]).pick_file() {
+                self.open_model(&path, status);
+            }
         }
     }
 
@@ -732,6 +801,27 @@ mod tests {
         // The hips rise with the lift.
         let up = pose_of(&s, &BTreeMap::new(), 7.0);
         assert!((up[s.index("pelvis").unwrap()].translation[2] - s.rest[s.index("pelvis").unwrap()].translation[2] - 7.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn an_emote_plays_on_a_model_and_a_pickaxe_is_refused() {
+        let mut maker = EmoteMaker { skeleton: Some(rig::tests::skeleton()), ..Default::default() };
+        let mut status = String::new();
+        let shapes = modeler::ronin(maker.skeleton.as_ref());
+        let outfit = modeler::Project { format: modeler::PROJECT_FORMAT, name: "Nightglass Ronin".into(), kind: "outfit".into(), rig: true, smooth: 8.0, shapes: shapes.clone() };
+        maker.use_model(&outfit, &mut status);
+        assert_eq!((maker.body.len(), maker.body_name.as_str()), (shapes.len(), "Nightglass Ronin"), "{status}");
+        // The coat's tail follows the leg it hangs behind: the emote moves it.
+        let s = maker.skeleton.as_ref().unwrap();
+        let tail = maker.body.iter().find(|b| b.0.name == "Coat tail").unwrap();
+        let mut turns = BTreeMap::new();
+        turns.insert("thigh_r".to_string(), [0.0, -70.0, 0.0]);
+        let moved = rig::posed(&tail.1, &tail.2, s, &pose_of(s, &turns, 0.0));
+        assert!(moved.positions.iter().zip(&tail.1.positions).any(|(a, b)| (a[0] - b[0]).abs() > 5.0));
+        let pickaxe = modeler::Project { kind: "pickaxe".into(), name: "Pick".into(), ..outfit };
+        maker.use_model(&pickaxe, &mut status);
+        assert!(status.contains("only an outfit dances"), "{status}");
+        assert_eq!(maker.body_name, "Nightglass Ronin", "the outfit stays");
     }
 
     #[test]
