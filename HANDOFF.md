@@ -8903,3 +8903,23 @@ Built the redirect that does not patch the game's code. Suites green (launcher 5
   tested; no terrain.
 - Checked: creator 42 passed (new: an item turns, scales and moves its shapes; both presets are complete, round-trip and export;
   a lamp warms and brightens a wall). Captured both presets in the release exe. Private copy updated.
+
+## Claude (creator chat): terrain for islands (2026-11-07, later)
+
+- Owner: "Terrain for islands". `creator/src/map.rs`:
+  - `Map.terrain` (optional): a `Terrain` heightmap, `n` x `n` heights in cm spread over the `ground` square (97 x 97 by
+    default), saved in the map file; `Map.water`: an optional sea level. `Map::height_at` reads between points (bilinear).
+  - Drawn as one textured mesh (`Kind::Imported` shape plus a picture by height and slope: sand near the water, grass, rock on
+    steep or high ground, snow on top), so it is depth tested with the props, lit by lamps, and exported in the .glb with its
+    picture. Water is a flat blue sheet. The terrain and water are never picked.
+  - "Make an island" (`Terrain::island(n, seed, peak)`): original value noise in five octaves under a round falloff, so one piece
+    of land rises from the sea; the same seed makes the same island. "Flatten" resets it.
+  - Sculpt brush (Raise, Lower, Smooth, Flatten to the stroke's starting height), brush size 1 to 40 m and strength. Left-drag on
+    the ground sculpts (the view's orthographic ray marched onto the heightmap, `MapMaker::ground_under`); right-drag pans.
+  - New items are placed on the ground; "Drop to ground" per item and "Drop everything to the ground".
+  - Preset "Seven Hills" (seed 7, the middle flattened at 3 m for a landing, six spawns, three loot spots and a cabin, all on the
+    ground). `RETRORA_CREATOR_MAP=hills` for screenshots.
+- Checked: creator 43 passed (new: the same seed makes the same island and another seed another; land in the middle and sea at
+  the edge; heights between points lie between their neighbours; a brush stroke lifts its spot by its strength and leaves far
+  ground alone; the preset's items stand on the ground; it saves, exports and its mesh faces up). Captured in the release exe
+  (the first capture was mostly grey rock: the slope rule was too eager, now on peaks and cliffs only). Private copy updated.

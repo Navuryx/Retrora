@@ -71,6 +71,11 @@ pub struct Map {
     pub daylight: f32,
     pub camera: View,
     pub items: Vec<Item>,
+    /// Hills and valleys in place of the flat ground (an island's), and the sea level if there is water.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terrain: Option<Terrain>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water: Option<f32>,
 }
 
 impl Item {
@@ -123,8 +128,8 @@ impl Item {
 impl Map {
     /// Every prop's shapes in the world, for the glTF (markers are the map file's, not scenery).
     pub fn scenery(&self) -> Vec<Shape> {
-        let mut out = Vec::new();
-        if self.ground > 0.0 {
+        let mut out = self.terrain_shapes();
+        if self.ground > 0.0 && self.terrain.is_none() {
             out.push(Shape::new(Kind::Box, "Ground", [0.0, 0.0, -10.0], [self.ground, self.ground, 20.0], self.ground_color));
         }
         out.extend(self.items.iter().filter(|i| matches!(i.what, What::Prop { .. })).flat_map(Item::shapes));
@@ -157,6 +162,183 @@ impl Map {
     }
 }
 
+
+// ---- Terrain ------------------------------------------------------------------------------------------------------------------
+
+/// A heightmap over the ground square: `n` x `n` heights (cm), row by row from the back left (-X, -Y), spread evenly over the
+/// map's `ground` size.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Terrain {
+    pub n: usize,
+    pub heights: Vec<f32>,
+}
+
+/// How the sculpt brush changes the ground.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sculpt {
+    Off,
+    Raise,
+    Lower,
+    Smooth,
+    Flatten,
+}
+
+impl Terrain {
+    pub fn flat(n: usize) -> Terrain {
+        Terrain { n, heights: vec![0.0; n * n] }
+    }
+
+    fn at(&self, i: usize, j: usize) -> f32 {
+        self.heights[j.min(self.n - 1) * self.n + i.min(self.n - 1)]
+    }
+
+    /// An island from a seed: rolling noise in several sizes, lifted in the middle and sunk at the edges, so it rises from the
+    /// water in one piece. An original generator (value noise and a round falloff).
+    pub fn island(n: usize, seed: u32, peak: f32) -> Terrain {
+        let hash = |x: i32, y: i32, o: u32| {
+            let mut h = (x as u32).wrapping_mul(374_761_393) ^ (y as u32).wrapping_mul(668_265_263) ^ seed.wrapping_mul(2_246_822_519) ^ o.wrapping_mul(3_266_489_917);
+            h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+            ((h ^ (h >> 16)) & 0xffff) as f32 / 65535.0
+        };
+        let noise = |x: f32, y: f32, o: u32| {
+            let (x0, y0) = (x.floor() as i32, y.floor() as i32);
+            let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+            let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+            let top = hash(x0, y0, o) + (hash(x0 + 1, y0, o) - hash(x0, y0, o)) * sx;
+            let bottom = hash(x0, y0 + 1, o) + (hash(x0 + 1, y0 + 1, o) - hash(x0, y0 + 1, o)) * sx;
+            top + (bottom - top) * sy
+        };
+        let mut heights = Vec::with_capacity(n * n);
+        for j in 0..n {
+            for i in 0..n {
+                let (u, v) = (i as f32 / (n - 1) as f32, j as f32 / (n - 1) as f32);
+                let mut h = 0.0;
+                let mut amp = 1.0;
+                let mut freq = 3.0;
+                for octave in 0..5 {
+                    h += noise(u * freq, v * freq, octave) * amp;
+                    amp *= 0.5;
+                    freq *= 2.0;
+                }
+                let h = h / 1.9375;
+                let d = ((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt() * 2.0;
+                let mask = (1.0 - d.powf(2.2)).clamp(0.0, 1.0);
+                heights.push((h * mask * 1.6 - 0.25) * peak);
+            }
+        }
+        Terrain { n, heights }
+    }
+
+    /// The colour picture laid over it: sand near the water, grass, rock on high or steep ground, snow at the top.
+    fn picture(&self, water: Option<f32>, cell: f32) -> crate::skin::Image {
+        let n = self.n;
+        let (lo, hi) = self.heights.iter().fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+        let span = (hi - lo).max(1.0);
+        let sea = water.unwrap_or(lo - 1.0);
+        let mut rgba = Vec::with_capacity(n * n * 4);
+        for j in 0..n {
+            for i in 0..n {
+                let h = self.at(i, j);
+                let slope = ((self.at(i + 1, j) - self.at(i.saturating_sub(1), j)).abs() + (self.at(i, j + 1) - self.at(i, j.saturating_sub(1))).abs()) / (4.0 * cell);
+                let up = (h - lo) / span;
+                let c = if h < sea + 40.0 {
+                    [214, 196, 140]
+                } else if up > 0.9 {
+                    [236, 240, 244]
+                } else if slope > 1.6 || up > 0.78 {
+                    [128, 122, 114]
+                } else {
+                    // Grass, a little darker higher up.
+                    let k = 1.0 - up * 0.35;
+                    [(78.0 * k) as u8, (140.0 * k) as u8, (60.0 * k) as u8]
+                };
+                rgba.extend_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+        }
+        crate::skin::Image { w: n, h: n, rgba }
+    }
+
+    /// One brush stroke at (x, y) in map cm over `ground`: within `radius`, by up to `strength` cm, fading to the edge.
+    pub fn sculpt(&mut self, ground: f32, x: f32, y: f32, radius: f32, strength: f32, mode: Sculpt, flat_to: f32) {
+        let n = self.n;
+        let cell = ground / (n - 1) as f32;
+        let before = self.heights.clone();
+        let at = |i: usize, j: usize| before[j.min(n - 1) * n + i.min(n - 1)];
+        for j in 0..n {
+            for i in 0..n {
+                let (px, py) = (-ground / 2.0 + i as f32 * cell, -ground / 2.0 + j as f32 * cell);
+                let d = ((px - x).powi(2) + (py - y).powi(2)).sqrt();
+                if d >= radius {
+                    continue;
+                }
+                let f = (1.0 - d / radius).powi(2);
+                let h = &mut self.heights[j * n + i];
+                match mode {
+                    Sculpt::Raise => *h += strength * f,
+                    Sculpt::Lower => *h -= strength * f,
+                    Sculpt::Flatten => *h += (flat_to - *h) * (f * strength / 100.0).min(1.0),
+                    Sculpt::Smooth => {
+                        let avg = (at(i.saturating_sub(1), j) + at(i + 1, j) + at(i, j.saturating_sub(1)) + at(i, j + 1)) / 4.0;
+                        *h += (avg - *h) * (f * strength / 50.0).min(1.0);
+                    }
+                    Sculpt::Off => {}
+                }
+            }
+        }
+    }
+}
+
+impl Map {
+    /// The ground's height at (x, y) cm: the terrain's (between its points), or 0.
+    pub fn height_at(&self, x: f32, y: f32) -> f32 {
+        let Some(t) = &self.terrain else { return 0.0 };
+        let n = t.n;
+        let fx = ((x / self.ground + 0.5) * (n - 1) as f32).clamp(0.0, (n - 1) as f32);
+        let fy = ((y / self.ground + 0.5) * (n - 1) as f32).clamp(0.0, (n - 1) as f32);
+        let (i, j) = (fx.floor() as usize, fy.floor() as usize);
+        let (u, v) = (fx - i as f32, fy - j as f32);
+        let top = t.at(i, j) + (t.at(i + 1, j) - t.at(i, j)) * u;
+        let bottom = t.at(i, j + 1) + (t.at(i + 1, j + 1) - t.at(i, j + 1)) * u;
+        top + (bottom - top) * v
+    }
+
+    /// The terrain as a shape (an imported-style mesh with its colour picture), and the water as a flat sheet over it.
+    fn terrain_shapes(&self) -> Vec<Shape> {
+        let Some(t) = &self.terrain else { return Vec::new() };
+        let n = t.n;
+        let (lo, hi) = t.heights.iter().fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+        let span = (hi - lo).max(1.0);
+        let mut positions = Vec::with_capacity(n * n);
+        let mut uvs = Vec::with_capacity(n * n);
+        for j in 0..n {
+            for i in 0..n {
+                let (u, v) = (i as f32 / (n - 1) as f32, j as f32 / (n - 1) as f32);
+                positions.push([u - 0.5, v - 0.5, (t.at(i, j) - lo) / span - 0.5]);
+                uvs.push([(i as f32 + 0.5) / n as f32, (j as f32 + 0.5) / n as f32]);
+            }
+        }
+        let mut indices = Vec::with_capacity((n - 1) * (n - 1) * 6);
+        for j in 0..n - 1 {
+            for i in 0..n - 1 {
+                let a = (j * n + i) as u32;
+                let (b, c, d) = (a + 1, a + n as u32, a + n as u32 + 1);
+                // Wound to face up (+Z), as every shape faces out.
+                indices.extend_from_slice(&[a, b, d, a, d, c]);
+            }
+        }
+        let picture = t.picture(self.water, self.ground / (n - 1) as f32);
+        let mut out = vec![Shape {
+            model: Some(std::sync::Arc::new(modeler::Imported::new(positions, indices, uvs))),
+            texture: Some(std::sync::Arc::new(modeler::Texture::new(picture))),
+            ..Shape::new(Kind::Imported, "Terrain", [0.0, 0.0, lo + span / 2.0], [self.ground, self.ground, span], [255, 255, 255])
+        }];
+        if let Some(w) = self.water {
+            out.push(Shape::new(Kind::Box, "Water", [0.0, 0.0, w - 1.0], [self.ground * 1.6, self.ground * 1.6, 2.0], [40, 110, 170]));
+        }
+        out
+    }
+}
+
 // ---- Presets (original) -----------------------------------------------------------------------------------------------------
 
 /// A night lobby: a round stage under warm lamps, crates and banners, four party spots, the camera framing them.
@@ -183,6 +365,8 @@ pub fn lobby() -> Map {
         sky: [14, 18, 40],
         daylight: 0.35,
         camera: View { yaw: 0.0, pitch: -0.12, reach: 330.0, target: [0.0, 0.0, 110.0] },
+        terrain: None,
+        water: None,
         items: vec![
             stage,
             Item::new("You", [60.0, 0.0, 20.0], What::Spot { slot: 0 }),
@@ -233,7 +417,46 @@ pub fn arena() -> Map {
         daylight: 1.0,
         camera: View { yaw: 0.6, pitch: -0.6, reach: 3000.0, target: [0.0, 0.0, 0.0] },
         items,
+        terrain: None,
+        water: None,
     }
+}
+
+/// An island of hills in the sea from seed 7, its middle flattened for a landing, spawns and loot dropped onto the ground.
+pub fn hills() -> Map {
+    let ground = 12000.0;
+    let mut terrain = Terrain::island(97, 7, 1400.0);
+    terrain.sculpt(ground, 0.0, 0.0, 1800.0, 100.0, Sculpt::Flatten, 300.0);
+    let mut map = Map {
+        format: FORMAT,
+        name: "Seven Hills".into(),
+        kind: "island".into(),
+        ground,
+        ground_color: [70, 120, 60],
+        sky: [140, 185, 235],
+        daylight: 1.0,
+        camera: View { yaw: 0.7, pitch: -0.55, reach: 6500.0, target: [0.0, 0.0, 0.0] },
+        items: Vec::new(),
+        terrain: Some(terrain),
+        water: Some(0.0),
+    };
+    for k in 0..6 {
+        let a = k as f32 / 6.0 * std::f32::consts::TAU;
+        map.items.push(Item { yaw: (a + std::f32::consts::PI).to_degrees(), ..Item::new(&format!("Spawn {}", k + 1), [1200.0 * a.cos(), 1200.0 * a.sin(), 0.0], What::Spawn { team: 0 }) });
+    }
+    for (k, at) in [[600.0, 300.0], [-500.0, -400.0], [200.0, -700.0]].iter().enumerate() {
+        map.items.push(Item::new(&format!("Loot {}", k + 1), [at[0], at[1], 0.0], What::Loot { tier: k as u32 + 1 }));
+    }
+    map.items.push(Item::new("Cabin", [-300.0, 500.0, 0.0], What::Prop { shapes: vec![
+        Shape::new(Kind::Box, "Cabin", [0.0, 0.0, 150.0], [400.0, 300.0, 300.0], [140, 100, 70]),
+        Shape::new(Kind::Wedge, "Roof left", [0.0, -80.0, 360.0], [400.0, 160.0, 120.0], [120, 50, 40]).turned([0.0, 0.0, 90.0]),
+        Shape::new(Kind::Wedge, "Roof right", [0.0, 80.0, 360.0], [400.0, 160.0, 120.0], [120, 50, 40]).turned([0.0, 0.0, -90.0]),
+    ] }));
+    for i in 0..map.items.len() {
+        let p = map.items[i].position;
+        map.items[i].position[2] = map.height_at(p[0], p[1]);
+    }
+    map
 }
 
 // ---- The page ----------------------------------------------------------------------------------------------------------------
@@ -252,6 +475,12 @@ pub struct MapMaker {
     side: usize,
     undo: Vec<Map>,
     committed: Map,
+    sculpt: Sculpt,
+    brush: f32,
+    strength: f32,
+    /// The height a flatten stroke started at.
+    flat_to: f32,
+    seed: u32,
 }
 
 impl Default for MapMaker {
@@ -270,6 +499,11 @@ impl Default for MapMaker {
             built: None,
             side: 480,
             undo: Vec::new(),
+            sculpt: Sculpt::Off,
+            brush: 800.0,
+            strength: 30.0,
+            flat_to: 0.0,
+            seed: 7,
         }
     }
 }
@@ -277,8 +511,8 @@ impl Default for MapMaker {
 impl MapMaker {
     pub fn show(&mut self, ui: &mut egui::Ui, status: &mut String) {
         heading(ui, "Map and lobby maker", "Lay out a lobby or a small island: props, spawns, loot, lamps and party spots. Drag to turn the view, right-drag to pan, scroll to zoom, click to pick, Ctrl-drag to move.");
-        if std::env::var("RETRORA_CREATOR_MAP").is_ok_and(|m| m == "arena") && self.path.is_none() && self.map.name == "Moonlit Stage" {
-            self.map = arena();
+        if let (Ok(m), true) = (std::env::var("RETRORA_CREATOR_MAP"), self.path.is_none() && self.map.name == "Moonlit Stage") {
+            self.map = if m == "hills" { hills() } else { arena() };
             self.camera = self.map.camera.into();
             self.path = Some("arena".into());
         }
@@ -327,7 +561,30 @@ impl MapMaker {
 
     /// Where a new item goes: on the ground in the middle of the view.
     fn here(&self) -> [f32; 3] {
-        [self.camera.target[0], self.camera.target[1], 0.0]
+        let (x, y) = (self.camera.target[0], self.camera.target[1]);
+        [x, y, self.map.height_at(x, y)]
+    }
+
+    /// Where on the ground a pixel of the view looks (the view is orthographic: a straight ray along the view's depth).
+    fn ground_under(&self, px: f32, py: f32) -> Option<[f32; 2]> {
+        let scale = self.side as f32 * 0.5 / self.camera.reach;
+        let (right, up) = self.camera.axes();
+        // The view's depth axis toward the viewer, in the world.
+        let toward = [up[1] * right[2] - up[2] * right[1], up[2] * right[0] - up[0] * right[2], up[0] * right[1] - up[1] * right[0]];
+        let (sx, sy) = ((px - self.side as f32 / 2.0) / scale, -(py - self.side as f32 / 2.0) / scale);
+        let base = [0, 1, 2].map(|k| self.camera.target[k] + right[k] * sx + up[k] * sy);
+        let reach = self.map.ground.max(self.camera.reach * 4.0);
+        let steps = 600;
+        let mut last = None;
+        for s in 0..=steps {
+            let t = reach - 2.0 * reach * s as f32 / steps as f32;
+            let p = [0, 1, 2].map(|k| base[k] + toward[k] * t);
+            if p[2] <= self.map.height_at(p[0], p[1]) {
+                return Some(last.unwrap_or([p[0], p[1]]));
+            }
+            last = Some([p[0], p[1]]);
+        }
+        None
     }
 
     fn add(&mut self, item: Item) {
@@ -402,7 +659,20 @@ impl MapMaker {
         let (rect, response) = ui.allocate_exact_size(egui::vec2(side as f32, side as f32), egui::Sense::click_and_drag());
         let scale = side as f32 * 0.5 / self.camera.reach;
         let ctrl = ui.input(|i| i.modifiers.command);
-        if response.dragged_by(egui::PointerButton::Primary) {
+        let sculpting = self.sculpt != Sculpt::Off && self.map.terrain.is_some();
+        if sculpting && (response.dragged_by(egui::PointerButton::Primary) || response.clicked()) {
+            if let Some(p) = response.interact_pointer_pos() {
+                if let Some([x, y]) = self.ground_under(p.x - rect.min.x, p.y - rect.min.y) {
+                    if response.drag_started() || response.clicked() {
+                        self.flat_to = self.map.height_at(x, y);
+                    }
+                    let (ground, brush, strength, mode, flat_to) = (self.map.ground, self.brush, self.strength, self.sculpt, self.flat_to);
+                    if let Some(t) = &mut self.map.terrain {
+                        t.sculpt(ground, x, y, brush, strength, mode, flat_to);
+                    }
+                }
+            }
+        } else if response.dragged_by(egui::PointerButton::Primary) {
             let d = response.drag_delta();
             match (ctrl, self.selected) {
                 // Moves the picked item along the ground (and up and down when seen from the side).
@@ -432,11 +702,11 @@ impl MapMaker {
                 self.camera.reach = (self.camera.reach * (-scroll * 0.002).exp()).clamp(50.0, 20000.0);
             }
         }
-        if response.clicked() {
+        if response.clicked() && !sculpting {
             if let (Some(p), Some(frame)) = (response.interact_pointer_pos(), &self.frame) {
                 let (x, y) = ((p.x - rect.min.x) as usize, (p.y - rect.min.y) as usize);
                 if let Some(&id) = frame.ids.get(y * side + x) {
-                    self.selected = usize::try_from(id).ok().and_then(|id| self.owners.get(id)).copied();
+                    self.selected = usize::try_from(id).ok().and_then(|id| self.owners.get(id)).copied().filter(|&o| o != usize::MAX);
                 }
             }
         }
@@ -450,13 +720,18 @@ impl MapMaker {
                     shapes.push(s);
                 }
             }
+            // The terrain and water are drawn with the rest (so hills hide what is behind them) but are no item.
+            for s in self.map.terrain_shapes() {
+                self.owners.push(usize::MAX);
+                shapes.push(s);
+            }
             self.meshes = shapes.into_iter().map(|s| {
                 let m = modeler::mesh(&s);
                 (s, m)
             }).collect();
             self.built = Some(self.map.clone());
         }
-        let ground: Vec<Mesh> = (self.map.ground > 0.0).then(|| modeler::mesh(&self.map.scenery()[0])).into_iter().collect();
+        let ground: Vec<Mesh> = (self.map.ground > 0.0 && self.map.terrain.is_none()).then(|| modeler::mesh(&self.map.scenery()[0])).into_iter().collect();
         // The picked item's shapes are the selection: tint the first one, and draw the ground under everything.
         let selected_shape = self.selected.and_then(|i| self.owners.iter().position(|&o| o == i));
         let lights = self.map.lights();
@@ -511,7 +786,7 @@ impl MapMaker {
             });
             return;
         };
-        let (mut duplicate, mut delete) = (false, false);
+        let (mut duplicate, mut delete, mut drop) = (false, false, false);
         modeler::panel(ui, "Item", |ui| {
             let item = &mut self.map.items[i];
             ui.add(egui::TextEdit::singleline(&mut item.name).desired_width(f32::INFINITY));
@@ -553,9 +828,16 @@ impl MapMaker {
             }
             ui.horizontal(|ui| {
                 duplicate = ui.button("Duplicate").clicked();
+                if ui.button("Drop to ground").clicked() {
+                    drop = true;
+                }
                 delete = ui.button(RichText::new("Delete").color(DANGER)).on_hover_text("Delete key").clicked();
             });
         });
+        if drop {
+            let p = self.map.items[i].position;
+            self.map.items[i].position[2] = self.map.height_at(p[0], p[1]);
+        }
         if duplicate {
             let mut copy = self.map.items[i].clone();
             copy.position[0] += 100.0;
@@ -586,6 +868,55 @@ impl MapMaker {
             });
             ui.add(egui::Slider::new(&mut self.map.ground, 0.0..=20000.0).text("ground size (cm)"));
             ui.add(egui::Slider::new(&mut self.map.daylight, 0.05..=1.2).text("daylight"));
+            ui.separator();
+            let mut hilly = self.map.terrain.is_some();
+            if ui.checkbox(&mut hilly, "Terrain (hills in place of flat ground)").changed() {
+                self.map.terrain = hilly.then(|| Terrain::flat(97));
+                if !hilly {
+                    self.sculpt = Sculpt::Off;
+                }
+            }
+            if self.map.terrain.is_some() {
+                ui.horizontal(|ui| {
+                    if ui.button("Make an island").on_hover_text("Hills from this seed, rising from the water").clicked() {
+                        self.map.terrain = Some(Terrain::island(97, self.seed, 1400.0));
+                        self.map.water.get_or_insert(0.0);
+                    }
+                    ui.add(egui::DragValue::new(&mut self.seed).prefix("seed "));
+                    if ui.button("Flatten").clicked() {
+                        self.map.terrain = Some(Terrain::flat(97));
+                    }
+                });
+                let mut wet = self.map.water.is_some();
+                ui.horizontal(|ui| {
+                    if ui.checkbox(&mut wet, "Water").changed() {
+                        self.map.water = wet.then_some(0.0);
+                    }
+                    if let Some(w) = &mut self.map.water {
+                        ui.add(egui::DragValue::new(w).speed(10.0).prefix("level ").suffix(" cm"));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Sculpt").color(TEXT_DIM));
+                    for (mode, label) in [(Sculpt::Off, "Off"), (Sculpt::Raise, "Raise"), (Sculpt::Lower, "Lower"), (Sculpt::Smooth, "Smooth"), (Sculpt::Flatten, "Flatten")] {
+                        if ui.add(egui::Button::selectable(self.sculpt == mode, label)).clicked() {
+                            self.sculpt = mode;
+                        }
+                    }
+                });
+                if self.sculpt != Sculpt::Off {
+                    ui.add(egui::Slider::new(&mut self.brush, 100.0..=4000.0).text("brush (cm)"));
+                    ui.add(egui::Slider::new(&mut self.strength, 1.0..=100.0).text("strength"));
+                    ui.label(RichText::new("Left-drag on the ground to sculpt; right-drag pans. Flatten levels to where the stroke began.").color(TEXT_DIM).size(12.0));
+                }
+                if ui.button("Drop everything to the ground").clicked() {
+                    for i in 0..self.map.items.len() {
+                        let p = self.map.items[i].position;
+                        self.map.items[i].position[2] = self.map.height_at(p[0], p[1]);
+                    }
+                }
+            }
+            ui.separator();
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Start from").color(TEXT_DIM));
                 if ui.button("Lobby").clicked() {
@@ -593,6 +924,9 @@ impl MapMaker {
                 }
                 if ui.button("Island").clicked() {
                     preset = Some(arena());
+                }
+                if ui.button("Hills").clicked() {
+                    preset = Some(hills());
                 }
             });
             for p in self.map.problems() {
@@ -676,6 +1010,48 @@ mod tests {
         let mut empty = lobby();
         empty.items.retain(|i| !matches!(i.what, What::Spot { .. }));
         assert!(!empty.problems().is_empty(), "a lobby with no spot for you says so");
+    }
+
+    #[test]
+    fn an_island_rises_from_the_water_and_the_brush_shapes_it() {
+        let a = Terrain::island(65, 7, 1400.0);
+        assert_eq!(a, Terrain::island(65, 7, 1400.0), "the same seed is the same island");
+        assert_ne!(a, Terrain::island(65, 8, 1400.0));
+        let mut map = hills();
+        map.terrain = Some(a);
+        let middle = map.height_at(0.0, 0.0);
+        let edge = map.height_at(map.ground / 2.0, map.ground / 2.0);
+        assert!(middle > 0.0 && edge < 0.0, "land in the middle {middle}, sea at the edge {edge}");
+        // Between grid points the height is between its neighbours.
+        let t = map.terrain.as_ref().unwrap();
+        let cell = map.ground / (t.n - 1) as f32;
+        let (x0, y0) = (-map.ground / 2.0 + 30.0 * cell, -map.ground / 2.0 + 30.0 * cell);
+        let (h0, h1) = (t.at(30, 30), t.at(31, 30));
+        let mid = map.height_at(x0 + cell / 2.0, y0);
+        assert!(mid >= h0.min(h1) - 1e-3 && mid <= h0.max(h1) + 1e-3);
+        // Raising at a grid point lifts it the full strength and leaves far ground alone.
+        let spot = -map.ground / 2.0 + 43.0 * cell;
+        let before = (map.height_at(spot, spot), map.height_at(-2000.0, 0.0));
+        let ground = map.ground;
+        map.terrain.as_mut().unwrap().sculpt(ground, spot, spot, 600.0, 50.0, Sculpt::Raise, 0.0);
+        assert!((map.height_at(spot, spot) - before.0 - 50.0).abs() < 1e-3);
+        assert_eq!(map.height_at(-2000.0, 0.0), before.1);
+        // The preset's items stand on the ground, and it saves and exports with its terrain picture.
+        let hills = hills();
+        assert!(hills.problems().is_empty());
+        for item in &hills.items {
+            assert!((item.position[2] - hills.height_at(item.position[0], item.position[1])).abs() < 1e-3, "{}", item.name);
+        }
+        let text = serde_json::to_string(&hills).unwrap();
+        assert_eq!(serde_json::from_str::<Map>(&text).unwrap(), hills);
+        let shapes = hills.scenery();
+        assert!(shapes.iter().any(|s| s.name == "Terrain" && s.texture.is_some()) && shapes.iter().any(|s| s.name == "Water"));
+        let data = modeler::glb(&hills.name, &shapes, None).unwrap();
+        assert_eq!(&data[..4], b"glTF");
+        // The terrain mesh faces up.
+        let m = modeler::mesh(&shapes[0]);
+        let up = m.normals.iter().filter(|n| n[2] > 0.0).count();
+        assert!(up > m.normals.len() * 9 / 10, "{up} of {}", m.normals.len());
     }
 
     #[test]
