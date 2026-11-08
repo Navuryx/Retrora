@@ -285,6 +285,10 @@ pub struct EmoteMaker {
     description: String,
     rarity: String,
     audio: Option<(String, Vec<u8>)>,
+    /// The song, ready to play in time with the emote (`None`: no song, or Windows could not open it).
+    song: Option<crate::song::Song>,
+    /// Whether the song is playing now, to start and stop it only when that changes.
+    song_playing: bool,
     /// Whose body the emote plays on: the plain body, or a model's name.
     body_name: String,
     model_wanted: bool,
@@ -313,6 +317,8 @@ impl Default for EmoteMaker {
             audio: None,
             body_name: String::new(),
             model_wanted: false,
+            song: None,
+            song_playing: false,
         }
     }
 }
@@ -330,6 +336,36 @@ fn bind(skeleton: &Skeleton, shapes: Vec<Shape>, smooth: f32) -> Vec<(Shape, Mes
 }
 
 impl EmoteMaker {
+    /// Starts the song where the emote is when the emote starts playing, and stops it when the emote stops (paused, dragged along
+    /// the time line, or a key picked).
+    fn sync_song(&mut self, status: &mut String) {
+        let Some(song) = &self.song else {
+            self.song_playing = false;
+            return;
+        };
+        match (self.playing, self.song_playing) {
+            (true, false) => {
+                if self.time < song.seconds() {
+                    match song.play_from(self.time) {
+                        Ok(()) => self.song_playing = true,
+                        Err(e) => {
+                            *status = format!("The song stopped: {e}");
+                            self.song = None;
+                        }
+                    }
+                } else {
+                    // The emote runs on past the song's end: silence until the loop comes round.
+                    self.song_playing = true;
+                }
+            }
+            (false, true) => {
+                song.pause();
+                self.song_playing = false;
+            }
+            _ => {}
+        }
+    }
+
     /// The Model Maker's model was asked for (the app hands it over with `use_model`).
     pub fn take_model_request(&mut self) -> bool {
         std::mem::take(&mut self.model_wanted)
@@ -399,9 +435,15 @@ impl EmoteMaker {
             return;
         }
         if self.playing {
+            let before = self.time;
             self.time = (self.time + ui.input(|i| i.stable_dt).min(0.1)) % self.emote.length.max(0.01);
+            // The loop came round: the song starts again with it.
+            if self.time < before && self.song_playing {
+                self.song_playing = false;
+            }
             ui.ctx().request_repaint();
         }
+        self.sync_song(status);
         let height = ui.available_height();
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(egui::vec2(190.0, height), egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -707,6 +749,18 @@ impl EmoteMaker {
                         match std::fs::read(&path) {
                             Ok(data) if pack::audio_format(&data).is_some() && data.len() <= pack::MAX_AUDIO_BYTES => {
                                 let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                                // The pack takes it either way; the app plays what Windows can.
+                                self.song_playing = false;
+                                self.song = match crate::song::Song::open(&ext, &data) {
+                                    Ok(song) => {
+                                        *status = format!("The song plays with the emote ({:.1} s). Press Play.", song.seconds());
+                                        Some(song)
+                                    }
+                                    Err(e) => {
+                                        *status = format!("{e} It still goes in the pack.");
+                                        None
+                                    }
+                                };
                                 self.audio = Some((ext, data));
                             }
                             Ok(_) => *status = "That file is not MP3, Ogg, WAV, FLAC or M4A audio, or is over 64 MB.".into(),
@@ -717,8 +771,15 @@ impl EmoteMaker {
                 match &self.audio {
                     Some((ext, data)) => {
                         ui.label(RichText::new(format!("{ext}, {} KB", data.len() / 1024)).color(TEXT_DIM).size(12.0));
+                        if let Some(song) = &self.song {
+                            if ui.small_button("Fit length").on_hover_text(format!("Make the emote as long as the song ({:.1} s)", song.seconds())).clicked() {
+                                self.emote.length = song.seconds().clamp(0.2, 30.0);
+                            }
+                        }
                         if ui.small_button("Clear").clicked() {
                             self.audio = None;
+                            self.song = None;
+                            self.song_playing = false;
                         }
                     }
                     None => {

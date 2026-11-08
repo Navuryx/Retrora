@@ -14,6 +14,7 @@ mod paks;
 mod rig;
 mod season;
 mod skin;
+mod song;
 mod studio;
 
 use eframe::egui::{self, Color32, RichText};

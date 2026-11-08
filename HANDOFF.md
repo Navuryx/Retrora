@@ -8843,3 +8843,41 @@ Suite green (573).
 - Checked: creator 38 passed (new: the Nightglass Ronin project dances, its coat tail swings with the thigh, a pickaxe
   project is refused and the outfit stays). Captured Wave and Cheer on `dist\packs\NightglassRonin.rmodel.json` in the release
   exe. Private copy updated.
+
+## Claude: Chapter 2 redirect reaches Retrora's server; stopped at Unreal's TLS key pinning (2026-11-07, later)
+
+Built the redirect that does not patch the game's code. Suites green (launcher 573, server 638 + 2).
+
+- **Winsock redirect (helper, `modern.rs::winsock_redirect`).** For a domain-pinned UE4 build (12.x / 13.x), the helper hooks
+  the game's **imports** (IAT, no .text write): `getaddrinfo` sends each Epic host to a synthetic loopback address that encodes
+  its Retrora service port (`127.<port hi>.<port lo>.1`), and `connect` (ws2_32 **ordinal 4**, imported by ordinal, so
+  `lib.rs::hook_import_ordinal` was added) rewrites that to `127.0.0.1:<service port>`; port 5222 (chat) keeps its port.
+  Proven on 12.41 against a local server: `winsock: connect 127.32.251.1:443 -> 127.0.0.1:8443`, the TLS handshake with
+  Retrora's server happens, the lobby loads, no crash.
+- **Where it stops:** `libcurl error 60 ... SSL certificate problem: certificate not trusted`. The chain is trusted (the
+  helper's root-store injection works: a mismatched cert gives "self signed certificate" instead, a matching one gives
+  "not trusted"). Error 27 after a good chain is Unreal's **public-key pinning** (`FSslCertificateManager::VerifySslCertificates`,
+  config key `PinnedPublicKeys`, present in the exe), which only accepts Epic's own keys for those hostnames. No certificate
+  Retrora can make satisfies it.
+  - `[SSL] !PinnedPublicKeys=ClearArray` in the player's `Saved\Config\WindowsClient\Engine.ini`: **no effect** (removed).
+  - `SSL_CERT_FILE` on the game: no effect (Unreal builds its own store); removed.
+  - Next candidate, `n.VerifyPeer=False` in `[/Script/Engine.NetworkSettings]` (a CVar this exe has: "0 = disable (allows
+    self-signed certificates)"), was **not tried: the session's safety check blocked it as weakening TLS**. It needs the
+    owner's go-ahead. Note the UE5 (28.01) path already turns peer checks off (`CURLOPT_SSL_VERIFYPEER` 0 in the curl hook),
+    and every one of these requests is redirected to Retrora's own server.
+- **Testing gotchas:** run the gate with `RETRORA_ENDPOINT=127.0.0.1` (the helper redirects to this PC's server); kill stale
+  `retrora-server` processes first (a server started before the cert was regenerated keeps serving the old cert, and the gate
+  reuses it); clear `%LOCALAPPDATA%\CrashDumps\FortniteClient*.dmp` after crash runs.
+
+## Claude (creator chat): songs play in the Emote Maker (2026-11-07, later)
+
+- Owner: "Play songs in app". New `creator/src/song.rs`: a song plays through Windows' own media player (MCI,
+  `mciSendStringW` in winmm.dll, `type mpegvideo`), so no audio crate was added (none is in the workspace lock). MP3 and WAV
+  always play; M4A, Ogg and FLAC play when the PC has their codecs. The bytes go to a temp file (`retrora-song-<pid>-<n>.<ext>`)
+  that is closed and deleted when the song is dropped. Not Windows: `open` says playback needs Windows.
+  - Emote Maker: choosing a song opens it (a song Windows cannot open still goes in the pack, with a message). Play starts it
+    at the timeline's time, Pause and dragging the timeline stop it, the loop coming round restarts it, and past the song's end
+    the emote runs on silent until it loops. "Fit length" sets the emote's length to the song's.
+- Checked: creator 39 passed (new, Windows only: a generated 2 s WAV opens with a length of about 2000 ms, reports "playing"
+  after Play and "stopped" after Pause, its temp file is deleted on drop, and garbage is refused). Not heard: the test asks the
+  player its state. Private copy updated.
