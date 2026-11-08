@@ -9058,3 +9058,19 @@ a full-parity Winterfest by Dec 2 is high risk. Recommend the owner decides whet
   into view. Each group of two or more has "Delete all <group>" (undo brings it back).
 - Checked: creator 48 passed (new: every item is in exactly one group, in the fixed order, plants by kind). Captured Seven Hills:
   194 items read as 8 lines with the plants closed. Private copy updated.
+
+## Claude (creator chat): Webport converter (2026-11-08, later)
+
+- Owner: "Webport converter". New Creator Suite page (`creator/src/converter.rs`): the job of `webport/examples/manifest.rs` as
+  a page. Pick a Paks folder (the installed 1.8.1 by default) and a build name; it lists the `.pak` files in name order, leaves
+  out names a URL would need escaped (and says which), reads each pak's version from its footer, takes each SHA-256 in a
+  background thread (progress bar, Stop), and builds the engine's own `retrora_web::remote::Manifest`, checked with its
+  `validate`. "Save manifest.json..." writes `Manifest::to_json`. The paks are not copied or changed.
+  - `creator/Cargo.toml` gained `sha2 = "0.10"` (0.10.9, already in the lock; built offline).
+  - `RETRORA_CREATOR_PAGE=converter` opens on it.
+- For whoever owns webport now: nothing in `webport/` was edited. The page uses `remote::{Manifest, ManifestFile, safe_name,
+  TAIL_BYTES}` and `pak::footer`; a change to those changes the page's output with them (by design: one format).
+- Checked: creator 49 passed (new: fake paks become a manifest in name order, an unsafe name is skipped and named, hashes are
+  the files' own, it parses back with `Manifest::parse`, no-hash runs carry none, a bad build name and a pak without a footer
+  are refused, Stop ends a hashing run). The ignored real-build test converts this PC's 1.8.1: 5 paks, 17.10 GB, every version
+  read (my first guess of "more than 5 paks" was wrong). Private copy updated. The page itself was not captured.

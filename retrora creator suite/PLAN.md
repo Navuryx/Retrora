@@ -26,6 +26,9 @@ The suite is a **desktop app**, `retrora-creator` (the `creator/` crate, beside 
   upload checks; saves and opens pack zips.
 - **Asset viewer** (2026-11-08): search the installed 1.8.1's packages, see a texture, turn a static or skeletal mesh in 3D,
   play a sound (when Windows has an Ogg codec), and read every export's properties. View only.
+- **Webport converter** (2026-11-08): a page that writes a build's `manifest.json` for the browser game (pak names, sizes,
+  versions and SHA-256, hashed in the background), through the engine's own `remote::Manifest` and its `validate`, so it matches
+  `webport/examples/manifest.rs`. The paks are not copied; serving them stays `docs/site-and-deploy.md`.
 - **Map and lobby maker** (2026-11-07): props, spawns, loot, lamps, party spots, a lobby camera, terrain (generated islands,
   sculpt and paint brushes, water), trees and scatter. Saves a Retrora map; matches cannot load one yet.
 - **Blender add-on** (`blender/retrora_creator.zip`, 1.1, 2026-11-08): packs from inside Blender (with a song as `audio`, and the
