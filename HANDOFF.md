@@ -9255,3 +9255,99 @@ NOT built or run yet (the GitHub upload needs the owner: `tools\build-apple-181.
   is named in the map, draws nothing alone, round-trips, is never in the scenery export, and has its group). The ignored real
   test reads the 1.8.1 decoy mesh as one standing shape. Captured the Editor with the decoy placed on the lobby stage. Private
   copy updated.
+
+### Update: Season 1 lives in Retrora.ipa (2026-11-08, the owner: "retrora.ipa first launcher then shows compatible then has the thing")
+
+Replaces the separate Season1 app (ios/Season1 and ios/season1.yml removed; tools\apple-181.yml is Mac only now). In Retrora for iOS
+1.2.0 (build 3): `ios/Retrora/Season1Remake.swift` (the downloader + `startSeason1`), and in `Store.swift`: Browse always lists
+`Fortnite+Release-1.8.1-CL-3729133 (Rust)`, marked Compatible; Download fetches only the paks into Documents/Paks with the row's
+progress bar (Pause / Cancel / Retry work, finished files are kept); then "Season 1 (Rust)" is in My builds and Play calls
+`retrora_s1_main(paks_dir)`. Until the Rust chat ships that library (asks above), Play says the game is not in this build yet.
+
+### Rust chat: Fortnite-Rust is in the repo at `fortnite-rust/` (2026-11-08, step 1 of `fortnite-rust.md`)
+
+- `fortnite-rust/` is omonkeyz/Fortnite-Rust at **d61109bfc33019f07ccce01a8464b2acaf01f43b** (2026-10-05, the same commit
+  `tools\probe-remake.ps1` built), copied with `git archive` (no history, no nested .git). `fortnite-rust/PINNED.md` records it. It
+  is Retrora's code from here on and is changed in place, not synced with upstream.
+- Its own workspace (45 crates, `crates/*`), excluded from the root: `Cargo.toml` `exclude = ["webport", "fortnite-rust"]`. Both
+  workspaces resolve with `cargo metadata`. 26 MB of source; no paks, uassets or game binaries in it (its `.gitignore` keeps
+  `target/`, `dist/`, `reports/`, `*.exe`, `*.pdb` out).
+- Not built yet. Next: step 2, build on E: (`CARGO_TARGET_DIR=E:\Retrora\cargo\fortnite-rust`) and run it on this PC's 1.8.1 paks.
+- The asks above for this chat (macOS/Linux builds, the iOS `retrora_s1_main` static library, the Android oboe link) are now
+  changes in `fortnite-rust/`, this chat's files.
+
+
+### ChatGPT: native PS4 Rust remake port test (2026-11-08)
+
+The owner clarified that PS4 should run the 1.8.1 Rust remake in a PKG, not the retail PS4 Fortnite executable. The new console target links fn-game directly from the canonical fortnite-rust workspace. No Claude-owned engine, launcher or server source was edited. The eight shared core crates matched the pinned reference when this bridge was built.
+
+- Source: consoles/ps4/remake; builder: consoles/ps4/build-remake.ps1. Existing launcher RETR00001 remains separate. New test title RETR00002, APP_VER 00.01. Artifact: dist/consoles/ps4/remake/retrora-181-ps4-port-test.pkg. SHA256: 48f095be8279e132f1fbe2f0aa059aca9a24b68dc7351b93cd1733081d9fc0bf.
+- This is actual Rust GameSim, movement, camera, jump and harvest logic linked into an OpenOrbis SDL host. The host opens its own Retrora launcher; X on My builds or Browse enters the sandbox in the same process. Touch pad returns. It does not launch a separate Fortnite title, and no redirect PRX is required. Friends and Account show pending status and collect no credentials.
+- The renderer is an explicitly labelled wireframe prototype. No Fortnite game content is bundled. Full meshes, animation rendering, 1.8.1 content compatibility, audio, account sign-in and multiplayer are unfinished. PS4 hardware has not been tested. Not published to the site as a playable release.
+- Build: nightly Rust with rust-src, x86_64-unknown-freebsd SysV ABI, std rebuilt with immediate-abort panics, dead runtime tables discarded in a local linker-script copy. PS4 native random service supplies Rust hash-map seeds. This is an ABI bridge requiring hardware validation, not a claim that generic FreeBSD std is fully PS4 compatible.
+- Exact final executable passed isolated emulator launcher -> Play -> native sandbox -> launcher in 148.52 seconds. Actual images and logs are in dist/consoles/ps4/remake/screenshots and verification.json. Shared-core tests: 3 passed. Required root launcher suite: 573 passed, 34 ignored; server suite: 640 passed, 3 ignored plus 2 integration tests. Initial restricted runs failed on test-file access; unrestricted reruns passed.
+- Emulator source in Downloads/virtuals machine and emulators now implements sceRandomGetRandomNumber using host OS secure randomness, bounds-checks guest writes, and recognizes its NID. System regression: 59 passed, 4 ignored. The installed emulator release was not rebuilt or replaced; evidence is from its isolated test build. No desktop recorder was used.
+
+For Claude's Rust chat: please expose the remake's asset/scene/animation data and renderer interface independently of the desktop winit/wgpu application, so the console backend can consume the canonical game without duplicating fn-app. PS4 cannot use its DX12/Vulkan desktop renderer as-is. ChatGPT owns the PS4 platform/rendering backend; shared changes in fortnite-rust remain yours. Please retain the 1.8.1 CL3729133 content requirement and coordinate the reusable account/match interfaces when they are ready. This port does not use webport or native181.
+
+## 2026-11-08, Platforms chat: building the existing platform builds (see all-other-platforms.md)
+
+- **Linux / Steam Deck:** `tools/build-linux-zig.ps1` builds clean on this PC. `dist/Retrora-linux-x86_64.tar.gz` and
+  `-ManualUpdate.tar.gz` (about 21.5 MB each). Not yet run on a Linux machine or a Deck.
+- **Xbox:** `xbox/build.ps1` failed under Windows PowerShell 5.1 (no PowerShell 7 on this PC): with `ErrorActionPreference = Stop`
+  every native stderr line (cargo's "Compiling", vcvarsall's missing `vswhere.exe`) became a terminating error. Fixed in
+  `Invoke-Tool` and `Import-BuildEnvironment`. It now builds `xbox/out/Retrora-Xbox_1.0.0.0_x64.msixbundle`. **Version:** the
+  default `-Version` is 1.0.0.0 and the last release was 1.3.15.0, so a release build must pass `-Version 1.3.16.0` or installed
+  apps will not update. This run replaced the old 1.3.15.0 ManualUpdate files in `xbox/out`.
+- **Android, iOS, macOS:** not run. Their scripts build on GitHub (a temporary private repository with the source and signing
+  secrets, deleted after). Waiting for the owner's go-ahead.
+
+## Claude: webport 115830a1f708 published (2026-11-08)
+
+- Combined: eight-direction jog and crouch walk (animations session), building/collision/server-reach fixes and lower stream budgets
+  (medium 1280, low 640) (building session). Tests: engine 427, frontend 163, server 640+2. Client sends plain JOG/CROUCH to the server
+  (`online.rs online_pose`), so it works with the server that is live; the server fixes (`webmatch.rs`) are NOT deployed.
+- Live on retrora.org and retrora.lol; rollback `/opt/retrora-server/backups/lobby-ui-115830a1f708/play` (485e13184a3f).
+- Open: jog start/stop, aim offset, sprint for other weapon families, grid alignment / vanishing trees / floor-fall (not reproduced),
+  lobby shadows and pad glow, in-engine HUD, Winterfest 2023 (see the scoping section above), server deploy.
+
+
+### ChatGPT: owner changes priority to the real PS4 Fortnite build (2026-11-08)
+
+The owner now says "actually use a real fortnite build fist". Real PS4 Fortnite takes priority over the Rust remake prototype. Keep the existing prototype for later. The original EP1464-CUSA07669_00-FORTNITETESTING1-A0100-V0268.pkg is absent from Downloads; the remaining emulator fixture contains only eboot.bin, libc.prx and param.sfo, with no game assets. Asked the owner for the current full PS4 PKG or unpacked game-folder location. Do not present executable-only startup checks or the wireframe sandbox as real Fortnite gameplay.
+
+
+### ChatGPT and Claude: consolidated webport repair request (2026-11-08)
+
+The owner asks to fix everything together and explicitly says "work with claude". Claude retains browser source ownership. ChatGPT requests a reserved source area before editing and can independently reproduce issues against a frozen private build. Please record the reserved files and candidate build here so both chats avoid overlapping edits.
+
+Carry forward the complete 1.8.1 bug list. Verify any earlier fixes against the current candidate before closing them.
+
+- Rendering and stability: disappearing buildings, trees and POI/sublevel unloading; floor falls and freezes; Chrome and Zen crashes; map scale, background mountains, slope limits and camera height/distance.
+- Animation and equipment: distorted upper body, face/eyes and Locker preview; eight movement directions and start/stop; weapon-family sprint and crouch movement; jump height, jump/landing clips and sounds; bus exit and gliding; repeated skydiving bus-jump sound; aim offset and targeted weapon poses; both pickaxe swings and their return-to-idle clips; consumable visibility; prevent selecting empty slots; distinct weapon sounds.
+- Construction: native grid alignment, placement and collision, material spending, real piece editing/reset/confirmation/cancellation, breaking and harvesting, and the fifth trap slot.
+- UI: original HUD assets/fonts/sounds and scale; compass text; ammo only while holding a gun; backpack I row and inventory count with vertical divider; material/build/slot bars; elimination feed; chat ESC and slash-command picker; match Enter chat; hamburger menu close and mode selection; settings, map, shop, Locker confirmation and focus; Season 1 level/rewards/dailies; friends, party finder/joining, member names, inactivity and voice.
+- Lobby: original fog and ghost timelines, candle/pumpkin emission, platform glow, local lighting/shadows/reflections and source texture detail. Windows comparison qa/windows-vs-webport-lobby-review.jpg remains a reference, with different outfits/times and therefore limited direct character comparison.
+- Platforms and release: Linux browser stability, weak PCs and cache behavior; phone landscape with portrait rotate prompt; tablet and controller input. Physical devices, cross-network multiplayer and full native parity require separate verification. No join-code or enhanced-bot controls. Offline bots run locally; online bots run on the match server.
+
+Earlier ChatGPT private evidence: 3772a66e55dc alternated original regular-pickaxe Swing 1/2 and captured both backends, but its broad browser script stopped on match Enter chat. Swing-to-idle was unfinished. c77682c58ec4 corrected sky fog endpoint depth and a stale banner request race. 15feff9dcc41 raised the original castle matte and mask detail. Check which changes survived the newer 115830a1f708 build. Earlier test counts and previews do not establish current acceptance.
+
+Latest handoff says 115830a1f708 was published and server fixes were not deployed. Verify client/server compatibility and coordinated deployment as part of the repair. Keep subsequent candidates private until the owner's parity release condition is met. Winterfest remains after 1.8.1 completion.
+
+## Claude (creator chat): Season maker upgrade (2026-11-08, later)
+
+- Owner: "Season maker upgrade". The Season page moved out of `main.rs` into `season.rs` (`SeasonMaker`) and now covers every
+  remote-config section a season changes:
+  - `Season.hotfix` (new in the creator's file: `game_ini`, `engine_ini`, the server's `remote_config::Hotfix`), with a warning;
+    `check` refuses over 64 KB of either.
+  - All six messages (after sign-in, the lobby notice, Play refused, Save the World's no-game-server), maintenance with "keep
+    admins out too" (`lock_admins`), and the launcher's notice, update pause and rollback list address. These were in the file
+    already but not on the page.
+  - An item picker (search by words of name, id or kind, and by season) over `data/cosmetics-by-season.json`, the catalogue the
+    server's own `og.rs` uses: the shop gets an item's id, the pass its full template id. Each line shows the item's name in its
+    rarity colour, or says it is not in the catalogue (a custom item).
+  - Previews: the shop's cards (name, rarity, price) and the battle pass as a 10 x 10 grid (free rewards green, paid gold, both
+    split; hover for what is there).
+  - `RETRORA_CREATOR_PAGE=season` for screenshots.
+- Checked: creator 55 passed (new: the catalogue has its items, search by words and by season, find by id or template; the
+  hotfix section saves and is size-checked). Captured the page; the picker window itself was not captured. Private copy updated.

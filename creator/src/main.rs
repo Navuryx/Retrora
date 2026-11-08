@@ -67,8 +67,7 @@ struct App {
     editor: editor::Editor,
     placed_once: bool,
     status: String,
-    season: season::Season,
-    season_path: Option<PathBuf>,
+    seasons: season::SeasonMaker,
     kind: String,
     name: String,
     description: String,
@@ -93,6 +92,7 @@ impl App {
                 Ok("converter") => Page::Converter,
                 Ok("modes") => Page::Modes,
                 Ok("editor") => Page::Editor,
+                Ok("season") => Page::Season,
                 _ => Page::Skins,
             },
             studio: studio::Studio::default(),
@@ -105,8 +105,7 @@ impl App {
             editor: editor::Editor::default(),
             placed_once: false,
             status: String::new(),
-            season: season::Season::default(),
-            season_path: None,
+            seasons: season::SeasonMaker::default(),
             kind: "outfit".into(),
             name: "My Skin".into(),
             description: String::new(),
@@ -149,115 +148,6 @@ impl App {
             payloads,
         };
         (meta, files)
-    }
-
-    fn season_page(&mut self, ui: &mut egui::Ui) {
-        heading(ui, "Season", "Your season's shop, battle pass rewards and messages. Load the saved file on your server: admin.retrora.org > Remote control.");
-        ui.horizontal(|ui| {
-            if ui.button("New").clicked() {
-                self.season = season::Season::default();
-                self.season_path = None;
-                self.status = "A new season.".into();
-            }
-            if ui.button("Open...").clicked() {
-                if let Some(path) = rfd::FileDialog::new().add_filter("Season", &["json"]).pick_file() {
-                    match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| season::from_json(&t)) {
-                        Ok(s) => {
-                            self.season = s;
-                            self.status = format!("Opened {}.", path.display());
-                            self.season_path = Some(path);
-                        }
-                        Err(e) => self.status = e,
-                    }
-                }
-            }
-        });
-        ui.add_space(8.0);
-        let s = &mut self.season;
-        card(ui, "Sign-in message", |ui| {
-            field(ui, "Title", |ui| ui.text_edit_singleline(&mut s.messages.login_title));
-            field(ui, "Text", |ui| ui.add(egui::TextEdit::multiline(&mut s.messages.login_body).desired_rows(3)));
-            field(ui, "Launcher notice", |ui| ui.text_edit_singleline(&mut s.launcher.notice));
-        });
-        card(ui, "Item shop", |ui| {
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut s.shop.mode, season::ShopMode::Add, "Add these beside the day's rotation");
-                ui.radio_value(&mut s.shop.mode, season::ShopMode::Replace, "Show only these");
-            });
-            for (title, list) in [("Featured (weekly)", &mut s.shop.weekly), ("Daily", &mut s.shop.daily)] {
-                ui.add_space(6.0);
-                ui.label(RichText::new(title).strong());
-                let mut remove = None;
-                for (i, entry) in list.iter_mut().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut entry.item).hint_text("CID_028_Athena_Commando_F").desired_width(240.0));
-                        let mut priced = entry.price.is_some();
-                        ui.checkbox(&mut priced, "Price");
-                        if priced {
-                            let mut price = entry.price.unwrap_or(800);
-                            ui.add(egui::DragValue::new(&mut price).range(0..=100_000).suffix(" V-Bucks"));
-                            entry.price = Some(price);
-                        } else {
-                            entry.price = None;
-                        }
-                        let mut name = entry.name.clone().unwrap_or_default();
-                        ui.add(egui::TextEdit::singleline(&mut name).hint_text("Name on the card").desired_width(160.0));
-                        entry.name = (!name.trim().is_empty()).then_some(name);
-                        if ui.small_button("Remove").clicked() {
-                            remove = Some(i);
-                        }
-                    });
-                }
-                if let Some(i) = remove {
-                    list.remove(i);
-                }
-                if ui.button("Add item").clicked() {
-                    list.push(season::ShopEntry::default());
-                }
-            }
-        });
-        card(ui, "Battle pass rewards", |ui| {
-            ui.label(RichText::new("Given once the pass reaches the tier, on top of the season's own. A paid reward needs the pass bought.").color(TEXT_DIM));
-            let mut remove = None;
-            for (i, reward) in s.battle_pass.rewards.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label("Tier");
-                    ui.add(egui::DragValue::new(&mut reward.tier).range(1..=100));
-                    ui.add(egui::TextEdit::singleline(&mut reward.item).hint_text("AthenaCharacter:CID_...").desired_width(280.0));
-                    ui.checkbox(&mut reward.paid, "Paid");
-                    if ui.small_button("Remove").clicked() {
-                        remove = Some(i);
-                    }
-                });
-            }
-            if let Some(i) = remove {
-                s.battle_pass.rewards.remove(i);
-            }
-            if ui.button("Add reward").clicked() {
-                s.battle_pass.rewards.push(season::PassReward { tier: 1, item: String::new(), paid: false });
-            }
-        });
-        card(ui, "Maintenance", |ui| {
-            ui.checkbox(&mut s.status.maintenance, "Servers are down for maintenance (admins still get in)");
-            field(ui, "Message", |ui| ui.text_edit_singleline(&mut s.status.message));
-        });
-        let problems = season::check(&self.season);
-        problems_and_save(ui, &problems, "Save season.json", |this: &mut Self| {
-            let start = this.season_path.clone();
-            let mut dialog = rfd::FileDialog::new().add_filter("Season", &["json"]).set_file_name("season.json");
-            if let Some(dir) = start.as_ref().and_then(|p| p.parent()) {
-                dialog = dialog.set_directory(dir);
-            }
-            if let Some(path) = dialog.save_file() {
-                match std::fs::write(&path, season::to_json(&this.season)) {
-                    Ok(()) => {
-                        this.status = format!("Saved {}.", path.display());
-                        this.season_path = Some(path);
-                    }
-                    Err(e) => this.status = format!("Could not save: {e}"),
-                }
-            }
-        }, self);
     }
 
     fn pack_page(&mut self, ui: &mut egui::Ui) {
@@ -462,7 +352,7 @@ impl eframe::App for App {
                 Page::Skins | Page::Models | Page::Emotes | Page::MapMaker | Page::AssetViewer | Page::Editor => {}
                 Page::Converter => self.converter.show(ui, &mut self.status),
                 Page::Modes => self.modes.show(ui, &mut self.status),
-                Page::Season => self.season_page(ui),
+                Page::Season => self.seasons.show(ui, &mut self.status),
                 Page::Pack => self.pack_page(ui),
             });
         });
