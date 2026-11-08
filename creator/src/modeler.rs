@@ -214,12 +214,12 @@ impl Shape {
         Shape { name: name.into(), kind, position, rotation: [0.0; 3], size, taper: 1.0, color, glow: false, mirror: false, segments: segments(), bone: None, bend: true, model: None, texture: None }
     }
 
-    fn turned(mut self, rotation: [f32; 3]) -> Shape {
+    pub fn turned(mut self, rotation: [f32; 3]) -> Shape {
         self.rotation = rotation;
         self
     }
 
-    fn tapered(mut self, taper: f32) -> Shape {
+    pub fn tapered(mut self, taper: f32) -> Shape {
         self.taper = taper;
         self
     }
@@ -229,7 +229,7 @@ impl Shape {
         self
     }
 
-    fn glowing(mut self) -> Shape {
+    pub fn glowing(mut self) -> Shape {
         self.glow = true;
         self
     }
@@ -795,7 +795,7 @@ impl Camera {
     }
 
     /// The world directions of the view's right and up.
-    fn axes(&self) -> ([f32; 3], [f32; 3]) {
+    pub fn axes(&self) -> ([f32; 3], [f32; 3]) {
         let (sy, cy, sp, cp) = self.trig();
         ([cy, -sy, 0.0], [sy * sp, cy * sp, cp])
     }
@@ -815,6 +815,21 @@ pub fn render(shapes: &[(Shape, Mesh)], guide: Option<&[Mesh]>, selected: Option
 
 /// `render` with a body drawn solid and grey under the shapes (holding a pickaxe or a glider), never picked by a click.
 pub fn render_with(shapes: &[(Shape, Mesh)], guide: Option<&[Mesh]>, body: &[Mesh], selected: Option<usize>, camera: &Camera, size: usize) -> Frame {
+    render_lit(shapes, guide, body, &[], 1.0, selected, camera, size)
+}
+
+/// A point light in a scene (the map maker's lamps): it brightens and tints what is within `radius` cm, fading out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Light {
+    pub position: [f32; 3],
+    pub color: [u8; 3],
+    pub radius: f32,
+    pub strength: f32,
+}
+
+/// `render_with` in a lit scene: the usual key light scaled by `ambient` (a night lobby is dim), plus the point lights.
+#[allow(clippy::too_many_arguments)]
+pub fn render_lit(shapes: &[(Shape, Mesh)], guide: Option<&[Mesh]>, body: &[Mesh], lights: &[Light], ambient: f32, selected: Option<usize>, camera: &Camera, size: usize) -> Frame {
     let mut image = Image::solid(size, size, [0, 0, 0, 0]);
     let mut depth = vec![f32::MIN; size * size];
     let mut ids = vec![-1i32; size * size];
@@ -837,7 +852,28 @@ pub fn render_with(shapes: &[(Shape, Mesh)], guide: Option<&[Mesh]>, body: &[Mes
                     return 1.0;
                 }
                 let v = camera.turn(n);
-                0.3 + 0.62 * dot(v, light).max(0.0) + 0.18 * v[1].max(0.0)
+                (0.3 + 0.62 * dot(v, light).max(0.0) + 0.18 * v[1].max(0.0)) * ambient
+            })
+            .collect();
+        // The point lights at each vertex, as colour (falling off with the square of the distance to the radius).
+        let boost: Vec<[f32; 3]> = mesh
+            .positions
+            .iter()
+            .map(|&p| {
+                let mut sum = [0.0f32; 3];
+                if glow || lights.is_empty() {
+                    return sum;
+                }
+                for l in lights {
+                    let d = dot(sub(p, l.position), sub(p, l.position)).sqrt();
+                    if d < l.radius {
+                        let f = (1.0 - d / l.radius).powi(2) * l.strength;
+                        for ch in 0..3 {
+                            sum[ch] += l.color[ch] as f32 / 255.0 * f;
+                        }
+                    }
+                }
+                sum
             })
             .collect();
         for tri in mesh.indices.chunks_exact(3) {
@@ -866,6 +902,7 @@ pub fn render_with(shapes: &[(Shape, Mesh)], guide: Option<&[Mesh]>, body: &[Mes
                         continue;
                     }
                     let l = (w0 * lit[a] + w1 * lit[b] + w2 * lit[c]).min(1.25);
+                    let lamp = [0, 1, 2].map(|ch| w0 * boost[a][ch] + w1 * boost[b][ch] + w2 * boost[c][ch]);
                     // A textured shape: the picture at this point, tinted by the colour; a see-through bit is not drawn.
                     let colour = match texture {
                         Some(tex) if !ghost && mesh.uvs.len() == mesh.positions.len() => {
@@ -891,7 +928,7 @@ pub fn render_with(shapes: &[(Shape, Mesh)], guide: Option<&[Mesh]>, body: &[Mes
                     depth[k] = z;
                     ids[k] = id;
                     for ch in 0..3 {
-                        image.rgba[i + ch] = (colour[ch] as f32 * l).min(255.0) as u8;
+                        image.rgba[i + ch] = (colour[ch] as f32 * (l + lamp[ch])).min(255.0) as u8;
                     }
                     image.rgba[i + 3] = 255;
                 }

@@ -8,6 +8,7 @@
 
 mod emote;
 mod import;
+mod map;
 mod modeler;
 mod pack;
 mod paks;
@@ -52,6 +53,7 @@ struct App {
     studio: studio::Studio,
     modeler: modeler::Modeler,
     emotes: emote::EmoteMaker,
+    maps: map::MapMaker,
     status: String,
     season: season::Season,
     season_path: Option<PathBuf>,
@@ -74,11 +76,13 @@ impl App {
             page: match std::env::var("RETRORA_CREATOR_PAGE").as_deref() {
                 Ok("models") => Page::Models,
                 Ok("emotes") => Page::Emotes,
+                Ok("maps") => Page::MapMaker,
                 _ => Page::Skins,
             },
             studio: studio::Studio::default(),
             modeler: modeler::Modeler::default(),
             emotes: emote::EmoteMaker::default(),
+            maps: map::MapMaker::default(),
             status: String::new(),
             season: season::Season::default(),
             season_path: None,
@@ -405,6 +409,10 @@ impl eframe::App for App {
                 self.modeler.show(ui, &mut self.status);
                 return;
             }
+            if self.page == Page::MapMaker {
+                self.maps.show(ui, &mut self.status);
+                return;
+            }
             if self.page == Page::Emotes {
                 // "Model Maker's model": the outfit open there now.
                 if self.emotes.take_model_request() {
@@ -414,11 +422,10 @@ impl eframe::App for App {
                 return;
             }
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match self.page {
-                Page::Skins | Page::Models | Page::Emotes => {}
+                Page::Skins | Page::Models | Page::Emotes | Page::MapMaker => {}
                 Page::Season => self.season_page(ui),
                 Page::Pack => self.pack_page(ui),
                 Page::AssetViewer => coming(ui, "Asset viewer", "Browse a build's meshes, textures, sounds and text, from the game you have installed."),
-                Page::MapMaker => coming(ui, "Map and lobby maker", "Place props, spawns and loot, light a lobby and pick its camera, on the browser game's engine."),
             });
         });
     }

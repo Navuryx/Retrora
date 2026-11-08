@@ -8881,3 +8881,25 @@ Built the redirect that does not patch the game's code. Suites green (launcher 5
 - Checked: creator 39 passed (new, Windows only: a generated 2 s WAV opens with a length of about 2000 ms, reports "playing"
   after Play and "stopped" after Pause, its temp file is deleted on drop, and garbage is refused). Not heard: the test asks the
   player its state. Private copy updated.
+
+## Claude (creator chat): Map and lobby maker (2026-11-07, later)
+
+- Owner: "Map and lobby maker". The sidebar's placeholder is now a page (`creator/src/map.rs`), built in the desktop app on the
+  Model Maker's renderer and shapes (PLAN.md had it on the browser engine; that is ChatGPT's/now Claude's other chat's side).
+  - A map (`*.rmap.json`, format 1): name, kind (lobby or island), ground size and colour, sky colour, daylight, the lobby camera
+    (orbit view) and items. An item has a place, a turn about up and a scale, and is a prop (any shapes: primitives, a whole
+    Model Maker project, or an imported .glb/.gltf/.obj), a spawn (team), a loot spot (rarity 0 to 4), a lamp (colour, reach,
+    brightness) or a party spot (slot 0 is you). `Map::problems`: a lobby needs your spot, an island a spawn.
+  - Lamps light the view: `modeler::render_lit` adds point lights (falloff by the square of distance over their reach, per
+    vertex) and scales the key light by daylight. `render_with` is `render_lit` with none.
+  - Editing: add buttons, click to pick (each drawn shape knows its item), Ctrl-drag to move, panel for place, turn, scale and the
+    kind's settings, duplicate, delete, undo. Front/Side/Top, "Lobby camera" (look through it) and "Set lobby camera here".
+  - Export: the scenery (ground and props) as .glb; markers stay in the map file.
+  - Presets (original): "Moonlit Stage" (a night lobby: stage with a glowing edge, four party spots, crates, banners, three warm
+    lamps) and "Little Ring" (an island: tower, walls, ramps, eight spawns facing the middle, loot of every rarity).
+  - `RETRORA_CREATOR_PAGE=maps` (and `RETRORA_CREATOR_MAP=arena`) for screenshots. `Shape::turned/tapered/glowing` and
+    `Camera::axes` are now public.
+- Not done: matches and lobbies cannot load a custom map (match server and game side); the ground is a backdrop, not depth
+  tested; no terrain.
+- Checked: creator 42 passed (new: an item turns, scales and moves its shapes; both presets are complete, round-trip and export;
+  a lamp warms and brightens a wall). Captured both presets in the release exe. Private copy updated.
