@@ -8923,3 +8923,19 @@ Built the redirect that does not patch the game's code. Suites green (launcher 5
   the edge; heights between points lie between their neighbours; a brush stroke lifts its spot by its strength and leaves far
   ground alone; the preset's items stand on the ground; it saves, exports and its mesh faces up). Captured in the release exe
   (the first capture was mostly grey rock: the slope rule was too eager, now on peaks and cliffs only). Private copy updated.
+
+## Claude (creator chat): paint terrain (2026-11-08)
+
+- Owner: "Paint terrain". `creator/src/map.rs`: `Terrain.paint` (one byte per height point, saved only when something is
+  painted): 0 leaves the point to the height and slope colours, otherwise one of `MATERIALS` (Grass, Meadow, Sand, Dirt, Stone
+  path, Rock, Snow), shaded a little by height so painted hills still read. The paint is per point, so it moves with sculpting.
+  - The Sculpt row gained Paint (and wraps now; Paint was clipped at the panel's edge): pick a material or Auto (erases back to
+    the colours by height), set the brush, left-drag on the ground. `Terrain::paint` lays a solid patch.
+  - The Seven Hills preset is painted: a dirt path up to the cabin and a stone landing (3.5 m) in the middle.
+    `RETRORA_CREATOR_MAP=hills-top` is a close top view of it for screenshots.
+- Found on the way: the first preset's 7 m landing covered the whole path (the cabin is 5.8 m from the middle); a close top
+  view showed only grey, and a probe of the picture showed the paint was there. Now tested (`on(-240, 400)` is dirt).
+- A release build failed once in `retrora-web` while `webport/src/winterfest_lobby.rs` was being edited by another chat; the
+  next build was clean. Nothing in webport was touched here.
+- Checked: creator 44 passed (new: a painted point shows its material and its neighbour keeps its own colour, it round-trips,
+  painting Auto clears the layer, the preset's landing and path are painted). Captured the island and a close top view.

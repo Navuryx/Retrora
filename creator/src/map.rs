@@ -171,7 +171,21 @@ impl Map {
 pub struct Terrain {
     pub n: usize,
     pub heights: Vec<f32>,
+    /// What each point is painted with: 0 leaves it to the height and slope, otherwise `MATERIALS[k - 1]`. Empty: nothing painted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paint: Vec<u8>,
 }
+
+/// The ground materials a terrain can be painted with (name, colour). An index into this is stored plus one.
+pub const MATERIALS: [(&str, [u8; 3]); 7] = [
+    ("Grass", [78, 140, 60]),
+    ("Meadow", [120, 160, 70]),
+    ("Sand", [214, 196, 140]),
+    ("Dirt", [120, 90, 60]),
+    ("Stone path", [150, 146, 138]),
+    ("Rock", [104, 100, 96]),
+    ("Snow", [236, 240, 244]),
+];
 
 /// How the sculpt brush changes the ground.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,11 +195,12 @@ pub enum Sculpt {
     Lower,
     Smooth,
     Flatten,
+    Paint,
 }
 
 impl Terrain {
     pub fn flat(n: usize) -> Terrain {
-        Terrain { n, heights: vec![0.0; n * n] }
+        Terrain { n, heights: vec![0.0; n * n], paint: Vec::new() }
     }
 
     fn at(&self, i: usize, j: usize) -> f32 {
@@ -226,7 +241,7 @@ impl Terrain {
                 heights.push((h * mask * 1.6 - 0.25) * peak);
             }
         }
-        Terrain { n, heights }
+        Terrain { n, heights, paint: Vec::new() }
     }
 
     /// The colour picture laid over it: sand near the water, grass, rock on high or steep ground, snow at the top.
@@ -241,7 +256,12 @@ impl Terrain {
                 let h = self.at(i, j);
                 let slope = ((self.at(i + 1, j) - self.at(i.saturating_sub(1), j)).abs() + (self.at(i, j + 1) - self.at(i, j.saturating_sub(1))).abs()) / (4.0 * cell);
                 let up = (h - lo) / span;
-                let c = if h < sea + 40.0 {
+                let painted = self.paint.get(j * n + i).copied().unwrap_or(0);
+                let c = if let Some((_, colour)) = painted.checked_sub(1).and_then(|k| MATERIALS.get(k as usize)) {
+                    // A little shade by height, so painted ground still reads as hills.
+                    let k = 1.0 - up * 0.2;
+                    colour.map(|v| (v as f32 * k) as u8)
+                } else if h < sea + 40.0 {
                     [214, 196, 140]
                 } else if up > 0.9 {
                     [236, 240, 244]
@@ -281,9 +301,31 @@ impl Terrain {
                         let avg = (at(i.saturating_sub(1), j) + at(i + 1, j) + at(i, j.saturating_sub(1)) + at(i, j + 1)) / 4.0;
                         *h += (avg - *h) * (f * strength / 50.0).min(1.0);
                     }
-                    Sculpt::Off => {}
+                    Sculpt::Off | Sculpt::Paint => {}
                 }
             }
+        }
+    }
+}
+
+impl Terrain {
+    /// Paints the points within `radius` of (x, y) with `material` (0: back to the height and slope), as a solid patch.
+    pub fn paint(&mut self, ground: f32, x: f32, y: f32, radius: f32, material: u8) {
+        let n = self.n;
+        if self.paint.len() != n * n {
+            self.paint = vec![0; n * n];
+        }
+        let cell = ground / (n - 1) as f32;
+        for j in 0..n {
+            for i in 0..n {
+                let (px, py) = (-ground / 2.0 + i as f32 * cell, -ground / 2.0 + j as f32 * cell);
+                if (px - x).powi(2) + (py - y).powi(2) < radius * radius {
+                    self.paint[j * n + i] = material;
+                }
+            }
+        }
+        if self.paint.iter().all(|&m| m == 0) {
+            self.paint.clear();
         }
     }
 }
@@ -427,6 +469,12 @@ pub fn hills() -> Map {
     let ground = 12000.0;
     let mut terrain = Terrain::island(97, 7, 1400.0);
     terrain.sculpt(ground, 0.0, 0.0, 1800.0, 100.0, Sculpt::Flatten, 300.0);
+    // A dirt path up to the cabin, and a stone landing in the middle over its start.
+    for k in 0..=10 {
+        let f = k as f32 / 10.0;
+        terrain.paint(ground, -300.0 * f, 500.0 * f, 260.0, 4);
+    }
+    terrain.paint(ground, 0.0, 0.0, 350.0, 5);
     let mut map = Map {
         format: FORMAT,
         name: "Seven Hills".into(),
@@ -477,6 +525,8 @@ pub struct MapMaker {
     committed: Map,
     sculpt: Sculpt,
     brush: f32,
+    /// What the paint brush lays down (0: back to automatic).
+    material: u8,
     strength: f32,
     /// The height a flatten stroke started at.
     flat_to: f32,
@@ -504,6 +554,7 @@ impl Default for MapMaker {
             strength: 30.0,
             flat_to: 0.0,
             seed: 7,
+            material: 4,
         }
     }
 }
@@ -512,8 +563,11 @@ impl MapMaker {
     pub fn show(&mut self, ui: &mut egui::Ui, status: &mut String) {
         heading(ui, "Map and lobby maker", "Lay out a lobby or a small island: props, spawns, loot, lamps and party spots. Drag to turn the view, right-drag to pan, scroll to zoom, click to pick, Ctrl-drag to move.");
         if let (Ok(m), true) = (std::env::var("RETRORA_CREATOR_MAP"), self.path.is_none() && self.map.name == "Moonlit Stage") {
-            self.map = if m == "hills" { hills() } else { arena() };
+            self.map = if m.starts_with("hills") { hills() } else { arena() };
             self.camera = self.map.camera.into();
+            if m == "hills-top" {
+                self.camera = Camera { yaw: 0.0, pitch: -1.5, reach: 1600.0, target: [-150.0, 250.0, 300.0] };
+            }
             self.path = Some("arena".into());
         }
         let height = ui.available_height();
@@ -667,8 +721,12 @@ impl MapMaker {
                         self.flat_to = self.map.height_at(x, y);
                     }
                     let (ground, brush, strength, mode, flat_to) = (self.map.ground, self.brush, self.strength, self.sculpt, self.flat_to);
+                    let material = self.material;
                     if let Some(t) = &mut self.map.terrain {
-                        t.sculpt(ground, x, y, brush, strength, mode, flat_to);
+                        match mode {
+                            Sculpt::Paint => t.paint(ground, x, y, brush, material),
+                            _ => t.sculpt(ground, x, y, brush, strength, mode, flat_to),
+                        }
                     }
                 }
             }
@@ -896,18 +954,31 @@ impl MapMaker {
                         ui.add(egui::DragValue::new(w).speed(10.0).prefix("level ").suffix(" cm"));
                     }
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("Sculpt").color(TEXT_DIM));
-                    for (mode, label) in [(Sculpt::Off, "Off"), (Sculpt::Raise, "Raise"), (Sculpt::Lower, "Lower"), (Sculpt::Smooth, "Smooth"), (Sculpt::Flatten, "Flatten")] {
+                    for (mode, label) in [(Sculpt::Off, "Off"), (Sculpt::Raise, "Raise"), (Sculpt::Lower, "Lower"), (Sculpt::Smooth, "Smooth"), (Sculpt::Flatten, "Flatten"), (Sculpt::Paint, "Paint")] {
                         if ui.add(egui::Button::selectable(self.sculpt == mode, label)).clicked() {
                             self.sculpt = mode;
                         }
                     }
                 });
+                if self.sculpt == Sculpt::Paint {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.add(egui::Button::selectable(self.material == 0, "Auto")).on_hover_text("Back to colours by height and slope").clicked() {
+                            self.material = 0;
+                        }
+                        for (k, (name, c)) in MATERIALS.iter().enumerate() {
+                            let label = RichText::new(format!("■ {name}")).color(Color32::from_rgb(c[0], c[1], c[2]));
+                            if ui.add(egui::Button::selectable(self.material == k as u8 + 1, label)).clicked() {
+                                self.material = k as u8 + 1;
+                            }
+                        }
+                    });
+                }
                 if self.sculpt != Sculpt::Off {
                     ui.add(egui::Slider::new(&mut self.brush, 100.0..=4000.0).text("brush (cm)"));
                     ui.add(egui::Slider::new(&mut self.strength, 1.0..=100.0).text("strength"));
-                    ui.label(RichText::new("Left-drag on the ground to sculpt; right-drag pans. Flatten levels to where the stroke began.").color(TEXT_DIM).size(12.0));
+                    ui.label(RichText::new("Left-drag on the ground to sculpt or paint; right-drag pans. Flatten levels to where the stroke began.").color(TEXT_DIM).size(12.0));
                 }
                 if ui.button("Drop everything to the ground").clicked() {
                     for i in 0..self.map.items.len() {
@@ -1055,6 +1126,36 @@ mod tests {
     }
 
     #[test]
+    fn painted_ground_shows_its_material_and_auto_takes_it_back() {
+        let ground = 9600.0;
+        let mut t = Terrain::flat(65);
+        let cell = ground / 64.0;
+        // The middle point, painted dirt; a point two brush widths away, untouched.
+        t.paint(ground, 0.0, 0.0, cell * 3.0, 4);
+        assert_eq!(t.paint.len(), 65 * 65);
+        assert_eq!(t.paint[32 * 65 + 32], 4);
+        assert_eq!(t.paint[32 * 65 + 40], 0);
+        let pic = t.picture(None, cell);
+        let dirt = MATERIALS[3].1;
+        let px = pic.at(32, 32);
+        assert!((0..3).all(|k| (px[k] as i32 - dirt[k] as i32).abs() < 30), "{px:?} vs {dirt:?}");
+        assert_ne!(pic.at(40, 32), px, "unpainted ground keeps its own colour");
+        // It saves with the map; painting Auto over it clears the layer.
+        let map = Map { terrain: Some(t.clone()), ..hills() };
+        assert_eq!(serde_json::from_str::<Map>(&serde_json::to_string(&map).unwrap()).unwrap(), map);
+        t.paint(ground, 0.0, 0.0, cell * 3.0, 0);
+        assert!(t.paint.is_empty(), "nothing painted is stored as nothing");
+        // The preset is painted: a stone landing in the middle.
+        let h = hills();
+        let ht = h.terrain.as_ref().unwrap();
+        assert_eq!(ht.paint[(ht.n / 2) * ht.n + ht.n / 2], 5);
+        // And the dirt path shows between the landing and the cabin (the landing does not cover it).
+        let cell = h.ground / (ht.n - 1) as f32;
+        let on = |x: f32, y: f32| ht.paint[(((y + h.ground / 2.0) / cell).round() as usize) * ht.n + ((x + h.ground / 2.0) / cell).round() as usize];
+        assert_eq!(on(-240.0, 400.0), 4);
+    }
+
+    #[test]
     fn a_lamp_lights_what_is_near_it() {
         let wall = Shape::new(Kind::Box, "Wall", [0.0, 0.0, 0.0], [10.0, 200.0, 200.0], [200, 200, 200]);
         let shapes = vec![(wall.clone(), modeler::mesh(&wall))];
@@ -1066,3 +1167,4 @@ mod tests {
         assert!(l[0] > d[0] + 60 && l[0] > l[2], "warm and brighter: {d:?} -> {l:?}");
     }
 }
+
