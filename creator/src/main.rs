@@ -10,6 +10,7 @@ mod converter;
 mod emote;
 mod import;
 mod map;
+mod mode;
 mod modeler;
 mod pack;
 mod paks;
@@ -42,6 +43,7 @@ enum Page {
     Pack,
     AssetViewer,
     Converter,
+    Modes,
     MapMaker,
 }
 
@@ -59,6 +61,7 @@ struct App {
     maps: map::MapMaker,
     assets: viewer::AssetViewer,
     converter: converter::Converter,
+    modes: mode::ModeMaker,
     status: String,
     season: season::Season,
     season_path: Option<PathBuf>,
@@ -84,6 +87,7 @@ impl App {
                 Ok("maps") => Page::MapMaker,
                 Ok("assets") => Page::AssetViewer,
                 Ok("converter") => Page::Converter,
+                Ok("modes") => Page::Modes,
                 _ => Page::Skins,
             },
             studio: studio::Studio::default(),
@@ -92,6 +96,7 @@ impl App {
             maps: map::MapMaker::default(),
             assets: viewer::AssetViewer::default(),
             converter: converter::Converter::default(),
+            modes: mode::ModeMaker::default(),
             status: String::new(),
             season: season::Season::default(),
             season_path: None,
@@ -390,7 +395,7 @@ impl eframe::App for App {
                 ui.label(RichText::new("RETRORA").size(20.0).strong().color(TEXT));
                 ui.label(RichText::new("Creator Suite").color(TEXT_DIM));
                 ui.add_space(16.0);
-                for (page, label) in [(Page::Skins, "Skin Studio"), (Page::Models, "Model Maker"), (Page::Emotes, "Emote Maker"), (Page::Season, "Season"), (Page::Pack, "Cosmetic pack"), (Page::AssetViewer, "Asset viewer"), (Page::MapMaker, "Map and lobby maker"), (Page::Converter, "Webport converter")] {
+                for (page, label) in [(Page::Skins, "Skin Studio"), (Page::Models, "Model Maker"), (Page::Emotes, "Emote Maker"), (Page::Season, "Season"), (Page::Modes, "Mode maker"), (Page::Pack, "Cosmetic pack"), (Page::AssetViewer, "Asset viewer"), (Page::MapMaker, "Map and lobby maker"), (Page::Converter, "Webport converter")] {
                     let selected = self.page == page;
                     let text = RichText::new(label).size(15.0).color(if selected { TEXT } else { TEXT_DIM });
                     if ui.add_sized([176.0, 32.0], egui::Button::new(text).fill(if selected { SURFACE_HIGH } else { SURFACE })).clicked() {
@@ -430,6 +435,7 @@ impl eframe::App for App {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match self.page {
                 Page::Skins | Page::Models | Page::Emotes | Page::MapMaker | Page::AssetViewer => {}
                 Page::Converter => self.converter.show(ui, &mut self.status),
+                Page::Modes => self.modes.show(ui, &mut self.status),
                 Page::Season => self.season_page(ui),
                 Page::Pack => self.pack_page(ui),
             });

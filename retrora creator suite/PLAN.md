@@ -26,6 +26,9 @@ The suite is a **desktop app**, `retrora-creator` (the `creator/` crate, beside 
   upload checks; saves and opens pack zips.
 - **Asset viewer** (2026-11-08): search the installed 1.8.1's packages, see a texture, turn a static or skeletal mesh in 3D,
   play a sound (when Windows has an Ogg codec), and read every export's properties. View only.
+- **Mode maker** (2026-11-08): a game mode as a file (`*.rmode.json`): playlist id, teams and players, bots, building,
+  respawning, time limit and score, storm circles, starting kit, loot. Checked for mistakes. The server does not load mode
+  files yet (its playlists are `og.rs` `MODE_SETS`); the request is in `HANDOFF.md`.
 - **Webport converter** (2026-11-08): a page that writes a build's `manifest.json` for the browser game (pak names, sizes,
   versions and SHA-256, hashed in the background), through the engine's own `remote::Manifest` and its `validate`, so it matches
   `webport/examples/manifest.rs`. The paks are not copied; serving them stays `docs/site-and-deploy.md`.

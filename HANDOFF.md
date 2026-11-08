@@ -9074,3 +9074,60 @@ a full-parity Winterfest by Dec 2 is high risk. Recommend the owner decides whet
   the files' own, it parses back with `Manifest::parse`, no-hash runs carry none, a bad build name and a pak without a footer
   are refused, Stop ends a hashing run). The ignored real-build test converts this PC's 1.8.1: 5 paks, 17.10 GB, every version
   read (my first guess of "more than 5 paks" was wrong). Private copy updated. The page itself was not captured.
+
+## Claude (webport building/streaming): build, edit and crash fixes (2026-11-08)
+
+Not rebuilt into `deploy/site/play` (other sessions had cargo running); nothing published, pushed or deployed.
+- **Invisible walls/floors after a match** (`online.rs`): `Online` had no `Drop`, so its built-piece placements and broken-prop
+  damage stayed in the shared collision world after leaving. Added `impl Drop for Online` (as `Game` has). Test added.
+- **"Too far away" on building/editing** (`server/src/webmatch.rs`): reach to the piece middle was 900; a roof or raised floor in the
+  cell ahead can be about 1000 away, so they were refused. `BUILD_REACH` is now 1100; editing has its own `BUILD_EDIT_REACH` 1800
+  (client casts 1200 from the eye; server measured 3D to the cell middle at 900). Test added.
+- **Building freezes**: the server sent one full `Builds` list per event, and the browser rebuilt every piece's collision for each.
+  `coalesce_builds` now sends only the newest list (and the player's own newest, for materials) per tick. Test added.
+- **Crashes**: measured one medium tab at about 3 GB (renderer ~1.3 GB, GPU process ~1.8 GB, stream budget pinned at 1536 MB).
+  `QUALITY` in `index.html`: medium 1536 to 1280, low 768 to 640 (texture tiers unchanged). Two frontend test values updated.
+- **Not reproduced**: offline harvest/build/teleport tour keeps pieces and trees (`qa/probe-tour.mjs`, `qa/probe-build.mjs`).
+  Not confirmed online: grid misalignment (server recomputes ground elevation itself and may differ from the client's by the
+  heightmap vs mesh; a fix would add an elevation to `BuildPlace` in `protocol.rs`), vanishing trees, falling through floors.
+  Unevictable memory is ~540 MB, and nearby collision meshes can still be evicted when nothing else is left.
+- Checked: engine 427 passed, frontend 163, server 640 + 2.
+
+## Claude (movement animation): eight-direction jog and crouch walk (2026-11-08)
+
+- Jogging and crouch walking now use the original `_N/NE/E/SE/S/SW/W/NW_Core` clips for all four held-item families (none,
+  pickaxe, rifle, pistol). Pose ids: `protocol::DIRECTION_POSE_FIRST` = 96, 14 poses (jog dirs 1..7, then crouch dirs 1..7;
+  direction 0 stays `JOG`/`CROUCH_WALK`). `characters::equipped_pose` expands them per family to `DIRECTION_BASE` = 110 .. 165
+  (56 clips, built once by `characters::all_clips()`; `CLIPS` itself is unchanged). `protocol::move_direction(velocity, yaw)` picks
+  the eighth; `Player::pose()` uses it. Sprint stays forward-only (ahead, ahead-left, ahead-right).
+- Memory: direction poses are never in the default set; `actor_pose` asks for them only when a pawn moves that way, so they bake
+  on demand like crouch walking. Their animation files are in `Characters::wanted()` (about 56 small fetches, no meshes).
+  A player who uses every direction with every family keeps those baked meshes until the pose set changes.
+- Server: `webmatch.rs` pose clamp accepts direction poses (deploy pending). Until deployed, `online::online_pose` sends JOG/CROUCH
+  instead; remove that mapping after the deploy so other players see strafing.
+- Not done: jog start/stop clips, aim offset / targeted weapon animations, sprint for other weapon families (shotgun, launcher etc.
+  still use the rifle set). Bots still always face-forward animations.
+- Checked: `cargo test --lib` 425 passed before the new test, new `strafing_picks_the_directional_clip_of_what_is_held` passes;
+  built `deploy/site/play` build 115830a1f708; `qa/strafe-shot.mjs` screenshots back/right/left/forward-right, jog and crouch, show
+  distinct directional poses.
+
+## Claude (creator chat): Mode maker (2026-11-08, later)
+
+- Owner: "keep going" after the converter; the plan's next tool. New Creator Suite page (`creator/src/mode.rs`): a game mode as
+  data, saved as `*.rmode.json` (format 1): `name`, `description`, `playlist` (`playlist_...`, from the name until edited),
+  `team_size` (1 to 50), `max_players` (2 to 100), `fill_with_bots`, `building`, `respawn` (seconds, or none for one life),
+  `time_limit` (minutes, 0 none), `score_to_win`, `storm` (circles: wait s, shrink s, radius m, damage a second), `start`
+  (health, shield, wood, stone, metal), `loot` (rarity weights common to legendary, floor and chest multipliers), `map` (a
+  Retrora map's name, empty for the island). `Mode::problems` names mistakes (teams that do not split the players, fewer than
+  two teams, a respawn mode with no end, a storm circle not smaller than the one before, bad playlist ids, no loot...).
+  Presets (original): Solo, Squads, Zero Build Solo, Respawn Rumble (two teams of 20, 5 s respawn, first to 100, 20 minutes).
+  The storm is drawn as rings with its total time.
+- **For the Windows chat (it owns `server/src/**`):** the server cannot load these yet. Its Play screen modes are the fixed
+  `MODE_SETS`/`DISCOVERY_MODES` in `og.rs` (`link_entry` answers `playlist_*`), and `remote_config::RemoteConfig` has no modes
+  section. Suggested: a `modes` section (a list of these files, or a folder of them) that adds each `playlist` as a
+  `BR:Playlist` link and to a Retrora mode set shown on the Play screen, and the game server reading the rules (team size, max
+  players, bots, building, respawn, storm circles, starting kit, loot) when a match starts on that playlist. Only the format is
+  fixed here; how 1.8.1 and the newer builds take each rule is the server's call.
+- Checked: creator 52 passed (new: the presets have no problems and round-trip; seven kinds of mistake are named; playlist ids
+  from names). Captured the page. My own first runs caught two of my mistakes: a preset over my first team cap of 16 (raised to
+  50) and a wrong storm total in a test (990 s, not 1,110). Private copy updated.
