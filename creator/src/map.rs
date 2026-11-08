@@ -25,6 +25,9 @@ pub enum What {
     Spot { slot: u32 },
     /// A tree, bush, boulder or flowers from the built-in set; `variant` picks its size, shape and colour.
     Plant { kind: Plant, variant: u32 },
+    /// A static mesh from the player's own installed build, by its package path: drawn from their paks, never copied into the map
+    /// or its exports (the official assets rule).
+    Asset { path: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -112,6 +115,8 @@ impl Item {
             ],
             What::Spot { slot } => vec![Shape::new(Kind::Cylinder, &format!("Party spot {}", slot + 1), [0.0, 0.0, 2.5], [90.0, 90.0, 5.0], if *slot == 0 { [240, 200, 80] } else { [200, 200, 210] })],
             What::Plant { kind, variant } => plant_shapes(*kind, *variant),
+            // Drawn by the map maker from the build (`MapMaker::asset_shape`); a map file only names it.
+            What::Asset { .. } => Vec::new(),
         };
         let (s, c) = self.yaw.to_radians().sin_cos();
         local
@@ -481,6 +486,7 @@ pub fn groups(items: &[Item]) -> Vec<(&'static str, Vec<usize>)> {
         ("Loot", Box::new(|w| matches!(w, What::Loot { .. }))),
         ("Lamps", Box::new(|w| matches!(w, What::Lamp { .. }))),
         ("Props", Box::new(|w| matches!(w, What::Prop { .. }))),
+        ("Game props", Box::new(|w| matches!(w, What::Asset { .. }))),
         ("Pines", Box::new(|w| matches!(w, What::Plant { kind: Plant::Pine, .. }))),
         ("Oaks", Box::new(|w| matches!(w, What::Plant { kind: Plant::Oak, .. }))),
         ("Bushes", Box::new(|w| matches!(w, What::Plant { kind: Plant::Bush, .. }))),
@@ -706,6 +712,10 @@ pub struct MapMaker {
     last_scatter: Option<[f32; 2]>,
     /// An item was picked in the view: open its group in the list and show its row.
     reveal: bool,
+    /// The build's paks, opened when a game prop is first drawn; each game prop's shape once read (None: it does not read).
+    paks: Option<crate::paks::Paks>,
+    looked_for_paks: bool,
+    asset_shapes: std::collections::HashMap<String, Option<Shape>>,
     strength: f32,
     /// The height a flatten stroke started at.
     flat_to: f32,
@@ -739,11 +749,55 @@ impl Default for MapMaker {
             rng: 0x9E37_79B9,
             last_scatter: None,
             reveal: false,
+            paks: None,
+            looked_for_paks: false,
+            asset_shapes: Default::default(),
         }
     }
 }
 
+/// A static mesh package from the build as one grey shape standing on its own origin, as a game prop is placed.
+pub fn asset_shape(paks: &crate::paks::Paks, path: &str) -> Option<Shape> {
+    let pkg = paks.package(path)?;
+    let mesh = retrora_web::mesh::read(&pkg)?;
+    let m = crate::viewer::to_mesh(&mesh.positions, &mesh.normals, &mesh.indices, false);
+    if m.indices.is_empty() {
+        return None;
+    }
+    let part = crate::import::Part { name: path.rsplit('/').next().unwrap_or(path).into(), color: [176, 176, 184], positions: m.positions, indices: m.indices, uvs: Vec::new(), texture: None };
+    // Kept where the mesh puts itself (its own origin is the spot it stands on).
+    modeler::shapes_from(&[part], false, false).into_iter().next()
+}
+
 impl MapMaker {
+    /// The map being made, for the editor's project.
+    pub fn map(&self) -> &Map {
+        &self.map
+    }
+
+    pub fn set_map(&mut self, map: Map) {
+        self.camera = map.camera.into();
+        self.map = map;
+        self.selected = None;
+    }
+
+    /// Places a game prop (a static mesh package of the build) on the ground in the middle of the view and picks it.
+    pub fn place_asset(&mut self, path: &str) {
+        let name = path.rsplit('/').next().unwrap_or(path).to_string();
+        let here = self.here();
+        self.add(Item::new(&name, here, What::Asset { path: path.to_string() }));
+    }
+
+    /// A game prop's shape, read from the build the first time it is wanted.
+    fn asset_local(&mut self, path: &str) -> Option<Shape> {
+        if !self.looked_for_paks {
+            self.looked_for_paks = true;
+            self.paks = crate::paks::find_181().and_then(|f| crate::paks::Paks::open(&f).ok());
+        }
+        let paks = self.paks.as_ref()?;
+        self.asset_shapes.entry(path.to_string()).or_insert_with(|| asset_shape(paks, path)).clone()
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, status: &mut String) {
         heading(ui, "Map and lobby maker", "Lay out a lobby or a small island: props, spawns, loot, lamps and party spots. Drag to turn the view, right-drag to pan, scroll to zoom, click to pick, Ctrl-drag to move.");
         if let (Ok(m), true) = (std::env::var("RETRORA_CREATOR_MAP"), self.path.is_none() && self.map.name == "Moonlit Stage") {
@@ -1006,8 +1060,17 @@ impl MapMaker {
         if self.built.as_ref() != Some(&self.map) {
             let mut shapes = Vec::new();
             self.owners.clear();
-            for (i, item) in self.map.items.iter().enumerate() {
-                for s in item.shapes() {
+            let items = self.map.items.clone();
+            for (i, item) in items.iter().enumerate() {
+                let drawn = match &item.what {
+                    // A game prop is drawn as a prop of its one shape, read from the build.
+                    What::Asset { path } => match self.asset_local(path) {
+                        Some(shape) => Item { what: What::Prop { shapes: vec![shape] }, ..item.clone() }.shapes(),
+                        None => Vec::new(),
+                    },
+                    _ => item.shapes(),
+                };
+                for s in drawn {
                     self.owners.push(i);
                     shapes.push(s);
                 }
@@ -1113,6 +1176,10 @@ impl MapMaker {
                     });
                     ui.add(egui::Slider::new(radius, 50.0..=3000.0).text("reach (cm)"));
                     ui.add(egui::Slider::new(strength, 0.1..=3.0).text("brightness"));
+                }
+                What::Asset { path } => {
+                    ui.label(RichText::new("From your 1.8.1 (drawn from the game, never copied):").color(TEXT_DIM).size(12.0));
+                    ui.label(RichText::new(path.as_str()).monospace().size(12.0));
                 }
                 What::Plant { kind, variant } => {
                     ui.label(RichText::new(kind.label()).color(TEXT_DIM));
@@ -1455,6 +1522,34 @@ mod tests {
         assert!(g.iter().find(|x| x.0 == "Pines").unwrap().1.iter().all(|&i| matches!(h.items[i].what, What::Plant { kind: Plant::Pine, .. })));
         assert_eq!(groups(&lobby().items)[0].0, "Party spots");
         assert!(groups(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_game_prop_is_named_in_the_map_and_never_exported() {
+        let mut maker = MapMaker::default();
+        maker.place_asset("athena/props/meshes/sm_crate");
+        let item = maker.map().items.last().unwrap();
+        assert_eq!(item.what, What::Asset { path: "athena/props/meshes/sm_crate".into() });
+        assert_eq!(item.name, "sm_crate");
+        assert!(item.shapes().is_empty(), "a map item alone draws nothing: the maker reads it from the build");
+        // The map file only names it; the scenery export has nothing of it.
+        let text = serde_json::to_string(maker.map()).unwrap();
+        assert!(text.contains("\"type\":\"asset\"") && text.contains("sm_crate"));
+        assert_eq!(serde_json::from_str::<Map>(&text).unwrap(), *maker.map());
+        let before = lobby().scenery().len();
+        assert_eq!(maker.map().scenery().len(), before);
+        assert!(groups(&maker.map().items).iter().any(|g| g.0 == "Game props"));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_real_game_prop_reads_as_one_standing_shape() {
+        let Some(folder) = crate::paks::find_181() else { return };
+        let paks = crate::paks::Paks::open(&folder).unwrap();
+        let shape = asset_shape(&paks, "abilities/player/constructor/actives/decoy/meshes/constr_decoy").expect("the decoy mesh reads");
+        let m = modeler::mesh(&shape);
+        assert!(m.indices.len() / 3 > 1000);
+        assert!(m.positions.iter().map(|p| p[2]).fold(f32::MAX, f32::min).abs() < 50.0, "it stands near its origin");
     }
 
     #[test]

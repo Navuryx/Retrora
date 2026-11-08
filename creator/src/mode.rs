@@ -193,6 +193,16 @@ impl Default for ModeMaker {
 }
 
 impl ModeMaker {
+    /// The mode being made, for the editor's project.
+    pub fn mode(&self) -> &Mode {
+        &self.mode
+    }
+
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+        self.playlist_by_hand = true;
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, status: &mut String) {
         heading(ui, "Mode maker", "A game mode as data: teams, bots, building, the storm, respawning, starting kit and loot. Saved as a mode file for the server to load.");
         let height = ui.available_height();

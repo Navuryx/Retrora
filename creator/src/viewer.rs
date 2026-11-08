@@ -69,6 +69,10 @@ pub struct AssetViewer {
     camera: Camera,
     view: Option<egui::TextureHandle>,
     side: usize,
+    /// "Place in the map" was pressed for this package (the app hands it to the map maker).
+    pub place_request: Option<String>,
+    /// Whether the open mesh is a static mesh (only those can be placed).
+    static_mesh: bool,
 }
 
 impl Default for AssetViewer {
@@ -87,6 +91,8 @@ impl Default for AssetViewer {
             camera: Camera::default(),
             view: None,
             side: 420,
+            place_request: None,
+            static_mesh: false,
         }
     }
 }
@@ -254,6 +260,7 @@ impl AssetViewer {
                 None => Shown::Nothing,
             },
             "StaticMesh" | "SkeletalMesh" => {
+                self.static_mesh = class == "StaticMesh";
                 let mesh = if class == "StaticMesh" {
                     retrora_web::mesh::read(&pkg).map(|m| to_mesh(&m.positions, &m.normals, &m.indices, false))
                 } else {
@@ -307,7 +314,12 @@ impl AssetViewer {
                 painter.image(handle.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
             }
             Shown::Mesh { shapes, triangles } => {
-                ui.label(RichText::new(format!("Mesh, {triangles} triangles. Drag to turn, scroll to zoom.")).color(TEXT_DIM));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("Mesh, {triangles} triangles. Drag to turn, scroll to zoom.")).color(TEXT_DIM));
+                    if self.static_mesh && ui.add(egui::Button::new("Place in the map").fill(ACCENT)).on_hover_text("Adds it to the map maker's map as a game prop: drawn from your build, never copied").clicked() {
+                        self.place_request = Some(path.clone());
+                    }
+                });
                 let (rect, response) = ui.allocate_exact_size(egui::vec2(side as f32, side as f32), egui::Sense::drag());
                 if response.dragged() {
                     let d = response.drag_delta();

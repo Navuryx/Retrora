@@ -26,6 +26,9 @@ The suite is a **desktop app**, `retrora-creator` (the `creator/` crate, beside 
   upload checks; saves and opens pack zips.
 - **Asset viewer** (2026-11-08): search the installed 1.8.1's packages, see a texture, turn a static or skeletal mesh in 3D,
   play a sound (when Windows has an Ogg codec), and read every export's properties. View only.
+- **Editor** (2026-11-08), the lightweight editor: the map maker, the mode maker and the asset viewer as tabs around one
+  project (`*.rproj.json`: a map and its mode, checked together). A static mesh from the asset viewer can be placed in the map
+  as a game prop: the map names its package, the editor draws it from the player's own build, and exports never carry it.
 - **Mode maker** (2026-11-08): a game mode as a file (`*.rmode.json`): playlist id, teams and players, bots, building,
   respawning, time limit and score, storm circles, starting kit, loot. Checked for mistakes. The server does not load mode
   files yet (its playlists are `og.rs` `MODE_SETS`); the request is in `HANDOFF.md`.

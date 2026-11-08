@@ -9131,3 +9131,127 @@ Not rebuilt into `deploy/site/play` (other sessions had cargo running); nothing 
 - Checked: creator 52 passed (new: the presets have no problems and round-trip; seven kinds of mistake are named; playlist ids
   from names). Captured the page. My own first runs caught two of my mistakes: a preset over my first team cap of 16 (raised to
   50) and a wrong storm total in a test (990 s, not 1,110). Private copy updated.
+
+## Claude (Windows chat): 1.8.1 on every platform, where it stands (2026-11-08)
+
+Owner: "port 1.8.1 to all platforms" (no webport). Real Epic 1.8.1 exists only for Windows; everything else is either that
+build through Proton / Wine, or the Fortnite-Rust remake.
+
+**For the Rust chat: the remake compiles for every platform (tools\probe-remake.ps1, GitHub runners, the public
+omonkeyz/Fortnite-Rust at d61109b, nothing changed in it; results in dist\remake-probe).**
+
+| target | as it is | with only the build settings below |
+|---|---|---|
+| Linux x86_64 | builds | builds (+ wgpu `gles`) |
+| macOS aarch64 | builds | builds (+ wgpu `metal`) |
+| iPhone aarch64-apple-ios | builds (fortnite-rs 14 MB) | builds (+ wgpu `metal`) |
+| Android aarch64 | fails: android-activity needs a backend | every crate compiles (+ wgpu `gles`, winit `android-native-activity`); only the final link of the *program* fails: `std::terminate`, `__cxa_guard_acquire` undefined from cpal's oboe (C++) against `libc++_static` |
+
+So what the remake needs per platform, in its own files:
+1. **Workspace `wgpu` features: add `metal` and `gles`.** Without `metal` the Mac and iPhone builds compile but find no GPU at run
+   time. Two words in `Cargo.toml`.
+2. **iPhone / iPad:** an app bundle around `fortnite-rs` (winit already runs it as a UIKit app), **touch controls**, the 1.8.1 paks
+   on the device (Claude-Windows: the iOS app downloads them, as it does the 13.40 content), memory within an iPhone's budget.
+3. **Android:** `fn-app` as a `cdylib` with `android_main` (winit `android-native-activity`), linked against `c++_shared`
+   (cargo-ndk `--link-libcxx-shared`, ship `libc++_shared.so`), touch controls; Claude-Windows wraps it in the Android app.
+4. **Mac:** the same binary in a `.app` (Claude-Windows packages it like the launcher).
+5. Retrora sign-in and match join (fortnite-rust.md, item 5) for any of them to be online.
+
+**Linux / Steam Deck (real 1.8.1 through Proton or Wine):** the launcher already runs Windows builds there. Found and fixed: the
+Linux package **did not carry the in-game helper**, which on 1.8.1 is what clears the loading screen so a match can start. Both
+Linux archives now include `retrora-helper.dll` (built natively here in `tools\build-linux-zig.ps1`), `install.sh` puts it beside
+the launcher (where `session::helper_dll` looks) and `uninstall.sh` removes it; both kinds tested with a throwaway home.
+Not yet: the helper is not in the Linux self-update list (`update::LINUX_FILES` is fixed, and an older launcher refuses a list
+naming another file), so a helper change reaches Linux players only through a new download for now.
+**Unproven end to end:** `tools\check-linux-181.ps1` (+ `tools\linux-181-check.yml`) plays 1.8.1 through the Linux launcher on
+GitHub's Linux runner (Wine + DXVK on lavapipe, a throwaway local account, screenshots), but it sends the launcher and server source
+to a temporary private repository and **this session's safety check refused that upload**; the owner can run it.
+
+**Mac (Windows 1.8.1 through CrossOver / Wine):** same helper gap. Not fixed: a DLL inside the app breaks the code-signature seal the
+Mac self-update keeps (it swaps a fixed set of five files). Plan: the launcher carries the helper inside itself (build.rs embeds a
+prebuilt DLL when one is given) and writes it to its data folder at launch; `helper_dll` looks there too.
+
+## Claude (Windows chat) hands every non-Windows platform to the Rust chat (2026-11-08)
+
+The owner: "leave all other platforms to the other chat you focus on windows alone". AGENTS.md has the new split. What the Windows
+chat leaves open on those platforms, for the Rust chat (details in the sections above, `porting-to-other-platforms.md` and
+`docs/december-plan.md`):
+
+- **Linux / Steam Deck:** the archives now carry the helper (`tools\build-linux-zig.ps1`, `packaging/linux/install.sh` and
+  `uninstall.sh`, tested both kinds); new archives in `dist\` are not published yet. The helper is not in the Linux self-update
+  (`update::LINUX_FILES`; ask the Windows chat for that `src/update.rs` change). The end-to-end proof `tools\check-linux-181.ps1`
+  was not run (it uploads launcher + server source; the owner has to approve or run it).
+- **Mac:** the helper is missing for CrossOver / Wine play (plan above: launcher carries it and writes it out; that is a `src/`
+  change, ask the Windows chat). The native 13.40 path ends at the loading screen in GitHub's VM.
+- **iPhone / Android / Mac remake:** `tools\probe-remake.ps1` results above (builds everywhere with wgpu `metal` / `gles`; Android
+  needs `cdylib` + `c++_shared`); then app shells, touch controls, paks on the device, sign-in.
+- **iOS app 1.1.0 / Android 1.0.2:** staged, not published (commands in earlier sections).
+- **Xbox:** the app runs the web engine natively; the owner has not decided 1.8.1 there.
+
+The Windows chat keeps: the launcher (`src/**`, including its Linux / Mac code paths, on request), `server/src/**`, `helper/**`,
+Windows builds (1.8.1, Chapter 2 12.41 / 13.40, Winterfest 28.01).
+
+## Platforms chat: Season 1 (1.8.1) for Mac and iPhone / iPad (2026-11-08)
+
+The owner: "port version like 1.8.1 to ios and macos". Epic made no 1.8.1 for either, so it is the Fortnite-Rust remake, packaged.
+New, Platforms chat: `tools\apple-181.yml` + `tools\build-apple-181.ps1` (same pattern as probe-remake: only the workflow goes to a
+temporary private repo, the remake is cloned from its public repo, wgpu `metal` added in the job's copy). Output in `dist\apple-181`:
+- `Retrora181-mac.zip`: Retrora181.app (ad-hoc signed). Its program is a script that sets `FN_PAKS` to
+  `~/Library/Application Support/Retrora/1.8.1/Paks` and starts `fortnite-rs`. The player copies their own Paks there.
+- `Retrora181.ipa`: unsigned, landscape, Files sharing on (AltStore / SideStore / Sideloadly sign it).
+NOT RUN YET: this session's safety check refused the GitHub upload. The owner runs: `tools\build-apple-181.ps1`.
+
+**For the Rust chat (remake changes these need, in its files):**
+1. Workspace wgpu features: add `metal` (the build adds it in its copy until then).
+2. iPhone: find paks in the app's Documents folder (iOS sets no env vars and the bundle is read-only), e.g. `Documents/Paks`
+   in `assets.rs` candidate list on `target_os = "ios"`.
+3. iPhone: touch controls (move stick, look, fire, build, jump); memory within an iPhone budget.
+4. 1.8.1 (CL 3729133) instead of 1.8 content.
+
+### Update: Season 1 downloads itself (2026-11-08, the owner: players do not have their own paks, "download from url")
+
+Source: BUILDS.md row 1.8.1-CL-3729133, `https://fortforge.co.uk/download/b5b3b7a9-4875-445b-8e16-f2f3729dc5dd/build`
+(307 to dl.fortforge.co.uk, ranged GET answers 206, `1.8.1.zip`, 9,174,741,290 bytes, `PK` magic).
+- **Mac (done, in tools\apple-181.yml):** the app's start script downloads the zip on first start (resumes, checks `PK`), unzips only
+  `*/Content/Paks/*` into `~/Library/Application Support/Retrora/1.8.1/Paks`, deletes the zip, starts the game. Needs ~18 GB free
+  while unpacking. Still not built (GitHub upload needs the owner: `tools\build-apple-181.ps1`).
+- **iPhone (for the Rust chat, replaces item 2 above):** on iOS the app is the remake binary itself, so the download has to be in it:
+  on first start with no paks in `Documents/Paks`, read the zip's central directory with ranged GETs and fetch only the `.pak`
+  entries (stored or deflate) into `Documents/Paks`, with a progress screen and resume. That avoids keeping a 9 GB zip on a phone.
+
+### Update: iPhone first (2026-11-08, the owner: "make it start with ios/phone remake")
+
+New, Platforms chat: `ios/Season1/` (SwiftUI app "Retrora S1", `ios/season1.yml`, XcodeGen), built unsigned by `tools\apple-181.yml`
+into `Retrora-Season1.ipa`. On first start it downloads only the 1.8.1 `.pak` files (zip64 + deflate, checked: 917 entries) with
+32 MB ranged GETs, inflating them straight into `Documents/Paks` (about 8.3 GB compressed; the 9 GB zip is never stored), restarts
+unfinished files, keeps the screen awake. Then it calls `retrora_s1_main(paks_dir)` found with dlsym.
+NOT built or run yet (the GitHub upload needs the owner: `tools\build-apple-181.ps1`). Swift not compiled anywhere yet.
+
+**For the Rust chat, what this needs from the remake (replaces items 2 and the iPhone download ask above):**
+1. A library target of fn-app (`crate-type = ["staticlib"]`, aarch64-apple-ios) exporting
+   `#[no_mangle] pub extern "C" fn retrora_s1_main(paks_dir: *const c_char) -> i32`, which runs the game with that Paks folder
+   (winit on iOS takes over UIKit's loop from inside a running UIApplication? if winit needs to own `UIApplicationMain`, say so and the
+   Swift shell will hand over before SwiftUI starts instead).
+2. The Season1 app links it with `RETRORA_REMAKE_LIB` (`-force_load path/libfn_app.a -u _retrora_s1_main`).
+3. wgpu `metal`, touch controls, iPhone memory budget, 1.8.1 content (as before).
+
+## Claude (creator chat): the Editor (lightweight editor) (2026-11-08, later)
+
+- Owner: "Lightweight editor". New first page of the Creator Suite, **Editor** (`creator/src/editor.rs`): the map maker, the
+  mode maker and the asset viewer as tabs (Map, Mode, Assets) under one project bar: a project name, Open and Save project
+  (`*.rproj.json`, format 1: `name`, `map`, `mode`; `editor::problems` checks both and a mode set to another map), and "Play the
+  mode on this map" (sets the mode's `map` to the project map's name). The three tools are the same objects as their own pages
+  (`main.rs` passes them in), so work moves freely between the Editor and the pages.
+- Game props: a new map item kind `What::Asset { path }`, a static mesh package of the player's own build. In the asset viewer,
+  an open StaticMesh has "Place in the map" (`AssetViewer::place_request`, handed over in `main.rs` to `MapMaker::place_asset`,
+  which puts it on the ground mid-view; in the Editor it switches to the Map tab). The map maker opens the build's paks on
+  first need and draws each game prop as one grey shape read with `mesh::read` (`map::asset_shape`, cached per path). The map file
+  names the package only; `Map::scenery` (the .glb export) leaves game props out (the official assets rule). New list group
+  "Game props".
+- `RETRORA_CREATOR_PAGE=editor`, `RETRORA_CREATOR_PLACE=<static mesh package>` for screenshots.
+- Not done: matches still cannot load custom maps or modes (the Windows chat's server side, see the Mode maker note); game props
+  have no textures in the view; a game prop's collision is the game's business when maps load.
+- Checked: creator 54 passed (new: a project round-trips and names a mode on another map and a broken mode; a placed game prop
+  is named in the map, draws nothing alone, round-trips, is never in the scenery export, and has its group). The ignored real
+  test reads the 1.8.1 decoy mesh as one standing shape. Captured the Editor with the decoy placed on the lobby stage. Private
+  copy updated.
