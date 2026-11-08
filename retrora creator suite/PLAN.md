@@ -28,8 +28,11 @@ The suite is a **desktop app**, `retrora-creator` (the `creator/` crate, beside 
   play a sound (when Windows has an Ogg codec), and read every export's properties. View only.
 - **Map and lobby maker** (2026-11-07): props, spawns, loot, lamps, party spots, a lobby camera, terrain (generated islands,
   sculpt and paint brushes, water), trees and scatter. Saves a Retrora map; matches cannot load one yet.
-- **Blender add-on** (`blender/retrora_creator.zip`): the same pack format from inside Blender. Pack rules tested
-  (`python blender/test_retrora_pack.py`); the add-on not yet run inside Blender.
+- **Blender add-on** (`blender/retrora_creator.zip`, 1.1, 2026-11-08): packs from inside Blender (with a song as `audio`, and the
+  same default bases as the Creator Suite), and Retrora maps both ways: import a map's terrain (sculpt it), water, lamps (point
+  lights) and items (empties to move, turn and scale), export it back for the map maker. Tested without Blender
+  (`python blender/test_retrora_pack.py`, `test_retrora_map.py`, and `test_addon_maps.py` against a stand-in for `bpy`); not yet
+  run inside Blender itself.
 
 Tests: `cargo test -p retrora-creator`.
 

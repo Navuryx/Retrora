@@ -8988,3 +8988,64 @@ Built the redirect that does not patch the game's code. Suites green (launcher 5
   its vertices is dropped, skeletal meshes are turned; values read as text and long ones are cut). The ignored real-build test
   lists this PC's 1.8.1 and opens a texture (decodes), a static mesh (triangles) and a sound (a valid Ogg stream). Captured a
   mesh and its properties in the release exe. Private copy updated.
+
+## Claude: Winterfest 2023 (28.01) scoping pass and plan (2026-11-07)
+
+Status only. Nothing published, pushed or deployed; Winterfest stays unavailable publicly. No `build.ps1` run, so `deploy/site/play` is unchanged
+(still the 1.8.1 build the other sessions use). Two other sessions had `cargo` running, so `cargo test --lib` was NOT run; the one cargo
+build I did used `CARGO_TARGET_DIR=target-probe`.
+
+**Checked:** `node --test webport/tests/winterfest-*.test.mjs` 55/55 pass; `webport/tests/frontend.test.mjs` 163 pass, 2 skipped, 0 fail.
+`qa/december-webport-source-audit.json` says `playable_verified: false` for 28.01 (21 pak v11 + 22 utoc/34 ucas IoStore), as expected.
+Note: all `webport/src/winterfest*.rs` files are untracked in git (never committed) and `deploy/site/play` holds only stale Oct 19 `heights-28.01.bin`
+and an empty `map-actors-28.01.json`.
+
+**What works (private only):** startup/loading/lobby (original Recruit rig, platforms, sky/fog), Locker, Shop, wallet, Social/search, daily-gift event
+reader (14 gifts; day 9 is a NeedsHotfix placeholder), IoStore reading, Oodle (LZNA payloads need CUE4Parse), recovered source views under
+`E:/Retrora/Webport/Sources/28.01-CL-30313795-br-complete` (98 installed + 14 streamed files).
+**World data so far:** all 265 base terrain components decoded (new: `qa/winterfest-terrain-full/`, 17.4 MB of unchanged f32 heights, bounds
+x -130048..157360, y -255128..130048, z -1343..24735 cm, via new `webport/examples/winterfest_terrain_full.rs`); streaming index of 644 cells + 3
+persistent; ONE of 644 cells (centre, 47 models, 197 placements) exported with materials; 4 terrain components shown in a private inspection viewer
+(`webport/winterfest/world*.js`, JS-side, not the Rust match engine).
+
+**Blockers to a playable match (none solved):**
+1. Match engine (`solo.rs`, `world.rs`, `game.rs`) is built around `world-1.8.1.bin`; no 28.01 world loader, no terrain collision/heightfield in Rust, no visibility holes.
+2. Only 1 of 644 cells has geometry; no bulk cell exporter loop (CUE4Parse/ModernCosmetics per cell, all licensed local source), no LOD/HLOD scheme, and
+   download size for the whole map is unknown (must stream like 1.8.1 `stream.rs`, which I may not edit).
+3. Landscape material shader and runtime textures (RVT_Apollo_*) not implemented; materials are partly adapters (10 of 53 unresolved in centre cell).
+4. No gameplay content: bus route, loot tables/spawns (chests/ammo, 28.01 weapon set, reload/ads differ greatly from 1.8.1), storm, bots, building
+   for Chapter 5, vehicles. Winterfest-only items (Ship It Express, gifts) not wired.
+5. Character animation for the Chapter 5 rig is unrelated to the 1.8.1 `characters.rs`/`pose.rs` (owned by another session) and needs its own path.
+6. Everything depends on the owner's local E: install, which is not on the VPS; final packaging must be derived data only.
+
+**Ordered plan (honest estimates vs Dec 2; "full match Nov 16" is not realistic):**
+1. (done today) Full-map terrain heights export. Next: Rust heightfield + collision/height query loader for 28.01 in a Winterfest-only module (1-2 days).
+2. Bulk cell export driver over all 644 cells, prioritising MainGrid cells inside bus/landing areas; measure total bytes (2-4 days, long runs).
+3. Winterfest world loader feeding the engine renderer without touching 1.8.1 files (needs a seam in `lib.rs`/`game.rs`; ask the owner or the 1.8.1 session) (3-5 days).
+4. Landscape layer shader + runtime texture stand-ins using source data only (3-4 days).
+5. Minimum match: bus, glide, land, loot, storm, win/lose with Chapter 5 weapon data (5-8 days, overlaps 1.8.1 work).
+6. Bots, online, saving (shared with 1.8.1 systems) (4-6 days), then QA gate (WEBPORT.md readiness gate), 2-3 days.
+Total about 20-28 working days from now (about Nov 7); Dec 2 is 25 days out, so a *terrain-walkable, loot-and-storm* build is the realistic stretch;
+a full-parity Winterfest by Dec 2 is high risk. Recommend the owner decides whether to cut scope (centre-island demo) or move the date.
+
+**Needs from others:** a seam in `lib.rs`/`game.rs` (shared) for a second world; the 1.8.1 session finishing `stream.rs`/`collide.rs` so Winterfest can reuse them.
+
+## Claude (creator chat): Blender add-on 1.1 (2026-11-08, later)
+
+- Owner: "Blender add-on". `retrora creator suite/blender/` (rebuilt `retrora_creator.zip`, version 1.1):
+  - Packs catch up with the Creator Suite: an `audio` payload (a "Song" file field: MP3, Ogg, WAV, FLAC or M4A, checked by
+    extension and first bytes, 64 MB, one per pack) and the default bases for emote (`EID_DanceMoves`), back bling
+    (`BID_001_BlueSquire`) and music (`Retrora_Default`).
+  - Maps both ways (`retrora_map.py`, no Blender needed for its logic): Import Retrora map makes a collection holding the map's
+    own settings; the terrain as a mesh in its grid order (sculpt it with Blender's brushes; remeshing is refused on export), the
+    water as a plane, each lamp as a point light (1.5 m up its post, its reach as the light's cutoff), every other item as an
+    empty (cube for props and loot, cone for plants, arrow for spawns, circle for party spots) carrying the item's JSON. Export
+    Retrora map writes it back to the same file by default: new places, turns about Z, uniform scales, terrain heights and water
+    level; everything else about each item and the map comes back as it was.
+  - Axes: game cm (X forward, Y right, Z up) is Blender (-y, -x, z) m, as Blender's glTF importer places a Retrora .glb; a turn of
+    yaw degrees is -yaw about Blender's Z (tested: an object's front follows the game's forward direction).
+- Not run inside Blender (none on this PC). Checked: `python test_retrora_pack.py` (4, new: audio and the newer kinds),
+  `python test_retrora_map.py` (4: places and turns round-trip, the terrain grid faces up and comes back sculpted, a remeshed one
+  is refused, items move and keep the rest, bad maps are named) and `python test_addon_maps.py` (the add-on's real operators
+  against a stand-in `bpy`: import, move a spawn, sculpt, lower the water, lift a lamp, export, and every change and nothing else
+  comes back). `retrora creator suite/PLAN.md` updated.
