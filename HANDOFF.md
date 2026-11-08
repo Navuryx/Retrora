@@ -9049,3 +9049,12 @@ a full-parity Winterfest by Dec 2 is high risk. Recommend the owner decides whet
   is refused, items move and keep the rest, bad maps are named) and `python test_addon_maps.py` (the add-on's real operators
   against a stand-in `bpy`: import, move a spawn, sculpt, lower the water, lift a lamp, export, and every change and nothing else
   comes back). `retrora creator suite/PLAN.md` updated.
+
+## Claude (creator chat): map items grouped (2026-11-08, later)
+
+- Owner: "Group map items". The map maker's item list is grouped (`map::groups`): Party spots, Spawns, Loot, Lamps, Props, then
+  each plant kind (Pines, Oaks, Bushes, Boulders, Flowers), in that fixed order, empty groups left out, each with its count.
+  Plant groups and any group over 30 start closed; the rest open. Picking an item in the view opens its group and scrolls its row
+  into view. Each group of two or more has "Delete all <group>" (undo brings it back).
+- Checked: creator 48 passed (new: every item is in exactly one group, in the fixed order, plants by kind). Captured Seven Hills:
+  194 items read as 8 lines with the plants closed. Private copy updated.

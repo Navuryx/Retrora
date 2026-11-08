@@ -472,6 +472,28 @@ pub fn plant_shapes(kind: Plant, variant: u32) -> Vec<Shape> {
     }
 }
 
+/// The item list's groups, in a fixed order (party spots, spawns, loot, lamps, props, then each kind of plant), each with its items'
+/// indices in map order; empty groups are left out.
+pub fn groups(items: &[Item]) -> Vec<(&'static str, Vec<usize>)> {
+    let order: Vec<(&'static str, Box<dyn Fn(&What) -> bool>)> = vec![
+        ("Party spots", Box::new(|w| matches!(w, What::Spot { .. }))),
+        ("Spawns", Box::new(|w| matches!(w, What::Spawn { .. }))),
+        ("Loot", Box::new(|w| matches!(w, What::Loot { .. }))),
+        ("Lamps", Box::new(|w| matches!(w, What::Lamp { .. }))),
+        ("Props", Box::new(|w| matches!(w, What::Prop { .. }))),
+        ("Pines", Box::new(|w| matches!(w, What::Plant { kind: Plant::Pine, .. }))),
+        ("Oaks", Box::new(|w| matches!(w, What::Plant { kind: Plant::Oak, .. }))),
+        ("Bushes", Box::new(|w| matches!(w, What::Plant { kind: Plant::Bush, .. }))),
+        ("Boulders", Box::new(|w| matches!(w, What::Plant { kind: Plant::Boulder, .. }))),
+        ("Flowers", Box::new(|w| matches!(w, What::Plant { kind: Plant::Flowers, .. }))),
+    ];
+    order
+        .into_iter()
+        .map(|(label, wanted)| (label, items.iter().enumerate().filter(|(_, i)| wanted(&i.what)).map(|(k, _)| k).collect::<Vec<usize>>()))
+        .filter(|(_, members)| !members.is_empty())
+        .collect()
+}
+
 impl Map {
     /// How steep the ground is at (x, y): rise over run across a metre.
     fn slope_at(&self, x: f32, y: f32) -> f32 {
@@ -682,6 +704,8 @@ pub struct MapMaker {
     density: u32,
     rng: u32,
     last_scatter: Option<[f32; 2]>,
+    /// An item was picked in the view: open its group in the list and show its row.
+    reveal: bool,
     strength: f32,
     /// The height a flatten stroke started at.
     flat_to: f32,
@@ -714,6 +738,7 @@ impl Default for MapMaker {
             density: 6,
             rng: 0x9E37_79B9,
             last_scatter: None,
+            reveal: false,
         }
     }
 }
@@ -857,21 +882,44 @@ impl MapMaker {
         }
         ui.add_space(6.0);
         ui.label(RichText::new(format!("In the map ({})", self.map.items.len())).color(TEXT_DIM));
+        // The picked item's group opens, and its row comes into view, when it was picked in the view.
+        let reveal = std::mem::take(&mut self.reveal).then_some(self.selected).flatten();
+        let mut pick = None;
+        let mut remove: Option<Vec<usize>> = None;
         egui::ScrollArea::vertical().id_salt("map-items").max_height(height - 150.0).auto_shrink(false).show(ui, |ui| {
-            for (i, item) in self.map.items.iter().enumerate() {
-                let tag = match item.what {
-                    What::Prop { .. } => "",
-                    What::Spawn { .. } => "  (spawn)",
-                    What::Loot { .. } => "  (loot)",
-                    What::Lamp { .. } => "  (lamp)",
-                    What::Spot { .. } => "  (party)",
-                    What::Plant { .. } => "  (plant)",
-                };
-                if ui.add_sized([206.0, 22.0], egui::Button::selectable(self.selected == Some(i), format!("{}{tag}", item.name))).clicked() {
-                    self.selected = Some(i);
-                }
+            for (label, members) in groups(&self.map.items) {
+                let holds = |i: Option<usize>| i.is_some_and(|i| members.contains(&i));
+                let header = egui::CollapsingHeader::new(RichText::new(format!("{label} ({})", members.len())).strong())
+                    .id_salt(("map-group", label))
+                    // Plants (a forest) and other big groups start closed; the rest open.
+                    .default_open(members.len() <= 30 && !members.iter().any(|&i| matches!(self.map.items[i].what, What::Plant { .. })))
+                    .open(holds(reveal).then_some(true));
+                header.show(ui, |ui| {
+                    for &i in &members {
+                        let row = ui.add_sized([196.0, 22.0], egui::Button::selectable(self.selected == Some(i), &self.map.items[i].name));
+                        if row.clicked() {
+                            pick = Some(i);
+                        }
+                        if reveal == Some(i) {
+                            row.scroll_to_me(Some(egui::Align::Center));
+                        }
+                    }
+                    if members.len() > 1 && ui.small_button(RichText::new(format!("Delete all {}", label.to_ascii_lowercase())).color(DANGER)).clicked() {
+                        remove = Some(members.clone());
+                    }
+                });
             }
         });
+        if let Some(i) = pick {
+            self.selected = Some(i);
+        }
+        if let Some(mut gone) = remove {
+            gone.sort_unstable();
+            for i in gone.into_iter().rev() {
+                self.map.items.remove(i);
+            }
+            self.selected = None;
+        }
     }
 
     fn viewport(&mut self, ui: &mut egui::Ui) {
@@ -950,6 +998,7 @@ impl MapMaker {
                 let (x, y) = ((p.x - rect.min.x) as usize, (p.y - rect.min.y) as usize);
                 if let Some(&id) = frame.ids.get(y * side + x) {
                     self.selected = usize::try_from(id).ok().and_then(|id| self.owners.get(id)).copied().filter(|&o| o != usize::MAX);
+                    self.reveal = self.selected.is_some();
                 }
             }
         }
@@ -1391,6 +1440,21 @@ mod tests {
         assert!(plants.iter().all(|i| (i.position[0].powi(2) + i.position[1].powi(2)).sqrt() > 500.0));
         assert!(h.scenery().len() > plants.len());
         assert_eq!(serde_json::from_str::<Map>(&serde_json::to_string(&h).unwrap()).unwrap(), h);
+    }
+
+    #[test]
+    fn the_list_groups_every_item_once_in_a_fixed_order() {
+        let h = hills();
+        let g = groups(&h.items);
+        let labels: Vec<&str> = g.iter().map(|x| x.0).collect();
+        assert_eq!(labels, ["Spawns", "Loot", "Props", "Pines", "Oaks", "Bushes", "Boulders", "Flowers"], "no party spots or lamps on this island");
+        let mut all: Vec<usize> = g.iter().flat_map(|x| x.1.clone()).collect();
+        all.sort_unstable();
+        assert_eq!(all, (0..h.items.len()).collect::<Vec<_>>(), "every item exactly once");
+        assert_eq!(g[0].1.len(), 6);
+        assert!(g.iter().find(|x| x.0 == "Pines").unwrap().1.iter().all(|&i| matches!(h.items[i].what, What::Plant { kind: Plant::Pine, .. })));
+        assert_eq!(groups(&lobby().items)[0].0, "Party spots");
+        assert!(groups(&[]).is_empty());
     }
 
     #[test]
