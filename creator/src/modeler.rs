@@ -622,6 +622,82 @@ fn knight(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
 /// scarf, one armoured shoulder, and a katana sheathed at the left hip with a glowing teal edge.
 /// Cold Block, an original Retrora streetwear outfit: a black puffer jacket over a grey hoodie, dark cargo pants with side
 /// pockets, chunky white sneakers, a knit beanie and a chain.
+/// A small pixel-art picture from rows of palette letters (a space or `.` is see-through).
+fn pixels(rows: &[&str], palette: &[(char, [u8; 3])]) -> Texture {
+    let (h, w) = (rows.len(), rows.iter().map(|r| r.chars().count()).max().unwrap_or(0));
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for (y, row) in rows.iter().enumerate() {
+        let row: Vec<char> = row.chars().collect();
+        for x in 0..w {
+            let c = row.get(x).copied().unwrap_or('.');
+            match palette.iter().find(|p| p.0 == c) {
+                Some((_, rgb)) => {
+                    // A little grain per pixel, as hand-painted pixel art has.
+                    let grain = ((x * 7 + y * 13) % 5) as i32 - 2;
+                    rgba.extend(rgb.iter().map(|&v| (v as i32 + grain * 4).clamp(0, 255) as u8));
+                    rgba.push(255);
+                }
+                None => rgba.extend_from_slice(&[0, 0, 0, 0]),
+            }
+        }
+    }
+    Texture::new(Image { w, h, rgba })
+}
+
+/// Pixel Pal, an original blocky pixel-art outfit (the look of block-building games, its own colours and face): a cube head
+/// with a pixel face and copper hair, a mustard shirt with a stripe, plum trousers and brown boots. Every part is a box that
+/// stays rigid on its bone, so it moves stiffly, block by block.
+pub fn pixel_pal(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
+    const SKIN: [u8; 3] = [232, 186, 150];
+    const HAIR: [u8; 3] = [176, 84, 40];
+    const SHIRT: [u8; 3] = [214, 170, 50];
+    const PANTS: [u8; 3] = [96, 60, 120];
+    const BOOTS: [u8; 3] = [92, 60, 38];
+    let face = std::sync::Arc::new(pixels(
+        &["HHHHHHHH", "HHHHHHHH", "HSSSSSSH", "SWGSSGWS", "SSSSSSSS", "SSSNNSSS", "SSMMMMSS", "SSSSSSSS"],
+        &[('H', HAIR), ('S', SKIN), ('W', [250, 250, 250]), ('G', [60, 160, 80]), ('N', [206, 150, 116]), ('M', [150, 70, 60])],
+    ));
+    let hair = std::sync::Arc::new(pixels(&["HHHHHHHH", "HhHHHhHH", "HHHhHHHH", "HHHHHHhH", "HhHHHHHH", "HHHHhHHH", "HHhHHHHH", "HHHHHHHH"], &[('H', HAIR), ('h', [150, 66, 30])]));
+    let shirt = std::sync::Arc::new(pixels(&["YYYYYYYY", "YYYYYYYY", "WWWWWWWW", "YYYYYYYY", "YyYYYYyY", "YYYYYYYY", "YYYyYYYY", "YYYYYYYY"], &[('Y', SHIRT), ('y', [190, 148, 40]), ('W', [244, 238, 220])]));
+    let sleeve = std::sync::Arc::new(pixels(&["YYYY", "YyYY", "YYYY", "YYyY", "SSSS", "SSSS", "SSSS", "SSSS"], &[('Y', SHIRT), ('y', [190, 148, 40]), ('S', SKIN)]));
+    let pants = std::sync::Arc::new(pixels(&["PPPP", "PpPP", "PPPP", "PPpP", "PPPP", "pPPP", "PPPP", "PPPP"], &[('P', PANTS), ('p', [80, 48, 102])]));
+    let boots = std::sync::Arc::new(pixels(&["BBBB", "BbBB", "BBBB", "bBBb"], &[('B', BOOTS), ('b', [70, 44, 28])]));
+    // Where the skeleton puts things (Model Maker space), else the plain body's places.
+    let at = |name: &str, fallback: [f32; 3]| skeleton.and_then(|s| s.at(name)).unwrap_or(fallback);
+    let head = at("head", [0.0, 0.0, 152.0]);
+    let neck = at("neck_01", [0.0, 0.0, 140.0]);
+    let pelvis = at("pelvis", [0.0, 0.0, 88.0]);
+    let (shoulder, elbow, wrist) = (at("upperarm_r", [0.0, 14.0, 128.0]), at("lowerarm_r", [0.0, 27.0, 104.0]), at("hand_r", [6.0, 40.0, 83.0]));
+    let (hip, knee, ankle) = (at("thigh_r", [0.0, 9.0, 85.0]), at("calf_r", [0.0, 7.0, 46.0]), at("foot_r", [-3.0, 7.0, 11.0]));
+    let on = |s: Shape, bone: &str| Shape { bone: skeleton.map(|_| bone.to_string()), bend: false, ..s };
+    let textured = |s: Shape, t: &std::sync::Arc<Texture>| Shape { texture: Some(t.clone()), color: [255, 255, 255], ..s };
+    // A block from one joint to the next: square across, as long as the gap plus a little overlap.
+    let limb = |name: &str, a: [f32; 3], b: [f32; 3], side: f32| {
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1.0);
+        let pitch = (d[2] / len).clamp(-1.0, 1.0).acos().to_degrees();
+        let yaw = d[1].atan2(d[0]).to_degrees();
+        Shape::new(Kind::Box, name, [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, (a[2] + b[2]) / 2.0], [side, side, len + 4.0], [255, 255, 255]).turned([0.0, pitch, yaw])
+    };
+    let torso_mid = [(neck[0] + pelvis[0]) / 2.0, 0.0, (neck[2] + pelvis[2]) / 2.0 + 2.0];
+    let torso_h = neck[2] - pelvis[2] + 6.0;
+    let cube = 28.0;
+    let hc = [head[0] + 1.0, head[1], head[2] + 11.0];
+    vec![
+        on(textured(Shape::new(Kind::Box, "Head", hc, [cube, cube, cube], [255, 255, 255]), &hair), "head"),
+        // The face is a thin plate on the head's front, so the pixel face shows only there.
+        on(textured(Shape::new(Kind::Box, "Face", [hc[0] + cube / 2.0 + 0.4, hc[1], hc[2]], [0.8, cube, cube], [255, 255, 255]), &face), "head"),
+        on(textured(Shape::new(Kind::Box, "Body", torso_mid, [16.0, 30.0, torso_h], [255, 255, 255]), &shirt), "spine_03"),
+        on(textured(limb("Upper arm", shoulder, elbow, 11.0), &sleeve), "upperarm_r").mirrored(),
+        on(Shape { color: SKIN, ..limb("Forearm", elbow, wrist, 10.0) }, "lowerarm_r").mirrored(),
+        on(Shape { color: SKIN, ..Shape::new(Kind::Box, "Hand", wrist, [10.0, 10.0, 10.0], SKIN) }, "hand_r").mirrored(),
+        on(textured(Shape::new(Kind::Box, "Hips", [pelvis[0], 0.0, pelvis[2] - 2.0], [16.0, 30.0, 12.0], [255, 255, 255]), &pants), "pelvis"),
+        on(textured(limb("Thigh", hip, knee, 14.0), &pants), "thigh_r").mirrored(),
+        on(textured(limb("Shin", knee, ankle, 13.0), &pants), "calf_r").mirrored(),
+        on(textured(Shape::new(Kind::Box, "Boot", [ankle[0] + 4.0, ankle[1], ankle[2] - 4.0], [24.0, 14.0, 12.0], [255, 255, 255]), &boots), "foot_r").mirrored(),
+    ]
+}
+
 pub fn cold_block(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
     const PUFFER: [u8; 3] = [28, 28, 32];
     const HOODIE: [u8; 3] = [120, 122, 128];
@@ -1487,7 +1563,7 @@ impl Modeler {
             ui.label(RichText::new("Start from").color(TEXT_DIM));
             egui::ComboBox::from_id_salt("model-preset").selected_text("a preset").show_ui(ui, |ui| {
                 let mut pick = None;
-                for label in ["Plain body", "Knight", "Nightglass Ronin", "Cold Block", "Pickaxe", "Glider", "Back bling", "Empty"] {
+                for label in ["Plain body", "Knight", "Nightglass Ronin", "Cold Block", "Pixel Pal", "Pickaxe", "Glider", "Back bling", "Empty"] {
                     if ui.selectable_label(false, label).clicked() {
                         pick = Some(label);
                     }
@@ -1499,6 +1575,7 @@ impl Modeler {
                         "Knight" => knight(skeleton),
                         "Nightglass Ronin" => ronin(skeleton),
                         "Cold Block" => cold_block(skeleton),
+                        "Pixel Pal" => pixel_pal(skeleton),
                         "Pickaxe" => pickaxe(),
                         "Glider" => glider(),
                         "Back bling" => back_bling(),
@@ -1812,6 +1889,7 @@ impl Modeler {
                 self.project.shapes = match preset.as_str() {
                     "ronin" => ronin(self.skeleton.as_ref()),
                     "coldblock" => cold_block(self.skeleton.as_ref()),
+                    "pixelpal" => pixel_pal(self.skeleton.as_ref()),
                     "pickaxe" => pickaxe(),
                     "glider" => glider(),
                     "backpack" => back_bling(),
@@ -2268,6 +2346,24 @@ mod tests {
         assert!(pack::check(&meta, &files).is_empty(), "{:?}", pack::check(&meta, &files));
     }
 
+    #[test]
+    fn pixel_pal_is_blocky_textured_rigid_and_packs() {
+        let skeleton = crate::rig::tests::skeleton();
+        let shapes = pixel_pal(Some(&skeleton));
+        assert!(shapes.iter().all(|s| s.kind == Kind::Box && !s.bend), "all blocks, all rigid");
+        let face = shapes.iter().find(|s| s.name == "Face").unwrap();
+        let tex = face.texture.as_ref().unwrap();
+        assert_eq!((tex.image.w, tex.image.h), (8, 8));
+        // Row 4 holds the eyes: white then green on each side.
+        assert!(tex.image.at(1, 3)[0] > 230 && tex.image.at(2, 3)[1] > 140 && tex.image.at(2, 3)[0] < 90);
+        assert_eq!(skeleton.names[crate::rig::bones_of(&skeleton, face).0], "head");
+        let thigh = shapes.iter().find(|s| s.name == "Thigh").unwrap();
+        assert_eq!(skeleton.names[crate::rig::bones_of(&skeleton, thigh).1], "thigh_l", "the other leg follows the other thigh");
+        let project = Project { format: PROJECT_FORMAT, name: "Pixel Pal".into(), kind: "outfit".into(), rig: true, smooth: smooth(), shapes };
+        let (meta, files) = pack_files(&project, Some((&skeleton, 8.0)), "", "rare", &Image::solid(64, 64, [0, 0, 0, 0])).unwrap();
+        assert!(pack::check(&meta, &files).is_empty(), "{:?}", pack::check(&meta, &files));
+    }
+
     /// Writes Cold Block (project, pack, icon) and the Hop Off emote (pack, project) rigged to this PC's 1.8.1 skeleton into
     /// `RETRORA_CREATOR_OUT` (an absolute folder).
     #[test]
@@ -2290,6 +2386,13 @@ mod tests {
         let emote_icon = render(&body, None, None, &Camera { yaw: 0.3, pitch: -0.1, reach: 110.0, target: [0.0, 0.0, 100.0] }, 256).image;
         let (meta, files) = crate::emote::pack_files(&emote, &skeleton, "Crouch, spring, repeat.", "epic", &emote_icon, None).unwrap();
         pack::write(&out.join("HopOff.zip"), &meta, &files).unwrap();
+        let pal = Project { format: PROJECT_FORMAT, name: "Pixel Pal".into(), kind: "outfit".into(), rig: true, smooth: smooth(), shapes: pixel_pal(Some(&skeleton)) };
+        let pal_meshes: Vec<(Shape, Mesh)> = pal.shapes.iter().map(|s| (s.clone(), mesh(s))).collect();
+        let pal_icon = render(&pal_meshes, None, None, &Camera { yaw: 0.45, pitch: -0.1, reach: 105.0, target: [0.0, 0.0, 100.0] }, 256).image;
+        let (meta, files) = pack_files(&pal, Some((&skeleton, pal.smooth)), "Built block by block.", "rare", &pal_icon).unwrap();
+        pack::write(&out.join("PixelPal.zip"), &meta, &files).unwrap();
+        std::fs::write(out.join("PixelPal.rmodel.json"), serde_json::to_string_pretty(&pal).unwrap()).unwrap();
+        std::fs::write(out.join("PixelPal-icon.png"), pal_icon.png().unwrap()).unwrap();
         std::fs::write(out.join("HopOff.remote.json"), serde_json::to_string_pretty(&emote).unwrap()).unwrap();
     }
 

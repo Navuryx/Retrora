@@ -9687,3 +9687,35 @@ which the schedule's `CalendarEventTag` probably needs for the Winterfest tab to
 - (2026-11-13, later) Packs written to `dist\packs` (private): `ColdBlock.zip` (outfit, rare, rigged to this PC's 1.8.1
   skeleton), `ColdBlock.rmodel.json`, its icon; `HopOff.zip` (emote, epic), `HopOff.remote.json`. Made by the ignored test
   `modeler::tests::write_cold_block_and_hop_off` with an absolute `RETRORA_CREATOR_OUT`.
+- **macOS, 2026-11-13 later:** the borrowed-data fix is in (`include_str!`/`include_bytes!` inside borrowed files are now uploaded).
+  The next two runs never compiled: GitHub would not start the job, "recent account payments have failed or your spending limit
+  needs to be increased" on HitBoyXx23-dev (macOS runners use paid minutes). The owner has to fix billing; then rerun
+  `tools\build-macos.ps1`. The kept build repository was deleted.
+
+### Rust chat: the remake's lobby runs on 1.8.1 (2026-11-13)
+
+- `fortnite-lobby.exe` with `FN_ROOT=<1.8.1 FortniteGame>` and `FN_LOBBY_SCRIPT=1` (clicks the shop, buys, runs console commands,
+  swaps outfits, toggles fullscreen, exits 0) runs the whole session on 1.8.1 with no errors. Captures (window grabs every 4 s) in
+  `E:\Retrora\fortnite-rust\verification\lobby\`.
+- What it shows: the 1.8 loading screen (Early Access key art, LOADING bar), then the **Halloween graveyard lobby** (Fortnitemares
+  1.8 scene: candles, pumpkins, castle, moon) with the equipped outfit on the pad, three party "+" spots, the top bar (LOBBY, LOCKER,
+  ITEM SHOP, SEASON SHOP, STATS, LEADERBOARDS, STORE), V-Bucks, Season 1 level panel, Daily Challenges, Match Type Solo / Squad Fill
+  / Play. Shop: 42 offers. Locker: 30 outfits.
+- Rough edges: the name plate reads `WWWWWWWWWWWWWWWWW` and the level panel `X / XXXX`, `LVL` (the widgets' design-time text, no
+  profile bound); V-Bucks 1,000,000 (offline profile); the outfit's legs glow cyan; Play starts `fortnite-rs` offline (no matchmaking).
+- Cost on this PC: preload 28 s before the hand-off; the background skin builder decodes 1,050 MiB of textures for 6 of 30 outfits
+  against a 768 MiB GPU budget. That budget and the load time are the first things the potato preset has to cut.
+
+## Claude: webport 27126bbdd7ca published (2026-11-13)
+
+- Squashed chest on the unarmed crouch walk fixed (a spine bone was shortened), lobby exposure -0.2 EV (mean abs luminance error vs the
+  Windows lobby 14.4 -> 13.3). Tests per the sessions: engine 429, frontend 163. Live on retrora.org and retrora.lol; rollback
+  `/opt/retrora-server/backups/lobby-ui-27126bbdd7ca/play` (115830a1f708). Server fixes in `webmatch.rs` still not deployed.
+- Open: jog start/stop, aim offset, other-family sprints; online repro of vanishing pieces/trees, grid, floor-fall (`qa/probe-online.mjs`
+  is the start); locker, pad glow, rim light, Match Type block; Winterfest centre-island demo (`winterfest_heightfield.rs` is the start).
+- Run one session at a time: four at once exhausted the usage limits twice.
+- (2026-11-13, later) Owner: the Model Maker is "too blocky ... make a minecraft fortnite skin". New preset `modeler::pixel_pal`
+  ("Pixel Pal"): an original block-game-style outfit (own colours and face, not Minecraft's Steve): every part a rigid textured
+  box on its bone (`bend: false`), 8x8 pixel textures made in code (`modeler::pixels`): a face plate with copper hair and green
+  eyes, a mustard shirt with a stripe, plum trousers, brown boots. `RETRORA_CREATOR_PRESET=pixelpal`. Pack in
+  `dist\packs\PixelPal.zip` (+ project, icon). Creator 58 passed; captured standing.
