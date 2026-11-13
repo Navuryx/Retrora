@@ -173,14 +173,14 @@ impl Model {
 }
 
 /// The colour texture a material draws with: its own or its parents' diffuse parameter (`retrora_web::materials::resolve`).
-fn diffuse_of(paks: &Paks, material: &str) -> Option<String> {
+pub(crate) fn diffuse_of(paks: &Paks, material: &str) -> Option<String> {
     match materials::resolve(material, |p| Some(paks.package(p).and_then(|pkg| materials::read(&pkg)))) {
         Chain::Ready(surface) => surface.diffuse,
         Chain::Need(_) => None,
     }
 }
 
-fn texture(paks: &Paks, path: &str) -> Option<Image> {
+pub(crate) fn texture(paks: &Paks, path: &str) -> Option<Image> {
     let pkg = paks.package(path)?;
     let (w, h, rgba) = retrora_web::scene::decode_texture_max(&pkg, MAX_SIDE)?;
     let img = Image { w: w as usize, h: h as usize, rgba };

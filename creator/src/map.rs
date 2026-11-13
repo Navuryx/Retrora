@@ -715,7 +715,7 @@ pub struct MapMaker {
     /// The build's paks, opened when a game prop is first drawn; each game prop's shape once read (None: it does not read).
     paks: Option<crate::paks::Paks>,
     looked_for_paks: bool,
-    asset_shapes: std::collections::HashMap<String, Option<Shape>>,
+    asset_shapes: std::collections::HashMap<String, Option<Vec<Shape>>>,
     strength: f32,
     /// The height a flatten stroke started at.
     flat_to: f32,
@@ -756,17 +756,45 @@ impl Default for MapMaker {
     }
 }
 
-/// A static mesh package from the build as one grey shape standing on its own origin, as a game prop is placed.
-pub fn asset_shape(paks: &crate::paks::Paks, path: &str) -> Option<Shape> {
+/// A static mesh package from the build as shapes standing on its own origin, as a game prop is placed: one per section, each
+/// painted with its material's colour texture from the build (grey where a material has none it can read).
+pub fn asset_shape(paks: &crate::paks::Paks, path: &str) -> Option<Vec<Shape>> {
     let pkg = paks.package(path)?;
     let mesh = retrora_web::mesh::read(&pkg)?;
     let m = crate::viewer::to_mesh(&mesh.positions, &mesh.normals, &mesh.indices, false);
     if m.indices.is_empty() {
         return None;
     }
-    let part = crate::import::Part { name: path.rsplit('/').next().unwrap_or(path).into(), color: [176, 176, 184], positions: m.positions, indices: m.indices, uvs: Vec::new(), texture: None };
+    let uvs: Vec<[f32; 2]> = mesh.uvs.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+    let name = path.rsplit('/').next().unwrap_or(path).to_string();
+    let mut parts = Vec::new();
+    for section in &mesh.sections {
+        let first = section.first_index as usize;
+        let Some(indices) = mesh.indices.get(first..first + section.triangles as usize * 3) else { continue };
+        if indices.iter().any(|&i| i as usize >= m.positions.len()) {
+            continue;
+        }
+        let picture = mesh
+            .material_paths
+            .get(section.material.max(0) as usize)
+            .and_then(|material| crate::skin::diffuse_of(paks, material))
+            .and_then(|texture| crate::skin::texture(paks, &texture))
+            .filter(|_| uvs.len() == m.positions.len());
+        // Every section keeps all of the mesh's vertices, so they place and scale alike; each draws only its own triangles.
+        parts.push(crate::import::Part {
+            name: format!("{name} {}", parts.len() + 1),
+            color: if picture.is_some() { [255, 255, 255] } else { [176, 176, 184] },
+            positions: m.positions.clone(),
+            indices: indices.to_vec(),
+            uvs: if picture.is_some() { uvs.clone() } else { Vec::new() },
+            texture: picture,
+        });
+    }
+    if parts.is_empty() {
+        parts.push(crate::import::Part { name, color: [176, 176, 184], positions: m.positions, indices: m.indices, uvs: Vec::new(), texture: None });
+    }
     // Kept where the mesh puts itself (its own origin is the spot it stands on).
-    modeler::shapes_from(&[part], false, false).into_iter().next()
+    Some(modeler::shapes_from(&parts, false, false))
 }
 
 impl MapMaker {
@@ -789,7 +817,7 @@ impl MapMaker {
     }
 
     /// A game prop's shape, read from the build the first time it is wanted.
-    fn asset_local(&mut self, path: &str) -> Option<Shape> {
+    fn asset_local(&mut self, path: &str) -> Option<Vec<Shape>> {
         if !self.looked_for_paks {
             self.looked_for_paks = true;
             self.paks = crate::paks::find_181().and_then(|f| crate::paks::Paks::open(&f).ok());
@@ -1065,7 +1093,7 @@ impl MapMaker {
                 let drawn = match &item.what {
                     // A game prop is drawn as a prop of its one shape, read from the build.
                     What::Asset { path } => match self.asset_local(path) {
-                        Some(shape) => Item { what: What::Prop { shapes: vec![shape] }, ..item.clone() }.shapes(),
+                        Some(shapes) => Item { what: What::Prop { shapes }, ..item.clone() }.shapes(),
                         None => Vec::new(),
                     },
                     _ => item.shapes(),
@@ -1546,10 +1574,14 @@ mod tests {
     fn a_real_game_prop_reads_as_one_standing_shape() {
         let Some(folder) = crate::paks::find_181() else { return };
         let paks = crate::paks::Paks::open(&folder).unwrap();
-        let shape = asset_shape(&paks, "abilities/player/constructor/actives/decoy/meshes/constr_decoy").expect("the decoy mesh reads");
-        let m = modeler::mesh(&shape);
-        assert!(m.indices.len() / 3 > 1000);
+        let shapes = asset_shape(&paks, "abilities/player/constructor/actives/decoy/meshes/constr_decoy").expect("the decoy mesh reads");
+        let triangles: usize = shapes.iter().map(|s| modeler::mesh(s).indices.len() / 3).sum();
+        assert!(triangles > 1000, "{triangles}");
+        let m = modeler::mesh(&shapes[0]);
         assert!(m.positions.iter().map(|p| p[2]).fold(f32::MAX, f32::min).abs() < 50.0, "it stands near its origin");
+        // Its sections are painted from the build.
+        assert!(shapes.iter().any(|s| s.texture.is_some()), "no section found its texture");
+        println!("{} sections, {} textured, {triangles} triangles", shapes.len(), shapes.iter().filter(|s| s.texture.is_some()).count());
     }
 
     #[test]

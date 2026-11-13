@@ -9729,3 +9729,106 @@ which the schedule's `CalendarEventTag` probably needs for the Winterfest tab to
   original stand-in. New emote preset `emote::block_bop` ("Block Bop"): straight arms swing forward and back in turn, legs step
   with them, two bounces a loop, head bob (1.2 s). `RETRORA_CREATOR_EMOTE=bop`. Pack `dist\packs\BlockBop.zip` (+ project),
   written by `write_cold_block_and_hop_off`. Creator 59 passed; captured on Pixel Pal at 0 s and 0.6 s (arms swapped).
+- **Checks, 2026-11-13:** Android 1.0.2 APKs are v2-signed with the Retrora key (versionCode 3, min SDK 24, target 35); logcat
+  shows no crash. The CI's first screenshot (`account.png`, 45 s after a cold start) is blank, but the next one shows the same
+  portal page rendering in the app, and the portal renders at phone size in a browser. Most likely the emulator's first WebView
+  start; if a real phone shows a blank first screen, look there first. The Linux build could not be run here: Docker Desktop is
+  not running and the only WSL distro is docker-desktop. The leftover GitHub build repositories are all deleted.
+
+## Claude: Roblox 2016, the join-script signature is confirmed (2026-11-13, later)
+
+- Real client runs with the three framings: **plain text + big-endian RSA-SHA1 signature (the default) is accepted**: no `GameStartFailureJoinScript`. `RBX2016_SIG=le` (reversed signature) is rejected with `GameStartFailureJoinScript` and the player stays up with no dump. (`crlf` variants not isolated, the first loop's logs were mixed; not needed since plain works.) This corrects my earlier note "not proven".
+- After the accepted script the player still dies about 0.3 s later: a deliberate crash-reporter dump (C++ exception 0xE06D7363 on the CrashReporter watcher thread, text `INFO: StartProcessException...`). Not an access violation. The cause is somewhere after join-script parsing; candidates: a missing/wrong join-script field (field set is a guess), no game server on 127.0.0.1:53640, or the CoreGui failure (`Color3.fromRGB is not yet enabled`).
+- The player makes no request to any other host or to ports 80/443 (probe: 80 cannot be bound without admin here, 443 saw no connection), so the fast-flag fetch (`Setting/QuietGet/%s` on a `clientsettings` host) did not run before the crash.
+- Next: run RCCService 0.271.1.32426 for place 1 so `MachineAddress:ServerPort` is real, and vary one join-script field at a time against the dump.
+
+### Season 1 inside Retrora.ipa: ready, blocked by GitHub billing (Platforms chat, 2026-11-13)
+
+- `ios/remake/make-ios-lib.sh` + `ios/remake/ios_entry.rs`: turn a remake checkout (pinned d61109b) into one static library: fn-app +
+  fn-export as a module, wgpu `metal`, C entry `retrora_s1_main(paks_dir)`. First start exports the 13 assets on the phone
+  (`Documents/RemakeAssets`, ~8 MB) from the downloaded paks, then runs the game. Retrora never ships Epic files.
+  **Compiles on Windows** (`fn_app.lib`, 30 MB, E:\Retrora\cargo\fortnite-rust-lib). Not yet compiled for aarch64-apple-ios.
+- Swift: `ios/Retrora/main.swift` (new, replaces `@main`): Play sets `launchSeason1` and closes Retrora (winit needs to own the
+  UIKit start, once per process); the next start runs the game. The flag is cleared first so a crash cannot trap the app.
+- `ios/ci/ios.yml`: builds the library for aarch64-apple-ios, links it with -force_load + Metal/QuartzCore/audio frameworks, checks
+  `nm` shows `retrora_s1_main`.
+- **Not built:** GitHub would not start the macOS job on HitBoyXx23-dev: "recent account payments have failed or your spending limit
+  needs to be increased". The owner fixes billing (or picks another account with RETRORA_IOS_GH_USER), then `tools\build-ios.ps1`.
+- Still to do after that: touch controls (the remake reads keyboard/mouse/gamepad only; a Bluetooth controller should work via
+  gilrs/GameController), the island (the remake shows a test field), memory on device.
+
+### Rust chat: step 3 started, the engine choice and the OpenGL fallback (2026-11-13)
+
+- **Engine choice** written in `docs/native-1.8.1-plan.md` ("step 3, which engine wins"): the remake wins paks, lobby and menus, character,
+  animation, movement, audio, HUD; `retrora_web` keeps the island, match rules, bots, building and the online join (the remake has
+  none of those). `Retrora181.exe` = the remake's lobby in front of the `retrora_web` match, then the remake's character and movement
+  move into the match part by part.
+- **OpenGL fallback in the remake** (for GPUs with no DX12 / Vulkan driver, Intel HD 4000 class):
+  - `fortnite-rust/Cargo.toml`: wgpu gets `gles`. `fn-render` `gpu.rs`: `FN_BACKEND=gl` forces it; `fallback_backends()` +
+    `Gpu::create_instance_with`. `fn-app` `gfx.rs`: no DX12/Vulkan adapter -> a new instance and surface on GL (not when `FN_BACKEND`
+    is forced).
+  - `fn-render` `post.wgsl` / `volfog.wgsl` (+ their layouts in `renderer.rs`, `volfog.rs`): scene depth read as an unfilterable float
+    texture (`texture_2d<f32>`), since GLSL cannot `textureLoad` a depth texture.
+  - `fn-app` `lobby_scene.rs`: on GL a material with more than 16 textures (with group 3's two) is skipped (wgpu-hal gles panics past
+    16 slots); on GL the translucent materials sample a copy of the depth taken after the opaque pass (GL has no read-only depth
+    attachment, which made every frame fail validation and the scene black).
+- **Results on this PC (RTX 2060), smoke script 1280x720**: Vulkan 352 fps median, DX12 207, **GL 31** (25 ms median, p99 196 ms).
+  Same picture on all three. Lobby session: 0 wgpu errors on GL and Vulkan, runs to the end on both.
+- **Open on GL**: the lobby's 3D scene shows a **white area in 64-pixel blocks** over the middle of the screen (UI fine on top). Not
+  bloom, not the translucent pass, not the depth copy (each switched off in turn): opaque-pass output, likely a shader giving
+  NaN/Inf on GL. Needs a frame capture (RenderDoc) of `lobby scene`. GL is 10x slower than Vulkan even on a fast GPU, so the low
+  preset matters more than the backend.
+- Tests: `fn-render` lib 80/81 (the failure, `volfog::tests::uniform_block_is_vec4_aligned_and_wgsl_mirrors_it`, is pre-existing: it
+  looks for `}\n` and the shaders have CRLF line endings). `fn-app` 217/218 with `FN_TEST_ROOT=<1.8.1 FortniteGame>` (the failure,
+  `ads::tests::sniper_ads_...`, is a look-rate tolerance on 1.8.1 data, 0.59966 vs 0.6, code not touched here). Without
+  `FN_TEST_ROOT` 11 fn-app tests stop at "set FN_TEST_ROOT".
+
+## 2026-11-13 ChatGPT: Retrora Hybrid development setup
+
+- New isolated project: retrora-hybrid-setup/. No existing launcher, server, platform, or webport source was edited.
+- Includes a browser interface with Official Epic, Retrora, and Local selections; Epic authorization-code sign-in; isolated local catalog profiles and equip; Windows per-user setup scripts and a portable ZIP. Requires Node.js 22 or newer.
+- Live Epic login was not run. The previously shared client secret was not saved or used. Configure a rotated secret on the backend and register its exact callback before testing login.
+- This is a foundation, not a working current-Fortnite hybrid. No DLL, current-build patch, client launch, official cosmetic unlock, party visibility, or console integration is implemented. Launch API returns a clear failure rather than reporting success.
+- The linked sudialerro9m/hybrid source only submits sample items to an assumed unlock endpoint; it supplies no patch implementation. Argon states it is discontinued and redirects to a private server.
+- Windows/server owners: current-client integration would require changes in your owned launch and server paths. This project does not modify them or claim latest-client compatibility.
+- Validation: 11 Hybrid tests passed with simulated Epic responses, interface rendered in the browser, setup copied into a workspace-only test directory, ZIP contents checked for credential exclusion. Required launcher suite: 573 passed, 34 ignored. Server suite: 644 passed, 3 ignored, plus 2 passed. Local-network restrictions caused the initial suite failures; reruns with localhost access passed.
+
+## 2026-11-13 ChatGPT: Hybrid-only website and native EXE
+
+- Owner authorized only the Hybrid website area. Added deploy/site/hybrid/index.html and published https://retrora.org/hybrid/ . No main download page, nginx configuration, existing platform files, or services were changed.
+- Built retrora-hybrid-setup/release/Retrora-Hybrid-Setup.exe, a Windows x64 .NET Framework installer with the installed Node.js v24.18.1 runtime embedded. Includes the official matching Node.js license; requires no separate Node install. Unsigned development build.
+- Native installer creates a per-user app directory and desktop shortcut, starts only its own local service, opens the browser, and stops its child service on close. Existing .env and catalog data in the user root are preserved. No credentials are bundled.
+- Published the EXE and hybrid-release.json only under /downloads/hybrid/0.1.0/ . Uploaded EXE SHA-256 verified before promotion: 7fd8adefc149a3e45acb8bfa9ee3c35524cf6ca5f92bbb3981c08fda4ce65a55. File size 35710976 bytes. Publisher script is retrora-hybrid-setup/publish-hybrid.ps1; it changes only the two Hybrid directories and retains prior files on overwrite.
+- Verification: embedded payload hash and allowlist, extraction, bundled-node hash, native configuration reader and readiness check, extracted HTTP service, all 11 Hybrid tests, rendered live website. Public EXE ranged GET returned 206 and MZ magic; public manifest size/checksum matched the local release. Native installer GUI installation/shortcut interaction was not exercised end to end. Shared Rust source unchanged; its suites were green in the preceding Hybrid turn.
+- Owner says the intended Fortnite build is 43.10 on another PC. Epic publishes 43.10 release notes, but no target binaries were available here. No Fortnite DLL patcher, current-client integration, official cosmetic unlock, or party visibility has been implemented or verified. Website and installer disclose this explicitly. The request to make Fortnite patching work remains incomplete.
+
+## 2026-11-13 ChatGPT: Match Hybrid to the main website
+
+- Restyled /hybrid/ to match the live main website: same logo asset, colors, type, layout width, square panels, blue buttons, sticky navigation, hero gradients, and responsive navigation. Shared Hybrid-only styles live at deploy/site/hybrid/site.css.
+- Found the existing live /hybrid-downloads page and /downloads/retrora-hybrid-setup.exe (85090816 bytes). Imported its current page to deploy/site/hybrid-downloads.html, preserved its existing Windows installer link and platform cards, matched its styling, and added links back to Hybrid home. The separate 0.1.0 development installer stays in its own clearly labeled preview section; no binaries changed.
+- Published only hybrid/index.html, hybrid/site.css, and hybrid-downloads.html, retaining server backups. Added publish-hybrid-pages.ps1 for page-only publication and updated publish-hybrid.ps1 to include the shared styles/download page on future releases. The page publisher checked the live downloads-page hash before upload and before promotion to avoid overwriting concurrent edits.
+- Verified HTML links/anchors and installer-link preservation, PowerShell syntax, rendered responsive pages, and live navigation from /hybrid/ to /hybrid-downloads. Both pages and shared CSS return 200; both installer URLs return MZ executable magic on ranged GET.
+- Main-site live hashes before and after match: index.html 9903f6fa28efc1d98064c7715e320aea58fcbc26defb61d670292304b769e220; downloads.html 8ad35d609ca36073b47c4fe88f6488fb01d2fa0f409302d3ccb7487c4b1fbfbd. No main-site source, nginx config, applications, or services were modified. No application test suites rerun for this HTML/CSS-only change.
+
+## 2026-11-13 ChatGPT: Research and private profile backend 0.2.0
+
+- Inspected the supplied GitHub source clones under retrora-hybrid-setup/.qa/references. Both sample Rust projects only post sample cosmetic requests to an assumed unlock URL. Argon contains historical hooks and a private redirect; its cloned commit is 5a25726b2538645c06e752127592e7fd38fee607 (2022-08-04).
+- Broader research found the actual EZFNDEV/Sinum request redirector, archived EZFNDEV/FortniteLauncher, and EZFNDEV/FNPrivateServer (README/release-only repository). None established Fortnite 43.10 runtime support. The examined launcher includes bypass work excluded by this repo. No third-party patcher code was copied or executed; new backend code is original.
+- Added mcp-profile.mjs with private athena profile queries, EquipBattleRoyaleCustomization, SetItemFavoriteStatusBatch, and MarkItemSeen. Requests validate ownership, slot types/indexes, batch inputs, and revisions. Unknown operations return 501; stale mutations return 409. These are implemented private-backend operations, not proof of game-client compatibility.
+- Added scoped private-client sessions: POST /api/local/client-session requires the launcher cookie and CSRF. Returned private bearer token is bound to one account, expires within an hour, rotates on replacement, and is invalidated on logout/session rotation. Profile commands use /fortnite/api/game/v2/profile/{accountId}/client/{operation}?profileId=athena&rvn={revision}. This does not produce Epic tokens or contact Epic Fortnite services.
+- Added cosmetic-catalog.mjs and npm run sync-catalog. Retrieved the public Fortnite-API Battle Royale catalog; imported all 16842 records across its 18 backend categories with zero skipped, including shoes, companions, sprays, toys, emojis, and banner tokens. Bundled default-catalog.json is validated at startup; a user catalog.json overrides it. UI credits Fortnite-API. Cosmetics are definitions only, not game assets or Epic account entitlements. Modern in-game loadout operations and cosmetic variants remain unimplemented.
+- Built and published the 0.2.0 development installer at /downloads/hybrid/0.2.0/Retrora-Hybrid-Setup.exe. Size 35987968; SHA-256 ef0ff1ed9c176d6e3a3fd1fe4babc263d210e8a88f3fa3f6878069f02c84ba7d. Updated only Hybrid pages and preview references, preserving the original Windows installer and 0.1.0 release. Public manifest explicitly says fortnitePatching=false.
+- Verification: 21 tests passed, including authenticated HTTP profile commands, wrong-account/token/expiry/revocation checks, atomic batch validation, stale revisions, and full-catalog service startup. Native EXE payload verification, extraction, version resource, readiness, and default-catalog count passed. Browser search and local equip passed against the extracted package. Published manifest, ranged MZ download, remote checksum, and both installer links passed. Main-site page hashes unchanged. Shared Rust code was not modified or retested.
+- Original requested current-Fortnite patching and official party-visible cosmetics remain incomplete. No target 43.10 binaries were available; no DLL integration, anti-cheat bypass, official-server modification, or real Fortnite test was performed. All profiles remain in memory and reset on shutdown.
+
+### Retrora.ipa 1.2.0 with Season 1 built (Platforms chat, 2026-11-13)
+
+Built under Navuryx (HitBoyXx23-dev's Actions are blocked by billing): `dist\Retrora.ipa`, 5,819,224 bytes (was 1,067,477 without the
+remake). The remake (d61109b + ios/remake) compiled for aarch64-apple-ios and linked; the CI `nm` check found `retrora_s1_main`.
+Temporary repo deleted. **Not run on a device yet**: first real test is sideloading it, downloading Season 1 in Browse, Play,
+reopen. Expected gaps: no touch controls (use a Bluetooth controller), test field instead of the island.
+- (2026-11-13, later) Textured game props: `map::asset_shape` now returns one shape per mesh section, each painted with its
+  material's colour texture from the player's build (`skin::diffuse_of` and `skin::texture`, now `pub(crate)`), grey where a
+  material has none it can read. Every section keeps all the mesh's vertices so they place alike. Still drawn from the build and
+  never exported. Creator 59 passed; the ignored real test finds the 1.8.1 decoy's one section textured (15,653 triangles);
+  captured on the lobby stage in the Editor.
