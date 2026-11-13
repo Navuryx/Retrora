@@ -9832,3 +9832,25 @@ reopen. Expected gaps: no touch controls (use a Bluetooth controller), test fiel
   material has none it can read. Every section keeps all the mesh's vertices so they place alike. Still drawn from the build and
   never exported. Creator 59 passed; the ignored real test finds the 1.8.1 decoy's one section textured (15,653 triangles);
   captured on the lobby stage in the Editor.
+
+## 2026-11-13 ChatGPT: Owner-supplied EZFN MSI static inspection
+
+- Owner supplied C:/Users/hitbo/Downloads/EZFN-Hybrid-Setup.msi. Inspected with Windows Installer read-only database queries and 7-Zip extraction, never msiexec installation or administrative extraction. MSI/app/custom actions and driver were not executed or loaded. Extracted reference files remain ignored under retrora-hybrid-setup/.qa/ezfn-msi-1.1.12/.
+- MSI identifies itself as EZFN Hybrid 1.1.12, manufacturer EZFN, with ALLUSERS=1; SHA-256 d5f6e883da09822b88edbb82273bc9e6a9fab9d827f5afd0ba50bd45d385bfe7. Metadata does not authenticate its origin. The MSI and hybrid.exe are unsigned. WinDivert64.sys has a valid Authenticode signature; this is not a verdict on the overall package.
+- Five payload files: hybrid.exe (20854784 bytes), WinDivert.dll (47616), WinDivert64.sys (94144), THIRD_PARTY_NOTICES.txt (2990923), and THIRD_PARTY_SOURCES.zip (191044). The source ZIP contains only WinDivert-2.2.2-Source.zip, not the Hybrid application's source.
+- hybrid.exe is native Windows x64, not a managed .NET assembly. Its import table directly uses WinDivertOpen/Recv/Send/Shutdown/Close and checksum calculation. It also contains Rustls, rcgen, Tokio, Tauri-related markers and certificate-store APIs. Strings reference EZFN configuration/backend domains and Epic account-service hosts. Strings alone do not establish actual runtime behavior, TLS handling, or current-game compatibility.
+- This is evidence for investigating a packet-redirection/proxy architecture rather than assuming a game-injected DLL is the only option. The earlier claim that exact game memory layouts were the sole way to progress was too narrow. No source from this proprietary app was copied into Retrora, and no new product build or publication was made from this inspection.
+- Installer includes a DownloadAndInvokeBootstrapper custom action and a LaunchApplication action, reinforcing that administrative MSI extraction is not an inert inspection method. Installation, driver loading, certificate-store changes, live traffic capture, and Epic login were not attempted.
+- **Linux run, 2026-11-13 (Ubuntu 24.04 in WSL, Docker Desktop's engine hung again):** `Retrora-linux-x86_64.tar.gz` unpacks
+  with the right modes; the launcher links only libc, libm, libdl, libpthread. `retrora-server` starts (listens on
+  127.0.0.1:8787) and `/api/v1/auth/register` and `/login` both work with a throwaway account. The launcher opens its window
+  ("Retrora by Navuryx") under WSLg and runs until stopped. Without a GPU driver Mesa prints EGL / ZINK warnings, but the window
+  still opens; with `LIBGL_ALWAYS_SOFTWARE=1` it runs with no errors. Not checked: what the window shows (WSLg windows could not
+  be captured), installing a build, Proton / Wine launch, a real Steam Deck.
+- (2026-11-13, later) Owner: "Smoother Model Maker". `Shape.round` (0 to 0.5, saved only when set): a box's or cylinder's points
+  move onto the shell `round` away from a smaller inner box or cylinder (`modeler::rounded`, in the unit box before the taper),
+  then coinciding points are joined so normals shade smoothly over edges and corners. "roundness" slider for boxes and
+  cylinders. The plain body's and `rig::fitted_body`'s boxes (belly, chest, hips, feet) are 0.3, so every outfit built on them
+  (Knight, Ronin, Cold Block) is rounded; Pixel Pal stays sharp. Packs in `dist\packs` rewritten. Creator 60 passed (new: a
+  10 cm cube rounded by 3 cm is about 792 cm3 against the 804 of a true rounded cube, keeps flat face middles, loses its corners,
+  has fewer joined points; spheres untouched; Pixel Pal sharp). Captured Cold Block and the plain body.

@@ -440,6 +440,12 @@ pub fn fitted_body(skeleton: &Skeleton) -> Vec<Shape> {
         s.bone = Some("foot_r".into());
         out.push(s);
     }
+    // Soft edges on the boxes (belly, chest, hips, feet), so the body reads rounded, not blocky.
+    for s in &mut out {
+        if s.kind == Kind::Box {
+            s.round = 0.3;
+        }
+    }
     out
 }
 

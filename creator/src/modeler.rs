@@ -79,6 +79,13 @@ pub struct Shape {
     /// A picture on the shape, tinted by `color` (white shows it as it is).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texture: Option<std::sync::Arc<Texture>>,
+    /// How rounded a box's or cylinder's edges and corners are: 0 sharp, 0.5 as round as it can be (a share of the unit box).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub round: f32,
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
 }
 
 /// A picture painted on a shape, at most 1024 a side. Saved in the project as a base64 PNG; compared by a hash of its pixels.
@@ -211,7 +218,7 @@ fn segments() -> u32 {
 
 impl Shape {
     pub fn new(kind: Kind, name: &str, position: [f32; 3], size: [f32; 3], color: [u8; 3]) -> Shape {
-        Shape { name: name.into(), kind, position, rotation: [0.0; 3], size, taper: 1.0, color, glow: false, mirror: false, segments: segments(), bone: None, bend: true, model: None, texture: None }
+        Shape { name: name.into(), kind, position, rotation: [0.0; 3], size, taper: 1.0, color, glow: false, mirror: false, segments: segments(), bone: None, bend: true, model: None, texture: None, round: 0.0 }
     }
 
     pub fn turned(mut self, rotation: [f32; 3]) -> Shape {
@@ -306,7 +313,51 @@ const LENGTH_ROWS: usize = 8;
 
 /// The shape's outline in a unit box (-0.5 to 0.5 each way): positions, texture coordinates and triangles, wound outward. A
 /// texture covers each flat face of a box or wedge once, wraps once round a sphere, cylinder, cone or ring, and lies flat on caps.
-fn unit(kind: Kind, segments: u32, taper: f32) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
+/// Rounds a box's or a cylinder's points in the unit box: each point moves to the shell `round` away from a smaller inner box
+/// (or inner cylinder), so flat faces stay flat and edges and corners become curves; then points that now coincide (the faces'
+/// shared edges) are joined, so the shading runs smoothly over them.
+fn rounded(kind: Kind, round: f32, p: &mut Vec<[f32; 3]>, uv: &mut Vec<[f32; 2]>, t: &mut [u32]) {
+    let r = round.clamp(0.0, 0.5);
+    if r <= 1e-4 || !matches!(kind, Kind::Box | Kind::Cylinder) {
+        return;
+    }
+    let inner = 0.5 - r;
+    for v in p.iter_mut() {
+        let core = match kind {
+            Kind::Box => v.map(|c| c.clamp(-inner, inner)),
+            _ => {
+                let radial = (v[0] * v[0] + v[1] * v[1]).sqrt();
+                let k = if radial > inner { inner / radial } else { 1.0 };
+                [v[0] * k, v[1] * k, v[2].clamp(-inner, inner)]
+            }
+        };
+        let d = [v[0] - core[0], v[1] - core[1], v[2] - core[2]];
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if len > 1e-6 {
+            *v = [core[0] + d[0] / len * r, core[1] + d[1] / len * r, core[2] + d[2] / len * r];
+        }
+    }
+    // Join points that are now in the same place.
+    let mut seen: std::collections::HashMap<[i64; 3], u32> = Default::default();
+    let mut remap = Vec::with_capacity(p.len());
+    let (mut np, mut nuv) = (Vec::new(), Vec::new());
+    for (i, v) in p.iter().enumerate() {
+        let key = v.map(|c| (c * 100_000.0).round() as i64);
+        let k = *seen.entry(key).or_insert_with(|| {
+            np.push(*v);
+            nuv.push(uv[i]);
+            np.len() as u32 - 1
+        });
+        remap.push(k);
+    }
+    for i in t.iter_mut() {
+        *i = remap[*i as usize];
+    }
+    *p = np;
+    *uv = nuv;
+}
+
+fn unit(kind: Kind, segments: u32, taper: f32, round: f32) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
     let n = segments.clamp(6, 64) as usize;
     let mut p: Vec<[f32; 3]> = Vec::new();
     let mut uv: Vec<[f32; 2]> = Vec::new();
@@ -457,6 +508,7 @@ fn unit(kind: Kind, segments: u32, taper: f32) -> (Vec<[f32; 3]>, Vec<[f32; 2]>,
         // Its own triangles come with it (`mesh`).
         Kind::Imported => {}
     }
+    rounded(kind, round, &mut p, &mut uv, &mut t);
     apply_taper(&mut p, taper);
     // Wind every triangle outward: away from the middle (a ring: away from its tube's centre line).
     let inside = |v: [f32; 3]| match kind {
@@ -518,7 +570,7 @@ pub fn mesh(shape: &Shape) -> Mesh {
             (p, uv, model.indices.clone())
         }
         (Kind::Imported, None) => (Vec::new(), Vec::new(), Vec::new()),
-        _ => unit(shape.kind, shape.segments, shape.taper),
+        _ => unit(shape.kind, shape.segments, shape.taper, shape.round),
     };
     let m = rotation(shape.rotation);
     let s = shape.size;
@@ -565,14 +617,14 @@ pub fn body() -> Vec<Shape> {
     vec![
         Shape::new(Kind::Sphere, "Head", [0.0, 0.0, 164.0], [23.0, 21.0, 27.0], SKIN),
         Shape::new(Kind::Cylinder, "Neck", [0.0, 0.0, 148.0], [11.0, 11.0, 10.0], SKIN),
-        Shape::new(Kind::Box, "Chest", [0.0, 0.0, 126.0], [24.0, 36.0, 36.0], [70, 110, 170]).tapered(1.15),
-        Shape::new(Kind::Box, "Hips", [0.0, 0.0, 99.0], [22.0, 33.0, 20.0], [60, 60, 70]),
+        Shape { round: 0.3, ..Shape::new(Kind::Box, "Chest", [0.0, 0.0, 126.0], [24.0, 36.0, 36.0], [70, 110, 170]).tapered(1.15) },
+        Shape { round: 0.3, ..Shape::new(Kind::Box, "Hips", [0.0, 0.0, 99.0], [22.0, 33.0, 20.0], [60, 60, 70]) },
         Shape::new(Kind::Cylinder, "Upper arm", [0.0, 25.0, 126.0], [10.0, 10.0, 30.0], [70, 110, 170]).turned([-12.0, 0.0, 0.0]).tapered(0.9).mirrored(),
         Shape::new(Kind::Cylinder, "Forearm", [0.0, 29.0, 99.0], [9.0, 9.0, 28.0], SKIN).turned([-8.0, 0.0, 0.0]).tapered(1.2).mirrored(),
         Shape::new(Kind::Sphere, "Hand", [0.0, 31.0, 80.0], [8.0, 6.0, 11.0], SKIN).mirrored(),
         Shape::new(Kind::Cylinder, "Thigh", [0.0, 9.5, 72.0], [15.0, 15.0, 36.0], [60, 60, 70]).tapered(1.2).mirrored(),
         Shape::new(Kind::Cylinder, "Shin", [0.0, 9.5, 34.0], [11.0, 11.0, 38.0], [60, 60, 70]).tapered(1.25).mirrored(),
-        Shape::new(Kind::Box, "Foot", [5.0, 9.5, 5.0], [26.0, 11.0, 10.0], [40, 34, 30]).mirrored(),
+        Shape { round: 0.3, ..Shape::new(Kind::Box, "Foot", [5.0, 9.5, 5.0], [26.0, 11.0, 10.0], [40, 34, 30]).mirrored() },
     ]
 }
 
@@ -1802,6 +1854,9 @@ impl Modeler {
                 });
             }
             changed |= ui.add(egui::Slider::new(&mut s.taper, 0.0..=2.0).text("taper (top width)")).changed();
+            if matches!(s.kind, Kind::Box | Kind::Cylinder) {
+                changed |= ui.add(egui::Slider::new(&mut s.round, 0.0..=0.5).text("roundness")).on_hover_text("Rounds the edges and corners, and shades smoothly over them. 0 is sharp.").changed();
+            }
             if s.kind.round() {
                 changed |= ui.add(egui::Slider::new(&mut s.segments, 6..=48).text("smoothness")).changed();
             }
@@ -2416,6 +2471,32 @@ mod tests {
         let project = Project { format: PROJECT_FORMAT, name: "Cold Block".into(), kind: "outfit".into(), rig: true, smooth: smooth(), shapes };
         let (meta, files) = pack_files(&project, Some((&skeleton, 8.0)), "", "rare", &Image::solid(64, 64, [0, 0, 0, 0])).unwrap();
         assert!(pack::check(&meta, &files).is_empty(), "{:?}", pack::check(&meta, &files));
+    }
+
+    #[test]
+    fn a_rounded_box_loses_its_corners_but_keeps_its_faces() {
+        let sharp = Shape::new(Kind::Box, "b", [0.0; 3], [10.0, 10.0, 10.0], [0, 0, 0]);
+        let soft = Shape { round: 0.3, ..sharp.clone() };
+        let (ms, mr) = (mesh(&sharp), mesh(&soft));
+        let volume = |m: &Mesh| -> f32 { m.indices.chunks_exact(3).map(|t| dot(m.positions[t[0] as usize], cross(m.positions[t[1] as usize], m.positions[t[2] as usize])) / 6.0).sum() };
+        // Smaller than the cube (the corners are gone) but most of it, and still facing out.
+        assert!((volume(&ms) - 1000.0).abs() < 1.0);
+        // A 10 cm cube rounded by 3 cm: a 4 cm core, slabs on the faces, quarter cylinders on the edges and a sphere's worth at the
+        // corners, about 804 cm3 (a little less, as the curves are facets).
+        assert!(volume(&mr) > 770.0 && volume(&mr) < 805.0, "{}", volume(&mr));
+        // No point reaches the cube's corner any more; the middle of each face is still flat on it.
+        let far = mr.positions.iter().map(|p| dot(*p, *p).sqrt()).fold(0.0, f32::max);
+        assert!(far < 3f32.sqrt() * 5.0 - 0.5, "{far}");
+        assert!(mr.positions.iter().any(|p| (p[0] - 5.0).abs() < 1e-3 && p[1].abs() < 1e-3 && p[2].abs() < 1e-3));
+        // Joined along its edges: fewer points, and the shading turns smoothly (no normal points straight out of a corner face).
+        assert!(mr.positions.len() < ms.positions.len());
+        assert_eq!(mr.uvs.len(), mr.positions.len());
+        // A rounded cylinder is rounded too; a sphere or a pixel block is untouched.
+        let cyl = Shape { round: 0.2, ..Shape::new(Kind::Cylinder, "c", [0.0; 3], [10.0, 10.0, 10.0], [0, 0, 0]) };
+        assert!(volume(&mesh(&cyl)) > 0.0);
+        let ball = Shape::new(Kind::Sphere, "s", [0.0; 3], [10.0; 3], [0, 0, 0]);
+        assert_eq!(mesh(&Shape { round: 0.3, ..ball.clone() }).positions, mesh(&ball).positions);
+        assert!(pixel_pal(None).iter().all(|s| s.round == 0.0), "Pixel Pal stays blocky");
     }
 
     #[test]
