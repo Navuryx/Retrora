@@ -9660,3 +9660,30 @@ which the schedule's `CalendarEventTag` probably needs for the Winterfest tab to
   beanie, gold chain) and `emote::hop` (preset "Hop Off": crouch and spring with alternating arm pumps, 1 s loop).
   `RETRORA_CREATOR_PRESET=coldblock`, `RETRORA_CREATOR_EMOTE=hop`. Creator 57 passed; release exe captured, screenshots not
   reviewed (usage limit). Private copy updated.
+
+### 2026-11-13, Platforms chat: Android, iOS, macOS on GitHub
+- All three GitHub build scripts stopped on git's CRLF warnings under Windows PowerShell 5.1; fixed (native steps judged by exit code).
+- **Android:** builds. `dist/android/Retrora-Android-1.0.2.apk` + ManualUpdate, emulator screenshots in `dist/android/check`.
+- **iOS:** builds. `dist/Retrora.ipa`, patcher ran OK on a real Fortnite IPA.
+- **macOS:** not yet. Fixed in `tools/build-macos.ps1`: `server\src` was copied nested (`server\src\src`); borrowed files' own
+  `#[path]` lines were not followed (`collision_cache.rs`). Last run failed on `webport/src/bot-policy-v1.json` (an `include_str!`
+  inside a borrowed file); the scan now follows those too, **not yet rerun**. Note: capture this script's output to a file, a
+  throw discards piped output.
+- Not tested on any device. Nothing committed.
+
+### Rust chat: the remake runs on 1.8.1 (2026-11-13, step 2 continued)
+
+- `fortnite-rust/tools/asset-manifest-start.json` now also lists the six sky textures (`fn-render` `sky.rs` `TEXTURES`, read under
+  `assets/sky/`). Seven textures + sky meshes export in 0.9 s. With them the smoke script runs to the end:
+  `fortnite-rs --assets E:\Retrora\fortnite-rust\assets --paks <1.8.1 Paks> --script builtin:smoke --no-vsync`.
+- Result on this PC (RTX 2060 on Vulkan, Ryzen 7 2700, 1280x720, defaults): 880 frames, **380 fps median** (2.58 ms, p99 4.56 ms),
+  CPU work 0.66 ms a frame. 14 captures in `E:\Retrora\fortnite-rust\verification\smoke\`.
+- What the captures show: the real 1.8 soldier and head, pickaxe, idle/jog/sprint/crouch/jump/landing and swing animations, the
+  sky with clouds, shadows, the HUD (health/shield bar, five item slots with the original icons). The world is a **test field**
+  (flat grass, stand-in trees and a rock), not the island; the pickaxe head draws white. Weapons: no hit registration, spread,
+  ADS, effects or sounds yet in this path (the app's own `[arms] MISSING` lines).
+- Not measured yet: a weak GPU (DX12/Vulkan only; no GL fallback), the real island, the lobby (`fortnite-lobby.exe` built, not run).
+  Next: run the lobby binary and look for an island load path; then step 3 (per-part engine choice against `retrora_web`).
+- (2026-11-13, later) Packs written to `dist\packs` (private): `ColdBlock.zip` (outfit, rare, rigged to this PC's 1.8.1
+  skeleton), `ColdBlock.rmodel.json`, its icon; `HopOff.zip` (emote, epic), `HopOff.remote.json`. Made by the ignored test
+  `modeler::tests::write_cold_block_and_hop_off` with an absolute `RETRORA_CREATOR_OUT`.

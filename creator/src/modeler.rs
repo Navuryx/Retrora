@@ -2268,6 +2268,31 @@ mod tests {
         assert!(pack::check(&meta, &files).is_empty(), "{:?}", pack::check(&meta, &files));
     }
 
+    /// Writes Cold Block (project, pack, icon) and the Hop Off emote (pack, project) rigged to this PC's 1.8.1 skeleton into
+    /// `RETRORA_CREATOR_OUT` (an absolute folder).
+    #[test]
+    #[ignore]
+    fn write_cold_block_and_hop_off() {
+        let Some(out) = std::env::var_os("RETRORA_CREATOR_OUT") else { return };
+        let out = std::path::PathBuf::from(out);
+        let paks = crate::paks::Paks::open(&crate::paks::find_181().expect("an installed 1.8.1")).unwrap();
+        let skeleton = crate::rig::Skeleton::read(&paks).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let project = Project { format: PROJECT_FORMAT, name: "Cold Block".into(), kind: "outfit".into(), rig: true, smooth: smooth(), shapes: cold_block(Some(&skeleton)) };
+        let meshes: Vec<(Shape, Mesh)> = project.shapes.iter().map(|s| (s.clone(), mesh(s))).collect();
+        let icon = render(&meshes, None, None, &Camera { yaw: 0.45, pitch: -0.1, reach: 105.0, target: [0.0, 0.0, 100.0] }, 256).image;
+        let (meta, files) = pack_files(&project, Some((&skeleton, project.smooth)), "Puffer, hoodie, cargos and a chain. Built for the cold.", "rare", &icon).unwrap();
+        pack::write(&out.join("ColdBlock.zip"), &meta, &files).unwrap();
+        std::fs::write(out.join("ColdBlock.rmodel.json"), serde_json::to_string_pretty(&project).unwrap()).unwrap();
+        std::fs::write(out.join("ColdBlock-icon.png"), icon.png().unwrap()).unwrap();
+        let emote = crate::emote::hop();
+        let body: Vec<(Shape, Mesh)> = crate::rig::fitted_body(&skeleton).into_iter().map(|s| { let m = mesh(&s); (s, m) }).collect();
+        let emote_icon = render(&body, None, None, &Camera { yaw: 0.3, pitch: -0.1, reach: 110.0, target: [0.0, 0.0, 100.0] }, 256).image;
+        let (meta, files) = crate::emote::pack_files(&emote, &skeleton, "Crouch, spring, repeat.", "epic", &emote_icon, None).unwrap();
+        pack::write(&out.join("HopOff.zip"), &meta, &files).unwrap();
+        std::fs::write(out.join("HopOff.remote.json"), serde_json::to_string_pretty(&emote).unwrap()).unwrap();
+    }
+
     #[test]
     fn cold_block_is_rigged_whole_and_makes_a_valid_pack() {
         let skeleton = crate::rig::tests::skeleton();
