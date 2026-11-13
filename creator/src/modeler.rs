@@ -620,6 +620,72 @@ fn knight(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
 
 /// Nightglass Ronin, an original Retrora outfit: a charcoal coat with split tails and glowing teal trim, a wide travel hat, a teal
 /// scarf, one armoured shoulder, and a katana sheathed at the left hip with a glowing teal edge.
+/// Cold Block, an original Retrora streetwear outfit: a black puffer jacket over a grey hoodie, dark cargo pants with side
+/// pockets, chunky white sneakers, a knit beanie and a chain.
+pub fn cold_block(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
+    const PUFFER: [u8; 3] = [28, 28, 32];
+    const HOODIE: [u8; 3] = [120, 122, 128];
+    const CARGO: [u8; 3] = [44, 46, 40];
+    const SNEAKER: [u8; 3] = [236, 236, 232];
+    const BEANIE: [u8; 3] = [30, 30, 34];
+    const GOLD: [u8; 3] = [212, 172, 70];
+    let mut shapes = base_body(skeleton);
+    let at = |shapes: &[Shape], name: &str, fallback: [f32; 3]| shapes.iter().find(|s| s.name == name).map_or(fallback, |s| s.position);
+    let head = at(&shapes, "Head", [0.0, 0.0, 164.0]);
+    let chest = shapes.iter().find(|s| s.name == "Chest").cloned();
+    let hips = at(&shapes, "Hips", [0.0, 0.0, 99.0]);
+    let thigh = at(&shapes, "Thigh", [0.0, 9.5, 72.0]);
+    for s in &mut shapes {
+        s.color = match s.name.as_str() {
+            "Head" | "Neck" | "Hand" => s.color,
+            "Foot" => SNEAKER,
+            "Thigh" | "Shin" | "Hips" => CARGO,
+            "Upper arm" | "Forearm" => PUFFER,
+            _ => HOODIE,
+        };
+    }
+    // The puffer: the chest's box made big and soft-looking with stacked bands, sleeves puffed out.
+    let mut puffer = Shape::new(Kind::Box, "Puffer", [1.0, 0.0, 124.0], [30.0, 42.0, 40.0], PUFFER).tapered(1.05);
+    if let Some(c) = &chest {
+        puffer = Shape { name: "Puffer".into(), color: PUFFER, size: [c.size[0] + 7.0, c.size[1] + 8.0, c.size[2] + 6.0], ..c.clone() };
+    }
+    let bands: Vec<Shape> = (0..3)
+        .map(|k| {
+            let mut b = puffer.clone();
+            b.name = "Puffer band".into();
+            b.position[2] += -12.0 + k as f32 * 12.0;
+            b.size = [puffer.size[0] + 2.0, puffer.size[1] + 2.0, 3.0];
+            b.color = [18, 18, 22];
+            b.taper = 1.0;
+            b
+        })
+        .collect();
+    let stiff = |s: Shape, bone: &str| Shape { bone: skeleton.map(|_| bone.to_string()), bend: false, ..s };
+    shapes.push(puffer);
+    shapes.extend(bands);
+    shapes.extend([
+        // The hood hangs down the back over the collar.
+        Shape::new(Kind::Sphere, "Hood", [head[0] - 12.0, head[1], head[2] - 20.0], [16.0, 26.0, 14.0], HOODIE),
+        Shape::new(Kind::Ring, "Collar", [head[0] - 1.0, head[1], head[2] - 16.0], [24.0, 24.0, 7.0], PUFFER),
+        Shape::new(Kind::Cylinder, "Drawstring", [head[0] + 9.0, head[1] + 4.0, head[2] - 26.0], [1.0, 1.0, 12.0], SNEAKER).mirrored(),
+        // A gold chain over the jacket.
+        stiff(Shape::new(Kind::Ring, "Chain", [head[0] + 6.0, head[1], head[2] - 24.0], [22.0, 24.0, 2.0], GOLD).turned([0.0, -55.0, 0.0]), "spine_05"),
+        stiff(Shape::new(Kind::Sphere, "Pendant", [head[0] + 15.0, head[1], head[2] - 34.0], [3.0, 6.0, 6.0], GOLD), "spine_05"),
+        // A knit beanie with a folded cuff.
+        stiff(Shape::new(Kind::Sphere, "Beanie", [head[0], head[1], head[2] + 5.0], [25.0, 23.0, 22.0], BEANIE), "head"),
+        stiff(Shape::new(Kind::Ring, "Beanie cuff", [head[0], head[1], head[2] + 1.0], [26.0, 24.0, 6.0], BEANIE), "head"),
+        // Cargo pockets on each thigh.
+        Shape::new(Kind::Box, "Cargo pocket", [thigh[0] + 1.0, thigh[1] + 8.0, thigh[2] - 4.0], [11.0, 3.0, 13.0], [38, 40, 34]).mirrored(),
+        Shape::new(Kind::Box, "Belt", [hips[0], hips[1], hips[2] + 9.0], [24.0, 35.0, 4.0], [20, 20, 22]),
+    ]);
+    // Chunky sneakers: a thick white sole and a dark heel tab on each foot.
+    if let Some(foot) = shapes.iter().find(|s| s.name == "Foot").cloned() {
+        shapes.push(Shape { name: "Sole".into(), color: [250, 250, 248], position: [foot.position[0], foot.position[1], foot.position[2] - foot.size[2] * 0.45], size: [foot.size[0] + 3.0, foot.size[1] + 2.0, 4.0], ..foot.clone() });
+        shapes.push(Shape { name: "Heel tab".into(), color: [30, 30, 34], position: [foot.position[0] - foot.size[0] * 0.48, foot.position[1], foot.position[2] + 2.0], size: [2.0, foot.size[1] * 0.6, 6.0], ..foot });
+    }
+    shapes
+}
+
 pub fn ronin(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
     const COAT: [u8; 3] = [50, 54, 68];
     const DARK: [u8; 3] = [24, 25, 30];
@@ -1421,7 +1487,7 @@ impl Modeler {
             ui.label(RichText::new("Start from").color(TEXT_DIM));
             egui::ComboBox::from_id_salt("model-preset").selected_text("a preset").show_ui(ui, |ui| {
                 let mut pick = None;
-                for label in ["Plain body", "Knight", "Nightglass Ronin", "Pickaxe", "Glider", "Back bling", "Empty"] {
+                for label in ["Plain body", "Knight", "Nightglass Ronin", "Cold Block", "Pickaxe", "Glider", "Back bling", "Empty"] {
                     if ui.selectable_label(false, label).clicked() {
                         pick = Some(label);
                     }
@@ -1432,6 +1498,7 @@ impl Modeler {
                         "Plain body" => base_body(skeleton),
                         "Knight" => knight(skeleton),
                         "Nightglass Ronin" => ronin(skeleton),
+                        "Cold Block" => cold_block(skeleton),
                         "Pickaxe" => pickaxe(),
                         "Glider" => glider(),
                         "Back bling" => back_bling(),
@@ -1744,6 +1811,7 @@ impl Modeler {
                 let ronin_wanted = !preset.is_empty();
                 self.project.shapes = match preset.as_str() {
                     "ronin" => ronin(self.skeleton.as_ref()),
+                    "coldblock" => cold_block(self.skeleton.as_ref()),
                     "pickaxe" => pickaxe(),
                     "glider" => glider(),
                     "backpack" => back_bling(),
@@ -2197,6 +2265,24 @@ mod tests {
         let project = Project { format: PROJECT_FORMAT, name: "Lantern Pack".into(), kind: "backpack".into(), rig: false, smooth: smooth(), shapes };
         let (meta, files) = pack_files(&project, None, "", "rare", &Image::solid(64, 64, [0, 0, 0, 0])).unwrap();
         assert_eq!(meta.base, "AthenaBackpack:BID_001_BlueSquire");
+        assert!(pack::check(&meta, &files).is_empty(), "{:?}", pack::check(&meta, &files));
+    }
+
+    #[test]
+    fn cold_block_is_rigged_whole_and_makes_a_valid_pack() {
+        let skeleton = crate::rig::tests::skeleton();
+        let shapes = cold_block(Some(&skeleton));
+        for s in &shapes {
+            assert!(s.size.iter().all(|&v| v > 0.0), "{}", s.name);
+            assert!(!mesh(s).indices.is_empty(), "{} has no triangles", s.name);
+        }
+        for name in ["Puffer", "Hood", "Chain", "Beanie", "Sole"] {
+            assert!(shapes.iter().any(|s| s.name == name), "{name}");
+        }
+        let beanie = shapes.iter().find(|s| s.name == "Beanie").unwrap();
+        assert_eq!(skeleton.names[crate::rig::bones_of(&skeleton, beanie).0], "head");
+        let project = Project { format: PROJECT_FORMAT, name: "Cold Block".into(), kind: "outfit".into(), rig: true, smooth: smooth(), shapes };
+        let (meta, files) = pack_files(&project, Some((&skeleton, 8.0)), "", "rare", &Image::solid(64, 64, [0, 0, 0, 0])).unwrap();
         assert!(pack::check(&meta, &files).is_empty(), "{:?}", pack::check(&meta, &files));
     }
 

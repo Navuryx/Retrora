@@ -153,6 +153,42 @@ pub fn wave() -> Emote {
 }
 
 /// Both arms up and a bounce.
+/// Hop Off: an original bouncy dance. Crouch, spring up with one arm pumping, crouch, spring with the other; the head nods on
+/// every landing.
+pub fn hop() -> Emote {
+    let low = |time: f32| {
+        key(time, -9.0, &[
+            ("thigh_r", [0.0, 24.0, 0.0]),
+            ("thigh_l", [0.0, 24.0, 0.0]),
+            ("calf_r", [0.0, -46.0, 0.0]),
+            ("calf_l", [0.0, -46.0, 0.0]),
+            ("spine_03", [0.0, 10.0, 0.0]),
+            ("head", [0.0, 14.0, 0.0]),
+            ("upperarm_r", [25.0, 0.0, 0.0]),
+            ("upperarm_l", mirrored([25.0, 0.0, 0.0])),
+            ("lowerarm_r", [35.0, 0.0, 0.0]),
+            ("lowerarm_l", mirrored([35.0, 0.0, 0.0])),
+        ])
+    };
+    let high = |time: f32, right: bool| {
+        let (up, down) = ([120.0, 0.0, 0.0], [20.0, 0.0, 0.0]);
+        let (r, l) = if right { (up, down) } else { (down, up) };
+        key(time, 7.0, &[
+            ("thigh_r", [0.0, -4.0, 0.0]),
+            ("thigh_l", [0.0, -4.0, 0.0]),
+            ("calf_r", [0.0, 6.0, 0.0]),
+            ("calf_l", [0.0, 6.0, 0.0]),
+            ("spine_03", [0.0, -4.0, if right { 10.0 } else { -10.0 }]),
+            ("head", [0.0, -6.0, 0.0]),
+            ("upperarm_r", r),
+            ("upperarm_l", mirrored(l)),
+            ("lowerarm_r", [if right { -10.0 } else { 40.0 }, 0.0, 0.0]),
+            ("lowerarm_l", mirrored([if right { 40.0 } else { -10.0 }, 0.0, 0.0])),
+        ])
+    };
+    Emote { format: FORMAT, name: "Hop Off".into(), length: 1.0, looping: true, keys: vec![low(0.0), high(0.25, true), low(0.5), high(0.75, false)] }
+}
+
 pub fn cheer() -> Emote {
     let pose = |up: f32, lift: f32, time: f32| {
         key(time, lift, &[
@@ -409,7 +445,13 @@ impl EmoteMaker {
         }
         // Screenshot runs (`RETRORA_CREATOR_EMOTE=wave|cheer`, at `RETRORA_CREATOR_EMOTE_TIME` seconds).
         if let Ok(name) = std::env::var("RETRORA_CREATOR_EMOTE") {
-            self.emote = if name.eq_ignore_ascii_case("cheer") { cheer() } else { wave() };
+            self.emote = if name.eq_ignore_ascii_case("cheer") {
+                cheer()
+            } else if name.eq_ignore_ascii_case("hop") {
+                hop()
+            } else {
+                wave()
+            };
             self.time = std::env::var("RETRORA_CREATOR_EMOTE_TIME").ok().and_then(|t| t.parse().ok()).unwrap_or(0.0);
             self.playing = false;
         }
@@ -674,6 +716,9 @@ impl EmoteMaker {
                 if ui.button("Wave").clicked() {
                     preset = Some(wave());
                 }
+                if ui.button("Hop Off").clicked() {
+                    preset = Some(hop());
+                }
                 if ui.button("Cheer").clicked() {
                     preset = Some(cheer());
                 }
@@ -883,6 +928,25 @@ mod tests {
         maker.use_model(&pickaxe, &mut status);
         assert!(status.contains("only an outfit dances"), "{status}");
         assert_eq!(maker.body_name, "Nightglass Ronin", "the outfit stays");
+    }
+
+    #[test]
+    fn hop_off_springs_up_and_lands_with_alternating_arms() {
+        let s = rig::tests::skeleton();
+        let e = hop();
+        let z = |t: f32, bone: &str| {
+            let (turns, lift) = e.at(t);
+            rig::to_model(pose_of(&s, &turns, lift)[s.index(bone).unwrap()].translation)[2]
+        };
+        // Up on the hop, down on the landing.
+        assert!(z(0.25, "pelvis") > z(0.0, "pelvis") + 10.0, "{} {}", z(0.25, "pelvis"), z(0.0, "pelvis"));
+        // The right hand is high on the first hop, the left on the second.
+        assert!(z(0.25, "hand_r") > z(0.25, "hand_l") + 20.0);
+        assert!(z(0.75, "hand_l") > z(0.75, "hand_r") + 20.0);
+        // It loops back to its crouch.
+        assert!((z(1.0, "pelvis") - z(0.0, "pelvis")).abs() < 1e-3);
+        let (meta, files) = pack_files(&e, &s, "", "epic", &Image::solid(16, 16, [0, 0, 0, 0]), None).unwrap();
+        assert!(pack::check(&meta, &files).is_empty());
     }
 
     #[test]

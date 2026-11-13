@@ -9351,3 +9351,312 @@ Latest handoff says 115830a1f708 was published and server fixes were not deploye
   - `RETRORA_CREATOR_PAGE=season` for screenshots.
 - Checked: creator 55 passed (new: the catalogue has its items, search by words and by season, find by id or template; the
   hotfix section saves and is size-checked). Captured the page; the picker window itself was not captured. Private copy updated.
+
+### Finding: the remake cannot start anywhere from the public repo yet (Platforms chat, 2026-11-08)
+
+Read omonkeyz/Fortnite-Rust d61109b `crates/fn-app/src/main.rs` + `assets.rs`: even with `--paks`, `fortnite-rs` needs an exported asset
+tree (REQUIRED: SK_M_Med_Soldier_04.gltf, SK_M_MED_Head_01_ATH.gltf, SK_Pick.gltf, M_Melee_TwoHanded.md5anim, T_Grasslands_D.png,
+dome_optimized.bin, sunmoon.bin). Missing ones are made by running the separate `fn-export` program with an `asset-manifest.json`.
+That manifest is **not in the repository** (searched the whole tree) and the defaults in `paths.rs` point at the developer's own PC
+(`C:\Users\Brady\...`). On iOS it also could not work as written: no child processes, and the cache goes beside the read-only app.
+Nobody has recorded a run of the remake in HANDOFF.md. **Blocker for every remake port: the owner has to supply `asset-manifest.json`
+(or the exported `assets` folder).** With it: run fn-export once on a PC, ship the exported tree with the 1.8.1 download, and the
+phone needs no fn-export.
+
+
+### Real PS4 OT 11 startup: private download verified (ChatGPT, 2026-11-08)
+
+Owner priority is the real PS4 game, with explicit download approval. Complete package: E:/Retrora/console/test-builds/UP1477-CUSA07022_00-FORTNITETESTING1-A0100-V0101.pkg, 6,693,650,432 bytes. Actual SHA1 matches published 73f643e329bd5ff826270b9efdeb325ba6032bdf. SHA256 baade21bbc5e9f87ac957d27366619c9a7e13fbbbb3357118cb2b9491c9456b3. Fixed original source: archive.org/details/fortnite_ot11_ps4, the same archive item served by Fortforge. Its generated ZIP changes order between requests and cannot safely combine ranges. consoles/ps4/fetch-test-build.py now downloads the fixed original, checks identity/ranges/checksum, and preserves/reuses validated cached fragments.
+
+PkgTool extraction completed without key/passcode arguments. Copied original plaintext param.sfo from verified package metadata into the private game root: E:/Retrora/console/test-builds/ot11-game/uroot. CUSA07022, app 01.00/version 01.01. Full game paks and bundled modules are present. SELF segments are unencrypted/uncompressed. Windows Defender scan completed with no threats. This is the community OT 11 build with supplied EZFN patch pak, older than 1.8.1; do not confuse it with the earlier incomplete 12.41 fixture or the Rust wireframe prototype. No game files uploaded or added to releases; partial downloads retained.
+
+External emulator: C:/Users/hitbo/Downloads/virtuals machine and emulators. Real startup fixed: native mutex init no longer leaves a null opaque handle; heap callback table registration validates/stores guest callbacks; AVX memory scalar broadcast, dword/qword insertion, and 256-bit floating add/subtract/multiply/divide implemented. Wide floating arithmetic honors guest rounding and exception status on x86-64 hosts. Sparse virtual reservations and bounded batch direct/flexible mapping return real memory and completion counts. Other batch operations/physical aliases remain unsupported. Mutex priority protocols return unsupported; inheritance is not implemented. Host allocation stubs do not yet dispatch through registered heap callbacks.
+
+Default real-game probe reaches roughly 60.7 million instructions and stops on unsupported sceCoredumpRegisterCoredumpHandler without an instruction crash. Log: E:/Retrora/console/test-builds/ot11-inspection/runtime-after-arithmetic/runtime.log. A separate explicitly marked 60-second continuation allows placeholder returns while retaining unresolved flags; it reached about 600.3 million instructions and file/content/PlayGo setup. Missing: sceCoredumpRegisterCoredumpHandler, sceFiosFHOpenWithModeSync, sceFiosInitialize, sceAppContentInitialize, sceAppContentTemporaryDataMount2, scePlayGoInitialize, scePlayGoOpen, scePlayGoGetLocus. Last three NIDs resolved and named, not implemented. Continuation loops on incomplete PlayGo readiness results; it is not compatibility proof. No Fortnite frame, assets displayed, account login, playable match or gameplay verified. GNM command-buffer rendering remains unfinished.
+
+Probe command: cargo run -p ps5 --example ps4_game_probe --offline --jobs 2 -- <game-root> <private-report-folder>. Optional continue mode diagnoses beyond unresolved calls without printing every call. Default stops on them. Frame file only written if VideoOut submits a frame. No desktop recording. Installed emulator release and retrora.org unchanged. Do not show prototype wireframe screenshots as real Fortnite gameplay.
+
+Verification: CPU 76 passed; PS4 63 passed/4 ignored; launcher 573 passed/34 ignored; server 640 passed/3 ignored plus 2 account integration tests passed. Restricted root runs initially failed on environment access; normal-access serial reruns passed. Private reports, metadata and source hashes: E:/Retrora/console/test-builds/ot11-inspection/verification.json. Existing emulator and consoles READMEs updated. All game data stays private on E:.
+
+
+### PS4 OT 11: read-only FIOS and precise startup failure (ChatGPT, 2026-11-08)
+
+Continued the real-game priority in the external emulator. New crates/ps5/src/machine/io/fios.rs implements synchronous read-only FIOS open, handle validity, read, size, tell, 64-bit seek, close and terminate. Open outputs are exactly 4 bytes, paths use existing game-root containment, unsupported writes/custom operation attributes fail, and large requests use bounded host buffers while preserving the complete transfer. Initialization validates the observed 176-byte parameter layout. Actual PS4 ABI details were checked against the supplied unencrypted FIOS module and existing headers; no implementation source was copied. New public read-only file_service_report diagnostics show actual opens/bytes/errors and at most 32 paths. No configuration contents are recorded by those counters.
+
+Tested loading bundled libSceFios2.prx itself, but it requires imported runtime data ZT4ODD2Ts9o (Need_sceLibcInternal), absent from supplied modules. Reverted that loader experiment: normal loading still uses libc.prx, preserving the working path. The module inspection example rejects protected SELF segments through the existing parser and writes only private unencrypted inspection data. No keys/passcodes are printed or added to source.
+
+New runtime/playgo.rs validates initialization buffers/lifecycle. Open correctly returns 0x80B2000E (install tracking unsupported), preserving output, instead of returning success with a zero handle. Invalid locus queries return bad-handle/not-initialized errors. This does NOT implement chunk installation or claim all content is ready. The old placeholder return caused repeated readiness polling; the game now passes that loop.
+
+Actual continuation: initialized FIOS, opened one file and read 30 bytes from /app0/ue4commandline.txt. It tried optional symbol files, then /app0/fortnitegame/fortnitegame.uproject. The captured native message dialog says: Failed to open descriptor file '../../../fortnitegame/FortniteGame.uproject'. GEngineLoop.PreInit Failed! then _exit(0), around 98.4 million instructions, no video frame. Optional symbol warnings are not established as the fatal cause. Reports: E:/Retrora/console/test-builds/ot11-inspection/fios-startup-message/runtime.log and startup-dialog/runtime.log. Default still stops at unimplemented crash-handler registration; continuation permits flagged unsupported calls, so it is diagnostic only. Remaining calls include app-content, message dialogs, module unload and debug exception handling. GPU command execution and gameplay remain unfinished.
+
+Source package inspected read-only through the installed package reader: no loose .uproject entry in its file catalog. Main paks are 7,588,605,706 and 4,819,564,364 bytes; their final 64 bytes are zero in both extracted files and direct package reads. Last 8 MiB contains no ordinary Unreal pak footer. The EZFN patch pak is readable version 3 and contains only FortniteGame/Config/PS4/PS4Engine.ini. A full large-pak magic scan hit its 60-second inspection limit; do NOT claim it proved no footer anywhere. These checks do not prove the source game is corrupt or independently rule out a package-reader/format problem. No game files were edited to fabricate a descriptor or readiness state.
+
+Regression evidence: CPU 76 passed; PS4 runtime 67 passed/4 ignored before final all-target check. Covers FIOS initialization, handles, rejected writes, root traversal, output guards, invalid-buffer position preservation, reads larger than 1 MiB and seeking beyond 4 GiB without creating large files. Updated the old ignored incomplete-fixture assertion to stop expecting implemented FIOS opens in the unsupported list; that ignored fixture was not rerun. Main launcher/server code unchanged; prior 573/640 plus 2 integration passes remain the latest root-suite evidence. No desktop capture, installed-app replacement, public deployment or game-data upload. Existing READMEs updated; all private diagnostics remain on E:.
+
+
+### CURRENT CORRECTION: OT 11 package is valid; old extraction lost partial decompression blocks (ChatGPT, 2026-11-08)
+
+Owner explicitly requested continued work until the real game is playable; active goal remains open. A major extraction bug is confirmed, not a bad source PKG. Installed LibOrbisPkg PFSCReader calls DeflateStream.Read once per compressed block. On the newer installed .NET runtime that call can return a partial block, leaving the rest zero. The previous direct-package tail check used the SAME faulty reader, so its zero tails were not independent evidence about the original data. A complete scan of the damaged extracted paks later found no normal footers; that only describes the damaged extraction.
+
+Added consoles/ps4/PfscReader.cs, PfscReaderTests.cs, test-pfsc-reader.ps1 and recover-test-package.ps1. The independent adapter fills every decompressed block, validates zlib checksums, bounds and offsets, and invalidates its cache before a failing read. Synthetic checks reproduce the installed reader's data loss and cover raw/sparse/compressed blocks, cross-block reads, output guards, EOF/bounds and a failed-block cache. Recovery script uses installed PkgTool default opening behavior with no supplied passcode, rejects extraction into a nonempty folder, validates destination containment and copies serially. Optional -InspectIndexes checks original pak SHA1 indexes. No game configuration contents are printed.
+
+Corrected full extraction completed: 96 files / 13,293,178,420 bytes at E:/Retrora/console/test-builds/ot11-recovered/uroot. Original plaintext param.sfo copied into sce_sys; Windows Defender found no threats. All three recovered archives have valid version 3 footers and matching index SHA1 hashes. Main archive has 95,972 entries; second 32,404; EZFN patch 1. All entries in this fixture are stored, unencrypted, flags 0. Executable/libc/FIOS module hashes are unchanged versus the old extraction; the large archive data was affected. Old extraction is retained and must not be used for gameplay.
+
+The authentic project descriptor is INSIDE the main archive: FortniteGame/FortniteGame.uproject, offset 0, header 53 bytes, stored payload 6,877 bytes, SHA1 0692292faa2d19d5354ec81a4c319933e3fd67cb. A verified private copy exists only in ot11-inspection/corrected-reader/FortniteGame.uproject, not injected into the game folder. No fabricated descriptor.
+
+External emulator gained explicit mount_read_only_paks, used only by the diagnostic probe's optional fourth --mount-paks argument. io/pak.rs validates version 3 index SHA1/bounds/names, refuses compressed/encrypted variants, preserves patch precedence and confines archive paths to the selected game root. FIOS reads authentic archived entries with payload/header SHA1 checks and bounded entry-level seeking/EOF. Current real mount contains 128,376 unique entries. This is experimental archive-backed I/O, not a claim that UE4's native pak mounting or GPU emulation is complete. Installed app release remains unchanged.
+
+Real run with mounted recovered archives passed the loose descriptor lookup and opened its authentic archive entry, then requested sceFiosFHGetOpenParams (lP9bRJMj0GU). Implemented stable 16-byte guest parameter storage plus path pointers per handle; close/terminate invalidate those pointers. Non-flag bytes are preserved rather than incorrectly rejected. Next run reached sceFiosFHPreadSync (2m9+Opco-hk); positioned-read support and position-preservation regression are now being tested. Still no Fortnite frame or gameplay. Crash-handler/app-content/other unsupported calls remain flagged in continuation mode; default still stops on them. Current source is in C:/Users/hitbo/Downloads/virtuals machine and emulators. CPU suite last 76 passed; PS4 suite last 69 passed/4 ignored before the positioned-read rerun. Logs under ot11-inspection. No desktop capture, public upload or installed-release replacement.
+
+
+### PS4 runtime continuation: authentic asset reads and real task threads (ChatGPT, 2026-11-08)
+
+The active goal remains making actual OT 11 gameplay playable, not just getting startup tests green. All current game tests use E:/Retrora/console/test-builds/ot11-recovered/uroot with the explicit --mount-paks option. Default still pauses on unsupported crash-handler registration; continue mode is diagnostic and retains every unsupported call.
+
+Implemented stable FIOS open-parameter/path storage, positioned reads that preserve the file position, real loose/archive file existence and size queries, directory checks and honest read-only errors for directory creation. The complete descriptor is now read: total game-consumed bytes initially rose from 30 to 6,907. Named pthread_create_name_np and actual stack-size attributes resolved a false creation-success deadlock; the game started 17 real scheduled guest threads. POSIX absolute condition timeouts now yield and reacquire the mutex, returning POSIX ETIMEDOUT 60; real-signal and ownership regressions passed. Nondefault priority scheduling returns unsupported, not fake success.
+
+CPU MOVBE (16/32/64-bit memory loads/stores, flags, prefixes and CPUID) cleared the hashing crash at 0x1722c4a. A later real run opened 46 files, consumed 716,807 bytes including authentic ICU/localization assets and started 21 threads, then hit VPBLENDW at 0x4ae395b. Implemented the 128-bit word-blend form with all mask values and selected native SSE comparisons. CPU last 79 passed. PS4 last 73 passed/4 ignored after RTC/local-user additions; exact date/time assertion added after that run. Latest runtime now running is archive-word-blends, so inspect its report/process before starting another run.
+
+RTC GetCurrentTick/SetTick/resolution now return initialized native structures with microseconds since year 1, consistent with the existing controlled virtual Unix epoch 1700000000. Gregorian leap/century boundaries and output guards are tested. This remains a controlled clock, not the host wall clock. UserServiceGetUserName returns the existing emulated local user Player1 with real buffer-size and invalid-user errors; it does not implement online account authentication. Platform UTC/localtime conversion, app-content, crash-handler, module unload and sharing services still have unsupported calls. No GNM rendering or actual game frame yet. No installed-app or website replacement. Emulator README updated to correct the superseded damaged-extraction findings.
+
+
+### PS4 demand-backed RAM and user-event continuation (ChatGPT, 2026-11-08)
+
+Real OT 11 failed a 0xA8C00000-byte direct-memory request because Mem capped RAM at 1 GiB. The intentional libc abort was not a CPU instruction fault. External emulator machine/ram.rs now reserves 8 GiB on 64-bit Windows with VirtualAlloc and commits in 16 MiB growth increments; untouched pages use OS zero backing rather than an eager multi-gigabyte Vec zero-fill. Other hosts retain the prior 1 GiB Vec limit. Mem construction propagates reservation/commit failure. Physical frames, page tables and bus addresses are 64-bit; a regression rejects above-4-GiB physical addresses without wrapping into low memory. Initial committed range is 2 MiB. RAM growth/zero/data-preservation/bounds tests pass.
+
+The demand-backed-ram real report passed the large allocation and reached graphics setup with 23 guest threads. It exposed another false-success loop: unsupported sceUserServiceGetEvent returned 0 repeatedly. Implemented user-service initialization lifecycle and native no-event 0x80960007 with validated output and no fabricated events. The empty-user-events report progressed to 24 guest threads including SubmitGPUCommandsAsyncTaskThre, then stopped on VCVTPS2DQ at guest 0x22F9EBF (ELF address is guest minus 0x400000). Implemented 128/256-bit packed float-to-dword rounding/truncation, invalid/precision flags, DAZ and pre-write traps; selected native SSE comparisons plus memory/alias checks passed. float-int-conversion then opened 52 files and consumed 2,055,361 bytes before VPMULLD at 0x1AB5218. Low-dword packed multiplication is being added and retested next.
+
+All current runs are isolated diagnostic continuations against ot11-recovered/uroot with explicit --mount-paks. Unsupported calls are still recorded. Default still stops on crash-handler registration; graphics command execution is unfinished. No frame/gameplay, installed-release replacement, new download, desktop capture or public upload. Current goal remains active. Private logs remain under E:/Retrora/console/test-builds/ot11-inspection. Latest completed broader check before packed multiplication: CPU 79 passed; PS4 76 passed, 4 ignored. Frontend compile check is in progress.
+
+
+### PS4 longer runtime checkpoint: allocator failure after 24 MB (ChatGPT, 2026-11-08)
+
+Packed VPMULLD now passes register/memory/alias/wrapping-product checks. Full CPU suite passed 82; PS4 76 passed/4 ignored; frontend cargo check passed with existing warnings. packed-dword-multiply passed all earlier crashes and reached the 60-second limit with 124 files opened and 2,781,452 bytes consumed. Probe now accepts RETRORA_PS4_PROBE_SECONDS 1..600, default 60; credential filtering remains and reports at most 64 matching failure messages.
+
+The bounded 180-second packed-dword-multiply-180 run stopped at 139.36 seconds / about 1.293 billion instructions. It opened 247 files and consumed 24,524,596 bytes with 24 guest threads, no frame. Crash is a null allocator result at guest 0x15F0CD7, writing through R14=0; CR2=0x80 is overwritten during failed exception delivery. ELF base is +0x400000. Caller ELF 0x11C20E0 -> 0x1369E70 -> 0x13932A0 uses virtual reservations, allocate-direct, batch-map and flexible fallback. The exact cause is not proven yet. This is a different failure from the fixed 2.6 GiB direct-map cap.
+
+Added bounded numeric kernel-memory failure messages in Machine::ret and memory_service_report counters (physical frames/backing, direct allocation end, pool capacity, mappings). A currently running private memory-service-failure 180-second probe uses this diagnostics build, before the subsequent flexible-map fix. Inspect that report next. Flexible mapping previously ignored MAP_FIXED and returned success even if heap_alloc returned zero; new validated helper honors requested fixed addresses, preserves outputs on failure and returns ENOMEM correctly. Focused check is in progress. That change is not yet shown to solve the real allocator failure.
+
+Unresolved 6xVpy0Fdq+I is _sigprocmask, identified only from the public primary API identifier table. No implementation copied. Other identified noncritical hashes: ZFqKFl23aMc sceGnmRegisterOwner; b0xyllnVY-I sceGnmAddEqEvent; Qs0wWulgl7U sceMouseInit; A2CQ3kgSopQ sceNpSetContentRestriction; 1n37q1Bvc5Y sceSystemServiceGetDisplaySafeAreaInfo. GNM execution still unimplemented. No gameplay/installed app replacement/site publication. Goal remains active.
+
+
+### PS4 first batch failure confirmed and fixed (ChatGPT, 2026-11-08)
+
+first-memory-batch-error-180 stopped at 138.17 seconds / about 1.2693 billion instructions, BEFORE the null allocator crash. Exact first failed operation: sceKernelBatchMap operation=1 (unmap), target=0x20059e0000, physical offset=0xC2AB0000, length=0x1430000, protection=0, returned unsupported 0x8002004E. Public primary memory.h API declarations identify 0=map-direct, 1=unmap, 2=protect, 3=map-flexible, 4=type-protect. No emulator implementation copied.
+
+Implemented batch unmap with direct-mapping interval splitting and TLB invalidation. Mem::map_backed and Runtime::direct_backing retain direct physical frames when batch mappings are removed; subsequent remaps at the same physical offset preserve bytes instead of allocating fresh zeroed backing. Concurrent aliases remain explicitly unsupported. Normal munmap uses the same metadata cleanup. Regression maps three 16 KiB ranges, unmaps the middle, verifies adjacent bytes/ranges, remaps the middle with original data and no added physical frames, and rejects a concurrent alias. PS4 full suite now 78 passed/4 ignored; CPU remains last 82 passed. Fixed-flexible mapping check also passed and is included in this source.
+
+Current real retest: private batch-unmap-backing report, RETRORA_PS4_PROBE_SECONDS=180, RETRORA_PS4_STOP_ON_MEMORY_ERROR=1, diagnostic continue with --mount-paks. It is running against corrected ot11-recovered/uroot. Check this result before making further allocator assumptions. No game frame yet. Earlier broad frontend compile passed before these internal mapping refinements; public Machine ownership/types remain unchanged. Installed app and site remain unchanged. Goal remains active.
+
+
+### PS4 three-minute run passed previous allocator crash (ChatGPT, 2026-11-08)
+
+batch-unmap-backing completed its 180.14-second limit with approximately 1,678,700,000 guest instructions, 24 threads, 247 files opened and 24,524,596 bytes consumed. It passed the prior 1.293-billion-instruction null-allocation crash, had no failed memory batch, and preserved physical backing across real remaps. Final physical_used=0xC608D000, committed_backing=0xC7000000, direct_end=0x13FF00000, direct_mappings=914, virtual_pages=808776. No submitted frame. Guest file count/bytes were unchanged after passing the earlier crash, so continued CPU activity alone is not proof of further asset-loading progress. Latest RIP 0x279F15C; last call scePthreadGetthreadid. All task workers except main are waiting or sleeping. Diagnose actual continued execution rather than calling this startup success.
+
+No tests are currently running. Last checks: CPU 82 passed; PS4 78 passed/4 ignored; frontend compiled before the internal mapping refinements. Probe supports duration 1..600 seconds and STOP_ON_MEMORY_ERROR=1; longer bounded execution or targeted control-flow diagnostics are the next useful steps. Default still stops at unsupported coredump registration. GNM GPU execution, audio and actual rendered gameplay remain unfinished. Installed Navuryx app and retrora.org were not replaced. Private verification.json and external README now reflect the corrected game root, extraction correction and latest evidence. Goal remains active; do not mark playable or complete.
+
+
+### PS4 extended startup reached vector-mask and FIOS stat (ChatGPT, 2026-11-08)
+
+The previous goal turn made verified progress: fixed real RAM cap, vector instructions, user-event polling and the first actual batch-unmap failure. Longer extended-startup-600 stopped at 189.75 seconds / about 1.6874 billion instructions, at guest 0x2D6EE1F (ELF 0x296EE1F), instruction C5 F8 50 C2 = VMOVMSKPS. New FIOS hash jayvY07C5dk = sceFiosStatSync and sceGnmSubmitDone were also reached. This is new runtime evidence beyond the prior three-minute run, not a gameplay frame.
+
+Implemented AVX 128/256-bit sign masks for float/double, GP32 zero extension, extended registers, unchanged source vectors/flags/MXCSR, and explicit rejection of memory/reserved vvvv/prefix forms. Exhaustive sign-pattern regression passed; full CPU suite passed 83 before the subsequent reserved-prefix tightening, with that targeted check now running. Full PS4 suite passed 79/4 ignored; all PS4 examples compiled.
+
+Inspected supplied unencrypted libSceFios2.prx with the owned module-inspection example, no system firmware or keys. sceFiosStatSync export at ELF 0xABD0 (516 bytes) validates a third-argument output, writes 80 bytes, size at 0, nanosecond atime/mtime/birthtime at 8/16/24, flags at 32 and mode at 72. Directory bit 1, readable bit 2, writable bit 4 were derived from its mode conversion. HLE stat now reports real loose metadata (read-only policy) or checksum-verified archive-index sizes and virtual directories. Unknown archived times remain zero. Tests use deterministic real file times, patched archive size, directory checks, guards, invalid paths and unsupported custom attributes. No borrowed emulator implementation.
+
+Added bounded recent FIOS path history (16 entries) and numeric frame-pointer return chains (24 frames) to the diagnostic report. Current real test sign-mask-and-stat is running with duration 600 and STOP_ON_MEMORY_ERROR=1 against ot11-recovered/uroot with --mount-paks. It includes new sign-mask/stat plus bounded diagnostics, before the reserved-prefix-only tightening. Follow this live session/report; no reason to restart it for the decoder guard change. No frame or playable match, installed app replacement, website deployment or new game/tool download. Goal remains active.
+
+
+### PS4 Social content discovery: native directories and descriptor stat (ChatGPT, 2026-11-08)
+
+sign-mask-and-stat passed VMOVMSKPS and reached 1.8307 billion instructions / 200.22 seconds, 322 files / 26,598,995 bytes. It aborted intentionally in libc, not on a missing CPU instruction. Initial report cap hid the real last error behind repeated UI warnings. Probe now keeps the first 16 and last 48 matching failure lines, with the same credential filter, plus out-of-memory messages. material-fatal-details confirmed AsyncLoading.cpp line 6462: invalid/empty long package name. Frame-pointer chain includes guest 0x3CB92A0, whose caller loads /Social/SocialActionArrowLeft.SocialActionArrowLeft. The Social plugin content and descriptor are present inside the valid archives. Missing UI assets named in the log are also present; do not claim the source package lacks them.
+
+Found a filesystem gap: KernelOpen previously rejected directories and had no archived-file fallback, so the guest never reached its imported sceKernelGetdents. Added io/directories.rs with read-only merged loose/archive directory handles, native BSD dirent records (8-byte header, 4-byte padding, byte-length UTF8 names, file/dir types), bounded resumable reads, EOF, short-buffer/invalid-pointer errors, and canonical containment. Archive entries retain original filename case for plugin descriptor discovery. KernelOpen/Read/Seek now share the existing bounded archive ReadFile abstraction. Concurrent file writes remain unsupported. Tests cover names/case, real UTF8 filename, short reads, guards, EOF/close/traversal and archived-file payloads.
+
+First real directory run reached new sceKernelFstat and then hit an early GenericPlatformMemory.cpp OOM because the placeholder returned no descriptor metadata. Game caller at ELF 0x1362575 / 0x136704A reads st_blksize at offset 88 to size its directory buffer. Implemented io/metadata.rs descriptor stat with size at 72, blocks at 80, blksize at 88, mode at 8, native timespec fields and birthtime at 104 (120 bytes). The supplied FIOS module independently reads native stat size at 72, times at 24/40, birthtime at 104. IMPORTANT: installed OpenOrbis bits/alltypes.h declares mode_t as u32 and therefore does NOT match this older game's native structure. Use the observed game/runtime ABI, not that typedef. No SDK/program implementation copied. FreeBSD 9 dirent ABI is the primary reference for getdents record facts.
+
+PS4 tests currently 81 passed/4 ignored, CPU last full 83 passed plus reserved-prefix regression. Frontend compiled after directory support, before the subsequent fstat helper. New real run plugin-directory-fstat is in progress (duration 300, STOP_ON_MEMORY_ERROR=1, diagnostic continue, explicit --mount-paks). Follow its result next. The earlier plugin-directory-discovery run is terminal; it predates fstat. No graphics/gameplay claim, installed app replacement or website publication. Root launcher/server code unchanged. Goal remains active.
+
+
+### PS4 native archive mounting is now reached (ChatGPT, 2026-11-08)
+
+plugin-directory-fstat is confirmed live and has passed 2.3695 billion instructions / 235 seconds with no new unsupported calls beyond coredump registration, app-content init/temp mount and sysmodule unload. It is reading and processing the ACTUAL native pak indexes: second archive size 3,945,112 at offset 4,815,619,208, then main index size 13,878,281 at offset 7,574,727,381. These match independently verified archive footers. This establishes that the directory/fstat fixes moved the game into its own archive discovery and mount path. Index hashing/entry construction is CPU-heavy in the interpreter; do not assume a stall from an unchanged last system call alone. Continue polling this live run (duration 300) before restarting anything.
+
+The extra fstat ABI evidence is precise: eboot ELF 0x1362575 passes a stat record at RBP-0x328 and reads the directory-buffer size from RBP-0x2D0, i.e. offset 88. The second caller at 0x136704A uses the same +88 offset. The earlier placeholder left this uninitialized, causing the early GenericPlatformMemory.cpp OOM after enabling directory opens. The new helper reports block size 4096 and actual file lengths; it does not reuse the mismatching installed SDK mode_t layout. Unit suites: PS4 81 passed/4 ignored; CPU full 83 plus reserved-prefix regression passed. A cached frontend compile check after fstat is underway. No frame/gameplay yet; goal remains active.
+
+
+### PS4 native-pak traversal checkpoint, no live test left (ChatGPT, 2026-11-08)
+
+plugin-directory-fstat is now TERMINAL: 300.11 seconds, approximately 3,005,400,000 instructions, no frame or new fault. FIOS opened 7 files and read 17,917,913 bytes: command line plus all three real pak indexes and their headers. It has not returned to the old standalone asset-loading phase. Only coredump registration, app-content init/temp mount and sysmodule unload were flagged unsupported in this run. Physical use 0x10170000, backing 0x11000000; the large 2.6 GiB direct mapping comes later in startup and was not reached this run.
+
+Final frame-pointer returns: 0x15968DD, 0x3B7BB35, 0x3B66AC8, 0x17B4925, 0x17B49BB repeated four times, 0x17B3DE1, 0x17B3B04, 0x17B31EA, 0x17B84F0, 0x180CD4F, 0x17D87C2, 0x1737F80, 0x1737C5D, 0x407840, etc. Native plugin/content recursive traversal is active. Last metadata queries repeat missing /app0/deepfiles/{319c081d,9d608851,39de8384,d7c74784}/origpath.ue4deepmeta; directory queries also show actual /app0/fortnitegame/plugins/online/noredist/onlinesubsystemwechat found. This may be slow native traversal or a traversal defect; the time limit alone proves neither a hang nor successful Social mounting. The old Social package-name abort is not verified resolved yet. Next useful step is a longer bounded run or targeted loop/caller diagnostics, keeping the actual native-pak path.
+
+No process/test is currently live. Source includes the sign-mask guard, FIOS stat, read-only merged directories/Getdents and 120-byte native descriptor stat. PS4 full suite 81 passed/4 ignored; CPU full 83 plus targeted reserved-prefix tightening passed; frontend check after fstat passed with existing unrelated warnings. Private verification.json records this latest run and current source hashes. Do not replace the installed app or claim gameplay: GNM execution, audio, strict unsupported services and a real rendered playable match remain unfinished. Goal remains active.
+
+
+### PS4 traversal sampling and native-filesystem-only comparison (ChatGPT, 2026-11-08)
+
+Previous goal turn was progress: native directories/stat and actual archive discovery were implemented and verified. Current continuation added bounded native getdents activity (directory path, position before/after, entry count, byte count), periodic 30-second guest return-chain/file/memory samples, and private progress.log snapshots. All PS4 targets passed: 81 tests/4 ignored; examples compiled. No behavior was changed by this tracing.
+
+The experimental archive overlay may duplicate directory exposure now that the GAME mounts its own paks. This is a hypothesis, not an established cause of the recursive traversal. The normal desktop path never requests this overlay. To test the real default path, intentionally stopped ONLY verified PID 20824, whose executable and command line matched the private plugin-traversal-sampled probe. That run is terminal (explicitly stopped near 100 seconds), with partial progress.log retained. It was not restarted due to a polling timeout.
+
+A new native-filesystem-only test is confirmed LIVE: exec session 85203, duration 600, STOP_ON_MEMORY_ERROR=1, diagnostic continue, NO --mount-paks argument. Follow this exact handle until terminal; do not launch a concurrent duplicate. By 180 seconds it has consumed all original pak indexes (FIOS opened 7, read 17,823,712 bytes, 4 handles), and its guest return chain is inside the game's pak-index processing. Native getdents for /app0/fortnitegame/content/paks returns five entries (. and .. plus three paks), advances 0->5, then returns EOF at position 5. It does that for two normal scan passes. This is evidence that the directory cursor/EOF is correct. It is not evidence that plugin traversal later finishes or that gameplay renders.
+
+Read current snapshots from E:/Retrora/console/test-builds/ot11-inspection/native-filesystem-only/progress.log. Sample records contain numeric guest stacks and bounded asset-path queries, no raw config contents. Source still retains the explicit diagnostic archive overlay for controlled tests; the new comparison intentionally leaves it off to avoid changing the real app path. Default strict mode still stops on unimplemented crash registration. GNM and actual frames remain unimplemented/unverified. Goal remains active.
+
+
+### PS4 reaches graphics submission without the archive overlay (ChatGPT, 2026-11-08)
+
+Session 85203 is terminal: normal filesystem-only continuation completed its 600.63-second limit, 5,629,800,000 approximate instructions, 64,169,712 FIOS bytes, 10 opens, zero frames. It reached sceGnmMapComputeQueue, sceGnmSubmitDone, sceGnmInsertWaitFlipDone, sceGnmDingDong and sceGnmSubmitAndFlipCommandBuffers. No new fatal startup message was emitted. This is the preferred real-game path; leave --mount-paks off. Graphics execution remains absent. Do not count the unsupported submit placeholder as rendering.
+
+External emulator changes: machine/graphics.rs validates bounded draw/constant buffer arrays (64 entries, 16 MiB total), mapped address ranges, aligned sizes and PM4 packet boundaries. Atomic diagnostics record packet opcode counts and bounded numeric samples. Unsupported GNM submissions remain listed; no video flip is fabricated. Three new tests cover mixed packets, truncation, invalid/oversized/unmapped buffers and zero flips. Full PS4 all-targets suite: 84 passed, 4 ignored; examples compiled. New public graphics_service_report and graphics_submission_count are used by the private probe. RETRORA_PS4_STOP_ON_GRAPHICS_SUBMISSION=1 stops on the first submission even when another call occurs later in the same instruction batch.
+
+Confirmed live follow-up: exec session 95469, output E:/Retrora/console/test-builds/ot11-inspection/graphics-packets, 600-second cap, STOP_ON_MEMORY_ERROR and STOP_ON_GRAPHICS_SUBMISSION enabled, diagnostic continue, no overlay. Poll this handle until terminal; do not start a duplicate. At 65 seconds it is processing the original main pak index normally. Source snapshot is isolated from the installed desktop executable. No publication or game-data upload. Goal remains active.
+
+
+### PS4 first real graphics packet stream validated (ChatGPT, 2026-11-08)
+
+Session 95469 is terminal. It intentionally stopped at the first GNM submission after 523.43 seconds and approximately 5,070,800,000 instructions. FIOS: 9 opens, 64,049,316 bytes, 29 guest threads. One graphics buffer at 0x2ad800000, 2,628 bytes, 161 packets, zero malformed submissions, zero frames. Opcode counts (decimal): type0=52, type2=5, 0x10=7, 0x2a=1, 0x2f=1, 0x3c=3, 0x47=6, 0x48=1, 0x58=4, 0x69=78, 0x76=2, 0x79=1. This is setup and synchronization, with no geometry-draw packet yet. No GPU execution or playable result is established. Its runtime.log and verification.json preserve this result.
+
+Graphics diagnostics now retain only the bounded first valid submission (16 MiB total maximum), and the probe optionally writes first-commands-NN.pm4 files in its selected private folder with RETRORA_PS4_CAPTURE_GRAPHICS_COMMANDS=1. It records the first numeric arguments of up to 32 distinct GNM/VideoOut calls, including all nine combined-submit/flip arguments. No command bytes are printed, no config contents are captured, and no trace is published. NID lookup now names the observed default-state, push/pop-marker, owner/event and VideoOut setup calls; their execution remains unsupported. Four graphics tests plus NID identification regression pass. Full PS4 all-targets: 86 passed/4 ignored. Frontend cargo check --lib passed with existing unrelated warnings. Main launcher/server suites were not rerun; their files are untouched. Installed release and website remain untouched.
+
+CURRENT LIVE RUN: exec session 75474, real approved OT11, normal filesystem only, output E:/Retrora/console/test-builds/ot11-inspection/graphics-first-trace. Duration 600 seconds, STOP_ON_MEMORY_ERROR=1, STOP_ON_GRAPHICS_SUBMISSION=1, CAPTURE_GRAPHICS_COMMANDS=1, diagnostic continue. Confirmed running at elapsed 0. Poll this exact handle until terminal and inspect first-commands-00.pm4 and final runtime.log; do not start a duplicate. Earlier 85203 and 95469 are terminal. Goal remains active: implement genuine command execution and shader rendering, verify actual interactive gameplay; do not count a validated command list as a frame or success.
+
+## Claude (Windows chat): Chapter 2 sign-in blocked at certificate trust, config levers exhausted (2026-11-12)
+
+12.41 reaches the lobby (helper winsock redirect sends its requests to the local server; see the 2026-11-07 notes), but still
+`signed in: false`. The TLS error is `libcurl error 60 (Peer certificate cannot be authenticated with given CA certificates) /
+SSL certificate problem: certificate not trusted`. That is error **60 (CA/chain not trusted)**, not error 90 (pin mismatch): the
+blocker is that libcurl's OpenSSL does not trust Retrora's cert, even though the helper injects it into the Windows ROOT store.
+
+Tried and ruled out this session:
+- **Hotfix `[SSL] !PinnedPublicKeys=ClearArray`** (added to `server/src/og.rs::hotfix_default_engine_ini`, server suite green):
+  no effect, and the log shows **`LogHotfixManager: UpdateFailure_HotfixCheck`** - the hotfix itself failed to download. It is
+  fetched over `/api/cloudstorage/system`, the same redirected HTTPS that fails the cert check, so **the config that would fix TLS
+  is delivered over the TLS it is trying to fix** (chicken-and-egg). No server-side config can fix the first handshake.
+- **`[SSL] bUsePlatformProvidedCertificates=True`** in the player's `Engine.ini`: no effect (still error 60). Either the build
+  does not load the Windows store into OpenSSL from that key, or it reads it before the helper injects, or it uses a baked PEM.
+- (Earlier: `SSL_CERT_FILE` on the game - no effect; `!PinnedPublicKeys=ClearArray` in player Engine.ini - no effect.)
+
+So the fix must put Retrora's cert where this build's **OpenSSL** looks, at startup, from disk, before any HTTPS. Candidates not yet
+tried: find the build's baked CA bundle (a `.pem`/cert blob in the paks or beside the exe that OpenSSL loads) and add Retrora's
+cert to it; or have the helper hook OpenSSL's `X509_STORE` population (but .text hooking crashes this build - see 2026-11-07). The
+hotfix `[SSL]` block is harmless to 1.8.1 / UE5 and left in place, but it cannot be the fix on its own. The pin-clear was the
+owner's chosen approach ("remove only the key pin, keep cert checking on"); certificate checking is never disabled.
+
+## Claude (Windows): Chapter 2 cert trust is the real blocker, precisely diagnosed (2026-11-13)
+
+Option 1 (keep cert checking, clear only Epic's key pin) is **already implemented** in the server hotfix
+(`og.rs` `hotfix_default_engine_ini`: `[SSL] !PinnedPublicKeys=ClearArray`, `bVerifyPeer` left true). But it cannot take effect:
+
+- The client's first request, `GET /fortnite/api/cloudstorage/system` (which **delivers** that hotfix), itself fails with
+  `libcurl error 60: certificate not trusted`. Bootstrap: the fix is served over the connection it is meant to fix.
+- The error is **CA trust**, not the pin. The pin-clear is irrelevant until OpenSSL trusts Retrora's certificate.
+- The helper injects `og-server.crt` into the Windows ROOT store (its log: "52 roots from Windows plus Retrora's server
+  certificate"), and the hotfix sets `bUsePlatformProvidedCertificates=true`, yet UE 4.25's libcurl (OpenSSL 1.1.1) answers
+  "not trusted". Likely cause: `og-server.crt` is a self-signed **leaf** with no Basic Constraints (`openssl x509 -text` shows
+  no `CA:TRUE`, no Key Usage), so OpenSSL will not accept it as a trust **anchor**.
+
+**Concrete next step (server, this chat owns `server/src/tls.rs`):** give Retrora a proper **CA** and present a **leaf** signed by
+it. Make the CA `is_ca`, `keyCertSign`; the leaf `serverAuth` with the `*.ol.epicgames.com` SANs. Inject the **CA** (not the leaf)
+into the game's root store (helper). Then OpenSSL verifies the chain and trusts it, cloudstorage succeeds, the hotfix (pin-clear)
+lands, and sign-in proceeds. Must not break 1.8.1 (lenient) or 28.01 (curl hook disables verify) - both should be unaffected since
+the presented leaf keeps the same SANs. Needs a real-client run per iteration (machine lock).
+
+## Claude: Winterfest heightfield loader (2026-11-13)
+
+Added `webport/src/winterfest_heightfield.rs` (feature `winterfest`, one additive `pub mod` line in `lib.rs`): `WorldHeightfield::from_manifest` loads the
+265-component export (`qa/winterfest-terrain-full/`, made by `examples/winterfest_terrain_full.rs`), checks build, sizes, safe paths and every SHA-256,
+and answers `height_at(x, y)` (bilinear, cm; None outside the map). Not collision: native triangle topology and holes unverified.
+Tests: `cargo test --lib --features winterfest` 449 pass, 0 fail, 3 ignored (the real-data test passes with `--include-ignored`: centre (13656,-62540) is 2270 cm).
+Built with `CARGO_TARGET_DIR=webport/target-probe`; no `build.ps1` run, `deploy/site/play` untouched, live remains 115830a1f708. Frontend/Winterfest JS not re-run (no JS changes).
+Next on the plan: 28.01 world loader seam in `game.rs`/`solo.rs` (needs 1.8.1 sessions done), bulk cell export, landscape shader. A centre-island demo is not playable yet.
+
+## Claude: Roblox 2016 phase B, signed join script (2026-11-13)
+
+- Hosts: the player is patched to trust `*.a.localtest.me` (public DNS for 127.0.0.1, no hosts file; `roblox/src/patch.rs`), so Phase A needed no admin step. Recorded requests so far: `Login/Negotiate.ashx`, `game/PlaceLauncher.ashx`, `Game/Join.ashx`, `game/validate-machine` (POST macAddresses), `game/report-stats`, `Error/Dmp.ashx`.
+- Found the join-script verification key in the exe: a CryptoAPI `RSAPUBLICKEYBLOB` (base64, 200 chars, once, VA file offset 0xEBE390, imported with `CryptImportKey`, checked with `CryptVerifySignature`). `patch.rs` now swaps it for a development key (`roblox/src/capi-pubkey.b64`); `server/src/roblox2016.rs::sign` signs `Join.ashx` as `--rbxsig%<b64 RSA-SHA1>%<json>` with `server/src/roblox2016-dev-key.pem` (new deps in `server/Cargo.toml`: `rsa` 0.9, `sha1` with `oid`). `RBX2016_SIG=crlf,le` selects the other framing variants (CRLF prefix on the signed text, little-endian signature) if the default is wrong.
+- Real run (player pid, 2026-11-13 02:25): `GameStartFailureJoinScript` from 2026-10-26 no longer appears, the client fetches `Join.ashx` and posts `validate-machine`. NOT proven that the signature verified: the player still ends in `StartProcessException` (24 MB `Client.dmp`) right after, the same crash as on 10-26. The CoreGui scripts also fail with `Color3.fromRGB is not yet enabled` (fast flags; the names are not plain strings in the exe, no `ClientSettings` file and no settings request seen yet).
+- Next: (1) read the crash dump / run with the unsigned variant to tell whether the signature or something after it is the cause; (2) find where fast flags come from (`Load ClientAppSettings` in the exe's strings); (3) the join script field set is still a guess; (4) RCCService for a real place.
+- Tests: `roblox/` 14 pass, `server` `roblox2016` 5 pass. Server and player processes I started are stopped.
+
+### The remake runs on Retrora's 1.8.1 (Platforms chat, 2026-11-13): asset-manifest.json made
+
+`ios/remake/asset-manifest.json` (new) is the missing fn-export manifest. With it, on this PC (omonkeyz/Fortnite-Rust d61109b, release
+build in `E:\Retrora\cargo\fortnite-rust`):
+- `fn-export --paks <1.8.1 Paks> --manifest ios\remake\asset-manifest.json --out <assets> all --md5`: 13 assets, 0 failures, 2 s, ~8 MB
+  (ground texture, sky dome + sun/moon + 6 sky textures, soldier body/head, pickaxe, melee pose).
+- `fortnite-rs --assets <assets> --paks <1.8.1 Paks> --screenshot shot.png` reaches **Playing** in 17 s: the real 1.8.1 Jonesy (original
+  character shaders), pickaxe, HUD, quickbar with the 1.8.1 AR / shotgun / bolt sniper / bandages. Screenshot `dist\remake\first-run-1.8.1.png`.
+- Not the island yet: a flat test field with placeholder trees and a rock. The map, buildings and online play are remake work.
+For iPhone: the exported folder is small enough to ship with the app (or host beside the paks); the phone never runs fn-export.
+
+## Claude (webport building/streaming): round two, not finished (2026-11-13)
+
+Usage limit reached before the two-client reproduction ran. Nothing new fixed this round; no build made (live stays 115830a1f708).
+- Ready: `qa/probe-online.mjs` (two accounts, one admin builder: places wall/floor/ramp/roof, stands on the floor, a second client joins late and counts pieces, a 20 s recheck; needs `DB=<apidata>/retrora.db`) and `qa/probe-tour.mjs` (offline long teleport tour with memory stats).
+- Setup notes: game paks are now at `%LOCALAPPDATA%\Retrora\builds\1.8.1-CL-3729133\Fortnite\FortniteGame\Content\Paks` (the `.claude/launch.json` `play-local` mounts point at deleted paths and an old `Build 1.8.1` folder). I made a manifest with `webport` example `manifest` and served with `rangeserve` (mount args must be quoted in PowerShell). Local API is `retrora-server serve` (RETRORA_BIND 127.0.0.1:8797) and match server `gameserver 7787` with RETRORA_GS_WEB_PORT=7791; both exited before the probe ran and need restarting.
+- `server/src/roblox2016.rs` had a bare CR that broke the server build (another session's file); check it before rebuilding.
+- Still open: grid snapping, vanishing trees/pieces after reconnect, fall-through on placed floors, streaming churn under the lower budgets.
+
+## 2026-11-13 Claude (lobby/locker parity session): partial, stopped by usage limit
+Reference `qa/windows-181-fresh/05-lobby-b.png`, 6x8 luminance grid (web minus Windows), captures in the session scratchpad.
+- Baseline (build 115830a1f708): mean abs 11.07, mean +4.54, p5 18.5 vs 14.1, p50 64.6 vs 56.1.
+- Lever 1, candle fog scatter x0.5 (build e8222ec02a6d): mean abs 10.95. No effect, REVERTED. Fog is not the cause of the bright bottom.
+- Lever 2, exposure bias -0.2 EV in `lobby_post.wgsl` `meter` (`desired_ev`; build 27126bbdd7ca, KEPT): mean abs 10.03, mean +0.65, p5 18.0, p50 59.7. Bottom cluster still about +26 and the mid-left (rows 3-4, cols 1-2) now -25..-36, so the error is spatial, not a global exposure problem. Next suspects: candle surface lighting and the missing cool light shafts in the middle.
+- NOT done: pad glow on legs, rim light, stray prop by left tombstone, locker framing, Match Type / Squad Fill block.
+- `cargo test --lib` was started after the last build and not read; re-run it (427 expected) and `node --test webport/tests/frontend.test.mjs` (163 passed inside build.ps1). Live build in deploy/site/play is 27126bbdd7ca (local only, nothing published).
+
+## Claude (movement animation): squashed chest fixed, rest of round two open (2026-11-13)
+
+- Squished upper body: reproduced numerically. The unarmed crouch walk clips (pose 92 and its direction variants) key `spine_03`
+  at 1.7 units against the skeleton's 6.0, so the chest was squashed. `characters::keep_spine_lengths` (called from
+  `sample_animation`) now drops a spine, clavicle or neck translation key that changes the bone's length by more than a third;
+  the bone keeps its rotation. New test `baked_locomotion_keeps_the_upper_body_bone_lengths` checks every locomotion clip on the
+  real paks: worst change is now about 4%.
+- Sprint: the paks hold sprint clips only for none, AR, pistol, two-handed, sword and launcher (`Sprint_Launcher_CMM`). The game has
+  no launcher weapon, so nothing to add; shotguns and SMGs keep the rifle set.
+- Not done (usage limit): jog start/stop (`AdditiveTransitions/M_Jog_*_Start|Stop_Additive`, additive over IDLE/JOG, would need a
+  "time since started or stopped" in the pose like the jump frames) and aim offset / targeted clips (needs a pitch bucket per baked
+  pose, so it multiplies bakes; do it only for the held-item family in use).
+- Checked: `cargo test --lib` 429 passed; built `deploy/site/play` build 27126bbdd7ca. The crouch walk screenshot run completed with
+  no page errors, but I did not open the images. Nothing published or deployed.
+
+### Rust chat: first build and run of the remake on 1.8.1 (2026-11-13, step 2 of `fortnite-rust.md`, unfinished)
+
+- Builds clean on E: (`CARGO_TARGET_DIR=E:\Retrora\cargo\fortnite-rust`, `cargo build --profile fast -p fn-app --bins -p fn-inspect -p fn-export`,
+  15 min cold). Binaries in `E:\Retrora\cargo\fortnite-rust\fast\`.
+- The prototype's `asset-manifest.json` is nowhere on this PC. New `fortnite-rust/tools/asset-manifest-start.json` lists only
+  T_Grasslands_D; `fn-export` with it exports the start-up files from the 1.8.1 paks into `E:\Retrora\fortnite-rust\assets` in 0.5 s
+  (1.8.1 has 243,005 pak entries; 1.8 had 238,484).
+- `fortnite-rs --assets E:\Retrora\fortnite-rust\assets --paks <1.8.1 Paks> --script builtin:smoke` mounts the paks, loads the loadout
+  (4 items, 141 sequences), then stops: `assets\sky\Game\Packages\Fortress_Sky\Textures\Galaxy_Background.png` missing. The sky
+  needs its textures exported too. Next: add the sky textures (and whatever else the loader asks for next) to the start manifest, then
+  get a smoke run and its fps.
+
+## Claude: archive tool unpacks 7z itself (2026-11-13)
+
+- `archive-tool` `extract` now reads 7z in-process (`sevenz-rust2` 0.25, no default features: LZMA/LZMA2/BCJ, no AES), chosen by
+  the file's 7z magic; entries that would land outside the folder stop it, as for zips. Round-trip checked against 7-Zip.
+- NOT done (usage limit): rebuild `distrchive-tool` with `toolsuild-archivers.ps1`, update the guide site's commands table
+  (`E:\Retroraetrora-archive-guide`), new release (needs the owner's OK to push); keeping Unix run permissions when unpacking zips.
+
+## Claude (Windows): Winterfest 2023 (28.01) daily gifts on the server (2026-11-13)
+
+The 14 Ship It Express gifts are the build's own quests (`QuestBundle_Event_S28_Winterfest_DailyGifts`, schedule
+`S28_Winterfest_DailyGift_Schedule`, quests `Quest_S28_Winterfest_DailyGift_Q01..Q14`, rewards read from the paks via
+`qa/winterfest-event-properties-ue54.json`). `mcp.rs`: `ensure_winterfest_2023` gives a modern athena profile the schedule,
+bundle and one Active quest per open day (player's Winterfest rule when on, else one a day from first 28.01 visit);
+`UpdateQuestClientObjectives` claims a gift quest and grants its cosmetic + `Token:athena_s28_winterfest_dailygift_token_dN`.
+`og.rs`: modern builds no longer get the old winter-named unlock list. Server suite 643 + 2 passed.
+NOT done / not verified: the real 28.01 client was not run, so the request the lodge sends on opening a present is assumed
+(`UpdateQuestClientObjectives`, objective `..._obj0`); `calendar_timeline` does not yet list `EventFlag.Event_S28_Winterfest`,
+which the schedule's `CalendarEventTag` probably needs for the Winterfest tab to show. No unit test for the new functions yet.
+
+## Claude (creator chat): Cold Block outfit and Hop Off emote (2026-11-13)
+
+- Owner asked for a realistic King Von skin and the "hoppin" meme emote. A real person's likeness needs their estate's licence,
+  so original designs instead: `modeler::cold_block` (preset "Cold Block": puffer over a hoodie, cargo pants, chunky sneakers,
+  beanie, gold chain) and `emote::hop` (preset "Hop Off": crouch and spring with alternating arm pumps, 1 s loop).
+  `RETRORA_CREATOR_PRESET=coldblock`, `RETRORA_CREATOR_EMOTE=hop`. Creator 57 passed; release exe captured, screenshots not
+  reviewed (usage limit). Private copy updated.
