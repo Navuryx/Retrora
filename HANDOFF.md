@@ -9638,7 +9638,7 @@ Reference `qa/windows-181-fresh/05-lobby-b.png`, 6x8 luminance grid (web minus W
 
 - `archive-tool` `extract` now reads 7z in-process (`sevenz-rust2` 0.25, no default features: LZMA/LZMA2/BCJ, no AES), chosen by
   the file's 7z magic; entries that would land outside the folder stop it, as for zips. Round-trip checked against 7-Zip.
-- NOT done (usage limit): rebuild `distrchive-tool` with `toolsuild-archivers.ps1`, update the guide site's commands table
+- NOT done (usage limit): rebuild `dist\archive-tool` with `toolsuild-archivers.ps1`, update the guide site's commands table
   (`E:\Retroraetrora-archive-guide`), new release (needs the owner's OK to push); keeping Unix run permissions when unpacking zips.
 
 ## Claude (Windows): Winterfest 2023 (28.01) daily gifts on the server (2026-11-13)
@@ -9719,3 +9719,13 @@ which the schedule's `CalendarEventTag` probably needs for the Winterfest tab to
   box on its bone (`bend: false`), 8x8 pixel textures made in code (`modeler::pixels`): a face plate with copper hair and green
   eyes, a mustard shirt with a stripe, plum trousers, brown boots. `RETRORA_CREATOR_PRESET=pixelpal`. Pack in
   `dist\packs\PixelPal.zip` (+ project, icon). Creator 58 passed; captured standing.
+
+### Update (2026-11-13, later)
+
+- Zip unpacking keeps each entry's Unix mode (`mode & 0o777`, on Mac / Linux / Android), so unpacked game programs stay runnable.
+- `dist\archive-tool` rebuilt with 7z and this (all five built). Guide repo commit 7eb4340 (commands table, README, new
+  downloads): pushed; release **v1.2.0** (latest) carries the five files, each latest link answers 200 and byte-compares equal. The permission code is compiled for Linux / Mac but not run there.
+- (2026-11-13, later) Owner: "make it real minecraft steve and make the emote". Not Steve (Mojang's character); Pixel Pal stays the
+  original stand-in. New emote preset `emote::block_bop` ("Block Bop"): straight arms swing forward and back in turn, legs step
+  with them, two bounces a loop, head bob (1.2 s). `RETRORA_CREATOR_EMOTE=bop`. Pack `dist\packs\BlockBop.zip` (+ project),
+  written by `write_cold_block_and_hop_off`. Creator 59 passed; captured on Pixel Pal at 0 s and 0.6 s (arms swapped).

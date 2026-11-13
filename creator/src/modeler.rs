@@ -2386,6 +2386,10 @@ mod tests {
         let emote_icon = render(&body, None, None, &Camera { yaw: 0.3, pitch: -0.1, reach: 110.0, target: [0.0, 0.0, 100.0] }, 256).image;
         let (meta, files) = crate::emote::pack_files(&emote, &skeleton, "Crouch, spring, repeat.", "epic", &emote_icon, None).unwrap();
         pack::write(&out.join("HopOff.zip"), &meta, &files).unwrap();
+        let bop = crate::emote::block_bop();
+        let (meta, files) = crate::emote::pack_files(&bop, &skeleton, "Stiff arms, big swing.", "rare", &emote_icon, None).unwrap();
+        pack::write(&out.join("BlockBop.zip"), &meta, &files).unwrap();
+        std::fs::write(out.join("BlockBop.remote.json"), serde_json::to_string_pretty(&bop).unwrap()).unwrap();
         let pal = Project { format: PROJECT_FORMAT, name: "Pixel Pal".into(), kind: "outfit".into(), rig: true, smooth: smooth(), shapes: pixel_pal(Some(&skeleton)) };
         let pal_meshes: Vec<(Shape, Mesh)> = pal.shapes.iter().map(|s| (s.clone(), mesh(s))).collect();
         let pal_icon = render(&pal_meshes, None, None, &Camera { yaw: 0.45, pitch: -0.1, reach: 105.0, target: [0.0, 0.0, 100.0] }, 256).image;

@@ -155,6 +155,28 @@ pub fn wave() -> Emote {
 /// Both arms up and a bounce.
 /// Hop Off: an original bouncy dance. Crouch, spring up with one arm pumping, crouch, spring with the other; the head nods on
 /// every landing.
+/// Block Bop: an original stiff-armed dance for blocky outfits. Straight arms swing forward and back in turn, the legs step
+/// with them, the body bounces twice a swing and the head bobs.
+pub fn block_bop() -> Emote {
+    let swing = |time: f32, ahead: f32, lift: f32| {
+        // `ahead` swings the right arm and left leg forward (and the others back) by that many degrees about the right axis.
+        key(time, lift, &[
+            ("upperarm_r", [0.0, ahead, 0.0]),
+            ("upperarm_l", mirrored([0.0, -ahead, 0.0])),
+            ("thigh_r", [0.0, -ahead * 0.6, 0.0]),
+            ("thigh_l", mirrored([0.0, ahead * 0.6, 0.0])),
+            ("head", [0.0, if lift < 0.0 { 10.0 } else { -4.0 }, 0.0]),
+        ])
+    };
+    Emote {
+        format: FORMAT,
+        name: "Block Bop".into(),
+        length: 1.2,
+        looping: true,
+        keys: vec![swing(0.0, 45.0, 0.0), swing(0.3, 0.0, -4.0), swing(0.6, -45.0, 0.0), swing(0.9, 0.0, -4.0)],
+    }
+}
+
 pub fn hop() -> Emote {
     let low = |time: f32| {
         key(time, -9.0, &[
@@ -447,6 +469,8 @@ impl EmoteMaker {
         if let Ok(name) = std::env::var("RETRORA_CREATOR_EMOTE") {
             self.emote = if name.eq_ignore_ascii_case("cheer") {
                 cheer()
+            } else if name.eq_ignore_ascii_case("bop") {
+                block_bop()
             } else if name.eq_ignore_ascii_case("hop") {
                 hop()
             } else {
@@ -716,6 +740,9 @@ impl EmoteMaker {
                 if ui.button("Wave").clicked() {
                     preset = Some(wave());
                 }
+                if ui.button("Block Bop").clicked() {
+                    preset = Some(block_bop());
+                }
                 if ui.button("Hop Off").clicked() {
                     preset = Some(hop());
                 }
@@ -928,6 +955,26 @@ mod tests {
         maker.use_model(&pickaxe, &mut status);
         assert!(status.contains("only an outfit dances"), "{status}");
         assert_eq!(maker.body_name, "Nightglass Ronin", "the outfit stays");
+    }
+
+    #[test]
+    fn block_bop_swings_straight_arms_in_turn() {
+        let s = rig::tests::skeleton();
+        let e = block_bop();
+        let place = |t: f32, bone: &str| {
+            let (turns, lift) = e.at(t);
+            rig::to_model(pose_of(&s, &turns, lift)[s.index(bone).unwrap()].translation)
+        };
+        // One hand is ahead of the other, then the other way round half a loop later.
+        let (r0, l0) = (place(0.0, "hand_r")[0], place(0.0, "hand_l")[0]);
+        let (r1, l1) = (place(0.6, "hand_r")[0], place(0.6, "hand_l")[0]);
+        assert!((r0 - l0).abs() > 15.0 && (r1 - l1).abs() > 15.0, "{r0} {l0} / {r1} {l1}");
+        assert!((r0 - l0).signum() != (r1 - l1).signum(), "the arms swap");
+        // The elbows stay straight: no forearm turns at all.
+        assert!(e.keys.iter().all(|k| !k.bones.contains_key("lowerarm_r") && !k.bones.contains_key("lowerarm_l")));
+        // It bounces down between swings and loops.
+        assert!(place(0.3, "pelvis")[2] < place(0.0, "pelvis")[2] - 3.0);
+        assert!((place(1.2, "pelvis")[2] - place(0.0, "pelvis")[2]).abs() < 1e-3);
     }
 
     #[test]
