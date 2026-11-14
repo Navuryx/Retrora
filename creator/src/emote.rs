@@ -977,6 +977,45 @@ mod tests {
         assert!((place(1.2, "pelvis")[2] - place(0.0, "pelvis")[2]).abs() < 1e-3);
     }
 
+    /// Frames of an emote on a Model Maker project, as numbered PNGs in `RETRORA_CREATOR_FRAMES` (an absolute folder), for a
+    /// preview video: `RETRORA_CREATOR_FRAMES_EMOTE` (hop, bop, wave, cheer) on `RETRORA_CREATOR_FRAMES_MODEL` (a .rmodel.json),
+    /// 30 frames a second, two loops, rigged to this PC's 1.8.1 skeleton.
+    #[test]
+    #[ignore]
+    fn write_emote_frames() {
+        let Some(out) = std::env::var_os("RETRORA_CREATOR_FRAMES") else { return };
+        let out = std::path::PathBuf::from(out);
+        let paks = crate::paks::Paks::open(&crate::paks::find_181().expect("an installed 1.8.1")).unwrap();
+        let s = Skeleton::read(&paks).unwrap();
+        let e = match std::env::var("RETRORA_CREATOR_FRAMES_EMOTE").unwrap_or_default().as_str() {
+            "bop" => block_bop(),
+            "wave" => wave(),
+            "cheer" => cheer(),
+            _ => hop(),
+        };
+        let model: modeler::Project = serde_json::from_str(&std::fs::read_to_string(std::env::var("RETRORA_CREATOR_FRAMES_MODEL").unwrap()).unwrap()).unwrap();
+        let body = bind(&s, model.shapes.clone(), model.smooth);
+        std::fs::create_dir_all(&out).unwrap();
+        let camera = Camera { yaw: 0.45, pitch: -0.08, reach: 115.0, target: [0.0, 0.0, 95.0] };
+        let frames = (e.length * 30.0 * 2.0).round() as usize;
+        for f in 0..frames {
+            let (turns, lift) = e.at(f as f32 / 30.0);
+            let joints = pose_of(&s, &turns, lift);
+            let shapes: Vec<(Shape, Mesh)> = body.iter().map(|(sh, m, b)| (sh.clone(), rig::posed(m, b, &s, &joints))).collect();
+            let img = modeler::render(&shapes, None, None, &camera, 540).image;
+            // A dark backdrop instead of see-through, as a video has no alpha.
+            let mut rgba = img.rgba.clone();
+            for px in rgba.chunks_exact_mut(4) {
+                let a = px[3] as u32;
+                for (c, bg) in px.iter_mut().take(3).zip([20u32, 22, 32]) {
+                    *c = ((*c as u32 * a + bg * (255 - a)) / 255) as u8;
+                }
+                px[3] = 255;
+            }
+            std::fs::write(out.join(format!("frame{f:04}.png")), Image { rgba, ..img }.png().unwrap()).unwrap();
+        }
+    }
+
     #[test]
     fn hop_off_springs_up_and_lands_with_alternating_arms() {
         let s = rig::tests::skeleton();
