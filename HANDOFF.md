@@ -10092,3 +10092,30 @@ for iOS now uses that:
   version of that: thighs swung forward 90 degrees (-90 about the right axis; +90 swung them back, caught by the test), knees and
   elbows straight, arms forward and level, a slight lean back, the body moving 55 cm between low and high in a 0.5 s loop. Test
   `hop_off_sits_in_an_l_and_bounces_low_to_high`. Packs and the Cold Block preview video rebuilt. Creator 60 passed.
+
+### Rust chat: the remake's lobby starts as a fresh account, and its STORE tab sells free V-Bucks packs (2026-11-14, owner chose "Fresh + free V-Bucks")
+
+- **Fresh account** (`fn-app` `lobby_profile.rs`): `DEFAULT_VBUCKS` 0 (was 1,000,000); a new profile owns the default items only (8 default
+  outfits, `DefaultPickaxe`, `DefaultGlider`), no longer every 1.8 cosmetic. Profiles carry `"format": 2` (`PROFILE_FORMAT`); a file without it
+  (written by the old rules) starts over once. Tests updated (purchase tests give themselves V-Bucks first).
+- **STORE tab** (`fn-ui` `athena_lobby/mod.rs` `hook_store`, from `StoreMain_Root`'s `AddOffer` and `StoreMain_MTXOffer`'s `InitOffer` Kismet): the
+  page `/Game/UI/Frontend/StoreMain/StoreMain_Root` shows its offers row, with one `StoreMain_MTXOffer` per `VBUCKS_PACKS` entry (1000 $9.99, 2800 $24.99,
+  4200 $34.99, 7500 $59.99, 13500 $99.99: the same packs and prices as `server/src/og.rs`), name, price, quantity, the `DA_MtxPack<n>` `TileImage` art
+  and `Background` colour (`BaseColor` gets UMG's default image brush: it serializes none). A click on a pack adds its V-Bucks to the profile, free
+  (`fortnite-lobby.rs` `store_click`). `layout.rs`: a horizontal `ScrollBox` lays its children in a row (not scrolled; vertical ones unchanged).
+  Capture `E:\Retrora\fortnite-rust\verification\store-ui.png` matches `docs/reference-1.8.1/13-store.jpg` except: the cards' bottom strip is lavender
+  (the `OverlayGradient` material's `RGBA0` / `RGBA1` are not set: no material-vector support yet), no scroll bar, no hover animation, no
+  `StoreMain_OfferDetails` page (a click grants at once).
+- Scripted session (`FN_LOBBY_SCRIPT=1`) now: STORE, click the 2800 pack (0 -> 2,800), Item Shop purchase (800, -> 2,000), Locker, fullscreen. 0 wgpu
+  errors; `E:\Retrora\fortnite-rust\verification\lobby-store\`.
+- Tests with `FN_ROOT` / `FN_TEST_ROOT` = the 1.8.1 install: `fn-app` `tests/shop.rs` 21/21; `fn-ui` lib 480/484 and the lobby binary 53/56. The 7
+  failures are not from these changes: 1.8.1 has 25 more locres strings than the 1.8 count the test pins, the menu tests want the prototype's
+  exported PNGs, a reference-layout comparison, and 1.8 package values (`TopSpotLight` 18000 vs 16000, top bar logo size). The Item Shop's
+  `screen_flow` test fails the same way with the pinned original `layout.rs` (tile 399.6 vs 384 on 1.8.1).
+
+## 2026-11-14 Creator Suite: Starfall Pilot outfit (Creator chat)
+
+New original preset `modeler::star_pilot` ("Starfall Pilot"): long silver-blue hair with bangs and side locks, white flight suit with teal
+panels, collar and belt, a headset with earpieces and a glowing visor bar, teal gloves, slate armoured boots. Rounded shapes, rigged to
+the 1.8.1 skeleton (hair, headset held stiff to `head`). Test `starfall_pilot_is_rigged_whole_and_makes_a_valid_pack`. Pack written to
+`dist/packs/StarfallPilot.zip`. Not a copy of any existing character (the owner asked for Zero Two; declined, made an original instead).

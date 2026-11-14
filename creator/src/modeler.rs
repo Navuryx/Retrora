@@ -785,6 +785,62 @@ pub fn pixel_pal(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
     ]
 }
 
+/// Starfall Pilot, an original Retrora outfit: long silver-blue hair with bangs and side locks, a white flight suit with teal panels
+/// and a collar, a headset with earpieces and a glowing visor bar, teal gloves and armoured slate boots. Built from rounded shapes.
+pub fn star_pilot(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
+    const SUIT: [u8; 3] = [236, 238, 244];
+    const TEAL: [u8; 3] = [36, 168, 182];
+    const DEEP: [u8; 3] = [24, 92, 112];
+    const HAIR: [u8; 3] = [178, 200, 226];
+    const SLATE: [u8; 3] = [64, 72, 88];
+    const GLOW: [u8; 3] = [90, 240, 230];
+    let mut shapes = base_body(skeleton);
+    let at = |shapes: &[Shape], name: &str, fallback: [f32; 3]| shapes.iter().find(|s| s.name == name).map_or(fallback, |s| s.position);
+    let head = at(&shapes, "Head", [0.0, 0.0, 164.0]);
+    let hips = at(&shapes, "Hips", [0.0, 0.0, 99.0]);
+    let chest = shapes.iter().find(|s| s.name == "Chest").cloned();
+    for s in &mut shapes {
+        s.color = match s.name.as_str() {
+            "Head" | "Neck" => s.color,
+            "Hand" => TEAL,
+            "Foot" => SLATE,
+            "Hips" | "Shin" => DEEP,
+            _ => SUIT,
+        };
+    }
+    let soft = |s: Shape, r: f32| Shape { round: r, ..s };
+    let stiff = |s: Shape, bone: &str| Shape { bone: skeleton.map(|_| bone.to_string()), bend: false, ..s };
+    // Teal panels down the suit's front, on the chest's own box so they bend with it.
+    let mut panels = Vec::new();
+    if let Some(c) = &chest {
+        for (y, w) in [(0.0, 5.0), (11.0, 3.0), (-11.0, 3.0)] {
+            panels.push(Shape { name: "Suit panel".into(), color: TEAL, position: [c.position[0] + c.size[0] / 2.0 + 0.3, c.position[1] + y, c.position[2]], size: [1.2, w, c.size[2] * 0.85], round: 0.4, ..c.clone() });
+        }
+    }
+    shapes.extend(panels);
+    shapes.extend([
+        Shape::new(Kind::Ring, "Collar", [head[0] - 1.0, head[1], head[2] - 16.0], [22.0, 22.0, 8.0], TEAL),
+        Shape { round: 0.35, ..Shape::new(Kind::Box, "Belt", [hips[0], hips[1], hips[2] + 9.0], [24.0, 35.0, 5.0], TEAL) },
+        // Hair: a long fall down the back, a fringe of bangs, a lock either side of the face, all held to the head.
+        stiff(soft(Shape::new(Kind::Box, "Hair back", [head[0] - 9.0, head[1], head[2] - 12.0], [12.0, 26.0, 52.0], HAIR).tapered(0.9), 0.45), "head"),
+        stiff(Shape::new(Kind::Sphere, "Hair crown", [head[0] - 1.0, head[1], head[2] + 3.0], [26.0, 25.0, 25.0], HAIR), "head"),
+        stiff(soft(Shape::new(Kind::Wedge, "Bangs", [head[0] + 9.0, head[1], head[2] + 8.0], [8.0, 22.0, 9.0], HAIR).turned([0.0, 0.0, 180.0]), 0.25), "head"),
+        stiff(soft(Shape::new(Kind::Cylinder, "Side lock", [head[0] + 6.0, head[1] + 11.0, head[2] - 8.0], [5.0, 5.0, 26.0], HAIR).tapered(0.6), 0.3), "head").mirrored(),
+        // The headset: an earpiece each side and a glowing bar across the brow.
+        stiff(Shape::new(Kind::Cylinder, "Earpiece", [head[0], head[1] + 12.5, head[2] + 2.0], [8.0, 8.0, 3.0], SLATE).turned([90.0, 0.0, 0.0]), "head").mirrored(),
+        stiff(Shape::new(Kind::Ring, "Earpiece light", [head[0], head[1] + 14.2, head[2] + 2.0], [6.0, 6.0, 1.0], GLOW).turned([90.0, 0.0, 0.0]).glowing(), "head").mirrored(),
+        stiff(soft(Shape::new(Kind::Box, "Visor bar", [head[0] + 10.0, head[1], head[2] + 6.5], [2.0, 22.0, 2.4], GLOW).glowing(), 0.4), "head"),
+    ]);
+    // Armoured boots over the lower legs, rounded, and a cuff on each glove.
+    if let Some(shin) = shapes.iter().find(|s| s.name == "Shin").cloned() {
+        shapes.push(Shape { name: "Boot".into(), color: SLATE, position: [shin.position[0], shin.position[1], shin.position[2] - shin.size[2] * 0.2], size: [shin.size[0] + 3.0, shin.size[1] + 3.0, shin.size[2] * 0.6], round: 0.3, ..shin });
+    }
+    if let Some(arm) = shapes.iter().find(|s| s.name == "Forearm").cloned() {
+        shapes.push(Shape { name: "Glove cuff".into(), color: TEAL, size: [arm.size[0] + 2.0, arm.size[1] + 2.0, arm.size[2] * 0.35], round: 0.3, ..arm });
+    }
+    shapes
+}
+
 pub fn cold_block(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
     const PUFFER: [u8; 3] = [28, 28, 32];
     const HOODIE: [u8; 3] = [120, 122, 128];
@@ -1650,7 +1706,7 @@ impl Modeler {
             ui.label(RichText::new("Start from").color(TEXT_DIM));
             egui::ComboBox::from_id_salt("model-preset").selected_text("a preset").show_ui(ui, |ui| {
                 let mut pick = None;
-                for label in ["Plain body", "Knight", "Nightglass Ronin", "Cold Block", "Pixel Pal", "Pickaxe", "Glider", "Back bling", "Empty"] {
+                for label in ["Plain body", "Knight", "Nightglass Ronin", "Cold Block", "Pixel Pal", "Starfall Pilot", "Pickaxe", "Glider", "Back bling", "Empty"] {
                     if ui.selectable_label(false, label).clicked() {
                         pick = Some(label);
                     }
@@ -1663,6 +1719,7 @@ impl Modeler {
                         "Nightglass Ronin" => ronin(skeleton),
                         "Cold Block" => cold_block(skeleton),
                         "Pixel Pal" => pixel_pal(skeleton),
+                        "Starfall Pilot" => star_pilot(skeleton),
                         "Pickaxe" => pickaxe(),
                         "Glider" => glider(),
                         "Back bling" => back_bling(),
@@ -1980,6 +2037,7 @@ impl Modeler {
                     "ronin" => ronin(self.skeleton.as_ref()),
                     "coldblock" => cold_block(self.skeleton.as_ref()),
                     "pixelpal" => pixel_pal(self.skeleton.as_ref()),
+                    "pilot" => star_pilot(self.skeleton.as_ref()),
                     "pickaxe" => pickaxe(),
                     "glider" => glider(),
                     "backpack" => back_bling(),
@@ -2437,6 +2495,25 @@ mod tests {
     }
 
     #[test]
+    fn starfall_pilot_is_rigged_whole_and_makes_a_valid_pack() {
+        let skeleton = crate::rig::tests::skeleton();
+        let shapes = star_pilot(Some(&skeleton));
+        for s in &shapes {
+            assert!(s.size.iter().all(|&v| v > 0.0), "{}", s.name);
+            assert!(!mesh(s).indices.is_empty(), "{} has no triangles", s.name);
+        }
+        for name in ["Hair back", "Bangs", "Visor bar", "Earpiece", "Boot", "Suit panel"] {
+            assert!(shapes.iter().any(|s| s.name == name), "{name}");
+        }
+        let hair = shapes.iter().find(|s| s.name == "Hair back").unwrap();
+        assert_eq!(skeleton.names[crate::rig::bones_of(&skeleton, hair).0], "head", "the hair stays with the head");
+        assert!(shapes.iter().find(|s| s.name == "Visor bar").unwrap().glow);
+        let project = Project { format: PROJECT_FORMAT, name: "Starfall Pilot".into(), kind: "outfit".into(), rig: true, smooth: smooth(), shapes };
+        let (meta, files) = pack_files(&project, Some((&skeleton, 8.0)), "", "epic", &Image::solid(64, 64, [0, 0, 0, 0])).unwrap();
+        assert!(pack::check(&meta, &files).is_empty(), "{:?}", pack::check(&meta, &files));
+    }
+
+    #[test]
     fn pixel_pal_is_blocky_textured_rigid_and_packs() {
         let skeleton = crate::rig::tests::skeleton();
         let shapes = pixel_pal(Some(&skeleton));
@@ -2487,6 +2564,13 @@ mod tests {
         pack::write(&out.join("PixelPal.zip"), &meta, &files).unwrap();
         std::fs::write(out.join("PixelPal.rmodel.json"), serde_json::to_string_pretty(&pal).unwrap()).unwrap();
         std::fs::write(out.join("PixelPal-icon.png"), pal_icon.png().unwrap()).unwrap();
+        let pilot = Project { format: PROJECT_FORMAT, name: "Starfall Pilot".into(), kind: "outfit".into(), rig: true, smooth: smooth(), shapes: star_pilot(Some(&skeleton)) };
+        let pilot_meshes: Vec<(Shape, Mesh)> = pilot.shapes.iter().map(|s| (s.clone(), mesh(s))).collect();
+        let pilot_icon = render(&pilot_meshes, None, None, &Camera { yaw: 0.45, pitch: -0.1, reach: 105.0, target: [0.0, 0.0, 100.0] }, 256).image;
+        let (meta, files) = pack_files(&pilot, Some((&skeleton, pilot.smooth)), "Cleared for launch.", "epic", &pilot_icon).unwrap();
+        pack::write(&out.join("StarfallPilot.zip"), &meta, &files).unwrap();
+        std::fs::write(out.join("StarfallPilot.rmodel.json"), serde_json::to_string_pretty(&pilot).unwrap()).unwrap();
+        std::fs::write(out.join("StarfallPilot-icon.png"), pilot_icon.png().unwrap()).unwrap();
         std::fs::write(out.join("HopOff.remote.json"), serde_json::to_string_pretty(&emote).unwrap()).unwrap();
     }
 
