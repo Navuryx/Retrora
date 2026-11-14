@@ -10087,3 +10087,8 @@ for iOS now uses that:
   `HopOff.zip` and `HopOffWithSong.zip` rebuilt; preview `dist\packs\HopOff-ColdBlock.mp4` re-rendered (the owner's Voicemod
   clip, 5.8 s). Still on Cold Block, not Renegade Raider (an original outfit for new renders). A slice in the edit dropped
   Block Bop; restored from HEAD before committing.
+- (2026-11-14, later) Owner shared two Shorts of the meme (titles only reached a fetch; looked at in the browser pane): the body sits
+  in an L in the air, legs straight out in front, arms straight forward, bouncing low to high. `emote::hop` is now our own keyed
+  version of that: thighs swung forward 90 degrees (-90 about the right axis; +90 swung them back, caught by the test), knees and
+  elbows straight, arms forward and level, a slight lean back, the body moving 55 cm between low and high in a 0.5 s loop. Test
+  `hop_off_sits_in_an_l_and_bounces_low_to_high`. Packs and the Cold Block preview video rebuilt. Creator 60 passed.

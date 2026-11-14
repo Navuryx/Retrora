@@ -175,19 +175,26 @@ pub fn block_bop() -> Emote {
     }
 }
 
-/// Hop Off: an original stiff bounce. Arms held straight out to the sides, legs straight, no bend anywhere: the whole body
-/// springs straight up and drops back to the floor, twice a second.
+/// Hop Off: an original seated bounce. The body folds into an L in the air, legs held straight out in front and arms straight
+/// out forward, and the whole body drops low and springs back up, twice a second.
 pub fn hop() -> Emote {
-    // Arms out level: the rest pose's arms hang about 62 degrees below level, so they roll up that much; elbows stay straight.
-    let stiff = |time: f32, lift: f32| {
+    let l_sit = |time: f32, lift: f32| {
         key(time, lift, &[
-            ("upperarm_r", [62.0, 0.0, 0.0]),
-            ("upperarm_l", mirrored([62.0, 0.0, 0.0])),
+            // Thighs swing forward to level; knees stay straight.
+            ("thigh_r", [0.0, -90.0, 0.0]),
+            ("thigh_l", mirrored([0.0, -90.0, 0.0])),
+            ("calf_r", [0.0, 0.0, 0.0]),
+            ("calf_l", mirrored([0.0, 0.0, 0.0])),
+            // Arms forward and level, elbows straight.
+            ("upperarm_r", [55.0, 0.0, -75.0]),
+            ("upperarm_l", mirrored([55.0, 0.0, -75.0])),
             ("lowerarm_r", [0.0, 0.0, 0.0]),
             ("lowerarm_l", mirrored([0.0, 0.0, 0.0])),
+            // Leaning back a little, as one sits.
+            ("spine_03", [0.0, -10.0, 0.0]),
         ])
     };
-    Emote { format: FORMAT, name: "Hop Off".into(), length: 0.5, looping: true, keys: vec![stiff(0.0, 0.0), stiff(0.25, 45.0)] }
+    Emote { format: FORMAT, name: "Hop Off".into(), length: 0.5, looping: true, keys: vec![l_sit(0.0, -70.0), l_sit(0.25, -15.0)] }
 }
 
 pub fn cheer() -> Emote {
@@ -996,27 +1003,27 @@ mod tests {
     }
 
     #[test]
-    fn hop_off_bounces_the_whole_stiff_body_from_floor_to_top() {
+    fn hop_off_sits_in_an_l_and_bounces_low_to_high() {
         let s = rig::tests::skeleton();
         let e = hop();
         let at = |t: f32, bone: &str| {
             let (turns, lift) = e.at(t);
             rig::to_model(pose_of(&s, &turns, lift)[s.index(bone).unwrap()].translation)
         };
-        let rest = |bone: &str| rig::to_model(s.rest[s.index(bone).unwrap()].translation);
-        // On the floor at the start, 45 cm up at the top, back on the floor at the loop.
-        assert!((at(0.0, "foot_r")[2] - rest("foot_r")[2]).abs() < 1e-3, "feet on the floor");
-        assert!((at(0.25, "foot_r")[2] - rest("foot_r")[2] - 45.0).abs() < 1e-3, "the whole body rises");
-        assert!((at(0.5, "foot_r")[2] - at(0.0, "foot_r")[2]).abs() < 1e-3);
-        // The legs stay as straight as at rest: the hip-to-foot length never changes.
-        let leg = |t: f32| { let (h, f) = (at(t, "thigh_r"), at(t, "foot_r")); ((h[0] - f[0]).powi(2) + (h[1] - f[1]).powi(2) + (h[2] - f[2]).powi(2)).sqrt() };
-        assert!((leg(0.0) - leg(0.25)).abs() < 1e-3);
-        // Arms out level: each hand about level with its shoulder and well out to its side.
-        for side in ["r", "l"] {
-            let (sh, ha) = (at(0.1, &format!("upperarm_{side}")), at(0.1, &format!("hand_{side}")));
-            assert!((ha[2] - sh[2]).abs() < 12.0, "{side}: hand {} shoulder {}", ha[2], sh[2]);
-            assert!((ha[1] - sh[1]).abs() > 20.0, "{side}: out to the side");
+        for t in [0.0, 0.25] {
+            // Legs straight out in front: the foot is well ahead of the hip and about level with it.
+            let (hip, foot) = (at(t, "thigh_r"), at(t, "foot_r"));
+            assert!(foot[0] - hip[0] > 50.0, "foot ahead of hip: {foot:?} {hip:?}");
+            assert!((foot[2] - hip[2]).abs() < 25.0, "and level with it: {} {}", foot[2], hip[2]);
+            // Arms out in front, both hands ahead of the shoulders.
+            for side in ["r", "l"] {
+                let (sh, ha) = (at(t, &format!("upperarm_{side}")), at(t, &format!("hand_{side}")));
+                assert!(ha[0] - sh[0] > 25.0, "{side} hand forward: {ha:?} {sh:?}");
+            }
         }
+        // Low, then high, then low again: the whole body moves 55 cm.
+        assert!((at(0.25, "pelvis")[2] - at(0.0, "pelvis")[2] - 55.0).abs() < 1e-3);
+        assert!((at(0.5, "pelvis")[2] - at(0.0, "pelvis")[2]).abs() < 1e-3);
         let (meta, files) = pack_files(&e, &s, "", "epic", &Image::solid(16, 16, [0, 0, 0, 0]), None).unwrap();
         assert!(pack::check(&meta, &files).is_empty());
     }
