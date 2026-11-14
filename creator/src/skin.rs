@@ -146,6 +146,30 @@ pub struct Part {
     pub normals: Vec<[f32; 3]>,
     pub uvs: Vec<[f32; 2]>,
     pub triangles: Vec<(Option<usize>, [u32; 3])>,
+    /// The mesh asset it came from (`.../Bodies/...`, `.../Heads/...`): what kind of part it is.
+    pub mesh: String,
+    /// The mesh's bone names, and per vertex the four bones (into `bones`) it follows most and how much (adding up to 1): the game's
+    /// own skinning, so the part bends exactly as it does in the game.
+    pub bones: Vec<String>,
+    pub skin: Vec<([u16; 4], [f32; 4])>,
+}
+
+impl Part {
+    /// What the part is, from its mesh's folder: Body, Head, Hat, Backpack or Part.
+    pub fn category(&self) -> &'static str {
+        let m = self.mesh.to_ascii_lowercase();
+        if m.contains("/bodies/") || m.contains("_body") {
+            "Body"
+        } else if m.contains("/heads/") || m.contains("_head") {
+            "Head"
+        } else if m.contains("/hats/") || m.contains("hat") || m.contains("helmet") {
+            "Hat"
+        } else if m.contains("backpack") {
+            "Backpack"
+        } else {
+            "Part"
+        }
+    }
 }
 
 /// A loaded outfit.
@@ -261,11 +285,11 @@ pub fn load(paks: &Paks, outfit: &Outfit) -> Result<Model, String> {
             }
         }
         let is_body = outfit.parts.get(index).is_some_and(|p| p.to_ascii_lowercase().contains("/bodies/")) || mesh_path.to_ascii_lowercase().contains("/bodies/");
-        loaded.push((skel, pkg, socket, is_body));
+        loaded.push((skel, pkg, socket, is_body, mesh_path));
     }
     let body = loaded.iter().position(|l| l.3).unwrap_or(0);
     let (bones, mut sockets) = match loaded.get(body) {
-        Some((skel, pkg, _, _)) => {
+        Some((skel, pkg, _, _, _)) => {
             let pose = retrora_web::pose::component(&skel.bones, &Default::default());
             (retrora_web::pose::named_pose(&skel.bones, &pose), sockets_of(paks, pkg))
         }
@@ -273,7 +297,7 @@ pub fn load(paks: &Paks, outfit: &Outfit) -> Result<Model, String> {
     };
     // Every unhung part lends its sockets (the body's win), and the rest come from the shared player skeleton, which is where 1.8.1
     // keeps them (`hat`, `backpack`, `glasses`); the browser game reads the same one (`retrora_web::characters::SKELETON`).
-    for (_, pkg, socket, _) in &loaded {
+    for (_, pkg, socket, _, _) in &loaded {
         if socket.is_none() {
             for (name, place) in sockets_of(paks, pkg) {
                 sockets.entry(name).or_insert(place);
@@ -285,7 +309,7 @@ pub fn load(paks: &Paks, outfit: &Outfit) -> Result<Model, String> {
             sockets.entry(name).or_insert(place);
         }
     }
-    for (mut skel, _, socket, _) in loaded {
+    for (mut skel, _, socket, _, mesh_path) in loaded {
         if let Some(socket) = &socket {
             let Some((bone, local)) = sockets.get(socket) else { continue };
             let Some(parent) = bones.get(bone) else { continue };
@@ -310,6 +334,26 @@ pub fn load(paks: &Paks, outfit: &Outfit) -> Result<Model, String> {
             normals: skel.normals.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
             uvs: skel.uvs.chunks_exact(2).map(|c| [c[0], c[1]]).collect(),
             triangles: Vec::new(),
+            bones: skel.bones.iter().map(|b| b.name.clone()).collect(),
+            skin: (0..vertices)
+                .map(|v| {
+                    // The four strongest of the eight stored influences, renormalised.
+                    let mut all: Vec<(u16, f32)> = (0..8).map(|k| (skel.skin_bones.get(v * 8 + k).copied().unwrap_or(0) as u16, skel.skin_weights.get(v * 8 + k).copied().unwrap_or(0) as f32)).collect();
+                    all.sort_by(|a, b| b.1.total_cmp(&a.1));
+                    let sum: f32 = all.iter().take(4).map(|x| x.1).sum::<f32>().max(1e-6);
+                    let mut bones = [0u16; 4];
+                    let mut weights = [0f32; 4];
+                    for k in 0..4 {
+                        bones[k] = all[k].0;
+                        weights[k] = all[k].1 / sum;
+                    }
+                    if all[0].1 <= 0.0 {
+                        weights = [1.0, 0.0, 0.0, 0.0];
+                    }
+                    (bones, weights)
+                })
+                .collect(),
+            mesh: mesh_path,
         };
         part.normals.resize(vertices, [0.0, 0.0, 1.0]);
         part.uvs.resize(vertices, [0.0, 0.0]);
@@ -658,6 +702,7 @@ mod tests {
             normals: vec![[0.0, -1.0, 0.0]; 3],
             uvs: vec![[0.1, 0.1]; 3],
             triangles: vec![(Some(0), [0, 1, 2])],
+            ..Default::default()
         };
         let model = Model {
             outfit: Outfit { template: "AthenaCharacter:CID_X".into(), name: "X".into(), meshes: vec![], parts: vec![] },
@@ -683,6 +728,7 @@ mod tests {
             normals: vec![[0.0, 1.0, 0.0]; 4],
             uvs: vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
             triangles: vec![(Some(0), [0, 1, 2]), (Some(0), [0, 2, 3])],
+            ..Default::default()
         };
         let img = Image::solid(8, 8, [200, 200, 200, 255]);
         let layer = Layer { material: "M".into(), texture: "T".into(), original: img.clone(), painted: img };
@@ -711,6 +757,7 @@ mod tests {
             normals: vec![[0.0, 1.0, 0.0]; 4],
             uvs: vec![[0.0, 0.0]; 4],
             triangles: vec![(None, [0, 1, 2]), (None, [0, 2, 3])],
+            ..Default::default()
         };
         let model = Model {
             outfit: Outfit { template: "AthenaCharacter:CID_X".into(), name: "X".into(), meshes: vec![], parts: vec![] },

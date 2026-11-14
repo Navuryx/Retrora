@@ -48,6 +48,7 @@ pub fn mirror_name(name: &str) -> String {
     }
 }
 
+#[derive(Clone)]
 pub struct Skeleton {
     pub names: Vec<String>,
     pub parents: Vec<i32>,
@@ -267,6 +268,32 @@ impl Skeleton {
 pub fn bindings(skeleton: &Skeleton, shape: &Shape, mesh: &Mesh, smooth: f32) -> Vec<Influence> {
     let (own, other) = bones_of(skeleton, shape);
     let radius = if shape.bend { smooth } else { 0.0 };
+    // A part of a real outfit carries the game's own weights: each vertex follows exactly the bones it does in the game.
+    if let Some(model) = shape.model.as_ref().filter(|m| shape.kind == Kind::Imported && shape.bone.is_none() && !m.skin.is_empty()) {
+        let map: Vec<Option<usize>> = model.skin_bones.iter().map(|n| skeleton.index(n)).collect();
+        return mesh
+            .positions
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                let Some(&(bones, weights)) = model.skin.get(i % model.skin.len().max(1)) else { return Influence::one(skeleton.nearest_of(p, false)) };
+                let mut out = Influence { bones: [0; 4], weights: [0.0; 4] };
+                let mut sum = 0.0;
+                for k in 0..4 {
+                    if let Some(Some(b)) = map.get(bones[k] as usize) {
+                        out.bones[k] = *b as u16;
+                        out.weights[k] = weights[k];
+                        sum += weights[k];
+                    }
+                }
+                if sum <= 1e-6 {
+                    return Influence::one(skeleton.nearest_of(p, false));
+                }
+                out.weights = out.weights.map(|w| w / sum);
+                out
+            })
+            .collect();
+    }
     // An imported model is often a whole character in one piece: with no bone chosen, each vertex follows the bone nearest it.
     if shape.kind == Kind::Imported && shape.bone.is_none() && shape.bend {
         return mesh.positions.iter().map(|&p| skeleton.influence(skeleton.nearest_of(p, false), p, radius)).collect();

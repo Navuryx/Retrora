@@ -11,6 +11,7 @@ mod editor;
 mod emote;
 mod import;
 mod map;
+mod mcp;
 mod mode;
 mod modeler;
 mod pack;
@@ -360,6 +361,11 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
+    // `--mcp`: no window; the Creator Suite as an MCP server on stdin and stdout, for AI assistants (`mcp.rs`).
+    if std::env::args().any(|a| a == "--mcp") {
+        mcp::serve();
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title("Retrora Creator Suite")
             .with_inner_size([1320.0, 840.0])

@@ -150,6 +150,12 @@ pub struct Imported {
     /// Texture coordinates per vertex (none: the part had no texture).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uvs: Vec<[f32; 2]>,
+    /// The game's own skinning when the part came from a real outfit: its bone names, and per vertex four bones (into
+    /// `skin_bones`) and weights. Empty: the Model Maker works out what each vertex follows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skin_bones: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skin: Vec<([u16; 4], [f32; 4])>,
 }
 
 impl PartialEq for Imported {
@@ -164,7 +170,102 @@ impl Imported {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         positions.iter().flatten().chain(uvs.iter().flatten()).for_each(|f| f.to_bits().hash(&mut h));
         indices.hash(&mut h);
-        Imported { id: h.finish(), positions, indices, uvs }
+        Imported { id: h.finish(), positions, indices, uvs, skin_bones: Vec::new(), skin: Vec::new() }
+    }
+}
+
+/// A real 1.8.1 outfit (loaded by the Skin Studio from the player's own build) as shapes: one per part and material, with its real
+/// mesh, its official texture and the game's own skin weights, named by what it is ("Head: MI_..."), so a part can be swapped for
+/// another outfit's, tinted, or have shapes added on top. Positions go from the skeleton's space to the Model Maker's.
+pub fn real_outfit(model: &crate::skin::Model) -> Vec<Shape> {
+    let mut out = Vec::new();
+    for part in &model.parts {
+        let mut groups: Vec<(Option<usize>, Vec<[u32; 3]>)> = Vec::new();
+        for (layer, tri) in &part.triangles {
+            match groups.iter_mut().find(|g| g.0 == *layer) {
+                Some(g) => g.1.push(*tri),
+                None => groups.push((*layer, vec![*tri])),
+            }
+        }
+        for (layer, tris) in groups {
+            // Only the vertices these triangles use, in their first-use order.
+            let mut remap: std::collections::HashMap<u32, u32> = Default::default();
+            let mut used = Vec::new();
+            let mut indices = Vec::with_capacity(tris.len() * 3);
+            for t in &tris {
+                for &i in t {
+                    let k = *remap.entry(i).or_insert_with(|| {
+                        used.push(i as usize);
+                        used.len() as u32 - 1
+                    });
+                    indices.push(k);
+                }
+            }
+            let placed: Vec<[f32; 3]> = used.iter().map(|&i| crate::rig::to_model(part.positions[i])).collect();
+            let (mut a, mut b) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for p in &placed {
+                for k in 0..3 {
+                    a[k] = a[k].min(p[k]);
+                    b[k] = b[k].max(p[k]);
+                }
+            }
+            let centre = [0, 1, 2].map(|k| (a[k] + b[k]) / 2.0);
+            let size = [0, 1, 2].map(|k| (b[k] - a[k]).max(0.01));
+            let unit: Vec<[f32; 3]> = placed.iter().map(|p| [0, 1, 2].map(|k| (p[k] - centre[k]) / size[k])).collect();
+            let uvs: Vec<[f32; 2]> = used.iter().map(|&i| part.uvs.get(i).copied().unwrap_or([0.0, 0.0])).collect();
+            let mut imported = Imported::new(unit, indices, uvs);
+            if part.skin.len() >= part.positions.len() {
+                imported.skin_bones = part.bones.clone();
+                imported.skin = used.iter().map(|&i| part.skin[i]).collect();
+            }
+            let label = layer.map(|l| model.layers[l].label().to_string()).unwrap_or_else(|| "untextured".into());
+            // A hat hangs from the head's socket with weights on its own little skeleton: it rides the head, rigid.
+            let hat = part.category() == "Hat";
+            out.push(Shape {
+                bone: hat.then(|| "head".to_string()),
+                bend: !hat,
+                model: Some(std::sync::Arc::new(imported)),
+                texture: layer.map(|l| std::sync::Arc::new(Texture::new(model.layers[l].original.clone()))),
+                ..Shape::new(Kind::Imported, &format!("{}: {label}", part.category()).chars().take(40).collect::<String>(), centre, size, [255, 255, 255])
+            });
+        }
+    }
+    out
+}
+
+/// The category a shape from `real_outfit` belongs to ("Head" of "Head: MI_..."), or none for a hand-made shape.
+pub fn real_category(shape: &Shape) -> Option<&str> {
+    if shape.kind != Kind::Imported {
+        return None;
+    }
+    let (cat, _) = shape.name.split_once(": ")?;
+    ["Body", "Head", "Hat", "Backpack", "Part"].contains(&cat).then_some(cat)
+}
+
+/// Fits an imported character to the 1.8.1 player: scaled so its top is the top of the player's head, its middle over the pelvis,
+/// feet on the floor. Then each vertex follows the bone nearest it, so a model made anywhere bends with the game's animations.
+pub fn fit_to_skeleton(shapes: &mut [Shape], skeleton: &crate::rig::Skeleton) {
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for s in shapes.iter() {
+        for p in mesh(s).positions {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    if hi[2] - lo[2] < 1e-3 {
+        return;
+    }
+    let top = skeleton.at("head").map_or(180.0, |h| h[2] + 16.0);
+    let pelvis = skeleton.at("pelvis").unwrap_or([0.0, 0.0, 95.0]);
+    let scale = top / (hi[2] - lo[2]);
+    let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    for s in shapes.iter_mut() {
+        s.position = [(s.position[0] - mid[0]) * scale + pelvis[0], (s.position[1] - mid[1]) * scale + pelvis[1], (s.position[2] - lo[2]) * scale];
+        s.size = s.size.map(|v| v * scale);
+        s.bone = None;
+        s.bend = true;
     }
 }
 
@@ -664,12 +765,12 @@ pub fn body() -> Vec<Shape> {
 }
 
 /// The plain body: on the game's skeleton once it is read (its A-pose), else the hand-made one.
-fn base_body(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
+pub(crate) fn base_body(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
     skeleton.map(crate::rig::fitted_body).unwrap_or_else(body)
 }
 
 /// An armoured knight: the body with a helmet, plume, pauldrons, breastplate, cape and a sword in the left hand.
-fn knight(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
+pub(crate) fn knight(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
     let steel = [176, 182, 192];
     let red = [160, 28, 36];
     let mut shapes = base_body(skeleton);
@@ -966,7 +1067,7 @@ pub fn ronin(skeleton: Option<&crate::rig::Skeleton>) -> Vec<Shape> {
 
 /// A pickaxe, made as the game holds one: the hand's grip at the origin, the handle up along Z, the head pointing forward (+X)
 /// (the game's own pickaxes run their handle along Z and point their head the same way). An original design: a crystal pick.
-fn pickaxe() -> Vec<Shape> {
+pub(crate) fn pickaxe() -> Vec<Shape> {
     vec![
         Shape::new(Kind::Cylinder, "Handle", [0.0, 0.0, -4.0], [4.0, 4.0, 92.0], [96, 64, 40]),
         Shape::new(Kind::Cylinder, "Grip", [0.0, 0.0, 0.0], [5.2, 5.2, 22.0], [30, 30, 36]),
@@ -980,7 +1081,7 @@ fn pickaxe() -> Vec<Shape> {
 
 /// A glider, made as the game holds one: the bar's two hand grips at (0, ±`rig::GLIDER_GRIP`, 0), the wing above. An original
 /// design: a kite wing with a keel, struts, a leading edge, two stripes and a tail fin.
-fn glider() -> Vec<Shape> {
+pub(crate) fn glider() -> Vec<Shape> {
     const FABRIC: [u8; 3] = [30, 150, 150];
     const FRAME: [u8; 3] = [60, 64, 74];
     const STRIPE: [u8; 3] = [240, 150, 40];
@@ -1017,7 +1118,7 @@ pub fn space(kind: &str) -> Space {
 
 /// A back bling, made as the game hangs one: the origin is the `backpack` socket in the middle of the chest, the back's surface
 /// about 12 cm behind it (-X). An original design: a traveller's satchel with a rolled blanket on top and a glowing lantern.
-fn back_bling() -> Vec<Shape> {
+pub(crate) fn back_bling() -> Vec<Shape> {
     const LEATHER: [u8; 3] = [112, 72, 44];
     const STRAP: [u8; 3] = [60, 40, 26];
     vec![
@@ -1472,6 +1573,11 @@ pub struct Modeler {
     description: String,
     rarity: String,
     paks: Option<crate::paks::Paks>,
+    /// The real 1.8.1 outfits to start from or swap parts in from, the one picked, a filter, and which parts a swap brings.
+    real: Vec<crate::skin::Outfit>,
+    real_pick: usize,
+    real_filter: String,
+    swap: [bool; 4],
     looked: bool,
     skeleton: Option<crate::rig::Skeleton>,
     anims: std::collections::HashMap<&'static str, Option<retrora_web::anim::Anim>>,
@@ -1514,6 +1620,10 @@ impl Default for Modeler {
             description: String::new(),
             rarity: "rare".into(),
             paks: None,
+            real: crate::skin::outfits(),
+            real_pick: 0,
+            real_filter: String::new(),
+            swap: [false, true, true, false],
             looked: false,
             skeleton: None,
             anims: Default::default(),
@@ -1660,7 +1770,58 @@ impl Modeler {
         self.stale = true;
     }
 
+    /// Start from a real 1.8.1 outfit, or swap some of its parts in: real meshes, official textures and the game's own skinning.
+    fn real_outfits(&mut self, ui: &mut egui::Ui, status: &mut String) {
+        ui.label(RichText::new("Real 1.8.1 outfit").color(TEXT_DIM)).on_hover_text("From your own 1.8.1 build: its real meshes and textures, bending exactly as in the game. Tint a part with its colour, swap parts between outfits, add your own shapes on top.");
+        ui.add(egui::TextEdit::singleline(&mut self.real_filter).hint_text("Find an outfit").desired_width(180.0));
+        let filter = self.real_filter.to_ascii_lowercase();
+        let current = self.real.get(self.real_pick).map(|o| o.name.clone()).unwrap_or_default();
+        egui::ComboBox::from_id_salt("real-outfit").selected_text(current).width(180.0).show_ui(ui, |ui| {
+            for (i, o) in self.real.iter().enumerate() {
+                if filter.is_empty() || o.name.to_ascii_lowercase().contains(&filter) {
+                    ui.selectable_value(&mut self.real_pick, i, &o.name);
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            for (k, name) in ["Body", "Head", "Hat", "Backpack"].iter().enumerate() {
+                ui.checkbox(&mut self.swap[k], *name);
+            }
+        });
+        let (start, swap) = ui.horizontal(|ui| (ui.button("Start from it").clicked(), ui.button("Swap in ticked parts").clicked())).inner;
+        if !(start || swap) {
+            return;
+        }
+        let (Some(paks), Some(outfit)) = (&self.paks, self.real.get(self.real_pick)) else {
+            *status = "Open your 1.8.1 build first (the skeleton button above): the real outfits come from its files.".into();
+            return;
+        };
+        match crate::skin::load(paks, outfit) {
+            Ok(model) => {
+                let shapes = real_outfit(&model);
+                let name = outfit.name.clone();
+                if start {
+                    self.replace(shapes);
+                    self.project.rig = true;
+                    *status = format!("{name}: its real parts are in. Tint a part with its colour, swap in parts from another outfit, or add shapes.");
+                } else {
+                    let ticked: Vec<&str> = ["Body", "Head", "Hat", "Backpack"].iter().zip(self.swap).filter(|x| x.1).map(|x| *x.0).collect();
+                    self.project.shapes.retain(|s| real_category(s).is_none_or(|c| !ticked.contains(&c)));
+                    let new: Vec<Shape> = shapes.into_iter().filter(|s| real_category(s).is_some_and(|c| ticked.contains(&c))).collect();
+                    let n = new.len();
+                    self.project.shapes.extend(new);
+                    self.selected = None;
+                    self.stale = true;
+                    *status = if n == 0 { format!("{name} has none of those parts.") } else { format!("Swapped in {} from {name}.", ticked.join(", ")) };
+                }
+            }
+            Err(e) => *status = e,
+        }
+    }
+
     fn shape_list(&mut self, ui: &mut egui::Ui, height: f32, status: &mut String) {
+        self.real_outfits(ui, status);
+        ui.separator();
         ui.label(RichText::new("Add").color(TEXT_DIM));
         ui.horizontal_wrapped(|ui| {
             for kind in Kind::ALL {
@@ -1683,7 +1844,11 @@ impl Modeler {
                     match crate::import::read(&path) {
                         Ok(parts) => {
                             let triangles: usize = parts.iter().map(|p| p.indices.len() / 3).sum();
-                            let shapes = shapes_from(&parts, self.import_fit, self.import_floor);
+                            let mut shapes = shapes_from(&parts, self.import_fit, self.import_floor);
+                            // A character made anywhere stands where the player does and bends with the game's skeleton.
+                            if let (true, Some(skeleton)) = (self.import_fit, &self.skeleton) {
+                                fit_to_skeleton(&mut shapes, skeleton);
+                            }
                             let first = self.project.shapes.len();
                             let height = shapes.iter().map(|s| s.position[2] + s.size[2] / 2.0).fold(0.0, f32::max);
                             self.project.shapes.extend(shapes);
@@ -2492,6 +2657,58 @@ mod tests {
         let (meta, files) = pack_files(&project, None, "", "rare", &Image::solid(64, 64, [0, 0, 0, 0])).unwrap();
         assert_eq!(meta.base, "AthenaBackpack:BID_001_BlueSquire");
         assert!(pack::check(&meta, &files).is_empty(), "{:?}", pack::check(&meta, &files));
+    }
+
+    /// Needs an installed 1.8.1: a real outfit comes in as textured parts with the game's weights, a head swap replaces only the
+    /// head, it bends with the skeleton, and it packs.
+    #[test]
+    #[ignore]
+    fn a_real_outfit_loads_swaps_and_packs() {
+        let paks = crate::paks::Paks::open(&crate::paks::find_181().expect("an installed 1.8.1")).unwrap();
+        let skeleton = crate::rig::Skeleton::read(&paks).unwrap();
+        let all = crate::skin::outfits();
+        let first = all.iter().find(|o| o.template.ends_with("CID_005_Athena_Commando_M_Default")).or(all.first()).unwrap();
+        let mut shapes = real_outfit(&crate::skin::load(&paks, first).unwrap());
+        assert!(shapes.iter().any(|s| real_category(s) == Some("Body")));
+        assert!(shapes.iter().filter(|s| real_category(s) == Some("Hat")).all(|s| s.bone.as_deref() == Some("head") && !s.bend), "hats ride the head");
+        assert!(shapes.iter().all(|s| s.model.as_ref().unwrap().skin.len() == s.model.as_ref().unwrap().positions.len()), "the game's weights came along");
+        let height = shapes.iter().map(|s| s.position[2] + s.size[2] / 2.0).fold(0.0, f32::max);
+        assert!((150.0..210.0).contains(&height), "stands at player height: {height}");
+        // Each bound vertex follows a real bone with weights that add to 1.
+        for s in &shapes {
+            let m = mesh(s);
+            for b in crate::rig::bindings(&skeleton, s, &m, 8.0) {
+                assert!((b.weights.iter().sum::<f32>() - 1.0).abs() < 1e-3);
+            }
+        }
+        let other = all.iter().find(|o| o.name != first.name && o.meshes.iter().any(|m| m.to_ascii_lowercase().contains("head"))).unwrap();
+        let theirs = real_outfit(&crate::skin::load(&paks, other).unwrap());
+        shapes.retain(|s| real_category(s) != Some("Head"));
+        shapes.extend(theirs.into_iter().filter(|s| real_category(s) == Some("Head")));
+        if let Some(out) = std::env::var_os("RETRORA_CREATOR_OUT") {
+            let out = std::path::PathBuf::from(out);
+            let still = render(&shapes.iter().map(|s| (s.clone(), mesh(s))).collect::<Vec<_>>(), None, None, &Camera { yaw: 0.45, pitch: -0.1, reach: 105.0, target: [0.0, 0.0, 95.0] }, 384).image;
+            std::fs::write(out.join("RealMix-still.png"), still.png().unwrap()).unwrap();
+            let posed = crate::emote::shop_icon(&crate::emote::hop(), &skeleton, shapes.clone(), 8.0, 0.25, "rare");
+            std::fs::write(out.join("RealMix-hoppin.png"), posed.png().unwrap()).unwrap();
+        }
+        let project = Project { format: PROJECT_FORMAT, name: "Mix".into(), kind: "outfit".into(), rig: true, smooth: smooth(), shapes };
+        let (meta, files) = pack_files(&project, Some((&skeleton, 8.0)), "", "rare", &Image::solid(8, 8, [0, 0, 0, 0])).unwrap();
+        assert!(pack::check(&meta, &files).is_empty());
+    }
+
+    #[test]
+    fn fitting_an_import_stands_it_where_the_player_stands() {
+        let skeleton = crate::rig::tests::skeleton();
+        let mut shapes = vec![Shape::new(Kind::Box, "Giant", [500.0, 300.0, 900.0], [80.0, 80.0, 800.0], [0, 0, 0])];
+        fit_to_skeleton(&mut shapes, &skeleton);
+        let m = mesh(&shapes[0]);
+        let lo = m.positions.iter().map(|p| p[2]).fold(f32::MAX, f32::min);
+        let hi = m.positions.iter().map(|p| p[2]).fold(f32::MIN, f32::max);
+        assert!(lo.abs() < 0.01, "feet on the floor: {lo}");
+        assert!((hi - (skeleton.at("head").unwrap()[2] + 16.0)).abs() < 0.1, "top of the head: {hi}");
+        let pelvis = skeleton.at("pelvis").unwrap();
+        assert!((shapes[0].position[0] - pelvis[0]).abs() < 0.01 && (shapes[0].position[1] - pelvis[1]).abs() < 0.01);
     }
 
     #[test]
