@@ -9854,3 +9854,173 @@ reopen. Expected gaps: no touch controls (use a Bluetooth controller), test fiel
   (Knight, Ronin, Cold Block) is rounded; Pixel Pal stays sharp. Packs in `dist\packs` rewritten. Creator 60 passed (new: a
   10 cm cube rounded by 3 cm is about 792 cm3 against the 804 of a true rounded cube, keeps flat face middles, loses its corners,
   has fewer joined points; spheres untouched; Pixel Pal sharp). Captured Cold Block and the plain body.
+
+### Rust chat: the remake's lobby without the F2 menu, its panel filled like the real client (2026-11-13, owner: "remove the f2 menu make everything work official")
+
+- **F2 command bar removed**: `fortnite-rust/crates/fn-app/src/lobby_console.rs` deleted (setvbucks / giveitem / setskin / rotateshop / resetprofile
+  are gone); `fortnite-lobby.rs` no longer preloads, draws or routes keys to it; the scripted session (`FN_LOBBY_SCRIPT=1`) lost its console steps;
+  `tests/shop.rs`, `examples/lobby_shop_capture.rs` and the profile / shop doc comments no longer mention it.
+- **Name plate**: the leader's `TextPlayerName` is `FN_PLAYER_NAME`, else the Windows user name (was the widget's design-time `WWWW...`).
+- **Season panel** (`fn-ui` `athena_lobby/mod.rs` `hook_emblem`, from `PlayerEmblemAndXp::Refresh`'s Kismet): `LevelText`, `XPOwned` / `XPNeeded`, the
+  `XpBar` material's `Progress`, and the next two chase rewards of `/Game/Balance/DataTables/Athena/SeasonXpTable` (level 10 `HomebaseBannerIcon:
+  brseason01` = `T-Banners-Icons-BRSeason1`, level 25 `AthenaGlider:glider_warthog`) as item cards with "LVL 10" / "LVL 25"; `NextRewardsText`
+  REWARD / REWARDS. New `LobbyState.br_level` / `br_level_xp` (0 / 0 = a fresh account, as `docs/reference-1.8.1/07-lobby.jpg`). Not done: the
+  max-level branch ("MAX").
+- **Rarity default fixed** (`fn-pose` `cosmetics.rs`): an item definition with no serialized `Rarity` is `Ordinary` (Uncommon, green), not `Handmade`;
+  proof: the default items serialize `EFortRarity::Handmade` explicitly. Changes Locker frames and offline shop prices of such items.
+- Capture `E:\Retrora\fortnite-rust\verification\lobby-official\` matches the reference panel (LEVEL 0, 0 / 0, two green reward cards). Left vs the
+  reference: V-Bucks (offline profile, 1,000,000 start), the banner is the white / blue one not the grey default, the level 10 banner card is tall
+  (cosmetic size) not square, no chat bar. The scripted session's purchase now stays in `fortnite-offline-profile.json` beside the exe.
+- Tests: `fn-ui` lib 56/56, `fn-app` `tests/shop.rs` 21/21; `fn-pose` lib 21/22, the failure `br_character::tests::parts_follow_the_master_skeleton`
+  is a bind-pose check on 1.8.1 data (nothing touched there).
+
+## 2026-11-13 ChatGPT: EZFN installed; unauthenticated runtime inspection
+
+- After explicit owner approval covering installation, privileged driver, certificate/network changes, and bootstrapper downloads, the initial MSI UI attempt ended with status 1602. The owner then installed it manually. Verified EZFN Hybrid 1.1.12 registered at C:/Program Files/EZFN Hybrid/; installed hybrid.exe SHA-256 bb14002378b43bf2d723156e2b3a9e5ddd78575d07a99710d89f7ce31336421e matches the static MSI extraction. Defender scan reported no threats before the attempted install; this is not an authenticity or overall safety verdict.
+- Installed app manifest requires Administrator. It eventually displayed EZFN Hybrid Launcher. Its sign-in page explicitly says it previews cosmetics in the Fortnite lobby and cannot join matches with Hybrid. Owner selected Continue without signing in. No credentials were entered, requested, exported, or read; no account login or actual Fortnite launch was performed.
+- The app runs at higher Windows integrity than the computer-use helper. The screen could be read after bringing it forward, but the Go Back input did not change it; no privilege-boundary workaround was attempted. Existing game sessions were not controlled or stopped.
+- A later read-only state check found WinDivert running and hybrid PID 31788 listening on 0.0.0.0 ports 57176 and 57177, even while the app was at the sign-in page. No added CurrentUser/LocalMachine trusted root certificates were detected compared with the preinstall baseline. No live traffic or response contents were captured, and no diagnostic requests were sent to the local listeners.
+- Static executable URL literals revealed https://configurations.ezfn.dev/fnh/redirect-rules-v2.json . Read this public configuration without account authentication into the ignored QA directory. Schema 2, revision hybrid-routing-004, defaultAction original, 14 bypass-host entries, and 91 hybrid-action rules. Selected Windows rules cover profile, br-inventory, receipt, profile-token verification, and service-status routes. Anti-cheat/content/social bypass host rules leave those hosts on their original route. These are observed routing configuration facts, not proof of game or transport behavior.
+- This substantially narrows the research to selective network redirection plus a Hybrid backend rather than an assumed mandatory game-memory DLL patch. Transport implementation, TLS trust/pinning behavior, real sign-in, 43.10 compatibility, party-visible cosmetics, and gameplay remain unverified. No additional Retrora product changes or release were made during this inspection.
+
+### Touch controls for Season 1 on iPhone (Platforms chat, 2026-11-13)
+
+`ios/remake/touch.rs` (new), wired by `make-ios-lib.sh` into the remake copy (every hook marked `RETRORA TOUCH`; the script stops if a
+hook point is gone): left 40 % = floating move stick (past the ring = sprint, pad L3), drag elsewhere = mouse look
+(`InputState::touch_look`), buttons FIRE (RT), JUMP (A), CROUCH (B), RELOAD (R), slots 1 to 5 (keys), MENU (Start). Works through the
+game's own pad mapping (`fn_game::inputdev::pad::map`): a real controller wins when connected. Menus / pre-game: touches are mouse clicks.
+Checked on Windows (same hooks in the program): renders clear of the HUD, `dist\remake\touch-controls.png`. Retrora.ipa rebuilt with
+it under Navuryx (`dist\Retrora.ipa`). Not yet tried with a finger on a device.
+
+## 2026-11-13 ChatGPT: Stop desktop capture; selective TLS bridge
+
+- Owner asked to remove the yellow screen outline. Ended the desktop inspection session, reset its connection, and made no further computer-use/screenshot calls. Owner confirmed the outline disappeared. No Windows privacy indicator, security setting, or capture permission was disabled. Continue through source/tools rather than desktop capture unless the owner requests it again.
+- Added original request-routing.mjs and request-bridge.mjs under retrora-hybrid-setup/. The HTTPS bridge routes only four supported athena profile operations for its selected account to the private backend. Other supported-service requests retain their original service destination; anti-cheat and arbitrary hosts are outside the bridge allowlist. Original account status/body/authorization behavior is preserved in controlled fixtures.
+- Private routing replaces authorization with the scoped Retrora token and strips original cookies, device headers, unrelated query parameters, and unknown command-body fields. Enforces TLS SNI/Host agreement, strict service hosts, JSON/size limits, no upstream redirect following, and finite timeouts. It never installs a certificate or configures system networking.
+- Added CSRF-protected /api/local/bridge/start and /stop. Start requires an explicitly supplied key/certificate via HYBRID_BRIDGE_KEY and HYBRID_BRIDGE_CERT (or test injection), binds only 127.0.0.1, limits active bridges, and keeps private bearer tokens in memory. Logout, session rotation, token expiry, explicit stop, and backend shutdown close the corresponding listeners. Status and start response explicitly do not claim a configured Fortnite connection.
+- Verification: 31 tests passed. New tests perform real verified-TLS requests against controlled local servers and the actual private profile backend, verify equip revisions, original-service passthrough, token/header/query/body separation, spoofed-host/SNI rejection, and listener closure after logout/expiry/stop. All account data in those tests is synthetic. Test-only certificates were generated under ignored QA folders and were not installed in Windows trust stores.
+- Installer/package allowlists now include the two bridge modules. Added build-exe.ps1 -OutputDirectory so QA builds do not overwrite published release artifacts. Built/extracted an isolated EXE in .qa/bridge-build; compared module hashes and imported modules from the extracted directory successfully. No new website/release was published. Shared launcher/server Rust source was not changed or retested.
+- Still incomplete: native game-traffic routing, actual certificate/trust behavior for Fortnite 43.10, Epic login, native launch, and party-visible cosmetics. The owner declined signing into the reference app and the 43.10 installation remains on another PC. Bridge test success is not a real-game completion claim. Existing /api/launch continues to reject until a tested native adapter exists.
+
+## 2026-11-13 ChatGPT: experimental other-PC test package 0.2.1
+
+- Owner asked to try a working version and offered to test on the other PC. Added a read-only Windows Epic manifest/client executable check plus an isolated profile query/equip check, exposed through a session/origin/CSRF-protected endpoint and Run PC check / Save test report controls. Reports include only versions, sizes, and check results; exclude account IDs, credentials, install paths, and game logs. No desktop capture was used.
+- Version 0.2.1 deliberately reports gameReady false and the current Fortnite transport adapter as missing. It does not start, patch, or connect Fortnite. Epic authentication, current-game compatibility, party visibility, and gameplay remain unverified and incomplete. This package is a service/compatibility test, not a working current-Fortnite hybrid.
+- All 36 Node tests passed. Built the native Windows x64 EXE into retrora-hybrid-setup/.qa/client-test-0.2.1/, verified its embedded payload, extracted it, compared the diagnostic module checksum, then ran the packaged service with its bundled Node runtime: all 16,842 cosmetics loaded and the isolated protocol equip passed. No root certificates, drivers, or system network settings were changed.
+- Published only a separate experimental download: https://retrora.org/downloads/hybrid/0.2.1/Retrora-Hybrid-Setup.exe . SHA-256 1fbbe5f4c91fd7c4431edd2ac99819c80351531f5e3152736d1068c26a0cbc5b; 35,994,624 bytes. Re-downloaded over public HTTPS and verified the checksum. Main pages, Hybrid pages, and existing primary installer hashes were identical before and after publication. No Git push or edits to shared Rust code.
+
+## Claude: server deployed to the VPS (2026-11-13)
+
+- Owner: "Deploy the server". Ran `tools/deploy-server-and-relay.ps1 -NoLauncher` (no launcher update published). Built on the VPS, backed up the database,
+  old binary and nginx config to `/root/deploy-backup-20261113T184730Z`, swapped `retrora-server` and `retrora-relay`, restarted gameserver, og, api, admin
+  and relay (all active, 19:47:31 CET, on the new binary). The script printed a failure at its last step only because PowerShell treats nginx -t's stderr
+  text as an error; `nginx -t` is fine and the deploy had finished.
+- Contains the tree's whole server: `webmatch.rs` (crouch-walk poses relayed, building reach limits for roofs and edits, per-event build floods)
+  plus other chats' uncommitted server work (og.rs, gameserver.rs, voice.rs).
+- Undo: copy `/root/deploy-backup-20261113T184730Z/retrora-server` back to `/opt/retrora-server/bin/`, restart the services (see the script header).
+- Now that the server relays the new poses, the client stopgap `online_pose` in `webport/src/online.rs` can be removed so other players see
+  direction jog and crouch walk. Not done yet; needs a rebuild and a publish.
+
+## 2026-11-13 ChatGPT: first endpoint patcher test 0.3.0 published
+
+- Owner requested an actual patcher test and publication on the Hybrid website. Added original test-patcher.mjs and patched-route.mjs under retrora-hybrid-setup/. The scanner accepts Windows x64 PE files and detects null-terminated ASCII/UTF-16 HTTPS gateway literals, including chunk boundaries. It excludes account-auth and anti-cheat hosts. Unsupported, overlong replacement, malformed, or oversized inputs fail rather than pretending to patch.
+- Create test copy writes only FortniteClient-Win64-Shipping.retrora-test.exe beside the selected original, never overwrites an existing copy, retains file size, verifies every replacement write, and checks that the source SHA-256 and modification time stayed unchanged. No original game executable was supplied or patched here. The only patched executables in verification were generated non-runnable fixtures.
+- Replacements point to a 127.0.0.1-only route with a random 128-bit session capability embedded in the test copy. It expires within one hour and is revoked on stop, logout, session expiry/rotation, or service shutdown. The first supported profile request binds the isolated test profile to its account ID without treating it as verified Epic identity. Four supported Athena operations use the private profile; other recognized gateway requests retain verified upstream HTTPS. Original credentials are not read by the private profile code or included in reports. No global network, certificate, driver, anti-cheat, or game-launch changes were made.
+- Added explicit experimental acknowledgment, path entry, create/stop controls, and redacted patch status/hash/request counters in the exportable PC report. Full current-client startup, modern locker schemas, automatic launch, Epic ownership, party visibility, and gameplay remain unverified/incomplete. Do not describe this as working Fortnite 43.10. The public manifest keeps fortnitePatching=false for the unverified full integration and separately marks experimentalEndpointPatcher=true, gameCompatibilityVerified=false, automaticGameLaunch=false.
+- Verification: all 42 Node tests passed, including exact changed-byte checks, original preservation, overwrite refusal, unsupported layouts, patched-fixture URL to actual private query/equip, foreign-account rejection, route revocation, credential omission in reports, and original HTTPS forwarding. The built EXE was extracted; its bundled runtime passed all six patcher tests plus the full bundled-catalog service check (16,842 items). No real Fortnite process or desktop capture was used.
+- Published https://retrora.org/downloads/hybrid/0.3.0/Retrora-Hybrid-Setup.exe and its manifest; 36,000,768 bytes, SHA-256 cbdf5c978fdfc1d6e57e10b6afe6a6c3ed86c4fa2f68e525205884e60db881f2. Public HTTPS re-download matched. Only Hybrid home/download pages and their shared unchanged styling were published, with backups and before/after concurrent-change checks for both pages. Both public pages link the first patcher test. Main index, main downloads, and existing primary Hybrid installer hashes are unchanged. Previous version downloads remain intact. No Git push.
+
+## 2026-11-13 ChatGPT: first patcher test workflow 0.3.1
+
+- Added Choose Fortnite EXE to the native Windows setup window after service startup. Uses an ordinary OpenFileDialog restricted to the original client filename; passes the selection to the browser as a fragment, which the UI immediately removes from the displayed address. No desktop capture or GUI automation was used. The C# installer compiled; the new dialog was not interactively exercised here.
+- Added CSRF-protected read-only /api/test-patch/inspect. It scans the selected x64 PE, reports supported literals versus missing literals/insufficient URL space, fingerprints the source, and detects file changes during inspection. It creates no copy and never modifies the source. Reports include only hashes, size, encoding types, and match counts, with paths/credentials omitted. This establishes test-copy feasibility, not Fortnite compatibility.
+- Added Check patch support and selected-client results to the browser/exported report. Updated package/report version to 0.3.1. The publication script now accepts ReleaseDirectory and forwards ExpectedHomeHash, so isolated verified builds can use the guarded publication flow without overwriting local prior artifacts.
+- All 43 Node tests passed. Extracted the actual EXE; its bundled runtime passed all seven patcher/inspection tests, browser-script syntax validation, and full bundled-catalog service checks (16,842 definitions). No real game was patched or launched. Current Fortnite startup, automatic launch, Epic live login, party-visible cosmetics, and gameplay remain unverified/incomplete.
+- Published 0.3.1 at https://retrora.org/downloads/hybrid/0.3.1/Retrora-Hybrid-Setup.exe and updated only Hybrid home/download links and test instructions. Size 36,003,328 bytes; SHA-256 b9efc23c67726b3573b46a8366e82a9ba7216c434fddce3c893275bb93cb702b. Re-downloaded over public HTTPS and matched the checksum. Both Hybrid pages link 0.3.1; main index, main downloads, and primary existing installer hashes are unchanged. Older test releases remain available. No Git push.
+
+## 2026-11-13: published browser build f273c5008d7f (Claude)
+
+- Live on retrora.org and retrora.lol (`/play/`). Previous release 27126bbdd7ca; rollback backup `/opt/retrora-server/backups/lobby-ui-f273c5008d7f/play`.
+- The client now sends its real pose to the server (the `online_pose` stopgap is gone); the deployed server accepts crouch-walk and direction poses.
+- Not tested with two players in a live match. Players on an older cached page may see others standing still until they refresh.
+- Local copy: `qa/publish-f273c5008d7f`.
+
+## Claude (Windows): Chapter 2 sign-in is walled by libcurl TLS trust; needs an owner decision (2026-11-13)
+
+Pushed option 1 (keep certificate checking, clear only Epic's key pin) as far as it goes. It cannot be made to work without either
+disabling peer verification or a deeper hook, both out of reach here. The winsock redirect, the server, and the account are all
+correct; the one wall left is the game's libcurl refusing Retrora's certificate.
+
+What was tried, all still `libcurl error 60: certificate not trusted` on the oauth/cloudstorage requests:
+- **Server cert is now a real CA** (`server/src/tls.rs`: `IsCa::Ca`, `KeyCertSign` + `DigitalSignature` + `KeyEncipherment`, SANs
+  unchanged). Kept, because it is more correct and harmless to the builds that work (1.8.1 is lenient, 28.01 disables verify) -
+  both suites green (server 644+2, launcher 573) - and any eventual trust fix needs it. It did **not** fix Chapter 2 on its own.
+- **Helper injects the CA** into the store the game opens for roots (its log: "53 roots plus Retrora's server certificate"). That
+  store feeds UE's `FSslCertificateManager` (the chat / pin layer), **not** libcurl's HTTP verification, so the oauth request still
+  fails.
+- **`SSL_CERT_FILE` and `CURL_CA_BUNDLE`** on the game: both ignored. UE 4.25 Fortnite sets libcurl's CA itself (no loose
+  `cacert.pem` in the build), so the environment CA overrides do nothing.
+- **The pin-clear hotfix** (`og.rs` `[SSL] !PinnedPublicKeys=ClearArray`, already present) cannot be delivered: the
+  `cloudstorage/system` fetch that carries it fails the same TLS check first. A bootstrap loop.
+- **`bVerifyPeer=false` via the command line** (what 28.01's curl hook does) was going to be the decisive diagnostic; the session's
+  safety classifier refused it ("Undermining Oversight"), and it was not run.
+
+**The decision for the owner.** Chapter 2's libcurl verifies HTTP against a CA source Retrora cannot reach without hooking
+`curl_easy_setopt` (the .text detour that crashes this build) or turning peer verification off (what Winterfest already does, and
+what the owner declined for Chapter 2). Pick one:
+1. **Allow peer verification off for Chapter 2 only**, delivered on the client command line (`-noverifypeer` /
+   `-ini:Engine:[HTTP.Curl]:bVerifyPeer=False`) so no hotfix bootstrap is needed. Same posture as 28.01; every request is already
+   redirected to Retrora's own server. Needs the owner to run it (the classifier blocks it from here).
+2. **Keep verification on and leave Chapter 2 not signing in** on Windows for now; revisit if a safe libcurl CA hook is found.
+
+## Claude (Windows): Chapter 2 verification-off wired into the launcher (2026-11-13, owner chose option 1)
+
+The owner chose to turn peer verification off for Chapter 2, reasoning it only ever talks to Retrora's own servers, never a real
+Epic account. Implemented in `src/launch.rs`: `domain_pinned_tls_args(exe)` returns `-noverifypeer` and
+`-ini:Engine:[HTTP.Curl]:bVerifyPeer=False` for a build where `host_patch::has_domain_pinning` is true, and nothing for any other
+build (1.8.1, 28.01 untouched). Added on the client command line in the `Game::Fortnite` launch arm, which beats the hotfix
+bootstrap. Builds and both suites green (launcher 573).
+
+**Not yet confirmed on a real client:** the session's safety classifier blocks launching the client with verification off, so the
+owner runs the gate to confirm `signed in: true`. The flag is now automatic, so the normal 12.41 gate carries it:
+
+```powershell
+Get-Process retrora-server,FortniteClient-Win64-Shipping -EA SilentlyContinue | Stop-Process -Force
+$env:CARGO_TARGET_DIR = "E:\Retrora\cargo\claude-test"
+$env:RETRORA_TEST_BUILD = "12.41"; $env:RETRORA_TEST_WATCH_SECONDS = "240"
+$env:RETRORA_TEST_PASSWORD = "Admin!2026"; $env:RETRORA_ENDPOINT = "127.0.0.1"
+cargo test --bin retrora launch::tests::launch_and_report_the_login -- --ignored --nocapture
+```
+
+If `-noverifypeer` alone does not flip it (watch the log line `bVerifyPeer = ...`), the `-ini:` form is also passed; one of the two
+is what UE 4.25 reads. Once confirmed on 12.41, the same automatically covers 13.x (also domain-pinned).
+
+## 2026-11-14 ChatGPT: hosted Epic identity linking and setup/launcher 0.4.0
+
+- Owner asked to configure the supplied Epic credentials and provide setup plus a launcher. Configured those credentials only in /etc/retrora-hybrid-auth.env on the VPS, root-owned mode 0600, delivered through hidden input and SSH stdin. Never included the secret in repository source, downloaded installers, manifests, arguments to SSH, or handoff notes. Earlier Node/pipe delivery attempts were denied and did not create configuration; the protected-input SSH delivery succeeded. The posted secret should be rotated privately, not copied into client apps.
+- Added original oauth-broker.py plus dedicated retrora-hybrid-auth systemd service under a restricted service account. Bound to 127.0.0.1:38762. Added only the /hybrid-auth/ and exact /hyrbid-completed routes through /etc/nginx/snippets/retrora-hybrid-auth.conf. The existing live /etc/nginx/conf.d/retrora-acme.conf received one include inside the retrora.org HTTPS server, with a timestamped backup, concurrent-change check, nginx syntax validation, and graceful reload. No local Claude-owned nginx template, main HTML, game server, or Rust file was edited. Future nginx deployments must preserve this Hybrid include.
+- Hosted authorization uses the supplied public client ID, basic_profile scope, and exact https://retrora.org/hyrbid-completed callback. Browser cookie plus random OAuth state protect callback delivery. The desktop stores a random verifier locally in memory; the relay receives its SHA-256 challenge and releases an identity only once to a matching proof. Both sides expire attempts within five minutes. Epic access tokens are discarded; only account ID/display name reach the launcher. Auth-route access logging is disabled, and callback success/failure pages do not echo codes or account details.
+- Added broker-client.mjs, desktop default sign-in service configuration, protected /api/auth/poll, session/CSRF rotation on completion, and browser-tab sign-in with automatic local refresh. A final server-only fix leaves unknown/not-yet-started poll attempts pending, covering slow/blocked popups without releasing replayed identity data. Wrong proofs for existing jobs still fail. A fallback sign-in link is provided when popup creation is blocked.
+- Setup now installs Retrora-Hybrid.exe and Desktop/Start menu shortcuts, then opens the installed launcher. Launcher mode starts the local service automatically and exposes Epic sign-in, browser, game-file picker, and stop controls. Setup and launcher have separate mutexes and UI roles; the installed launcher skips installation. Added --install-to for isolated installation verification. Shortcut creation runs on the UI STA thread. Closing the launcher stops only its own service.
+- Tests: 45 Node checks plus three Python relay tests passed; the installed payload/bundled runtime additionally passed nine broker/patcher tests. Headless installation created the actual launcher, matched its checksum to setup, and preserved an existing .env sentinel. Packaged browser JS passed syntax validation. No desktop capture or real Fortnite session was used; the new native windows and shortcuts were not interactively exercised.
+- Public relay checks passed over HTTPS: configured status, official Epic redirect, private proof polling, and friendly callback failure page. Real credential probes returned HTTP 400 errors.com.epicgames.account.client_missing_application_id, including the final recheck. Live account sign-in therefore remains blocked pending the owner linking this client to an Epic Account Services application in Developer Portal -> application -> Linked Clients. Requested this action asynchronously while completing the independent installer work. No real Epic account login was performed; do not claim it works yet. Primary setup reference: https://dev.epicgames.com/docs/epic-online-services/accounts-and-social/eos-epic-account-services/auth-interface/auth-guide/set-up-epic-account-services .
+- Published https://retrora.org/downloads/hybrid/0.4.0/Retrora-Hybrid-Setup.exe (36,006,400 bytes; SHA-256 bd78bc9314e51910fbe1e03bee2a19dfa5c6d82107b08310c3627ff3a31b8f34), manifest, and Hybrid-only page links/instructions. Public HTTPS re-download matched. Main index, main downloads, and previous primary installer hashes matched the captured pre-publication baseline. Prior test downloads remain available. No Git push. Current Fortnite patch compatibility, automatic modified-game launch, official cosmetic ownership, party visibility, and gameplay remain incomplete/unverified.
+
+## 2026-11-14 ChatGPT: Hybrid privacy URL
+
+- Owner entered https://retrora.org/hybrid/policy in Epic's application setup. Added deploy/site/hybrid/policy/index.html describing current experimental Hybrid account linking, temporary identity processing, local profile/session storage, test reports, game-file handling, original-service forwarding, hosting uncertainty, and the existing main-site Discord support contact. Published only this Hybrid directory; no claim of legal compliance or Epic approval. Public URL verification is recorded in this chat.
+
+## 2026-11-14 ChatGPT: Epic client linked successfully
+
+- Owner confirmed linking the client in Epic Account Services. Re-ran the private app credential probe: Epic returned HTTP 200, credentialAccepted=true. The previous client_missing_application_id blocker is resolved. No token or secret was printed or included in any artifact.
+- Rechecked public hosted-login status, official Epic redirect, private proof polling, and callback page successfully. Updated only Hybrid home/download notices to remove the resolved portal blocker while retaining that real account sign-in and Fortnite integration are unverified. Both public pages verified after publication. Existing setup 0.4.0 needs no replacement for this portal-only change.
+- Asked owner to complete actual sign-in through the installed launcher and report whether their display name appears. Still waiting for that user-driven test; app credential acceptance is not proof of a completed user login.
+- (2026-11-14) Owner: "Round more shapes". `modeler::rounded` now also rounds wedges (nearest point of the inner wedge by
+  Dykstra projection onto its box faces and its slope moved in by r) and cones (an inner cone with its sides moved in by r across
+  the slope, r x sqrt 1.25); wedges and cones cap at 0.3. The roundness slider shows for all four. `rig::fitted_body` cylinders
+  (limbs, neck) are 0.25, so limbs end in rounded caps. Creator 60 passed (wedge and cone round smaller than their sharp selves
+  and keep most of their volume; a first cone attempt came out bigger than the sharp one, caught by the test). Packs rewritten.
+- **For the Windows chat (owner's direct request in the creator chat, 2026-11-14):** `deploy/site/index.html` lost one card, "Your
+  own skins / Cosmetic creator ... Open the creator" (it linked to `/locker/`, which does not work). Only that line was removed,
+  in the working tree; not committed (the file holds the Windows chat's own uncommitted changes) and not deployed. Commit and
+  publish it with the rest of the site when ready.

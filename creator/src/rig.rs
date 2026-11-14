@@ -445,6 +445,10 @@ pub fn fitted_body(skeleton: &Skeleton) -> Vec<Shape> {
         if s.kind == Kind::Box {
             s.round = 0.3;
         }
+        // Limbs and the neck end in rounded caps, so a bent elbow or knee shows a curve, not a flat disc.
+        if s.kind == Kind::Cylinder {
+            s.round = 0.25;
+        }
     }
     out
 }

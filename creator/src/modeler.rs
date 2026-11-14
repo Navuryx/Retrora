@@ -317,14 +317,49 @@ const LENGTH_ROWS: usize = 8;
 /// (or inner cylinder), so flat faces stay flat and edges and corners become curves; then points that now coincide (the faces'
 /// shared edges) are joined, so the shading runs smoothly over them.
 fn rounded(kind: Kind, round: f32, p: &mut Vec<[f32; 3]>, uv: &mut Vec<[f32; 2]>, t: &mut [u32]) {
-    let r = round.clamp(0.0, 0.5);
-    if r <= 1e-4 || !matches!(kind, Kind::Box | Kind::Cylinder) {
+    if !matches!(kind, Kind::Box | Kind::Cylinder | Kind::Wedge | Kind::Cone) {
+        return;
+    }
+    // A wedge's and a cone's inner shape is thinner than a box's, so their rounding is held a little lower.
+    let r = round.clamp(0.0, if matches!(kind, Kind::Wedge | Kind::Cone) { 0.3 } else { 0.5 });
+    if r <= 1e-4 {
         return;
     }
     let inner = 0.5 - r;
+    // The wedge's slope (from the bottom front edge to the top back edge) as a plane x + z <= 0, its normal (1, 0, 1)/sqrt 2; the
+    // inner wedge is every face moved in by r.
+    let slope = std::f32::consts::FRAC_1_SQRT_2;
+    let inner_wedge = |v: [f32; 3]| {
+        // The nearest point of the inner wedge, by projecting onto its faces in turn until it settles (Dykstra's method).
+        let mut x = v;
+        let mut fixes = [[0.0f32; 3]; 2];
+        for _ in 0..24 {
+            // The box part: back, sides, bottom (the front is cut by the slope).
+            let y = [x[0] + fixes[0][0], x[1] + fixes[0][1], x[2] + fixes[0][2]];
+            let b = [y[0].max(-inner), y[1].clamp(-inner, inner), y[2].clamp(-inner, inner)];
+            fixes[0] = [y[0] - b[0], y[1] - b[1], y[2] - b[2]];
+            // The slope moved in by r.
+            let y = [b[0] + fixes[1][0], b[1] + fixes[1][1], b[2] + fixes[1][2]];
+            let over = (y[0] + y[2]) * slope + r;
+            let s = if over > 0.0 { [y[0] - over * slope, y[1], y[2] - over * slope] } else { y };
+            fixes[1] = [y[0] - s[0], y[1] - s[1], y[2] - s[2]];
+            x = s;
+        }
+        x
+    };
     for v in p.iter_mut() {
         let core = match kind {
             Kind::Box => v.map(|c| c.clamp(-inner, inner)),
+            Kind::Wedge => inner_wedge(*v),
+            Kind::Cone => {
+                // A thinner cone inside: its base raised by r and its sides moved in by r across the slope (the side falls 0.5 over
+                // a height of 1, so straight across that is r times sqrt(1.25)), so the tip and the base's rim round off.
+                let z = v[2].clamp(-inner, 0.5);
+                let reach = (0.5 * (0.5 - z) - r * 1.25f32.sqrt()).max(0.0);
+                let radial = (v[0] * v[0] + v[1] * v[1]).sqrt();
+                let k = if radial > reach { reach / radial.max(1e-6) } else { 1.0 };
+                [v[0] * k, v[1] * k, z]
+            }
             _ => {
                 let radial = (v[0] * v[0] + v[1] * v[1]).sqrt();
                 let k = if radial > inner { inner / radial } else { 1.0 };
@@ -1854,7 +1889,7 @@ impl Modeler {
                 });
             }
             changed |= ui.add(egui::Slider::new(&mut s.taper, 0.0..=2.0).text("taper (top width)")).changed();
-            if matches!(s.kind, Kind::Box | Kind::Cylinder) {
+            if matches!(s.kind, Kind::Box | Kind::Cylinder | Kind::Wedge | Kind::Cone) {
                 changed |= ui.add(egui::Slider::new(&mut s.round, 0.0..=0.5).text("roundness")).on_hover_text("Rounds the edges and corners, and shades smoothly over them. 0 is sharp.").changed();
             }
             if s.kind.round() {
@@ -2494,6 +2529,13 @@ mod tests {
         // A rounded cylinder is rounded too; a sphere or a pixel block is untouched.
         let cyl = Shape { round: 0.2, ..Shape::new(Kind::Cylinder, "c", [0.0; 3], [10.0, 10.0, 10.0], [0, 0, 0]) };
         assert!(volume(&mesh(&cyl)) > 0.0);
+        // Wedges and cones round too, smaller than their sharp selves and still facing out.
+        for kind in [Kind::Wedge, Kind::Cone] {
+            let sharp = Shape::new(kind, "k", [0.0; 3], [10.0; 3], [0, 0, 0]);
+            let (a, b) = (volume(&mesh(&sharp)), volume(&mesh(&Shape { round: 0.2, ..sharp.clone() })));
+            assert!(b > 0.0 && b < a, "{kind:?}: {b} of {a}");
+            assert!(b > a * 0.5, "{kind:?} keeps most of itself: {b} of {a}");
+        }
         let ball = Shape::new(Kind::Sphere, "s", [0.0; 3], [10.0; 3], [0, 0, 0]);
         assert_eq!(mesh(&Shape { round: 0.3, ..ball.clone() }).positions, mesh(&ball).positions);
         assert!(pixel_pal(None).iter().all(|s| s.round == 0.0), "Pixel Pal stays blocky");
