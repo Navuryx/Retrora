@@ -153,8 +153,6 @@ pub fn wave() -> Emote {
 }
 
 /// Both arms up and a bounce.
-/// Hop Off: an original bouncy dance. Crouch, spring up with one arm pumping, crouch, spring with the other; the head nods on
-/// every landing.
 /// Block Bop: an original stiff-armed dance for blocky outfits. Straight arms swing forward and back in turn, the legs step
 /// with them, the body bounces twice a swing and the head bobs.
 pub fn block_bop() -> Emote {
@@ -177,38 +175,19 @@ pub fn block_bop() -> Emote {
     }
 }
 
+/// Hop Off: an original stiff bounce. Arms held straight out to the sides, legs straight, no bend anywhere: the whole body
+/// springs straight up and drops back to the floor, twice a second.
 pub fn hop() -> Emote {
-    let low = |time: f32| {
-        key(time, -9.0, &[
-            ("thigh_r", [0.0, 24.0, 0.0]),
-            ("thigh_l", [0.0, 24.0, 0.0]),
-            ("calf_r", [0.0, -46.0, 0.0]),
-            ("calf_l", [0.0, -46.0, 0.0]),
-            ("spine_03", [0.0, 10.0, 0.0]),
-            ("head", [0.0, 14.0, 0.0]),
-            ("upperarm_r", [25.0, 0.0, 0.0]),
-            ("upperarm_l", mirrored([25.0, 0.0, 0.0])),
-            ("lowerarm_r", [35.0, 0.0, 0.0]),
-            ("lowerarm_l", mirrored([35.0, 0.0, 0.0])),
+    // Arms out level: the rest pose's arms hang about 62 degrees below level, so they roll up that much; elbows stay straight.
+    let stiff = |time: f32, lift: f32| {
+        key(time, lift, &[
+            ("upperarm_r", [62.0, 0.0, 0.0]),
+            ("upperarm_l", mirrored([62.0, 0.0, 0.0])),
+            ("lowerarm_r", [0.0, 0.0, 0.0]),
+            ("lowerarm_l", mirrored([0.0, 0.0, 0.0])),
         ])
     };
-    let high = |time: f32, right: bool| {
-        let (up, down) = ([120.0, 0.0, 0.0], [20.0, 0.0, 0.0]);
-        let (r, l) = if right { (up, down) } else { (down, up) };
-        key(time, 7.0, &[
-            ("thigh_r", [0.0, -4.0, 0.0]),
-            ("thigh_l", [0.0, -4.0, 0.0]),
-            ("calf_r", [0.0, 6.0, 0.0]),
-            ("calf_l", [0.0, 6.0, 0.0]),
-            ("spine_03", [0.0, -4.0, if right { 10.0 } else { -10.0 }]),
-            ("head", [0.0, -6.0, 0.0]),
-            ("upperarm_r", r),
-            ("upperarm_l", mirrored(l)),
-            ("lowerarm_r", [if right { -10.0 } else { 40.0 }, 0.0, 0.0]),
-            ("lowerarm_l", mirrored([if right { 40.0 } else { -10.0 }, 0.0, 0.0])),
-        ])
-    };
-    Emote { format: FORMAT, name: "Hop Off".into(), length: 1.0, looping: true, keys: vec![low(0.0), high(0.25, true), low(0.5), high(0.75, false)] }
+    Emote { format: FORMAT, name: "Hop Off".into(), length: 0.5, looping: true, keys: vec![stiff(0.0, 0.0), stiff(0.25, 45.0)] }
 }
 
 pub fn cheer() -> Emote {
@@ -1017,20 +996,27 @@ mod tests {
     }
 
     #[test]
-    fn hop_off_springs_up_and_lands_with_alternating_arms() {
+    fn hop_off_bounces_the_whole_stiff_body_from_floor_to_top() {
         let s = rig::tests::skeleton();
         let e = hop();
-        let z = |t: f32, bone: &str| {
+        let at = |t: f32, bone: &str| {
             let (turns, lift) = e.at(t);
-            rig::to_model(pose_of(&s, &turns, lift)[s.index(bone).unwrap()].translation)[2]
+            rig::to_model(pose_of(&s, &turns, lift)[s.index(bone).unwrap()].translation)
         };
-        // Up on the hop, down on the landing.
-        assert!(z(0.25, "pelvis") > z(0.0, "pelvis") + 10.0, "{} {}", z(0.25, "pelvis"), z(0.0, "pelvis"));
-        // The right hand is high on the first hop, the left on the second.
-        assert!(z(0.25, "hand_r") > z(0.25, "hand_l") + 20.0);
-        assert!(z(0.75, "hand_l") > z(0.75, "hand_r") + 20.0);
-        // It loops back to its crouch.
-        assert!((z(1.0, "pelvis") - z(0.0, "pelvis")).abs() < 1e-3);
+        let rest = |bone: &str| rig::to_model(s.rest[s.index(bone).unwrap()].translation);
+        // On the floor at the start, 45 cm up at the top, back on the floor at the loop.
+        assert!((at(0.0, "foot_r")[2] - rest("foot_r")[2]).abs() < 1e-3, "feet on the floor");
+        assert!((at(0.25, "foot_r")[2] - rest("foot_r")[2] - 45.0).abs() < 1e-3, "the whole body rises");
+        assert!((at(0.5, "foot_r")[2] - at(0.0, "foot_r")[2]).abs() < 1e-3);
+        // The legs stay as straight as at rest: the hip-to-foot length never changes.
+        let leg = |t: f32| { let (h, f) = (at(t, "thigh_r"), at(t, "foot_r")); ((h[0] - f[0]).powi(2) + (h[1] - f[1]).powi(2) + (h[2] - f[2]).powi(2)).sqrt() };
+        assert!((leg(0.0) - leg(0.25)).abs() < 1e-3);
+        // Arms out level: each hand about level with its shoulder and well out to its side.
+        for side in ["r", "l"] {
+            let (sh, ha) = (at(0.1, &format!("upperarm_{side}")), at(0.1, &format!("hand_{side}")));
+            assert!((ha[2] - sh[2]).abs() < 12.0, "{side}: hand {} shoulder {}", ha[2], sh[2]);
+            assert!((ha[1] - sh[1]).abs() > 20.0, "{side}: out to the side");
+        }
         let (meta, files) = pack_files(&e, &s, "", "epic", &Image::solid(16, 16, [0, 0, 0, 0]), None).unwrap();
         assert!(pack::check(&meta, &files).is_empty());
     }
