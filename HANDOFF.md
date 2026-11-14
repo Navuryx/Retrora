@@ -10024,3 +10024,9 @@ is what UE 4.25 reads. Once confirmed on 12.41, the same automatically covers 13
   own skins / Cosmetic creator ... Open the creator" (it linked to `/locker/`, which does not work). Only that line was removed,
   in the working tree; not committed (the file holds the Windows chat's own uncommitted changes) and not deployed. Commit and
   publish it with the rest of the site when ready.
+- (2026-11-14, later) **Deployed** at the owner's word ("Deploy it now"): the live `/opt/retrora-server/site/index.html` was
+  backed up to `/root/index-backup-20261114-032747.html`, downloaded, had only the "Cosmetic creator / Open the creator" card line
+  removed (234 bytes, 255 -> 254 lines) and was put back. The local working-tree file was not uploaded, so none of the Windows
+  chat's uncommitted site edits went live. Checked through Cloudflare: https://retrora.org/ answers 200, "Open the creator" 0
+  times, the other cards still there. For the Windows chat: the live page is now the old live page minus that card; your local
+  `deploy/site/index.html` has the same card removed.
