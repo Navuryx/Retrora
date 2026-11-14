@@ -1,0 +1,35 @@
+{
+  "_comment": "The smallest fn-export manifest the game starts with in pak mode: the ground texture (fn-app main.rs PAK_MODE_REQUIRED) and the sky textures (fn-render sky.rs TEXTURES, read under assets/sky); the mesh stage always adds the sky meshes (dome_optimized.bin, sunmoon.bin). Everything else is read from the paks. The prototype's full asset-manifest.json is not in this repository.",
+  "textures": [
+    {
+      "pkg": "Game/Packages/DS_Fortnite_Terrain_NoLOD/Textures/T_Grasslands_D",
+      "out": "exported/Game/Packages/DS_Fortnite_Terrain_NoLOD/Textures/T_Grasslands_D.png"
+    },
+    {
+      "pkg": "Game/Packages/Fortress_Sky/Textures/Galaxy_Background",
+      "out": "sky/Game/Packages/Fortress_Sky/Textures/Galaxy_Background.png"
+    },
+    {
+      "pkg": "Game/Packages/Fortress_Sky/Textures/Galaxy_Background_Tiling",
+      "out": "sky/Game/Packages/Fortress_Sky/Textures/Galaxy_Background_Tiling.png"
+    },
+    {
+      "pkg": "Game/VisualThreatManager/StormVisuals/LargeClouds/T_StormCloudDetail01_M",
+      "out": "sky/Game/VisualThreatManager/StormVisuals/LargeClouds/T_StormCloudDetail01_M.png"
+    },
+    {
+      "pkg": "Game/Packages/Fortress_Sky/Textures/T_Sky_Stars_Sharp",
+      "out": "sky/Game/Packages/Fortress_Sky/Textures/T_Sky_Stars_Sharp.png"
+    },
+    {
+      "pkg": "Game/Packages/Fortress_Sky/Materials/Noise32x32",
+      "out": "sky/Game/Packages/Fortress_Sky/Materials/Noise32x32.png"
+    },
+    {
+      "pkg": "Game/Packages/Fortress_Sky/Materials/FinalCloudNormalAndHeightMap",
+      "out": "sky/Game/Packages/Fortress_Sky/Materials/FinalCloudNormalAndHeightMap.png"
+    }
+  ],
+  "meshes": [],
+  "animations": []
+}
