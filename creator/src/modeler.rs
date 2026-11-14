@@ -2551,8 +2551,15 @@ mod tests {
         let emote = crate::emote::hop();
         let body: Vec<(Shape, Mesh)> = crate::rig::fitted_body(&skeleton).into_iter().map(|s| { let m = mesh(&s); (s, m) }).collect();
         let emote_icon = render(&body, None, None, &Camera { yaw: 0.3, pitch: -0.1, reach: 110.0, target: [0.0, 0.0, 100.0] }, 256).image;
-        let (meta, files) = crate::emote::pack_files(&emote, &skeleton, "Crouch, spring, repeat.", "epic", &emote_icon, None).unwrap();
-        pack::write(&out.join("HopOff.zip"), &meta, &files).unwrap();
+        let hop_icon = crate::emote::shop_icon(&emote, &skeleton, project.shapes.clone(), project.smooth, 0.25, "epic");
+        let (meta, files) = crate::emote::pack_files(&emote, &skeleton, "Legs out, arms out, bounce.", "epic", &hop_icon, None).unwrap();
+        pack::write(&out.join("HoppinDih.zip"), &meta, &files).unwrap();
+        std::fs::write(out.join("HoppinDih-icon.png"), hop_icon.png().unwrap()).unwrap();
+        if let Ok(song) = std::env::var("RETRORA_CREATOR_HOP_SONG") {
+            let audio = std::fs::read(song).unwrap();
+            let (meta, files) = crate::emote::pack_files(&emote, &skeleton, "Legs out, arms out, bounce.", "epic", &hop_icon, Some(("mp3", &audio))).unwrap();
+            pack::write(&out.join("HoppinDihWithSong.zip"), &meta, &files).unwrap();
+        }
         let bop = crate::emote::block_bop();
         let (meta, files) = crate::emote::pack_files(&bop, &skeleton, "Stiff arms, big swing.", "rare", &emote_icon, None).unwrap();
         pack::write(&out.join("BlockBop.zip"), &meta, &files).unwrap();
@@ -2571,7 +2578,7 @@ mod tests {
         pack::write(&out.join("StarfallPilot.zip"), &meta, &files).unwrap();
         std::fs::write(out.join("StarfallPilot.rmodel.json"), serde_json::to_string_pretty(&pilot).unwrap()).unwrap();
         std::fs::write(out.join("StarfallPilot-icon.png"), pilot_icon.png().unwrap()).unwrap();
-        std::fs::write(out.join("HopOff.remote.json"), serde_json::to_string_pretty(&emote).unwrap()).unwrap();
+        std::fs::write(out.join("HoppinDih.remote.json"), serde_json::to_string_pretty(&emote).unwrap()).unwrap();
     }
 
     #[test]

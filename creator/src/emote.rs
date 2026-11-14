@@ -175,7 +175,7 @@ pub fn block_bop() -> Emote {
     }
 }
 
-/// Hop Off: an original seated bounce. The body folds into an L in the air, legs held straight out in front and arms straight
+/// Hoppin Dih: an original seated bounce. The body folds into an L in the air, legs held straight out in front and arms straight
 /// out forward, and the whole body drops low and springs back up, twice a second.
 pub fn hop() -> Emote {
     let l_sit = |time: f32, lift: f32| {
@@ -194,7 +194,7 @@ pub fn hop() -> Emote {
             ("spine_03", [0.0, -10.0, 0.0]),
         ])
     };
-    Emote { format: FORMAT, name: "Hop Off".into(), length: 0.5, looping: true, keys: vec![l_sit(0.0, -70.0), l_sit(0.25, -15.0)] }
+    Emote { format: FORMAT, name: "Hoppin Dih".into(), length: 0.5, looping: true, keys: vec![l_sit(0.0, -70.0), l_sit(0.25, -15.0)] }
 }
 
 pub fn cheer() -> Emote {
@@ -368,6 +368,35 @@ impl Default for EmoteMaker {
 }
 
 /// Shapes with their meshes and what each vertex follows, ready to pose.
+/// A shop-style icon: the outfit posed at `time` in the emote, three-quarter from the side, on a rarity-coloured backdrop that
+/// fades from a bright middle to a dark edge.
+pub fn shop_icon(emote: &Emote, skeleton: &Skeleton, outfit: Vec<Shape>, smooth: f32, time: f32, rarity: &str) -> Image {
+    let body = bind(skeleton, outfit, smooth);
+    let (turns, lift) = emote.at(time);
+    let joints = pose_of(skeleton, &turns, lift);
+    let shapes: Vec<(Shape, Mesh)> = body.iter().map(|(s, m, b)| (s.clone(), rig::posed(m, b, skeleton, &joints))).collect();
+    let size = 256;
+    let img = modeler::render(&shapes, None, None, &Camera { yaw: 0.9, pitch: -0.12, reach: 112.0, target: [0.0, 0.0, 92.0] }, size).image;
+    let (light, dark): ([f32; 3], [f32; 3]) = match rarity {
+        "legendary" => ([240.0, 160.0, 70.0], [110.0, 50.0, 20.0]),
+        "epic" => ([200.0, 110.0, 250.0], [60.0, 20.0, 110.0]),
+        "uncommon" => ([120.0, 220.0, 90.0], [30.0, 90.0, 30.0]),
+        _ => ([90.0, 190.0, 250.0], [20.0, 60.0, 130.0]),
+    };
+    let mut rgba = img.rgba.clone();
+    for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
+        let (x, y) = ((i % img.w) as f32 / img.w as f32 - 0.5, (i / img.w) as f32 / img.h as f32 - 0.45);
+        let t = ((x * x + y * y).sqrt() / 0.7).min(1.0);
+        let a = px[3] as f32 / 255.0;
+        for c in 0..3 {
+            let bg = light[c] + (dark[c] - light[c]) * t;
+            px[c] = (px[c] as f32 * a + bg * (1.0 - a)) as u8;
+        }
+        px[3] = 255;
+    }
+    Image { rgba, ..img }
+}
+
 fn bind(skeleton: &Skeleton, shapes: Vec<Shape>, smooth: f32) -> Vec<(Shape, Mesh, Vec<rig::Influence>)> {
     shapes
         .into_iter()
@@ -729,7 +758,7 @@ impl EmoteMaker {
                 if ui.button("Block Bop").clicked() {
                     preset = Some(block_bop());
                 }
-                if ui.button("Hop Off").clicked() {
+                if ui.button("Hoppin Dih").clicked() {
                     preset = Some(hop());
                 }
                 if ui.button("Cheer").clicked() {
@@ -1000,6 +1029,16 @@ mod tests {
             }
             std::fs::write(out.join(format!("frame{f:04}.png")), Image { rgba, ..img }.png().unwrap()).unwrap();
         }
+    }
+
+    #[test]
+    fn a_shop_icon_is_opaque_and_shows_the_outfit() {
+        let s = rig::tests::skeleton();
+        let icon = shop_icon(&hop(), &s, modeler::cold_block(Some(&s)), 8.0, 0.25, "epic");
+        assert!(icon.rgba.chunks_exact(4).all(|p| p[3] == 255), "no see-through pixels");
+        // The middle is the outfit, not the backdrop: some pixels differ a lot from the corner.
+        let corner = &icon.rgba[0..3];
+        assert!(icon.rgba.chunks_exact(4).filter(|p| p.iter().zip(corner).take(3).any(|(a, b)| a.abs_diff(*b) > 60)).count() > 2000);
     }
 
     #[test]

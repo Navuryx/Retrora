@@ -10119,3 +10119,18 @@ New original preset `modeler::star_pilot` ("Starfall Pilot"): long silver-blue h
 panels, collar and belt, a headset with earpieces and a glowing visor bar, teal gloves, slate armoured boots. Rounded shapes, rigged to
 the 1.8.1 skeleton (hair, headset held stiff to `head`). Test `starfall_pilot_is_rigged_whole_and_makes_a_valid_pack`. Pack written to
 `dist/packs/StarfallPilot.zip`. Not a copy of any existing character (the owner asked for Zero Two; declined, made an original instead).
+
+## 2026-11-14: online building check, no bug reproduced (Claude)
+
+- Local api + gameserver + rangeserve with a real manifest (`qa/gf/manifest.json`), two admin clients in one match (`qa/probe-online3.mjs`; single client `qa/probe-online2.mjs`).
+- Floor and stairs placed online: server and client agree on elevation (floor top 1951 at elevation 31), the player stands on them and climbs the stairs, no server teleports, no errors, z stable for 24 s.
+- The second player received every `builds` message, saw all pieces, and they were still there 25 s later; screenshots `qa/probe-online/c-a.png`, `c-b.png`.
+- Not reproduced: pieces vanishing, falling through floors, grid mismatch. Only damage removes a piece on the server (`apply_build_damage`). Still unchecked: bot fights, long matches, many pieces, real network latency.
+- To run the local stack: `play-local` in `.claude/launch.json` has stale scratchpad mounts (no `/gamefiles/1.8.1/manifest.json`); use rangeserve with `qa/gf/manifest.json`.
+
+## 2026-11-14 Creator Suite: Hop Off renamed Hoppin Dih, with a shop icon (Creator chat)
+
+The owner named the emote "Hoppin Dih". `emote::hop()` and the editor button now use that name. New `emote::shop_icon` renders an
+outfit posed mid-emote, three-quarter view, on a rarity-coloured radial backdrop (opaque). Test `a_shop_icon_is_opaque_and_shows_the_outfit`.
+Packs in `dist/packs` are now `HoppinDih.zip`, `HoppinDihWithSong.zip` (song via `RETRORA_CREATOR_HOP_SONG`), `HoppinDih-icon.png`,
+`HoppinDih-ColdBlock.mp4`; the old `HopOff*` files were removed.
