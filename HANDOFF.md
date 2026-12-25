@@ -17884,6 +17884,16 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - Updated `Settings -> Launcher` offline wording to state: `"Runs locally right inside Retrora — no external server needed. Matches run on this device with bots."` (confirmed `src/session.rs` runs `--offline-service` embedded inside `Retrora.exe`).
   - Visually inspected both fresh `PrintWindow` screenshots (`retrora-manual-v3.png` and `retrora-auto-v3.png`).
   - Republished Windows `v1.0.0` auto-update (`publish-update.ps1 -Upload -AllowSameVersion` -> `https://retrora.org/downloads/update/latest.json`).
-- **Live server & 1v1 artwork verification**:
+- **Live server & 1v1 Build Fight artwork verification**:
   - All 5 VPS services (`retrora-og`, `retrora-admin`, `retrora-api`, `retrora-bot`, `retrora-webmatch`) are `active`; `https://api.retrora.org/api/v1/status` returns `HTTP 200` (`{"maintenance":false,"message":"","notice":""}`).
   - Confirmed `webport/winterfest/ui/boxfight-mode.jpg` (97,319 B) is embedded in `retrora-server` via `account_bin_asset!` for `playlist_retrora_boxfight` (`1v1 Build Fight`).
+
+## 2026-12-25 Online Teammates Forced Mixed & Square UI Download Pages Revert
+
+- **Online bot teammates always Mixed (`helper/src/modern.rs`)**:
+  - Fixed `resolve_helios_bot_plan` so `public_online` sets `teammate_difficulty: TeammateDifficultyMode::Mixed` (was `Mid`), ignoring offline `bots.json` settings (`off`, `easy`, etc.).
+  - Updated `TeammateDifficultyMode::Mixed::tier_for_slot` to sample from the weighted online Mixed pool via `helios_mixed_tier_for_slot` with a shuffled slot id instead of cycling `25%` `FncPro`.
+  - Updated `eu_bot_fill_does_not_use_offline_count_overrides` to assert `eu.teammate_difficulty == TeammateDifficultyMode::Mixed` when `bots.json` says `"teammate_difficulty":"off"`.
+  - Built release `retrora-helper` (`xinput1_3.dll`, SHA-256 `3EA63A62BEDA70151DA4CB95F6DFF550682CA8A5337AF3BCE4901C44C018930A`) and installed it to `target\release\xinput1_3.dll`, `target\release\retrora-helper.dll`, `dist\Retrora-Portable-ManualUpdate-1.0.0\retrora-helper.dll`, `%APPDATA%\Retrora\retrora-helper.dll`, and `28.01\FortniteGame\Binaries\Win64\xinput1_3.dll`.
+- **Download pages reverted to square UI (`4ff57f33` / `57a9192e`)**:
+  - Reverted all 6 download pages (`downloads`, `windows-downloads`, `xbox-downloads`, `linux-downloads`, `macos-downloads`, `server-downloads`) to `border-radius: 0` flat `#0b0d15` square UI while keeping Hybrid removed, `Back` navigation, zero `All downloads`/`Status`, and offline/local wording. Verified live (`HTTP 200 | border-radius=0 | forbidden=0`).

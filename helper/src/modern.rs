@@ -1731,8 +1731,11 @@ impl TeammateDifficultyMode {
             Self::Hard => Some(BotTier::Hard),
             Self::FncPro => Some(BotTier::FncPro),
             Self::Mixed => {
-                let choices = [BotTier::Easy, BotTier::Mid, BotTier::Hard, BotTier::FncPro];
-                Some(choices[(slot as usize).wrapping_add(seed as usize) % choices.len()])
+                // Match the authentic online Mixed distribution (mostly Easy/Mid, occasional Hard, rare FNC Pro)
+                // by mapping each teammate slot to a shuffled 1..=99 slot id instead of cycling 25% FNC Pro.
+                let slot_hash = helios_splitmix64(seed ^ ((slot as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)));
+                let shuffled_id = ((slot_hash % 99) as u32) + 1;
+                Some(helios_mixed_tier_for_slot(shuffled_id, 99, seed ^ slot_hash))
             }
         }
     }
@@ -1809,7 +1812,7 @@ fn resolve_helios_bot_plan(_host: &str, bots_json: Option<&str>, env_override: O
             online: true,
             mode: BotDifficultyMode::Mixed,
             boss_difficulty: BossDifficulty::Insane,
-            teammate_difficulty: TeammateDifficultyMode::Mid,
+            teammate_difficulty: TeammateDifficultyMode::Mixed,
             count: 99,
         };
     }
@@ -14559,13 +14562,14 @@ mod tests {
 
     #[test]
     fn eu_bot_fill_does_not_use_offline_count_overrides() {
-        let cfg = Some(r#"{"enabled":false,"count":5,"difficulty":"hard","boss_difficulty":"easy"}"#);
+        let cfg = Some(r#"{"enabled":false,"count":5,"difficulty":"hard","boss_difficulty":"easy","teammate_difficulty":"off"}"#);
         for override_count in [None, Some(0), Some(5)] {
             let eu = resolve_helios_bot_plan("eu.retrora.org", cfg, override_count, true);
             assert!(eu.online);
             assert_eq!(1 + eu.count, 100);
             assert_eq!(eu.mode, BotDifficultyMode::Mixed);
             assert_eq!(eu.boss_difficulty, BossDifficulty::Insane);
+            assert_eq!(eu.teammate_difficulty, TeammateDifficultyMode::Mixed);
         }
         let offline = resolve_helios_bot_plan("127.0.0.1", cfg, Some(0), false);
         let private = resolve_helios_bot_plan("10.0.0.8", cfg, Some(0), false);
