@@ -636,7 +636,9 @@ fn routes() -> Router<OgState> {
         .route("/fortnite/api/game/v2/br-inventory/account/{id}", get(br_inventory))
         .route("/fortnite/api/game/v2/subscriptions/{id}", get(subscriptions_status))
         .route("/api/game/v2/subscriptions/{id}", get(subscriptions_status))
-        .route("/api/v1/fortnite-br/surfaces/{surface}/target", post(empty_object))
+        .route("/api/v1/fortnite-br/surfaces/{surface}/target", post(motd_surface_target))
+        .route("/publickey/v2/publickey", post(public_key_v2))
+        .route("/publickey/v2/publickey/", post(public_key_v2))
         .route("/catalog/api/shared/namespace/fn/bulk/offers", get(bulk_offers).post(bulk_offers))
         .route("/api/shared/namespace/fn/bulk/offers", get(bulk_offers).post(bulk_offers))
         .route("/epic/oauth/v2/tokenInfo", post(eos_token_info))
@@ -9481,8 +9483,13 @@ async fn chat_rooms(State(state): State<OgState>, headers: axum::http::HeaderMap
             "bFound": true,
             "bIsEnabled": true,
             "bAllowJoin": true,
-            "MaxMembers": 0,
+            "MaxMembers": 1000,
+            "MaxMembersCount": 1000,
             "NumMembers": 1,
+            "CurrentMembersCount": 1,
+            "roomName": name,
+            "currentMembersCount": 1,
+            "maxMembersCount": 1000,
             "Member": {
                 "AccountId": id,
                 "DisplayName": caller.display.clone(),
@@ -9501,7 +9508,16 @@ async fn chat_rooms(State(state): State<OgState>, headers: axum::http::HeaderMap
         "globalChatRooms": [rooms(GLOBAL_CHAT_ROOM, "retrora-global")],
         "founderChatRooms": [],
         "bNeedsPaidAccessForGlobalChat": false,
-        "GlobalChatRooms": [{ "RoomName": "retrora-global", "CurrentMembersCount": 1 }],
+        "GlobalChatRooms": [{
+            "RoomId": GLOBAL_CHAT_ROOM,
+            "RoomName": "retrora-global",
+            "CurrentMembersCount": 1,
+            "MaxMembersCount": 1000,
+            "MaxMembers": 1000,
+            "bIsGlobalChat": true,
+            "bCanJoin": true,
+            "bAllowJoin": true,
+        }],
         "FounderChatRooms": [],
     }))
     .into_response()
@@ -10896,6 +10912,34 @@ async fn empty_array() -> Response {
 /// A bare `{}`, for the endpoints that ask for a document and read nothing out of it.
 async fn empty_object() -> Response {
     Json(json!({})).into_response()
+}
+
+/// Answers `POST /api/v1/fortnite-br/surfaces/{surface}/target` with a valid PRM surface envelope
+/// so `28.01` does not log `LogPrm: Error: *-motd Updated - Invalid Response - Response Code: 200`.
+async fn motd_surface_target(axum::extract::Path(surface): axum::extract::Path<String>) -> Response {
+    Json(json!({
+        "contentType": "collection",
+        "contentId": format!("{surface}-collection"),
+        "tcId": "retrora-tc",
+        "contentItems": [],
+    }))
+    .into_response()
+}
+
+/// Answers `POST /publickey/v2/publickey/` (which `28.01` otherwise retries every ~33 ms when it
+/// receives an empty bare-origin reply) by echoing the client's submitted public key record.
+async fn public_key_v2(body: axum::body::Bytes) -> Response {
+    let input: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let algorithm = input["algorithm"].as_str().unwrap_or("ed25519");
+    let key = input["key"].as_str().unwrap_or("");
+    let now_iso = iso8601(now());
+    Json(json!({
+        "key": key,
+        "algorithm": algorithm,
+        "keyGuid": "retrora-publickey-v2",
+        "created": now_iso,
+    }))
+    .into_response()
 }
 
 async fn vbucks_purchase_token(State(state): State<OgState>, request: Request) -> Json<Value> {
@@ -19058,8 +19102,12 @@ mod tests {
         for surface in ["br-motd", "delmar-motd", "eco-motd", "juno-motd", "sparks-motd", "stw-motd"] {
             let (status, body) = send(&app, "POST", &format!("/api/v1/fortnite-br/surfaces/{surface}/target")).await;
             assert_eq!(status, StatusCode::OK, "{surface}");
-            assert!(body.is_object(), "{surface} answered {body}");
+            assert!(body["contentItems"].is_array(), "{surface} answered {body}");
+            assert_eq!(body["contentType"], json!("collection"), "{surface} answered {body}");
         }
+        let (status, body) = send(&app, "POST", "/publickey/v2/publickey/").await;
+        assert_eq!(status, StatusCode::OK, "publickey/v2/publickey/");
+        assert_eq!(body["algorithm"], json!("ed25519"), "publickey answered {body}");
         for path in ["/profile/privacy_settings", "/profile/play_region", "/profile/languages"] {
             let (status, _) = send(&app, "PUT", path).await;
             assert_eq!(status, StatusCode::NO_CONTENT, "{path}");

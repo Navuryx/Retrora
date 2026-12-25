@@ -17619,3 +17619,14 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - Built & deployed `/opt/retrora-server/bin/retrora-server-20261225c` (SHA-256 `bdd540d0b795906f3edc049dd9b7e0c85d5397ee31bdff6300ecdcb355f4d5b2`) to `retrora-og` and `retrora-admin` (`.bak-20261225c` backups kept).
   - Added nginx routes `/api/v1/season/active` and `/api/v1/admin/season` in `/etc/nginx/conf.d/retrora-acme.conf` (backup `.bak-20261225`, `nginx -t` passed, reloaded).
   - All 4 services `active`; live smoke check verified (`season/active` = `200`, `POST /api/v1/admin/season` unauth = `401`, `admin.retrora.org/season` = `200`, `admin.retrora.lol/season` = `200`).
+
+## 2026-12-25 `28.01` protocol & chat room fixes deployed (`retrora-server-20261225d`)
+
+- Diagnosed directly from latest `28.01` logs (`FortniteGame.log` + `%APPDATA%\Retrora\logs\og-server.log`, 2026-12-23):
+  1. **`POST /publickey/v2/publickey/`** had no handler — `28.01` retried it every ~33 ms after receiving bare-origin replies. Added `public_key_v2` (both with and without trailing slash) echoing `{ key, algorithm, keyGuid, created }`.
+  2. **`POST /api/v1/fortnite-br/surfaces/{surface}/target`** returned `{}` (`empty_object`), causing all 6 `LogPrm: Error: {stw,sparks,juno,delmar,br,eco}-motd Updated - Invalid Response - Response Code: 200`. Added `motd_surface_target` returning `{ contentType: "collection", contentId, tcId, contentItems: [] }`.
+  3. **`reserveGeneralChatRooms`** returned `MaxMembers: 0` and omitted `RoomId`/`MaxMembersCount` on `GlobalChatRooms`, causing `28.01` to log `No rooms found ... Presumed all rooms full`. Updated to `MaxMembers: 1000` with full fields in both arrays.
+- Tests green:
+  - `og::tests::the_chat_rooms_answer_on_the_clients_own_path`: **ok**
+  - `og::tests::the_paths_a_modern_build_asks_for_answer_their_own_shape`: **ok** (verifies all 6 MOTD envelopes and `/publickey/v2/publickey/`)
+- Deployed `/opt/retrora-server/bin/retrora-server-20261225d` (`4971797c388aeb5c354e2f5ba9333dca63c63d978f58665af0e76d094ddbd8ea`) to `retrora-og` and `retrora-admin` (`.bak-20261225d` backups kept; all 4 services `active`), and rebuilt local `target/release/retrora-server.exe`.
