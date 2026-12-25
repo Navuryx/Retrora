@@ -693,7 +693,7 @@ pub(crate) fn run_checked_with_dev_styles(
             touched |= settle_season_one_level(&mut profile);
         }
     } else if matches!(profile_id, "common_core" | "profile0" | "campaign") {
-        let banners: Vec<String> = caller.unlock.iter().filter(|t| t.starts_with("HomebaseBanner")).cloned().collect();
+        let banners: Vec<String> = caller.unlock.iter().filter(|t| is_banner_template(t)).cloned().collect();
         touched |= apply_unlocks(&mut profile, banners.iter());
         if profile_id == "common_core" {
             touched |= ensure_gifting_unlocked(&mut profile);
@@ -859,7 +859,7 @@ pub(crate) fn run_checked_with_dev_styles(
     // Banners are account items; which profile the banner editor reads them from is not known, so the
     // account-level ones all hold them.
     if matches!(profile_id, "common_core" | "profile0" | "campaign") {
-        let banners: Vec<String> = caller.unlock.iter().filter(|t| t.starts_with("HomebaseBanner")).cloned().collect();
+        let banners: Vec<String> = caller.unlock.iter().filter(|t| is_banner_template(t)).cloned().collect();
         touched |= apply_unlocks(&mut profile, banners.iter());
         if profile_id == "common_core" && caller.family == "modern" {
             touched |= ensure_modern_default_banners(&mut profile);
@@ -1191,7 +1191,8 @@ pub fn purchase(
         return Err(("errors.com.epicgames.modules.profile.invalid_expected_price", "Refresh the Crew Pack offer and try again.".into()));
     }
     let pass = offer.template_id == PASS_28_TEMPLATE;
-    let battle_stars = offer.template_id == "Token:AthenaBattleStar" && caller.build_major == Some(28);
+    let battle_stars = offer.template_id.eq_ignore_ascii_case("Token:AthenaBattleStar")
+        && (caller.build_major == Some(28) || caller.season == 28 || caller.family == "modern");
     let quantity = body["purchaseQuantity"].as_i64().unwrap_or(1);
     if !(1..=100).contains(&quantity) || (offer.vbucks == 0 && quantity != 1 && !battle_stars) {
         return Err(("errors.com.epicgames.modules.profile.invalid_quantity", "Enter a valid purchase quantity.".into()));
@@ -1206,8 +1207,9 @@ pub fn purchase(
         return Ok(grant_vbucks(store, caller, seed, offer.vbucks * quantity, &offer.template_id));
     }
     let total = offer.price * quantity;
-    if let Some(expected) = body["expectedTotalPrice"].as_i64() {
-        if expected != total {
+    if let Some(expected) = body["expectedTotalPrice"].as_i64().filter(|price| *price >= 0) {
+        let stars_unit_price_match = battle_stars && expected == offer.price;
+        if expected != total && !stars_unit_price_match {
             if caller.build_major == Some(28) {
                 return Err((
                     "errors.com.epicgames.mcpcataloghelper.catalog_out_of_date",
@@ -1321,7 +1323,14 @@ pub fn purchase(
         let season_total = athena["stats"]["attributes"]["battlestars_season_total"].as_i64().unwrap_or(0).saturating_add(added).max(stars);
         let level = athena["stats"]["attributes"]["book_level"].as_i64().unwrap_or(1).saturating_add(quantity).min(200);
         let shown_level = athena["stats"]["attributes"]["level"].as_i64().unwrap_or(1).max(level);
-        for (name, value) in [("battlestars", stars), ("battlestars_season_total", season_total), ("book_level", level), ("level", shown_level)] {
+        let account_level = athena["stats"]["attributes"]["accountLevel"].as_i64().unwrap_or(shown_level).saturating_add(quantity).max(shown_level);
+        for (name, value) in [
+            ("battlestars", stars),
+            ("battlestars_season_total", season_total),
+            ("book_level", level),
+            ("level", shown_level),
+            ("accountLevel", account_level),
+        ] {
             attributes_mut(&mut athena).insert(name.into(), json!(value));
             athena_changes.push(json!({ "changeType": "statModified", "name": name, "value": value }));
         }
@@ -1439,6 +1448,169 @@ pub fn purchase(
         }],
         "responseVersion": 1,
     }))
+}
+
+/// `PurchaseMultipleCatalogEntries`: buys one or more offers in a single MCP request (used by
+/// Chapter 5 Battle Star / Level purchases and multi-offer checkout widgets).
+pub fn purchase_multiple(
+    store: &Store,
+    caller: &Caller,
+    body: &Value,
+    seed: &dyn Fn(&str) -> (Value, Value),
+    catalog: &dyn Fn(&str) -> Option<Offer>,
+) -> Result<Value, Refusal> {
+    let entries = body["purchaseInfoList"]
+        .as_array()
+        .or_else(|| body["offers"].as_array())
+        .filter(|list| !list.is_empty())
+        .ok_or((
+            "errors.com.epicgames.modules.catalog.offer_not_found",
+            "No catalog offers were supplied.".to_string(),
+        ))?;
+
+    let mut first_base_rvn: Option<i64> = None;
+    let mut final_core_rvn: i64 = 0;
+    let mut final_core_cmd: Value = json!(0);
+    let mut latest_core_changes: Vec<Value> = Vec::new();
+    let mut first_athena_base: Option<i64> = None;
+    let mut final_athena_rvn: i64 = 0;
+    let mut final_athena_cmd: Value = json!(0);
+    let mut merged_athena_changes: Vec<Value> = Vec::new();
+    let mut merged_loot: Vec<Value> = Vec::new();
+
+    for entry in entries {
+        let reply = purchase(store, caller, entry, seed, catalog)?;
+        if first_base_rvn.is_none() {
+            first_base_rvn = reply["profileChangesBaseRevision"].as_i64();
+        }
+        final_core_rvn = reply["profileRevision"].as_i64().unwrap_or(final_core_rvn);
+        final_core_cmd = reply["profileCommandRevision"].clone();
+        if let Some(changes) = reply["profileChanges"].as_array() {
+            latest_core_changes = changes.clone();
+        }
+        if let Some(update) = reply["multiUpdate"].as_array().and_then(|u| u.first()) {
+            if first_athena_base.is_none() {
+                first_athena_base = update["profileChangesBaseRevision"].as_i64();
+            }
+            final_athena_rvn = update["profileRevision"].as_i64().unwrap_or(final_athena_rvn);
+            final_athena_cmd = update["profileCommandRevision"].clone();
+            if let Some(changes) = update["profileChanges"].as_array() {
+                merged_athena_changes.extend(changes.iter().cloned());
+            }
+        }
+        if let Some(items) = reply["notifications"][0]["lootResult"]["items"].as_array() {
+            merged_loot.extend(items.iter().cloned());
+        }
+    }
+
+    let mut out = json!({
+        "profileRevision": final_core_rvn,
+        "profileId": "common_core",
+        "profileChangesBaseRevision": first_base_rvn.unwrap_or((final_core_rvn - 1).max(0)),
+        "profileChanges": latest_core_changes,
+        "profileCommandRevision": final_core_cmd,
+        "serverTime": caller.now,
+        "notifications": [{
+            "type": "CatalogPurchase",
+            "primary": true,
+            "lootResult": { "items": merged_loot },
+        }],
+        "responseVersion": 1,
+    });
+    if !merged_athena_changes.is_empty() {
+        out["multiUpdate"] = json!([{
+            "profileRevision": final_athena_rvn,
+            "profileId": "athena",
+            "profileChangesBaseRevision": first_athena_base.unwrap_or((final_athena_rvn - 1).max(0)),
+            "profileChanges": merged_athena_changes,
+            "profileCommandRevision": final_athena_cmd,
+        }]);
+    }
+    Ok(out)
+}
+
+/// Builds a revision-safe `RedeemRealMoneyPurchases` response for `common_core` so UE's
+/// `UMcpProfile::ProcessProfileUpdate` never rejects a base-revision mismatch (`WE HIT A ROADBLOCK`).
+pub(crate) fn redeem_real_money_reply(
+    store: &Store,
+    caller: &Caller,
+    client_rvn: i64,
+    balance: i64,
+    was_crew: bool,
+    newly_credited: bool,
+    seed: &dyn Fn(&str) -> (Value, Value),
+) -> Value {
+    let mut core = store.load(&caller.scope(), "common_core").unwrap_or_else(|| {
+        let (attributes, items) = seed("common_core");
+        fresh(caller, "common_core", attributes, items)
+    });
+    normalise_items(&mut core["items"]);
+    if let Some(entry) = core["items"].get_mut("Currency:MtxPurchased").and_then(Value::as_object_mut) {
+        entry.insert("quantity".into(), json!(balance));
+    } else {
+        core["items"]["Currency:MtxPurchased"] = json!({
+            "templateId": "Currency:MtxPurchased",
+            "attributes": { "platform": "Shared" },
+            "quantity": balance,
+        });
+    }
+    let stored_rvn = core["rvn"].as_i64().unwrap_or(1);
+    let stored_cmd = core["commandRevision"].as_i64().unwrap_or(stored_rvn);
+
+    // If this pack was already credited on an earlier call and the client already holds this revision,
+    // return an empty no-op delta at the client's revision instead of fabricating `rvn - 1` (which
+    // UE rejects with a revision mismatch / `WE HIT A ROADBLOCK`).
+    if !newly_credited && client_rvn >= 0 && client_rvn >= stored_rvn {
+        let mut reply = json!({
+            "profileRevision": stored_rvn,
+            "profileId": "common_core",
+            "profileChangesBaseRevision": stored_rvn,
+            "profileChanges": [],
+            "profileCommandRevision": stored_cmd,
+            "notifications": [],
+            "serverTime": caller.now,
+            "responseVersion": 1,
+        });
+        if was_crew {
+            let athena_reply = run(store, caller, "athena", "QueryProfile", &json!({}), -1, seed);
+            reply["multiUpdate"] = json!([athena_reply]);
+        }
+        return reply;
+    }
+
+    let (base_rvn, next_rvn, next_cmd) = if client_rvn >= 0 {
+        let next = stored_rvn.max(client_rvn + 1);
+        let cmd = stored_cmd.max(next);
+        if next != stored_rvn || cmd != stored_cmd {
+            core["rvn"] = json!(next);
+            core["commandRevision"] = json!(cmd);
+            core["updated"] = json!(caller.now);
+            store.save(&caller.scope(), "common_core", &core);
+        }
+        (client_rvn, next, cmd)
+    } else {
+        ((stored_rvn - 1).max(0), stored_rvn, stored_cmd)
+    };
+
+    let mut reply = json!({
+        "profileRevision": next_rvn,
+        "profileId": "common_core",
+        "profileChangesBaseRevision": base_rvn,
+        "profileChanges": [{
+            "changeType": "itemQuantityChanged",
+            "itemId": "Currency:MtxPurchased",
+            "quantity": balance,
+        }],
+        "profileCommandRevision": next_cmd,
+        "notifications": [],
+        "serverTime": caller.now,
+        "responseVersion": 1,
+    });
+    if was_crew {
+        let athena_reply = run(store, caller, "athena", "QueryProfile", &json!({}), -1, seed);
+        reply["multiUpdate"] = json!([athena_reply]);
+    }
+    reply
 }
 
 /// How many gifts one account may send in a day (Epic's own limit).
@@ -3973,11 +4145,20 @@ fn ensure_modern_loadouts(profile: &mut Value) -> bool {
     touched
 }
 
+/// Retrora's own equipable player banner (granted to every new account and dev locker).
+pub(crate) const RETRORA_BANNER_ICON: &str = "HomebaseBannerIcon:brretrorabanner";
+pub(crate) const RETRORA_BANNER_TOKEN: &str = "BannerToken:brretrorabanner";
+
 /// The client's default Platform loadout names `StandardBanner20` and `DefaultColor2`; both must be held in `common_core`,
-/// the only profile the 28.01 client builds banner instances from.
+/// the only profile the 28.01 client builds banner instances from. Every account also gets Retrora's own player banner.
 fn ensure_modern_default_banners(profile: &mut Value) -> bool {
     let mut touched = false;
-    for template in ["HomebaseBannerIcon:StandardBanner20", "HomebaseBannerColor:DefaultColor2"] {
+    for (template, seen) in [
+        ("HomebaseBannerIcon:StandardBanner20", true),
+        ("HomebaseBannerColor:DefaultColor2", true),
+        (RETRORA_BANNER_ICON, false),
+        (RETRORA_BANNER_TOKEN, false),
+    ] {
         let present = profile["items"].as_object().is_some_and(|items| {
             items.iter().any(|(key, item)| {
                 key.eq_ignore_ascii_case(template)
@@ -3987,7 +4168,7 @@ fn ensure_modern_default_banners(profile: &mut Value) -> bool {
         if !present {
             profile["items"][template] = json!({
                 "templateId": template,
-                "attributes": { "item_seen": true, "favorite": false },
+                "attributes": { "item_seen": seen, "favorite": false },
                 "quantity": 1,
             });
             touched = true;
@@ -3998,7 +4179,9 @@ fn ensure_modern_default_banners(profile: &mut Value) -> bool {
 
 fn is_banner_template(template: &str) -> bool {
     let lowered = template.to_ascii_lowercase();
-    lowered.starts_with("homebasebannericon:") || lowered.starts_with("homebasebannercolor:")
+    lowered.starts_with("homebasebannericon:")
+        || lowered.starts_with("homebasebannercolor:")
+        || lowered.starts_with("bannertoken:")
 }
 
 /// Takes every banner item out of an item map and returns them.
@@ -4073,8 +4256,19 @@ fn put_modular_loadout(profile: &mut Value, core_banners: Option<&Value>, body: 
         let mut slot = slot.clone();
         let tmpl = slot["slot_template"].as_str().unwrap_or("").to_string();
         if let Some(item) = slot["equipped_item"].as_str().filter(|i| !i.is_empty()).map(String::from) {
-            let held_in_core = is_banner_template(&item) && core_banners.is_some_and(|core| owns(core, &item));
-            if !held_in_core && !owns(profile, &item) {
+            let row = item.rsplit(':').next().unwrap_or(&item);
+            let banner_alt_icon = format!("HomebaseBannerIcon:{row}");
+            let banner_alt_token = format!("BannerToken:{row}");
+            let held_in_core = is_banner_template(&item)
+                && core_banners.is_some_and(|core| {
+                    owns(core, &item)
+                        || (tmpl.ends_with("LoadoutSlot_Banner_Icon")
+                            && (owns(core, &banner_alt_icon) || owns(core, &banner_alt_token)))
+                });
+            let held_in_profile = owns(profile, &item)
+                || (tmpl.ends_with("LoadoutSlot_Banner_Icon")
+                    && (owns(profile, &banner_alt_icon) || owns(profile, &banner_alt_token)));
+            if !held_in_core && !held_in_profile {
                 violations.push(Violation { kind: "soft_equip_unowned", detail: format!("{schema}: {item}") });
                 if let Some(map) = slot.as_object_mut() {
                     map.remove("equipped_item");
@@ -4234,7 +4428,13 @@ fn set_banner(profile: &mut Value, core_banners: Option<&Value>, body: &Value, c
         let Some(value) = value else { continue };
         let row = value.rsplit(':').next().unwrap_or(&value).to_string();
         let template = format!("{kind}:{row}");
-        if !row.is_empty() && !owns(profile, &template) && !core_banners.is_some_and(|core| owns(core, &template)) {
+        let token_template = (kind == "HomebaseBannerIcon").then(|| format!("BannerToken:{row}"));
+        let owned = owns(profile, &template)
+            || core_banners.is_some_and(|core| owns(core, &template))
+            || token_template.as_deref().is_some_and(|tok| {
+                owns(profile, tok) || core_banners.is_some_and(|core| owns(core, tok))
+            });
+        if !row.is_empty() && !owned {
             violations.push(Violation { kind: "soft_equip_unowned", detail: format!("{kind}: {row}") });
             continue;
         }

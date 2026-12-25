@@ -17920,3 +17920,26 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
 - **Verification**:
   - `cargo test --bin retrora offline_sync::tests`: **2/2 passed**; `cargo check --manifest-path server\Cargo.toml`: **0 errors**.
   - Rebuilt Manual Update (`3A73A9CB...`) & Auto Updates (`52C9D019...`) and visually verified `retrora-manual-v4.png`, `retrora-auto-v4.png`, and `retrora-account-v6.png`.
+
+## 2026-12-25 All 12 Chapter 5 Season 1 (28.01) Playtest Fixes Deployed Live
+
+- **Server (`server/src/og.rs`, `server/src/mcp.rs`)** — **18/18** targeted tests passed:
+  - **#2 Retrora player banner**: Added `HomebaseBannerIcon:brretrorabanner` / `BannerToken:brretrorabanner` to `ensure_modern_default_banners()` & `base_banners()`; equipable in Locker and synced to `common_core`.
+  - **#3 & #4 Discover mode picker + Creative attribution**: Moved `playlist_playgroundv2` (Creative) to `By Epic` (`accountId: "epic"`, `creatorName: "Epic"`); fixed Ranked labels (`Ranked Battle Royale`, `Ranked Zero Build`); `By Retrora` holds `1v1 Build Fight` only.
+  - **#6 Battle Stars**: Added `PurchaseMultipleCatalogEntries` (`mcp::purchase_multiple()`), case-insensitive offer matching, `accountLevel` + `battlestars` updates.
+  - **#7 V-Bucks**: Deleted custom purple/neon receipt HTML and restored original monochrome black-and-white receipt (`rcpt_purple_leftovers=0`), inline `background:#000` on `<html>`/`<body>` (`rcpt_black_bg=1`), smooth `1400ms` ease-out cubic `requestAnimationFrame` count-up before `deliver()`, and fixed **`WE HIT A ROADBLOCK`** (`RedeemRealMoneyPurchases` `rvn` mismatch on repeat calls via `mcp::redeem_real_money_reply()`).
+  - **#8 Item Shop 12/25/2023**: Ordered `BRWeeklyStorefront` first (ahead of Daily & Currency), added `John Wick` / `Dragon Ball` section labels, updated `inDate` to `2023-12-25T00:00:00.000Z`.
+  - **#12 Admin status**: Added `GET /retrora/admin/status` and `GET /retrora/2801/admin/status` returning `{"is_admin": allowed, "allowed": allowed}`.
+- **Helper (`helper/src/modern.rs`, `helper/src/lib.rs`)** — **91/91** tests passed:
+  - **#1 1v1 Build Fight**: Added Blueprint load fallbacks, backstop walls, `100 HP / 100 Shield`, auto-refill mats, storm suppression, live `200 HP` Builder opponent bot, and round/fall/elim resets.
+  - **#4 Real Creative mode**: Routed `playlist_playgroundv2` to cooked `/Game/Creative/Maps/Creative_NoApollo_Terrain` + `Playlist_PlaygroundV2`, hub spawn `[0,0,1800]`, Creative Phone (`WID_CreativeTool`), 999 auto-refill mats, and double-tap Space Creative Flight.
+  - **#5 Voice chat (`{OPTION}`)**: Removed erroneous `SupervisedVT + 0x2d0` disable; hooked `SupervisedVT + 0x328` to normalize lowercase option tokens (`everybody`, `friends-and-teammates`, `friends`, `nobody`).
+  - **#7 Purchase webview black background**: `BLACK_BRUSH` window class + `WM_ERASEBKGND` + pure `#000000` `mshtml:` document (`BLACK_BLANK_URL`) + `#000000` `vbucks_page_html`.
+  - **#9 Mantle**: Granted cooked `/ClamberingContent/AS_Clamber.AS_Clamber` + preloaded `FMM_ExtClamber_C` alongside `GAS_AthenaPlayer`.
+  - **#10 Bus / POV / FOV / Landing**: Lowered `HELIOS_BUS_RIDE_OFFSET` (`120.0`), restored `ROLE_Authority` before exiting bus, added `ue5_restore_player_camera(pc, pawn)` (clearing `cam_mgr + 0x23f8`, restoring `pc + 0x358`, `SetViewTarget`) on jump & landing, real skydiving descent (~17.5-23.5 m/s dive, ~5.6 m/s glide, `MOVE_WALKING` landing).
+  - **#11 Ship It Express / Team Rumble / BR Build / Zero Build / `{PLAYERS (SQUADS) LEFT}`**: Fixed `TeamsLeft` (`gs + 0x1660` + multicast delegate `gs + 0x14d0`); verified `pakchunk10.utoc` throwables for Ship It Express; 2-team 100-elim skydiving-respawn Team Rumble; regenerating 50-HP `AS_Athena_TacOvershield` for Zero Build.
+  - **#12 Bus line / Map / Bots / `Insert` Admin Panel**: Populated `M_BusPath` `FSlateBrush`, ensured `GamePhase >= WARMUP` + `SAthenaMapLayer` zoom sync, added organic POI scavenging / dynamic strafing / jump-shots / universal healing for bots, and fixed the `8457`<->`8462` single-thread deadlock via `panel_allowed_cached()` + `helios_admin_fallback_allowed()` (strictly offline or server-verified `devLocker: true` owner).
+- **Deployed live**:
+  - `xinput1_3.dll` (`63C64D229B1FEEE7F9ABA3FF144D9B666BE867A2808063D780C0F7E00266729F`, `2,510,336` B) installed to all 5 paths including `28.01\FortniteGame\Binaries\Win64\xinput1_3.dll`.
+  - Linux `retrora-server-20261225n` (`A25C4070522D6B5FC1EC33C1358DF1197D21B0C6D93EF6B2096D1C673DF5998B`) deployed to `retrora-og` & `retrora-admin` (all 5 services `active`).
+  - Windows `retrora-server.exe` (`C4B609BD32A31ABD873ABCF4F7F0D044520D430F07B896D6845612C0E64FF340`) updated in `target\release\` & `dist\Retrora-Portable-ManualUpdate-1.0.0\`.

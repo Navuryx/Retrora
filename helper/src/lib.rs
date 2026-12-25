@@ -2728,11 +2728,18 @@ unsafe extern "system" {
     fn SysFreeString(text: *mut u16);
 }
 
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn GetStockObject(index: i32) -> isize;
+}
+
 #[link(name = "user32")]
 unsafe extern "system" {
     fn RegisterClassW(class: *const WndClass) -> u16;
     fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: isize, menu: isize, instance: isize, param: *const c_void) -> isize;
     fn DefWindowProcW(window: isize, message: u32, w: usize, l: isize) -> isize;
+    fn GetClientRect(window: isize, rect: *mut [i32; 4]) -> i32;
+    fn FillRect(hdc: isize, rect: *const [i32; 4], brush: isize) -> i32;
     fn GetMessageW(msg: *mut WinMsg, window: isize, min: u32, max: u32) -> i32;
     fn TranslateMessage(msg: *const WinMsg) -> i32;
     fn DispatchMessageW(msg: *const WinMsg) -> isize;
@@ -2784,9 +2791,16 @@ const PANEL_W: i32 = 460;
 const PANEL_H: i32 = 640;
 /// The admin panel's page, served by the match server's control port (loopback only).
 const PANEL_URL: &str = "http://127.0.0.1:8457/admin";
+/// Direct 28.01 admin bridge URL used when the launcher's 8457 session is unavailable but the
+/// server-authenticated game session (or offline mode) verified admin/owner access.
+const HELIOS_PANEL_URL: &str = "http://127.0.0.1:8462/admin";
+/// Pure black MSHTML document so the popup never flashes white before a page finishes painting.
+const BLACK_BLANK_URL: &str = "mshtml:<!doctype html><html><body style='margin:0;background:#000000;overflow:hidden'></body></html>";
 static PANEL_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PANEL_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static F2_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PANEL_ALLOWED_CACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PANEL_ALLOWED_AT_MS: AtomicUsize = AtomicUsize::new(0);
 /// The admin panel key's virtual-key code: Insert (0x2d; F8 until 2026-10-31, F2 is the floor piece) until the launcher says otherwise
 /// (`/admin/key`, set at admin.retrora.org).
 static ADMIN_VK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x2d);
@@ -2828,6 +2842,14 @@ static PURCHASE_REFRESH_READY: std::sync::atomic::AtomicBool = std::sync::atomic
 extern "system" fn web_popup_proc(window: isize, message: u32, w: usize, l: isize) -> isize {
     unsafe {
         match message {
+            0x0014 => {
+                // WM_ERASEBKGND: paint pure black (#000000) so the popup never flashes white.
+                let mut rect = [0i32; 4];
+                if GetClientRect(window, &mut rect) != 0 {
+                    FillRect(w as isize, &rect, GetStockObject(4)); // BLACK_BRUSH
+                }
+                1
+            }
             0x0005 => {
                 // WM_SIZE: the web control fills the popup
                 let child = GetWindow(window, 5); // GW_CHILD
@@ -2837,12 +2859,13 @@ extern "system" fn web_popup_proc(window: isize, message: u32, w: usize, l: isiz
                 0
             }
             WM_SHOW_PANEL => {
-                // Only an admin gets the panel; for everyone else the key is the game's (F2: the floor piece).
-                if !panel_allowed() {
+                // Only an admin gets the panel; for everyone else the key is the game's.
+                let Some(panel_url) = resolve_panel_url() else {
                     PANEL_OPEN.store(false, Ordering::Relaxed);
                     log("admin panel: not an admin account (or no match server here); the key is left to the game");
                     return 0;
-                }
+                };
+                *WEB_URL.lock().unwrap_or_else(|p| p.into_inner()) = panel_url.to_string();
                 PANEL_MODE.store(true, Ordering::Relaxed);
                 PANEL_OPEN.store(true, Ordering::Relaxed);
                 let _ = centred_on_game(PANEL_W, PANEL_H);
@@ -2916,20 +2939,70 @@ extern "system" fn web_popup_proc(window: isize, message: u32, w: usize, l: isiz
     }
 }
 
-/// Asks the local match server's control port whether the player in the match is an admin (`/admin/am-i`).
-fn panel_allowed() -> bool {
+/// Returns whether admin access was recently verified (without re-entering 127.0.0.1:8457, which is
+/// single-threaded and would deadlock if called back from the 8462 Helios admin bridge).
+pub(crate) fn panel_allowed_cached() -> bool {
+    const CACHE_TTL_MS: usize = 10 * 60 * 1_000;
+    if PANEL_ALLOWED_CACHED.load(Ordering::Relaxed)
+        && now_ms().saturating_sub(PANEL_ALLOWED_AT_MS.load(Ordering::Relaxed)) < CACHE_TTL_MS
+    {
+        return true;
+    }
+    if modern::helios_admin_fallback_allowed() {
+        record_panel_allowed(true);
+        return true;
+    }
+    false
+}
+
+fn record_panel_allowed(allowed: bool) {
+    PANEL_ALLOWED_CACHED.store(allowed, Ordering::Relaxed);
+    PANEL_ALLOWED_AT_MS.store(if allowed { now_ms() } else { 0 }, Ordering::Relaxed);
+}
+
+/// Asks the local launcher/match server's control port (`8457/admin/am-i`) whether the player in
+/// the match is an admin. Falls back to the server-authenticated 28.01 session check ONLY for
+/// verified owner or embedded-offline mode (never bypassing online/friends security).
+fn resolve_panel_url() -> Option<&'static str> {
+    if query_launcher_panel_allowed() {
+        record_panel_allowed(true);
+        return Some(PANEL_URL);
+    }
+    if modern::helios_admin_fallback_allowed() {
+        record_panel_allowed(true);
+        log("admin panel: authorized via verified 28.01 session -> opening local Helios admin bridge");
+        return Some(HELIOS_PANEL_URL);
+    }
+    record_panel_allowed(false);
+    None
+}
+
+fn query_launcher_panel_allowed() -> bool {
     use std::io::{Read, Write};
     let port: u16 = 8457;
-    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), std::time::Duration::from_millis(500)) else {
-        return false;
+    let mut stream = match std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        std::time::Duration::from_millis(500),
+    ) {
+        Ok(stream) => stream,
+        Err(err) => {
+            log(&format!("admin panel: 127.0.0.1:{port}/admin/am-i unreachable ({err})"));
+            return false;
+        }
     };
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(15)));
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
     if stream.write_all(b"GET /admin/am-i HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").is_err() {
         return false;
     }
     let mut reply = String::new();
     let _ = stream.read_to_string(&mut reply);
-    reply.split("\r\n\r\n").nth(1).map(|b| b.trim() == "yes").unwrap_or(false)
+    let body = reply.split("\r\n\r\n").nth(1).map(str::trim).unwrap_or("");
+    if body == "yes" {
+        return true;
+    }
+    let status = reply.lines().next().unwrap_or("<empty>");
+    log(&format!("admin panel: 127.0.0.1:{port}/admin/am-i replied status='{status}' body='{body}'"));
+    false
 }
 
 fn close_web_view(window: isize) {
@@ -2940,7 +3013,7 @@ fn close_web_view(window: isize) {
         ShowWindow(window, 0);
     }
     WEB_TRIES.store(0, Ordering::Relaxed);
-    navigate_web_view("about:blank");
+    navigate_web_view(BLACK_BLANK_URL);
     if PANEL_MODE.swap(false, Ordering::Relaxed) {
         PANEL_OPEN.store(false, Ordering::Relaxed);
         let game = GAME_HWND.load(Ordering::Relaxed);
@@ -3082,7 +3155,8 @@ fn web_view_thread() {
         init();
         let class_name = wide("RetroraPurchaseView");
         let instance = GetModuleHandleW(std::ptr::null());
-        let class = WndClass { style: 0, proc_: web_popup_proc, class_extra: 0, window_extra: 0, instance, icon: 0, cursor: LoadCursorW(0, 32649), background: 0, menu: std::ptr::null(), class_name: class_name.as_ptr() };
+        let black_brush = GetStockObject(4); // BLACK_BRUSH (#000000)
+        let class = WndClass { style: 0, proc_: web_popup_proc, class_extra: 0, window_extra: 0, instance, icon: 0, cursor: LoadCursorW(0, 32649), background: black_brush, menu: std::ptr::null(), class_name: class_name.as_ptr() };
         RegisterClassW(&class);
         // WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE ; WS_POPUP (shown later)
         let popup = CreateWindowExW(0x0000_0008 | 0x0000_0080 | 0x0800_0000, class_name.as_ptr(), wide("").as_ptr(), 0x8000_0000, 0, 0, VIEW_W, VIEW_H, parent, 0, instance, std::ptr::null());
@@ -3090,8 +3164,8 @@ fn web_view_thread() {
             log("purchase web view: NOT available (the popup window could not be created)");
             return;
         }
-        // The control's "name" is the address it opens; WS_CHILD | WS_VISIBLE
-        let view = CreateWindowExW(0, wide("AtlAxWin").as_ptr(), wide("about:blank").as_ptr(), 0x4000_0000 | 0x1000_0000, 0, 0, VIEW_W, VIEW_H, popup, 0, instance, std::ptr::null());
+        // The control's "name" is the address it opens; pure black initial document avoids any white flash.
+        let view = CreateWindowExW(0, wide("AtlAxWin").as_ptr(), wide(BLACK_BLANK_URL).as_ptr(), 0x4000_0000 | 0x1000_0000, 0, 0, VIEW_W, VIEW_H, popup, 0, instance, std::ptr::null());
         if view == 0 {
             log("purchase web view: NOT available (the web control could not be created)");
             return;

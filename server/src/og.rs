@@ -430,6 +430,8 @@ fn routes() -> Router<OgState> {
         // The real MCP path, which has no `account/` in it. Every profile command arrives here.
         .route("/api/game/v2/profile/{id}/client/{command}", post(profile_command))
         .route("/retrora/2801/vbucks/begin", post(begin_vbucks_pack))
+        .route("/retrora/admin/status", get(admin_status))
+        .route("/retrora/2801/admin/status", get(admin_status))
         .route("/payment/v1/purchaseToken", post(vbucks_purchase_token))
         .route("/payment/v1/purchase", get(vbucks_payment_page))
         .route("/payment/v1/confirm", post(vbucks_payment_confirm))
@@ -2638,16 +2640,16 @@ fn pending_receipt_suffix_valid(purchase_id: &str) -> bool {
     !rest.is_empty() && rest.len() <= 80 && rest.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-' || matches!(byte, b'a'..=b'f'))
 }
 
-fn redeem_pending_vbucks(db: &crate::db::Db, account: i64) -> Result<(i64, bool), String> {
+fn redeem_pending_vbucks(db: &crate::db::Db, account: i64) -> Result<(i64, bool, bool), String> {
     let mut pending = pending_vbucks();
     let Some(item) = pending.iter_mut().find(|item| item.account == account && fresh_pending(item)) else {
         return Err("No V-Bucks pack is waiting.".into());
     };
     if item.credited {
         if item.balance > 0 {
-            return Ok((item.balance, item.crew));
+            return Ok((item.balance, item.crew, false));
         }
-        return crate::api::shown_mtx_balance(db, account).map(|b| (b, item.crew));
+        return crate::api::shown_mtx_balance(db, account).map(|b| (b, item.crew, false));
     }
     if !pending_receipt_suffix_valid(&item.purchase_id) {
         return Err("The purchase confirmation is invalid.".into());
@@ -2658,12 +2660,17 @@ fn redeem_pending_vbucks(db: &crate::db::Db, account: i64) -> Result<(i64, bool)
         let balance = crate::api::shown_mtx_balance(db, account)?;
         item.credited = true;
         item.balance = balance;
-        return Ok((balance, true));
+        return Ok((balance, true, true));
     }
     let balance = crate::api::credit_vbucks(db, &row, item.pack, &item.purchase_id)?;
     item.credited = true;
     item.balance = balance;
-    Ok((balance, false))
+    Ok((balance, false, true))
+}
+
+async fn admin_status(State(state): State<OgState>, request: Request) -> Response {
+    let allowed = state.caller_is_admin(&request);
+    Json(json!({ "is_admin": allowed, "allowed": allowed })).into_response()
 }
 
 fn remember_pending_crew(account: i64) {
@@ -2727,17 +2734,18 @@ fn purchase_flow_deliver_script(receipt_json: &str) -> String {
 }
 
 fn purchase_flow_deliver_script_delayed(receipt_json: &str, delay_ms: u32) -> String {
+    let receipt = receipt_json.replace('<', "\\u003c");
     format!(
-        "<script>function deliver(){{var receipt={receipt_json};var payload;try{{payload=JSON.stringify(receipt);}}catch(e){{payload='';}}function hit(bridge){{if(!bridge||typeof bridge!=='object')return;for(var method in bridge){{if(typeof bridge[method]!=='function')continue;var name=String(method).toLowerCase();if(name==='receipt'||name==='purchaseflowreceipt'){{try{{bridge[method](payload);}}catch(e1){{}}try{{bridge[method](receipt);}}catch(e2){{}}}}if(name==='requestclose'){{try{{bridge[method]('{{}}');}}catch(e3){{}}}}}}}}try{{var root=window.ue||{{}};hit(root.purchaseflow);hit(root.payment);hit(root.paymentweb);for(var key in root)hit(root[key]);}}catch(e){{}}}}setTimeout(deliver,{delay_ms});</script>"
+        "<script>function deliver(){{var receipt={receipt};var payload;try{{payload=JSON.stringify(receipt);}}catch(e){{payload='';}}function hit(bridge){{if(!bridge||typeof bridge!=='object')return;for(var method in bridge){{if(typeof bridge[method]!=='function')continue;var name=String(method).toLowerCase();if(name==='receipt'||name==='purchaseflowreceipt'){{try{{bridge[method](payload);}}catch(e1){{}}try{{bridge[method](receipt);}}catch(e2){{}}}}if(name==='requestclose'){{try{{bridge[method]('{{}}');}}catch(e3){{}}}}}}}}try{{var root=window.ue||{{}};hit(root.purchaseflow);hit(root.payment);hit(root.paymentweb);for(var key in root)hit(root[key]);}}catch(e){{}}}}setTimeout(function(){{deliver();setTimeout(deliver,200);}},{delay_ms});</script>"
     )
 }
 
 fn payment_receipt_shell(title: &str, detail: &str, footer: &str, receipt_json: &str) -> String {
     let script = purchase_flow_deliver_script_delayed(receipt_json, 220);
     format!(
-        "<!doctype html><html><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><title>Retrora</title>\
-<style>html,body{{margin:0;height:100%;background:#000;color:#fff;font:400 20px Arial,sans-serif}}main{{position:absolute;left:50%;top:50%;width:560px;transform:translate(-50%,-50%);text-align:center}}\
-.brand{{letter-spacing:4px;font-size:12px}}h1{{font-weight:400;font-size:28px}}p{{color:#bbb}}</style></head><body><main>\
+        "<!doctype html><html style='background:#000'><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><title>Retrora</title>\
+<style>html,body{{margin:0;height:100%;background:#000;color:#fff;font:400 20px Arial,sans-serif}}main{{position:absolute;left:50%;top:50%;width:560px;max-width:88%;transform:translate(-50%,-50%);text-align:center}}\
+.brand{{font-size:11px;font-weight:600;letter-spacing:4px;margin:0 0 36px;color:#fff}}h1{{font-weight:400;font-size:28px;color:#fff}}p{{color:#bbb}}</style></head><body style='background:#000;color:#fff'><main>\
 <p class=brand>RETRORA</p><h1>{title}</h1><p>{detail}</p><p>{footer}</p></main>\
 {script}\
 </body></html>"
@@ -2774,32 +2782,39 @@ fn vbucks_receipt_html(success: bool, pack: i64, message: &str) -> String {
         let receipt = purchase_flow_failed_receipt_param();
         return payment_receipt_shell("Purchase not completed", &detail, "Returning to the V-Bucks store", &receipt);
     }
-    let receipt = purchase_flow_receipt_param(&format!("RTR-{pack}"), &format!("offer-vbucks-{pack}"), &format!("vbucks-{pack}"));
-    let deliver = purchase_flow_deliver_script_delayed(&receipt, 2400);
+    let reference = format!("RTR-{pack}");
+    let receipt = purchase_flow_receipt_param(&reference, &format!("offer-vbucks-{pack}"), &format!("vbucks-{pack}"));
+    let deliver = purchase_flow_deliver_script_delayed(&receipt, 2000);
     format!(
-        "<!doctype html><html><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><title>Retrora</title>\
-<style>html,body{{margin:0;height:100%;background:#000;color:#fff;font:400 20px Arial,sans-serif;overflow:hidden}}\
-.stage{{position:absolute;left:50%;top:50%;width:560px;transform:translate(-50%,-50%);text-align:center;transition:opacity .3s ease}}\
-.brand{{letter-spacing:4px;font-size:12px;color:#8fa8ff;margin-bottom:10px}}\
-h1{{font-weight:600;font-size:30px;margin:8px 0}}p{{color:#bbb;margin:8px 0}}\
-.bar{{height:6px;background:#222;margin-top:28px;overflow:hidden;border-radius:3px}}\
-.bar i{{display:block;height:100%;width:32%;background:#fff;animation:s 0.9s linear infinite}}\
-@keyframes s{{from{{margin-left:-32%}}to{{margin-left:100%}}}}\
-.amount{{font-size:64px;font-weight:800;letter-spacing:1px;color:#5ce1e6;margin:10px 0;text-shadow:0 0 28px rgba(92,225,230,.45)}}\
-.badge{{display:inline-block;padding:4px 12px;border-radius:999px;background:#16243d;color:#7df9ff;font-size:12px;letter-spacing:2px;margin-bottom:10px}}\
-</style></head><body>\
-<div id='loading' class='stage'><p class='brand'>RETRORA</p><h1>Processing your purchase</h1><p>{pack} V-Bucks</p><div class='bar'><i></i></div></div>\
-<div id='receipt' class='stage' style='opacity:0;pointer-events:none'>\
-<div class='badge'>RETRORA RECEIPT</div>\
-<div class='amount'><span id='counter'>0</span></div>\
+        "<!doctype html><html style='background:#000'><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><meta name=viewport content='width=device-width,initial-scale=1'><title>Purchase confirmation</title>\
+<style>html,body{{margin:0;min-height:100%;background:#000;color:#fff;font:400 20px Arial,sans-serif;overflow:hidden}}\
+main{{position:absolute;left:50%;top:50%;width:560px;max-width:88%;padding:24px 0;transform:translate(-50%,-50%);text-align:center}}\
+.brand{{font-size:11px;font-weight:600;line-height:1.5;letter-spacing:4px;margin:0 0 40px;color:#fff}}\
+.status{{font-size:13px;line-height:1.5;color:#aaa;margin:0 0 14px}}\
+h1{{margin:0;font-size:20px;line-height:1.5;font-weight:400;color:#ddd}}\
+strong{{display:block;margin-top:10px;font-size:64px;line-height:1.15;font-weight:600;letter-spacing:-1.5px;color:#fff;font-variant-numeric:tabular-nums}}\
+p{{font-size:15px;line-height:1.5;color:#bbb;margin:12px 0 0}}\
+.details{{max-width:380px;margin:32px auto 0;border-top:1px solid #252525;padding-top:22px}}\
+.details p{{font-size:11px;line-height:1.5;margin:0;color:#888;letter-spacing:1px}}\
+.details span{{display:block;margin-top:8px;color:#bbb;word-break:break-all;font:400 12px/1.6 Consolas,monospace;letter-spacing:0}}\
+.returning{{margin:28px 0 0;font-size:12px;line-height:1.5;color:#777}}\
+@media(max-width:600px){{strong{{font-size:44px}}}}</style></head><body style='background:#000;color:#fff'>\
+<main role=status aria-live=polite>\
+<p class=brand>RETRORA</p>\
+<p class=status>Purchase complete</p>\
 <h1>You received {pack} V-Bucks</h1>\
-<p>No charge. Added to your Retrora locker across all versions.</p>\
-<p style='font-size:14px;color:#777'>Returning to the V-Bucks store</p>\
-</div>\
-<script>(function(){{var target={pack};var el=document.getElementById('counter');var load=document.getElementById('loading');var rec=document.getElementById('receipt');\
+<strong><span id='counter'>0</span> V-Bucks</strong>\
+<p>No charge. Retrora receipt.</p>\
+<div class=details><p>Invoice ID <span>{reference}</span></p></div>\
+<p class=returning>Returning to the V-Bucks store&hellip;</p>\
+</main>\
+<script>(function(){{var target={pack};var el=document.getElementById('counter');var dur=1400;var start=null;\
 function fmt(n){{return String(n).replace(/\\B(?=(\\d{{3}})+(?!\\d))/g,',');}}\
-function countUp(){{var start=new Date().getTime();var dur=1100;var timer=setInterval(function(){{var t=(new Date().getTime()-start)/dur;if(t>=1){{t=1;clearInterval(timer);}}var eased=1-Math.pow(1-t,3);el.textContent=fmt(Math.round(target*eased));}},16);}}\
-setTimeout(function(){{load.style.opacity='0';load.style.pointerEvents='none';rec.style.opacity='1';rec.style.pointerEvents='auto';countUp();}},650);}})();</script>\
+var raf=window.requestAnimationFrame||function(cb){{return setTimeout(function(){{cb(new Date().getTime());}},16);}};\
+function step(ts){{if(start===null)start=ts;var t=(ts-start)/dur;if(t<0)t=0;if(t>1)t=1;\
+var eased=1-Math.pow(1-t,3);if(el)el.textContent=fmt(Math.round(target*eased));\
+if(t<1){{raf(step);}}else if(el){{el.textContent=fmt(target);}}}}\
+raf(step);}})();</script>\
 {deliver}\
 </body></html>"
     )
@@ -2832,10 +2847,11 @@ async fn vbucks_payment_page(State(state): State<OgState>, request: Request) -> 
         _ => "V-Bucks".to_string(),
     };
     html_page(format!(
-        "<!doctype html><html><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><title>Retrora</title>\
-<style>html,body{{margin:0;height:100%;background:#000;color:#fff;font:400 20px Arial,sans-serif}}main{{position:absolute;left:50%;top:50%;width:560px;transform:translate(-50%,-50%);text-align:center}}\
-.bar{{height:6px;background:#222;margin-top:28px;overflow:hidden}}.bar i{{display:block;height:100%;width:30%;background:#fff;animation:s 1s linear infinite}}\
-@keyframes s{{from{{margin-left:-30%}}to{{margin-left:100%}}}}</style></head><body><main><p>RETRORA</p><h1>Processing your purchase</h1><p>{amount}</p><div class=bar><i></i></div></main>\
+        "<!doctype html><html style='background:#000'><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><title>Retrora</title>\
+<style>html,body{{margin:0;height:100%;background:#000;color:#fff;font:400 20px Arial,sans-serif}}main{{position:absolute;left:50%;top:50%;width:560px;max-width:88%;transform:translate(-50%,-50%);text-align:center}}\
+.brand{{font-size:11px;font-weight:600;letter-spacing:4px;margin:0 0 36px;color:#fff}}h1{{font-weight:400;font-size:26px;color:#fff}}p{{color:#bbb}}\
+.bar{{height:4px;background:#222;margin-top:28px;overflow:hidden}}.bar i{{display:block;height:100%;width:30%;background:#fff;animation:s 1s linear infinite}}\
+@keyframes s{{from{{margin-left:-30%}}to{{margin-left:100%}}}}</style></head><body style='background:#000;color:#fff'><main><p class=brand>RETRORA</p><h1>Processing your purchase</h1><p>{amount}</p><div class=bar><i></i></div></main>\
 <script>function confirmPack(left){{var request=new XMLHttpRequest();request.open('POST','{confirm}',true);request.onreadystatechange=function(){{if(request.readyState!==4)return;var text=request.responseText||'';if(left>0&&text.indexOf('Start the pack again')>=0){{setTimeout(function(){{confirmPack(left-1);}},200);return;}}document.open();document.write(text);document.close();}};request.send();}}setTimeout(function(){{confirmPack(25);}},300);</script>\
 </body></html>"
     ))
@@ -2997,39 +3013,32 @@ async fn profile_command(
     };
     if command == "RedeemRealMoneyPurchases" {
         let credited = if let (Some(db), Some(account_id)) = (&state.inner.db, row) {
-            redeem_pending_vbucks(db, account_id).ok().filter(|(balance, _)| *balance > 0)
+            redeem_pending_vbucks(db, account_id).ok().filter(|(balance, _, _)| *balance > 0)
         } else {
             None
         };
-        if let Some((balance, was_crew)) = credited {
-            let core_reply = crate::mcp::run(&state.inner.mcp, &caller, "common_core", "QueryProfile", &json!({}), client_rvn, &seed);
-            let revision = core_reply["profileRevision"].as_i64().unwrap_or(client_rvn.max(0) + 1);
-            let cmd_revision = core_reply["profileCommandRevision"].as_i64().unwrap_or(revision);
-            let mut reply = json!({
-                "profileRevision": revision,
-                "profileId": "common_core",
-                "profileChangesBaseRevision": (revision - 1).max(0),
-                "profileChanges": [{
-                    "changeType": "itemQuantityChanged",
-                    "itemId": "Currency:MtxPurchased",
-                    "quantity": balance,
-                }],
-                "profileCommandRevision": cmd_revision,
-                "serverTime": now,
-                "responseVersion": 1,
-            });
-            if was_crew {
-                let athena_reply = crate::mcp::run(&state.inner.mcp, &caller, "athena", "QueryProfile", &json!({}), -1, &seed);
-                reply["multiUpdate"] = json!([athena_reply]);
-            }
+        if let Some((balance, was_crew, newly_credited)) = credited {
+            let reply = crate::mcp::redeem_real_money_reply(
+                &state.inner.mcp,
+                &caller,
+                client_rvn,
+                balance,
+                was_crew,
+                newly_credited,
+                &seed,
+            );
             return Json(reply).into_response();
         }
-        let reply = crate::mcp::run(&state.inner.mcp, &caller, "common_core", "QueryProfile", &json!({}), client_rvn, &seed);
+        let mut reply = crate::mcp::run(&state.inner.mcp, &caller, "common_core", "QueryProfile", &json!({}), client_rvn, &seed);
+        if reply.get("notifications").is_none() {
+            reply["notifications"] = json!([]);
+        }
         return Json(reply).into_response();
     }
-    if command == "PurchaseCatalogEntry" {
+    if command == "PurchaseCatalogEntry" || command == "PurchaseMultipleCatalogEntries" {
         let native_2801 = windows_2801_store_request(&parts.headers);
-        let is_real_currency_pack = body["offerId"].as_str().is_some_and(is_winterfest_currency_pack);
+        let is_real_currency_pack = command == "PurchaseCatalogEntry"
+            && body["offerId"].as_str().is_some_and(is_winterfest_currency_pack);
         if state.inner.db.is_some() && native_2801 && is_real_currency_pack && gameplay.vbucks != crate::gameplay::VBucks::Shop {
             return problem(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -3058,6 +3067,7 @@ async fn profile_command(
                     "profileChangesBaseRevision": revision,
                     "profileChanges": [],
                     "profileCommandRevision": revision,
+                    "notifications": [],
                     "serverTime": now,
                     "responseVersion": 1,
                 })).into_response();
@@ -3066,8 +3076,8 @@ async fn profile_command(
         let custom_db = state.inner.db.clone();
         let catalog = move |id: &str| {
             if build_major == Some(28) {
-                if id == crate::mcp::CREW_28_OFFER {
-                    return Some(crate::mcp::Offer { price: crate::mcp::CREW_28_PRICE, template_id: id.into(), vbucks: 0, extra_grants: Vec::new() });
+                if id.eq_ignore_ascii_case(crate::mcp::CREW_28_OFFER) {
+                    return Some(crate::mcp::Offer { price: crate::mcp::CREW_28_PRICE, template_id: crate::mcp::CREW_28_OFFER.into(), vbucks: 0, extra_grants: Vec::new() });
                 }
                 if pass_28_offer(id) {
                     return Some(crate::mcp::Offer { price: 0, template_id: crate::mcp::PASS_28_TEMPLATE.into(), vbucks: 0, extra_grants: Vec::new() });
@@ -3085,6 +3095,26 @@ async fn profile_command(
             offer_for(id).or_else(|| custom_db.as_ref().and_then(|db| crate::cosmetics::shop_offer(db, id)))
         };
         let mut purchase_body = body.clone();
+        if command == "PurchaseMultipleCatalogEntries" {
+            if build_major == Some(28) {
+                if let Some(list) = purchase_body["purchaseInfoList"].as_array_mut() {
+                    for entry in list.iter_mut() {
+                        if entry["offerId"].as_str().map(pass_28_offer).unwrap_or(false) {
+                            entry["expectedTotalPrice"] = json!(0);
+                        }
+                    }
+                }
+            }
+            return match crate::mcp::purchase_multiple(&state.inner.mcp, &caller, &purchase_body, &seed, &catalog) {
+                Ok(reply) => Json(reply).into_response(),
+                Err((code, message)) => {
+                    if let (Some(ac), Some(row), Some(kind)) = (&state.inner.anticheat, row, crate::mcp::purchase_violation(code)) {
+                        ac.observe(row, kind, &format!("{code}: multi"));
+                    }
+                    problem(StatusCode::BAD_REQUEST, code, &message)
+                }
+            };
+        }
         if build_major == Some(28) && purchase_body["offerId"].as_str().map(pass_28_offer).unwrap_or(false) {
             purchase_body["expectedTotalPrice"] = json!(0);
         }
@@ -4652,6 +4682,9 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
         };
         metadata["title"] = if let Some((_, ranked_title, _)) = ranked_entry {
             json!(ranked_title)
+        } else if ranked_mode_set_base.is_some() {
+            metadata["tagline"] = json!("Climb the ranks in Chapter 5 Season 1.");
+            json!(format!("Ranked {title}"))
         } else if let Some(index) = playlists.iter().position(|playlist| *playlist == mnemonic) {
             let size = ["Solo", "Duos", "Trios", "Squads"][index];
             json!(format!("{title} {size}"))
@@ -4675,7 +4708,10 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
             _ => "battle-royale-mode.jpg",
         };
         set_mode_image(&mut metadata, image);
-        if *code == "playlist_retrora_boxfight" {
+        if *code == "playlist_playgroundv2" {
+            metadata["tagline"] = json!("Create, play, and practice in Fortnite Creative.");
+            metadata["creator_name"] = json!("Epic");
+        } else if *code == "playlist_retrora_boxfight" {
             let origin = mode_image_origin();
             let badge_url = format!("{origin}/content/images/retrora-badge.jpg");
             let banner_url = format!("{origin}/content/images/retrora-banner.jpg");
@@ -4701,7 +4737,7 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
     }
     metadata["suggested"] = json!([]);
     let when = "2023-12-02T00:00:00.000Z";
-    let (link_account, link_creator) = if mnemonic == "playlist_retrora_boxfight" || mnemonic == "playlist_playgroundv2" {
+    let (link_account, link_creator) = if mnemonic == "playlist_retrora_boxfight" {
         ("retrora", "Retrora")
     } else {
         ("epic", "Epic")
@@ -4790,24 +4826,28 @@ fn unranked_counterpart(mnemonic: &str) -> Option<&'static str> {
     })
 }
 
-const DISCOVERY_MODES: [&str; 6] = [
+const DISCOVERY_MODES: [&str; 8] = [
     "set_br_playlists",
     "set_nobuild_playlists",
-    "playlist_toss_squads",
+    "set_habanero_br_playlists",
+    "set_habanero_nobuild_playlists",
     "playlist_respawn_24",
+    "playlist_toss_squads",
     "playlist_playgroundv2",
     "playlist_retrora_boxfight",
 ];
 
-const DISCOVERY_BY_EPIC: [&str; 4] = [
+const DISCOVERY_BY_EPIC: [&str; 7] = [
     "set_br_playlists",
     "set_nobuild_playlists",
+    "set_habanero_br_playlists",
+    "set_habanero_nobuild_playlists",
     "playlist_respawn_24",
     "playlist_toss_squads",
+    "playlist_playgroundv2",
 ];
 
-const DISCOVERY_CREATIVE: [&str; 2] = [
-    "playlist_playgroundv2",
+const DISCOVERY_CREATIVE: [&str; 1] = [
     "playlist_retrora_boxfight",
 ];
 
@@ -5137,6 +5177,8 @@ fn shop_sections(fronts: &Value) -> Value {
 fn shop_section_display_name(section_id: &str, fallback: &Value) -> Value {
     match section_id {
         "Winterfest" => json!("Winterfest"),
+        "JohnWick" => json!("John Wick"),
+        "DragonBall" => json!("Dragon Ball"),
         "SurvivorsInArms" => json!("Survivors In Arms"),
         "FortniteFlair" => json!("Fortnite Flair"),
         "TeenageMutantNinjaTurtles" => json!("Teenage Mutant Ninja Turtles"),
@@ -5344,7 +5386,7 @@ fn multi_product_shop(shop: &Value, winterfest: bool) -> Value {
     panel
 }
 
-/// `POST /api/v2/discovery/surface/{surface}`: organized Chapter 5 Discover rows ("By Retrora" and "Retrora Originals").
+/// `POST /api/v2/discovery/surface/{surface}`: organized Chapter 5 Discover rows ("By Epic" and "By Retrora").
 async fn discovery_surface(Path(surface): Path<String>) -> Response {
     let hide_lego = crate::gameplay::disable_lego();
     let by_epic: Vec<Value> = DISCOVERY_BY_EPIC
@@ -5352,7 +5394,7 @@ async fn discovery_surface(Path(surface): Path<String>) -> Response {
         .filter(|code| !hide_lego || !code.to_ascii_lowercase().contains("juno") && !code.to_ascii_lowercase().contains("lego"))
         .map(|code| discovery_result(code))
         .collect();
-    let creative: Vec<Value> = DISCOVERY_CREATIVE
+    let by_retrora: Vec<Value> = DISCOVERY_CREATIVE
         .iter()
         .filter(|code| !hide_lego || !code.to_ascii_lowercase().contains("juno") && !code.to_ascii_lowercase().contains("lego"))
         .map(|code| discovery_result(code))
@@ -5360,9 +5402,9 @@ async fn discovery_surface(Path(surface): Path<String>) -> Response {
     Json(json!({
         "panels": [
             {
-                "panelName": "Retrora_ByEpic",
-                "panelDisplayName": "By Retrora",
-                "panelSubtitle": "Battle Royale, Zero Build, and LTMs",
+                "panelName": "ByEpic",
+                "panelDisplayName": "By Epic",
+                "panelSubtitle": "Battle Royale, Zero Build, Ranked, Team Rumble, Ship It! Express, and Creative",
                 "featureTags": ["col:4"],
                 "firstPage": { "results": by_epic, "hasMore": false, "panelTargetName": "", "suggested": [] },
                 "panelType": "AnalyticsList",
@@ -5370,11 +5412,11 @@ async fn discovery_surface(Path(surface): Path<String>) -> Response {
                 "suggested": [],
             },
             {
-                "panelName": "Retrora_Creative",
-                "panelDisplayName": "Retrora Originals",
-                "panelSubtitle": "Creative Sandbox & 1v1 Build Fight",
+                "panelName": "ByRetrora",
+                "panelDisplayName": "By Retrora",
+                "panelSubtitle": "Retrora Originals",
                 "featureTags": ["col:4"],
-                "firstPage": { "results": creative, "hasMore": false, "panelTargetName": "", "suggested": [] },
+                "firstPage": { "results": by_retrora, "hasMore": false, "panelTargetName": "", "suggested": [] },
                 "panelType": "AnalyticsList",
                 "playHistoryType": "",
                 "suggested": [],
@@ -7013,11 +7055,13 @@ const BATTLE_STARS_28_PACK_PRICE: i64 = 150;
 const BATTLE_STARS_28_REFERENCE_PRICE: i64 = 1000;
 
 fn battle_stars_28_offer(id: &str) -> bool {
-    id == BATTLE_STARS_28_OFFER || id == "offer-season-28-battle-stars"
+    id.eq_ignore_ascii_case(BATTLE_STARS_28_OFFER) || id.eq_ignore_ascii_case("offer-season-28-battle-stars")
 }
 
 fn pass_28_offer(id: &str) -> bool {
-    id == PASS_28_OFFER || id == PASS_28_BUNDLE_OFFER || id == "offer-season-28-battle-pass"
+    id.eq_ignore_ascii_case(PASS_28_OFFER)
+        || id.eq_ignore_ascii_case(PASS_28_BUNDLE_OFFER)
+        || id.eq_ignore_ascii_case("offer-season-28-battle-pass")
 }
 
 fn pass_28_catalog_entry(offer_id: &str, title: &str) -> Value {
@@ -7082,6 +7126,8 @@ fn pass_28_stars_catalog_entry() -> Value {
         "offerType": "StaticPrice",
         "devName": "Chapter 5 Season 1 Battle Stars",
         "title": "Battle Stars",
+        "shortDescription": "5 Battle Stars",
+        "description": "Get 5 Battle Stars to unlock Battle Pass rewards.",
         "prices": [{
             "currencyType": "MtxCurrency",
             "currencySubType": "",
@@ -7105,12 +7151,14 @@ fn pass_28_stars_catalog_entry() -> Value {
         "meta": {
             "SectionId": "BattlePass",
             "TileSize": "Small",
+            "SeasonNumber": "28",
             "inDate": "2023-12-03T00:00:00.000Z",
             "outDate": "2027-12-31T23:59:59.999Z",
         },
         "metaInfo": [
             { "key": "SectionId", "value": "BattlePass" },
             { "key": "TileSize", "value": "Small" },
+            { "key": "SeasonNumber", "value": "28" },
             { "key": "inDate", "value": "2023-12-03T00:00:00.000Z" },
             { "key": "outDate", "value": "2027-12-31T23:59:59.999Z" },
         ],
@@ -7214,7 +7262,7 @@ fn currency_storefront(winterfest: bool) -> Value {
                     "AnalyticOfferGroupId": "VBucks",
                     "NewDisplayAssetPath": asset,
                     "TileSize": icon_size,
-                    "inDate": "2023-12-19T00:00:00.000Z",
+                    "inDate": "2023-12-25T00:00:00.000Z",
                     "outDate": "2027-12-31T23:59:59.999Z",
                 });
                 if let Some(meta) = entry["metaInfo"].as_array_mut() {
@@ -7590,10 +7638,18 @@ fn banner_templates() -> (Vec<String>, Vec<String>) {
     (ids("icons"), ids("colors"))
 }
 
-/// The banners everyone has: the standard icons and every colour. Always held, in every mode.
+/// The banners everyone has: the standard icons, Retrora's own banner, and every colour. Always held, in every mode.
 fn base_banners() -> Vec<String> {
     let (icons, colors) = banner_templates();
-    icons.into_iter().filter(|i| i.starts_with("HomebaseBannerIcon:StandardBanner")).chain(colors).collect()
+    icons
+        .into_iter()
+        .filter(|i| i.starts_with("HomebaseBannerIcon:StandardBanner"))
+        .chain([
+            crate::mcp::RETRORA_BANNER_ICON.to_string(),
+            crate::mcp::RETRORA_BANNER_TOKEN.to_string(),
+        ])
+        .chain(colors)
+        .collect()
 }
 
 /// What the profile is made to hold on top of what the account earned or bought: the base banners
@@ -8052,12 +8108,12 @@ fn crew_28_entry() -> Value {
     entry["requirements"] = json!([]);
     entry["meta"]["SectionId"] = json!("FortniteCrew");
     entry["meta"]["bIsSubscriptionOffer"] = json!(true);
-    entry["meta"]["inDate"] = json!("2023-12-19T00:00:00.000Z");
+    entry["meta"]["inDate"] = json!("2023-12-25T00:00:00.000Z");
     entry["meta"]["outDate"] = json!("2027-12-31T23:59:59.999Z");
     let meta = entry["metaInfo"].as_array_mut().unwrap();
     meta.push(json!({ "key": "SectionId", "value": "FortniteCrew" }));
     meta.push(json!({ "key": "bIsSubscriptionOffer", "value": "true" }));
-    meta.push(json!({ "key": "inDate", "value": "2023-12-19T00:00:00.000Z" }));
+    meta.push(json!({ "key": "inDate", "value": "2023-12-25T00:00:00.000Z" }));
     meta.push(json!({ "key": "outDate", "value": "2027-12-31T23:59:59.999Z" }));
     entry
 }
@@ -8077,6 +8133,14 @@ fn account_storefronts(state: &OgState, gameplay: Option<&crate::gameplay::Gamep
         crate::cosmetics::add_shop_offers(db, &mut fronts);
     }
     if winterfest {
+        if let Some(list) = fronts.as_array_mut() {
+            list.sort_by_key(|front| match front["name"].as_str() {
+                Some("BRWeeklyStorefront") => 0u8,
+                Some("BRDailyStorefront") => 1u8,
+                Some("CurrencyStorefront") => 2u8,
+                _ => 3u8,
+            });
+        }
         for front in fronts.as_array_mut().into_iter().flatten() {
             let section = match front["name"].as_str() {
                 Some("BRDailyStorefront") => "Daily",
@@ -21289,5 +21353,161 @@ mod tests {
         let counts = &core["profileChanges"][0]["profile"]["stats"]["attributes"]["in_app_purchases"]["fulfillmentCounts"];
         assert!(counts[crate::mcp::CREW_28_OFFER].as_i64().unwrap_or(0) >= 1, "{counts}");
         assert!(counts.get("offer-vbucks-1000").is_none(), "{counts}");
+    }
+
+    #[tokio::test]
+    async fn winterfest_2801_fixes_banner_discover_stars_vbucks_shop_and_admin() {
+        let ua = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26300.1.256.64bit";
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("fixes-2801.db")).unwrap()));
+        let owner = crate::db::create_account(&db, "HitBoyXx23", "test-hash", false).unwrap();
+        let player = crate::db::create_account(&db, "RegularPlayer", "test-hash", false).unwrap();
+        let owner_id = render_account_id(owner.id);
+        let player_id = render_account_id(player.id);
+        let mut settings = crate::player_settings::PlayerSettings::default();
+        settings.vbucks = "shop".into();
+        crate::player_settings::save(&db, player.id, &settings).unwrap();
+        let state = OgState::with_accounts(db);
+        state.inner.tokens.lock().unwrap().insert(
+            "owner-tok".into(),
+            Session { account_id: owner_id.clone(), display: "HitBoyXx23".into(), vbucks: 5_000, player: true, ..Session::default() },
+        );
+        state.inner.tokens.lock().unwrap().insert(
+            "player-tok".into(),
+            Session { account_id: player_id.clone(), display: "RegularPlayer".into(), vbucks: 2_000, player: true, ..Session::default() },
+        );
+        let app = router_for(state, Service::Fortnite);
+        let req = |method: &str, uri: &str, tok: &str, body: Body| {
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("user-agent", ua)
+                .header("authorization", format!("Bearer {tok}"))
+                .header("content-type", "application/json")
+                .body(body)
+                .unwrap()
+        };
+
+        // 1. Retrora player banner is granted on new accounts + dev locker and equipable in Locker.
+        for (aid, tok) in [(&owner_id, "owner-tok"), (&player_id, "player-tok")] {
+            let core_res = app.clone().oneshot(req("POST", &format!("/fortnite/api/game/v2/profile/{aid}/client/QueryProfile?profileId=common_core&rvn=-1"), tok, Body::from("{}"))).await.unwrap();
+            assert_eq!(core_res.status(), StatusCode::OK);
+            let core: Value = serde_json::from_slice(&axum::body::to_bytes(core_res.into_body(), 4 << 20).await.unwrap()).unwrap();
+            let items = &core["profileChanges"][0]["profile"]["items"];
+            assert!(items.get(crate::mcp::RETRORA_BANNER_ICON).is_some(), "missing Retrora banner icon for {aid}");
+            assert!(items.get(crate::mcp::RETRORA_BANNER_TOKEN).is_some(), "missing Retrora BannerToken for {aid}");
+        }
+        let equip_banner = app.clone().oneshot(req(
+            "POST",
+            &format!("/fortnite/api/game/v2/profile/{player_id}/client/SetBattleRoyaleBanner?profileId=athena&rvn=-1"),
+            "player-tok",
+            Body::from(json!({ "homebaseBannerIconId": "brretrorabanner", "homebaseBannerColorId": "DefaultColor2" }).to_string()),
+        )).await.unwrap();
+        assert_eq!(equip_banner.status(), StatusCode::OK);
+        let equip_banner: Value = serde_json::from_slice(&axum::body::to_bytes(equip_banner.into_body(), 4 << 20).await.unwrap()).unwrap();
+        assert_eq!(equip_banner["profileChanges"][0]["profile"]["stats"]["attributes"]["banner_icon"], "brretrorabanner");
+
+        // 2. Discover panels: Creative belongs under "By Epic" (creator Epic); only 1v1 Build Fight under "By Retrora".
+        let disc_res = app.clone().oneshot(req("POST", "/api/v2/discovery/surface/CreativeDiscoverySurface_Frontend", "player-tok", Body::empty())).await.unwrap();
+        assert_eq!(disc_res.status(), StatusCode::OK);
+        let disc: Value = serde_json::from_slice(&axum::body::to_bytes(disc_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let panels = disc["panels"].as_array().unwrap();
+        assert_eq!(panels[0]["panelDisplayName"], "By Epic");
+        assert_eq!(panels[1]["panelDisplayName"], "By Retrora");
+        let epic_codes: Vec<&str> = panels[0]["firstPage"]["results"].as_array().unwrap().iter().filter_map(|r| r["linkCode"].as_str()).collect();
+        let retrora_codes: Vec<&str> = panels[1]["firstPage"]["results"].as_array().unwrap().iter().filter_map(|r| r["linkCode"].as_str()).collect();
+        assert!(epic_codes.contains(&"playlist_playgroundv2"), "Creative must be under By Epic: {epic_codes:?}");
+        assert!(epic_codes.contains(&"set_habanero_br_playlists"));
+        assert!(epic_codes.contains(&"set_habanero_nobuild_playlists"));
+        assert_eq!(retrora_codes, vec!["playlist_retrora_boxfight"]);
+        let creative = link_entry("playlist_playgroundv2").unwrap();
+        assert_eq!(creative["creatorName"], "Epic");
+        assert_eq!(creative["accountId"], "epic");
+        assert_eq!(link_entry("playlist_retrora_boxfight").unwrap()["creatorName"], "Retrora");
+        assert_eq!(link_entry("set_habanero_br_playlists").unwrap()["metadata"]["title"], "Ranked Battle Royale");
+        assert_eq!(link_entry("set_habanero_nobuild_playlists").unwrap()["metadata"]["title"], "Ranked Zero Build");
+
+        // 3. Buying Battle Stars works via both PurchaseCatalogEntry and PurchaseMultipleCatalogEntries.
+        let multi_stars = app.clone().oneshot(req(
+            "POST",
+            &format!("/fortnite/api/game/v2/profile/{player_id}/client/PurchaseMultipleCatalogEntries?profileId=common_core&rvn=-1"),
+            "player-tok",
+            Body::from(json!({
+                "purchaseInfoList": [{
+                    "offerId": BATTLE_STARS_28_OFFER.to_ascii_lowercase(),
+                    "purchaseQuantity": 3,
+                    "currency": "MtxCurrency",
+                    "currencySubType": "",
+                    "expectedTotalPrice": BATTLE_STARS_28_PACK_PRICE * 3,
+                }]
+            }).to_string()),
+        )).await.unwrap();
+        assert_eq!(multi_stars.status(), StatusCode::OK);
+        let multi_stars: Value = serde_json::from_slice(&axum::body::to_bytes(multi_stars.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(multi_stars["profileChanges"][0]["quantity"], 2_000 - BATTLE_STARS_28_PACK_PRICE * 3);
+        let athena_after = app.clone().oneshot(req("POST", &format!("/fortnite/api/game/v2/profile/{player_id}/client/QueryProfile?profileId=athena&rvn=-1"), "player-tok", Body::from("{}"))).await.unwrap();
+        let athena_after: Value = serde_json::from_slice(&axum::body::to_bytes(athena_after.into_body(), 4 << 20).await.unwrap()).unwrap();
+        assert_eq!(athena_after["profileChanges"][0]["profile"]["stats"]["attributes"]["battlestars"], 15);
+        assert_eq!(athena_after["profileChanges"][0]["profile"]["stats"]["attributes"]["book_level"], 4);
+
+        // 4. V-Bucks black loader + original monochrome black-and-white receipt + count-up + revision-safe RedeemRealMoneyPurchases.
+        let begin = app.clone().oneshot(req("POST", "/retrora/2801/vbucks/begin", "player-tok", Body::from(r#"{"pack":1000}"#))).await.unwrap();
+        assert_eq!(begin.status(), StatusCode::OK);
+        let tok_res = app.clone().oneshot(req("POST", "/payment/v1/purchaseToken", "player-tok", Body::empty())).await.unwrap();
+        let tok_json: Value = serde_json::from_slice(&axum::body::to_bytes(tok_res.into_body(), 16 * 1024).await.unwrap()).unwrap();
+        let ptok = tok_json["purchaseToken"].as_str().unwrap();
+        let page_res = app.clone().oneshot(Request::builder().uri(format!("/payment/v1/purchase?purchaseToken={ptok}")).body(Body::empty()).unwrap()).await.unwrap();
+        let html = String::from_utf8(axum::body::to_bytes(page_res.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
+        assert!(html.contains("<html style='background:#000'>"));
+        assert!(html.contains("<body style='background:#000;color:#fff'>"));
+        assert!(html.contains("Purchase complete"));
+        assert!(html.contains("You received 1000 V-Bucks"));
+        assert!(html.contains("No charge. Retrora receipt."));
+        assert!(html.contains("requestAnimationFrame"));
+        assert!(!html.contains("#8fa8ff") && !html.contains("#5ce1e6") && !html.contains("#7df9ff"));
+        // Query current common_core rvn and redeem with an exact non-negative rvn (like 28.01's rvn=45).
+        let core_now = app.clone().oneshot(req("POST", &format!("/fortnite/api/game/v2/profile/{player_id}/client/QueryProfile?profileId=common_core&rvn=-1"), "player-tok", Body::from("{}"))).await.unwrap();
+        let core_now: Value = serde_json::from_slice(&axum::body::to_bytes(core_now.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let client_rvn = core_now["profileRevision"].as_i64().unwrap();
+        let redeem1 = app.clone().oneshot(req("POST", &format!("/fortnite/api/game/v2/profile/{player_id}/client/RedeemRealMoneyPurchases?profileId=common_core&rvn={client_rvn}"), "player-tok", Body::from(r#"{"receiptIds":[]}"#))).await.unwrap();
+        assert_eq!(redeem1.status(), StatusCode::OK);
+        let redeem1: Value = serde_json::from_slice(&axum::body::to_bytes(redeem1.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(redeem1["profileChangesBaseRevision"].as_i64(), Some(client_rvn));
+        let next_rvn = redeem1["profileRevision"].as_i64().unwrap();
+        assert!(next_rvn > client_rvn);
+        assert_eq!(redeem1["profileChanges"][0]["changeType"], "itemQuantityChanged");
+        assert!(redeem1["notifications"].is_array());
+        // Repeat call at updated rvn must NOT send a mismatched `rvn - 1` base revision.
+        let redeem2 = app.clone().oneshot(req("POST", &format!("/fortnite/api/game/v2/profile/{player_id}/client/RedeemRealMoneyPurchases?profileId=common_core&rvn={next_rvn}"), "player-tok", Body::from(r#"{"receiptIds":[]}"#))).await.unwrap();
+        assert_eq!(redeem2.status(), StatusCode::OK);
+        let redeem2: Value = serde_json::from_slice(&axum::body::to_bytes(redeem2.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(redeem2["profileChangesBaseRevision"].as_i64(), Some(next_rvn));
+        assert_eq!(redeem2["profileRevision"].as_i64(), Some(next_rvn));
+        assert_eq!(redeem2["profileChanges"], json!([]));
+
+        // 5. Item Shop serves 12/25/2023 Winterfest items with Winterfest first and proper John Wick / Dragon Ball titles.
+        let cat_res = app.clone().oneshot(req("GET", "/fortnite/api/storefront/v2/catalog", "player-tok", Body::empty())).await.unwrap();
+        assert_eq!(cat_res.status(), StatusCode::OK);
+        let cat: Value = serde_json::from_slice(&axum::body::to_bytes(cat_res.into_body(), 4 << 20).await.unwrap()).unwrap();
+        let featured = cat["storefronts"].as_array().unwrap().iter().find(|f| f["name"] == "BRWeeklyStorefront").unwrap();
+        let titles: Vec<&str> = featured["catalogEntries"].as_array().unwrap().iter().filter_map(|e| e["title"].as_str()).collect();
+        for expected in ["Ginger Gunner", "Merry Marauder", "Yule Trooper", "John Wick", "Son Goku"] {
+            assert!(titles.contains(&expected), "missing 12/25/2023 offer {expected} in {titles:?}");
+        }
+        let mp_res = app.clone().oneshot(req("GET", "/content/api/pages/fortnite-game/mpItemShop", "player-tok", Body::empty())).await.unwrap();
+        let mp: Value = serde_json::from_slice(&axum::body::to_bytes(mp_res.into_body(), 4 << 20).await.unwrap()).unwrap();
+        let leaf = mp["shopData"]["sections"][0]["subsections"].as_array().unwrap();
+        assert_eq!(leaf[0]["sectionId"], "Winterfest", "Winterfest 12/25/2023 section must appear at the top of the shop");
+        assert_eq!(leaf.iter().find(|s| s["sectionId"] == "JohnWick").unwrap()["displayName"], "John Wick");
+        assert_eq!(leaf.iter().find(|s| s["sectionId"] == "DragonBall").unwrap()["displayName"], "Dragon Ball");
+
+        // 6. Admin status endpoint reports is_admin: true for HitBoyXx23 and false for regular players.
+        let admin_owner = app.clone().oneshot(req("GET", "/retrora/2801/admin/status", "owner-tok", Body::empty())).await.unwrap();
+        assert_eq!(admin_owner.status(), StatusCode::OK);
+        let admin_owner: Value = serde_json::from_slice(&axum::body::to_bytes(admin_owner.into_body(), 16 * 1024).await.unwrap()).unwrap();
+        assert_eq!(admin_owner["is_admin"], true);
+        let admin_player = app.clone().oneshot(req("GET", "/retrora/2801/admin/status", "player-tok", Body::empty())).await.unwrap();
+        let admin_player: Value = serde_json::from_slice(&axum::body::to_bytes(admin_player.into_body(), 16 * 1024).await.unwrap()).unwrap();
+        assert_eq!(admin_player["is_admin"], false);
     }
 }
