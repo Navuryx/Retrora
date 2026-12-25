@@ -17816,3 +17816,26 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
 - **Verification**:
   - `retrora-server` tests: `modern_locker_syncs_pickaxes_gliders_skins_and_banners_to_181_without_overwriting_equipped`, `only_europe_is_served_by_default`, `winterfest_auto_can_queue_when_the_client_prefers_na_west`, `the_paths_a_modern_build_asks_for_answer_their_own_shape` (**4/4 passed**).
   - Built local Windows `target\release\retrora-server.exe` (`A3EA9D07...`) and Linux `/opt/retrora-server/bin/retrora-server-20261225l` (`0CA802D5...`), deployed to `retrora-og` & `retrora-admin` (all 5 services `active`).
+
+## 2026-12-25 Auto-Updates Published Live (Windows + Linux/Steam Deck) & Xbox/Linux/Android Audit
+
+- **Windows & Linux Auto-Updates (`tools/publish-update.ps1`, `src/update.rs`)**:
+  - **Critical live bug fixed**: `https://retrora.org/downloads/update/latest.json` had `"version": "1.0.0"` pointing to stale **`1.0.29`** binaries (`d3188cd9...`), which would have downgraded installed auto-updating launchers! And all three Linux manifests (`latest-linux.json`, `latest-linux-server.json`, `latest-linux-helper.json`) returned `404`.
+  - Added `-AllowSameVersion` (timestamped cache-busted folders `1.0.0-YYYYMMDDHHmm` / `linux-1.0.0-YYYYMMDDHHmm` so Cloudflare never serves stale `.exe`/`.dll` bytes) plus brace-free temp copy for Linux uploads (`Navuryx {name}` path).
+  - Published live Windows `1.0.0` (`1.0.0-202612251058`):
+    - `Retrora.exe`: `59,311,104` B (`c620318267be9306969075cc7605320d94feb57a97299378c2076cbeb2d025d1`) — `HTTP 200`
+    - `retrora-server.exe`: `34,978,304` B (`a3ea9d0761d6d22860ead283fc4641792011edc1ac8af547c4c12706fa8fabd5`) — `HTTP 200`
+    - `retrora-helper.dll`: `2,467,840` B (`5d87dae524eb0f9f3f4f858b4eae06179df8378a0b2dc497eddb219f8093de82`) — `HTTP 200`
+  - Also staged & uploaded `7zip-26.02` and `native-1.0.0`.
+  - `update::tests`: **9/9 passed**.
+- **Linux / Steam Deck (`tools/build-linux-zig.ps1`)**:
+  - Built fresh glibc 2.31 archives: `dist/Retrora-linux-x86_64.tar.gz` (`38,889,666` B) and `dist/Retrora-linux-x86_64-ManualUpdate.tar.gz` (`38,876,411` B), bundling the fresh `retrora`, `retrora-server`, and `retrora-helper.dll` (for Proton/Wine `1.8.1` & `28.01`).
+  - Published live `latest-linux.json`, `latest-linux-server.json`, and `latest-linux-helper.json` (`linux-1.0.0-202612251106`).
+- **Xbox (`xbox/engine`, `xbox/build.ps1`)**:
+  - `xbox/engine` compiled cleanly (`cargo check` 0 errors) and built release UWP DX12 `retrora_engine.dll` (`21,773,312` B, `543BC097...`, `16.1s`, `nightly` + `rust-src` present). Windows SDK `10.0.26100.0` (`makeappx.exe`, `signtool.exe`) ready locally.
+  - Note: live `https://retrora.org/downloads/xbox/latest.json` remains on `1.3.18.0` (left untouched so Dev Mode consoles on `1.3.18.0` aren't blocked by a lower MSIX version number; release update needs a bump > `1.3.18.0` or explicit clean reinstall at `1.0.0.0`).
+- **Android (`android/app`, `android/engine`, `android/patcher`)**:
+  - `android/engine` (`retrora-android-engine`, Vulkan/GLES native `1.8.1`) compiled cleanly (`cargo check` 0 errors).
+  - `android/patcher/test_patch_apk.py`: **passed** (`stored APK: OK`, `deflated APK: OK`).
+  - `android/app/build.gradle` already configured at `retroraVersionName = '1.0.0'` with `updates` / `manualUpdate` flavors (`Updater.java` SHA-256 + `retrora.org` origin check) and live web tabs for both `1.8.1` (`/play/`, `HTTP 200`) and `28.01` (`/play/28.01/`, `HTTP 200`).
+  - Blocked locally: Android SDK (`%LOCALAPPDATA%\Android\Sdk`) and keystore (`~/.retrora/android.keystore`) are not present on this PC, so APK signing/packaging still runs via `android/ci/android.yml` (`downloads/android/latest.json` is currently `404`).
