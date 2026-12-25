@@ -1279,6 +1279,12 @@ extern "C" fn ue5_browse_wrapper(engine: usize, world_ctx: usize, url: usize, er
             UE5_ENGINE.store(engine, Ordering::Relaxed);
             UE5_WORLD_CTX.store(world_ctx, Ordering::Relaxed);
             UE5_GAME_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
+            if should_disable_parental_controls() && !PARENTAL_CDO_CLEARED.swap(true, Ordering::Relaxed) {
+                let module = unsafe { GetModuleHandleW(std::ptr::null()) as usize };
+                if module != 0 {
+                    clear_runtime_content_controls_cdo(module);
+                }
+            }
             if UE5_BROWSE_AT_MS.load(Ordering::Relaxed) == 0 {
                 if let Ok(target) = std::env::var("RETRORA_2801_MAP") {
                     let target = target.trim();
@@ -3560,6 +3566,8 @@ fn should_disable_parental_controls() -> bool {
     }
 }
 
+static PARENTAL_CDO_CLEARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn clear_runtime_content_controls_cdo(module: usize) {
     // UFortRuntimeOptions::GetRuntimeOptions() (rva 0x1156b30) — clears bEnableContentControls (+0x5ec)
     // and bEnableSqueegee (+0x660) so WBP_BladeMenu_MainMenu hides the Parental Controls button even if
@@ -3588,7 +3596,7 @@ fn hide_parental_controls_ui(module: usize) {
         disable_supervised_manager_slot(module, 0x2d0, 0x1d81040);
         disable_supervised_manager_slot(module, SUPERVISED_UNDER_18_SLOT, SUPERVISED_UNDER_18_RVA);
         force_voice_parental_permission_everybody(module);
-        clear_runtime_content_controls_cdo(module);
+        // Deferred until Frontend UEngine::Browse so UE5 critical sections and GUObjectArray are initialized.
     } else {
         super::log("modern build: Parental Controls UI kept enabled per launcher setting (disable-parental.json); still enabling Retrora voice/text chat routes");
     }
