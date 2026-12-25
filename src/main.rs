@@ -2387,15 +2387,20 @@ impl eframe::App for App {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(setup::DISCORD));
                     }
                     ui.add_space(4.0);
-                    egui::Frame::new()
-                        .fill(theme::SURFACE_HIGH)
-                        .stroke(egui::Stroke::new(1.0, theme::OUTLINE))
-                        .corner_radius(egui::CornerRadius::same(10))
-                        .inner_margin(8.0)
-                        .show(ui, |ui| {
-                            ui.vertical(|ui| {
-                                ui.set_width(ui.available_width());
-                                ui.spacing_mut().item_spacing.y = 3.0;
+                    // Switch to top_down before drawing the Frame so `egui`'s bottom_up layout
+                    // does not stretch the update card into a tall empty box.
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            egui::Frame::new()
+                                .fill(theme::SURFACE_HIGH)
+                                .stroke(egui::Stroke::new(1.0, theme::OUTLINE))
+                                .corner_radius(egui::CornerRadius::same(10))
+                                .inner_margin(8.0)
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.spacing_mut().item_spacing.y = 3.0;
                                 if !update::REMOTE_UPDATES {
                                     ui.horizontal(|ui| {
                                         ui.label(RichText::new("Manual updates").color(ROYAL_PURPLE_BRIGHT).strong());
@@ -2492,7 +2497,8 @@ impl eframe::App for App {
                                     }
                                 }
                             });
-                        });
+                        },
+                    );
                 });
             });
 
