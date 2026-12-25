@@ -17569,3 +17569,16 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - Uploaded `rac/Cargo.toml`, `rac/src/lib.rs`, `rac/src/pipe.rs`, and `server/src/rac.rs` to `/root/build-relay/`.
   - Built and installed `/opt/retrora-server/bin/retrora-server-20261225` (SHA-256 `a026ccc9ad1fbaf9fda47fc5e8c3f7414aceeadeb36cb8068e4632cb257463d2`).
   - Switched `retrora-og.service.d/99-y-shop.conf` and `retrora-admin.service.d/99-z-admin.conf` (`.bak-20261225` backups kept); restarted `retrora-og` and `retrora-admin`. All 4 services (`retrora-og`, `retrora-admin`, `retrora-api`, `retrora-bot`) `active`.
+
+## 2026-12-25 1.8.1 blank-skin root-cause fix (`retrora-server-20261225b`) + launcher `/api/v1/me/events` polling
+
+- **1.8.1 blank skin slot root cause diagnosed & fixed**:
+  - Inspected local `%APPDATA%\Retrora\retrora.db` and `FortniteGame-backup-2026.12.22-13.20.12.log`: account `00000000000000000000000000000001` (classic `1.8.1`) had `favorite_character = "AthenaCharacter:CID_Retrora_TravisScott_Galaxy"`, which `1.8.1` rejects with `Failed to find ItemDefinition` (empty lobby pedestal). Backed up local DB to `retrora.db.bak-20261225-skin` and reset to `AthenaCharacter:CID_028_Athena_Commando_F` (`has_028=True`).
+  - `server/src/mcp.rs`: added `is_classic_compatible_character()` and `is_181_compatible_character()` (`CID_001`–`CID_030`, matching `1.8.1` log where `CID_031` is the first missing asset) and guarded `propagate_shared_equipped()` so modern/custom outfits never overwrite classic `favorite_character`. Added unit test `classic_sync_blocks_non_181_and_custom_characters` (**1/1 passed**).
+  - `server/src/og.rs`: added `sanitize_classic_181_character()` to fall back cleanly (`CID_028` if owned, else `CID_001_Athena_Commando_F_Default`) in outgoing `1.8.1` replies without touching `@modern` loadouts.
+  - Also confirmed in `FortniteGame-backup-2026.12.22-18.30.51.log` (most recent `1.8.1` log) that TCP XMPP login succeeds cleanly (`logged in`).
+- **VPS deploy (`retrora-server-20261225b`)**:
+  - Uploaded `server/src/mcp.rs` and `server/src/og.rs`, built & installed `/opt/retrora-server/bin/retrora-server-20261225b` (SHA-256 `3c72e6a18d465cc4aa2400f09bcc79f16e5b2143b080f5d33d56ef5117a06f53`), restarted `retrora-og` and `retrora-admin` (`.bak-20261225b` backups kept). All 4 services `active`; smoke checks: `admin.org=200`, `admin.lol=200`, `events=401`, `downloads=200`.
+- **Launcher live `/api/v1/me/events` polling (`src/backend.rs`, `src/main.rs`)**:
+  - Added `Backend::events_credentials()`, `Backend::fetch_my_events()`, and background `App::poll_admin_events()` (every 15s while signed in). Surfacing admin `"message"` and `"troll"` notices immediately in `remote_notice` and persisting drained events to `%APPDATA%\Retrora\admin-events.json` for optional in-game hooks.
+  - `retrora` tests (`gameplay::tests` + `update::tests`): **31/31 passed**.

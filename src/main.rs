@@ -218,6 +218,8 @@ struct App {
     /// Whether the game services answer, refreshed every couple of seconds.
     services_up: bool,
     services_checked: Option<std::time::Instant>,
+    admin_events_polled: std::time::Instant,
+    admin_events_rx: Option<Receiver<Vec<serde_json::Value>>>,
 }
 
 /// Writes every panic to `crash.log` in the data folder, with the thread and place, so a crash that
@@ -897,6 +899,8 @@ impl App {
             epic_pass_dirty: false,
             services_up: session::services_up(),
             services_checked: Some(std::time::Instant::now()),
+            admin_events_polled: std::time::Instant::now(),
+            admin_events_rx: None,
         }
     }
 
@@ -1251,6 +1255,60 @@ impl App {
                 self.backend_error = e;
             }
         }
+    }
+
+    fn poll_admin_events(&mut self) {
+        if let Some(rx) = self.admin_events_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(events) => {
+                    self.admin_events_rx = None;
+                    if !events.is_empty() {
+                        let path = auth::data_dir().join("admin-events.json");
+                        if let Ok(raw) = serde_json::to_string(&events) {
+                            let _ = std::fs::write(path, raw);
+                        }
+                        for ev in events {
+                            let kind = ev["kind"].as_str().unwrap_or("");
+                            let payload = ev["payload"].as_str().unwrap_or("").trim();
+                            let sent_by = ev["sent_by"].as_str().unwrap_or("Admin");
+                            let text = if kind == "troll" {
+                                match payload {
+                                    "confetti" => format!("🎉 {sent_by} dropped confetti on you!"),
+                                    "dance" => format!("💃 {sent_by} triggered a force emote!"),
+                                    "boing" => format!("🪐 {sent_by} activated low-gravity bounce!"),
+                                    "flip" => format!("🙃 {sent_by} flipped your screen!"),
+                                    "disco" => format!("🪩 {sent_by} started a disco strobe!"),
+                                    "fake_ban" => format!("Just kidding — you got trolled by {sent_by}!"),
+                                    other => format!("Admin troll from {sent_by}: {other}"),
+                                }
+                            } else {
+                                format!("Message from {sent_by}: {payload}")
+                            };
+                            self.status = text.clone();
+                            self.remote_notice = Some(text);
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.admin_events_rx = None;
+                }
+            }
+        }
+        if self.admin_events_polled.elapsed() < std::time::Duration::from_secs(15) {
+            return;
+        }
+        let Some((base, token)) = self.backend.as_ref().and_then(backend::Backend::events_credentials) else {
+            return;
+        };
+        self.admin_events_polled = std::time::Instant::now();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.admin_events_rx = Some(rx);
+        std::thread::spawn(move || {
+            if let Ok(events) = backend::Backend::fetch_my_events(&base, &token) {
+                let _ = tx.send(events);
+            }
+        });
     }
 
     fn poll_offline_sync(&mut self) {
@@ -1871,6 +1929,7 @@ impl eframe::App for App {
         self.poll_update();
         self.poll_backend_connect();
         self.poll_offline_sync();
+        self.poll_admin_events();
         if let Some(text) = self.notice_check.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.remote_notice = Some(text);
             self.notice_check = None;

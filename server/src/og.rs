@@ -3024,13 +3024,49 @@ async fn profile_command(
     } else {
         &[]
     };
-    let (reply, violations) = crate::mcp::run_checked_with_dev_styles(&state.inner.mcp, &caller, &profile_id, &command, &body, client_rvn, &seed, dev_styles);
+    let (mut reply, violations) = crate::mcp::run_checked_with_dev_styles(&state.inner.mcp, &caller, &profile_id, &command, &body, client_rvn, &seed, dev_styles);
+    if profile_id == "athena" && build_major == Some(1) {
+        sanitize_classic_181_character(&mut reply);
+    }
     if let (Some(ac), Some(row)) = (&state.inner.anticheat, row) {
         for v in violations {
             ac.observe(row, v.kind, &v.detail);
         }
     }
     Json(reply).into_response()
+}
+
+/// Prevents an empty lobby pedestal on Fortnite `1.8.1` when a profile's saved `favorite_character`
+/// points to a custom or post-Season-1 outfit (`CID_031+`, `CID_Retrora_*`, `character_*`).
+/// Only rewrites the outgoing response — the player's `@modern` loadout is untouched.
+fn sanitize_classic_181_character(reply: &mut Value) {
+    let Some(changes) = reply["profileChanges"].as_array_mut() else { return };
+    for change in changes.iter_mut() {
+        if change["changeType"] == "fullProfileUpdate" {
+            let cur = change["profile"]["stats"]["attributes"]["favorite_character"]
+                .as_str()
+                .unwrap_or("")
+                .to_string();
+            if !cur.is_empty() && !crate::mcp::is_181_compatible_character(&cur) {
+                let fallback = if change["profile"]["items"]
+                    .get("AthenaCharacter:CID_028_Athena_Commando_F")
+                    .is_some()
+                {
+                    "AthenaCharacter:CID_028_Athena_Commando_F"
+                } else {
+                    "AthenaCharacter:CID_001_Athena_Commando_F_Default"
+                };
+                change["profile"]["stats"]["attributes"]["favorite_character"] = json!(fallback);
+            }
+        } else if change["changeType"] == "statModified"
+            && change["name"] == "favorite_character"
+            && change["value"]
+                .as_str()
+                .is_some_and(|v| !v.is_empty() && !crate::mcp::is_181_compatible_character(v))
+        {
+            change["value"] = json!("AthenaCharacter:CID_028_Athena_Commando_F");
+        }
+    }
 }
 
 /// `POST .../QueryProfile` — the call that 404s against Epic today.
