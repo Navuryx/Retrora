@@ -8,6 +8,35 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const SUPPORTED_FORMAT: u32 = 1;
+pub const FILE_NAME: &str = "custom-season.json";
+
+/// Loads and validates `custom-season.json` from `data_dir`, returning `None` on missing or invalid files.
+pub fn active(data_dir: &Path) -> Option<CustomSeason> {
+    CustomSeason::load(&data_dir.join(FILE_NAME)).ok()
+}
+
+/// Validates and atomically writes `custom-season.json` inside `data_dir`.
+pub fn save(data_dir: &Path, raw: &str) -> Result<CustomSeason, String> {
+    let season = CustomSeason::from_json(raw)?;
+    let pretty = serde_json::to_string_pretty(&season).map_err(|e| format!("Could not serialize season: {e}"))?;
+    let dest = data_dir.join(FILE_NAME);
+    let tmp = data_dir.join(format!(".custom-season-{}.tmp", std::process::id()));
+    std::fs::write(&tmp, pretty).map_err(|e| format!("Could not write temp season file: {e}"))?;
+    std::fs::rename(&tmp, &dest).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Could not activate season file: {e}")
+    })?;
+    Ok(season)
+}
+
+/// Removes `custom-season.json`, reverting the server to stock season content.
+pub fn clear(data_dir: &Path) -> Result<(), String> {
+    let dest = data_dir.join(FILE_NAME);
+    if dest.exists() {
+        std::fs::remove_file(&dest).map_err(|e| format!("Could not remove season file: {e}"))?;
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomSeason {

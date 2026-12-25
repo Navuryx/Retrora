@@ -108,6 +108,7 @@ fn page_with_csrf(title: &str, user: Option<&str>, csrf: Option<&str>, body: &st
         ("/reports", "Reports", "Reports"),
         ("/flags", "RAC Flags", "Cheat detector"),
         ("/bots", "Bots", "Bots"),
+        ("/season", "Season Studio", "Season Studio"),
         ("/game", "In-game Panel", "In-game panel"),
         ("/news", "News", "News"),
         ("/cosmetics", "Cosmetics", "Cosmetics"),
@@ -1328,6 +1329,113 @@ async fn bots_save(State(panel): State<Panel>, headers: HeaderMap, Form(form): F
     Redirect::to("/bots").into_response()
 }
 
+fn season_studio_html(csrf: &str, current: Option<&crate::custom_season::CustomSeason>, editor_text: &str, notice: Option<(&str, bool)>) -> String {
+    let status = match current {
+        Some(s) => format!(
+            "<div class=\"card\" style=\"border-color:rgba(52,211,153,.35)\"><h2>Active Custom Season: {}</h2><p class=\"dim\">{} &middot; ID <code>{}</code> &middot; v{} &middot; Base build <b>{}</b> &middot; {} &rarr; {} &middot; {} mirror(s), {} Battle Pass reward(s), {} mode(s), {} creator code(s).</p><form method=\"post\" action=\"/season/clear\" style=\"margin-top:10px\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><button class=\"danger sm\" type=\"submit\">Revert to stock season</button></form></div>",
+            esc(&s.display_name),
+            esc(&s.tagline),
+            esc(&s.season_id),
+            esc(&s.version),
+            esc(&s.base_build),
+            esc(&s.start_date),
+            esc(&s.end_date),
+            s.mirrors.len(),
+            s.battle_pass.rewards.len(),
+            s.modes.len(),
+            s.creator_codes.len(),
+            esc(csrf),
+        ),
+        None => "<div class=\"card\"><h2>Stock Season Active</h2><p class=\"dim\">No custom <code>custom-season.json</code> is active. Edit the starter template below and click <b>Validate &amp; Activate</b>.</p></div>".to_string(),
+    };
+    let banner = match notice {
+        Some((msg, true)) => format!("<div class=\"card\" style=\"border-color:rgba(52,211,153,.45);color:#86efac\">{}</div>", esc(msg)),
+        Some((msg, false)) => format!("<div class=\"card\" style=\"border-color:rgba(248,113,113,.5);color:#fca5a5\">{}</div>", esc(msg)),
+        None => String::new(),
+    };
+    format!(
+        "<h1>Season Studio</h1><p class=\"dim\">Design and activate a custom Retrora season (<code>v1.0.15</code> schema). Changes are validated strictly (safe <code>https://</code> mirrors, 64-hex SHA-256, tier bounds, boss/bot presets) and served live at <code>/api/v1/season/active</code>.</p>{banner}{status}<form method=\"post\" action=\"/season\" class=\"card\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><label>custom-season.json<textarea name=\"manifest\" rows=\"24\" style=\"font-family:ui-monospace,Consolas,monospace;font-size:12px;width:100%\">{}</textarea></label><div class=\"row\" style=\"margin-top:10px\"><button type=\"submit\">Validate &amp; Activate Season</button></div></form>",
+        esc(csrf),
+        esc(editor_text),
+    )
+}
+
+async fn season_page(State(panel): State<Panel>, headers: HeaderMap) -> Response {
+    let Some((user, csrf)) = current(&panel, &headers) else { return login_form("") };
+    let active = crate::custom_season::active(&panel.data_dir);
+    let text = std::fs::read_to_string(panel.data_dir.join(crate::custom_season::FILE_NAME))
+        .unwrap_or_else(|_| include_str!("../../data/custom-season.example.json").to_string());
+    page("Season Studio", Some(&user), &season_studio_html(&csrf, active.as_ref(), &text, None)).into_response()
+}
+
+async fn season_save(State(panel): State<Panel>, headers: HeaderMap, Form(form): Form<HashMap<String, String>>) -> Response {
+    let Some((user, csrf)) = current(&panel, &headers) else { return login_form("") };
+    if form.get("csrf") != Some(&csrf) {
+        return (StatusCode::FORBIDDEN, "Bad form token").into_response();
+    }
+    let raw = form.get("manifest").map(String::as_str).unwrap_or("");
+    match crate::custom_season::save(&panel.data_dir, raw) {
+        Ok(season) => {
+            let pretty = serde_json::to_string_pretty(&season).unwrap_or_else(|_| raw.to_string());
+            page(
+                "Season Studio",
+                Some(&user),
+                &season_studio_html(&csrf, Some(&season), &pretty, Some((&format!("Activated custom season '{}'.", season.display_name), true))),
+            )
+            .into_response()
+        }
+        Err(err) => {
+            let active = crate::custom_season::active(&panel.data_dir);
+            (
+                StatusCode::BAD_REQUEST,
+                page("Season Studio", Some(&user), &season_studio_html(&csrf, active.as_ref(), raw, Some((&err, false)))),
+            )
+                .into_response()
+        }
+    }
+}
+
+async fn season_clear(State(panel): State<Panel>, headers: HeaderMap, Form(form): Form<HashMap<String, String>>) -> Response {
+    let Some((user, csrf)) = current(&panel, &headers) else { return login_form("") };
+    if form.get("csrf") != Some(&csrf) {
+        return (StatusCode::FORBIDDEN, "Bad form token").into_response();
+    }
+    let (notice_msg, notice_ok) = match crate::custom_season::clear(&panel.data_dir) {
+        Ok(()) => ("Reverted to stock season.".to_string(), true),
+        Err(e) => (e, false),
+    };
+    let text = include_str!("../../data/custom-season.example.json");
+    let active = crate::custom_season::active(&panel.data_dir);
+    page("Season Studio", Some(&user), &season_studio_html(&csrf, active.as_ref(), text, Some((&notice_msg, notice_ok)))).into_response()
+}
+
+async fn api_season_active(State(panel): State<Panel>) -> Response {
+    match crate::custom_season::active(&panel.data_dir) {
+        Some(season) => axum::Json(serde_json::json!({ "active": true, "season": season })).into_response(),
+        None => axum::Json(serde_json::json!({ "active": false })).into_response(),
+    }
+}
+
+async fn api_season_save(State(panel): State<Panel>, headers: HeaderMap, body: String) -> Response {
+    if let Err(resp) = bearer_admin(&panel, &headers) {
+        return resp;
+    }
+    match crate::custom_season::save(&panel.data_dir, &body) {
+        Ok(season) => axum::Json(serde_json::json!({ "ok": true, "season": season })).into_response(),
+        Err(err) => crate::api::problem(StatusCode::BAD_REQUEST, "invalid_season", &err),
+    }
+}
+
+async fn api_season_clear(State(panel): State<Panel>, headers: HeaderMap) -> Response {
+    if let Err(resp) = bearer_admin(&panel, &headers) {
+        return resp;
+    }
+    match crate::custom_season::clear(&panel.data_dir) {
+        Ok(()) => axum::Json(serde_json::json!({ "ok": true, "active": false })).into_response(),
+        Err(err) => crate::api::problem(StatusCode::INTERNAL_SERVER_ERROR, "season_clear", &err),
+    }
+}
+
 /// The in-game admin panel's key, for every client with a keyboard (the Windows game and the browser game).
 async fn game_page(State(panel): State<Panel>, headers: HeaderMap) -> Response {
     let Some((user, csrf)) = current(&panel, &headers) else { return login_form("") };
@@ -1790,8 +1898,12 @@ pub fn router(panel: Panel) -> Router {
         .route("/api/v1/admin/accounts/{target}/message", post(api_account_message))
         .route("/api/v1/admin/accounts/{target}/troll", post(api_account_troll))
         .route("/api/v1/me/events", get(api_my_events))
+        .route("/api/v1/season/active", get(api_season_active))
+        .route("/api/v1/admin/season", post(api_season_save).delete(api_season_clear))
         .route("/settings", get(settings_page).post(settings_save))
         .route("/bots", get(bots_page).post(bots_save))
+        .route("/season", get(season_page).post(season_save))
+        .route("/season/clear", post(season_clear))
         .route("/game", get(game_page).post(game_save))
         .route("/remote", get(remote_page).post(remote_save))
         .route("/news", get(news_page).post(news_save))

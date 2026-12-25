@@ -17604,3 +17604,18 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - `https://retrora.org/downloads/RetroraSetup.exe` (`136,043,520` bytes, remote SHA-256 verified `8585873b4ea5dac948ec6253194defe342dc2e55a9af080f11b9bc7635197c5f`).
   - `https://retrora.org/downloads/RetroraSetup-1.0.0.exe` (`136,031,232` bytes, remote SHA-256 verified `dbfdd502744bcf0e6e21525a9829222a95d61df09f37ad714781b075471ff159`).
   - Also produced `dist/Retrora-Portable-1.0.0.zip` (`4D4651AF...`) and `dist/Retrora-Portable-ManualUpdate-1.0.0.zip` (`76C847C7...`).
+
+## 2026-12-25 Live Season Studio & custom season API deployed (`retrora-server-20261225c`)
+
+- **`server/src/custom_season.rs`**:
+  - Added `FILE_NAME = "custom-season.json"`, `active(data_dir)`, atomic `save(data_dir, raw)`, and `clear(data_dir)`.
+- **`server/src/adminweb.rs`**:
+  - Added **Season Studio** tab (`/season`, `POST /season`, `POST /season/clear`) to view, edit, validate, activate, and revert `custom-season.json` without restarting.
+  - Added public **`GET /api/v1/season/active`** (`{"active":false}` when stock, or `{"active":true,"season":{...}}`) and bearer-auth **`POST /api/v1/admin/season`** & **`DELETE /api/v1/admin/season`**.
+  - Tests green: `custom_season::tests` + `adminweb::tests` **9/9 passed**.
+- **`server/src/og.rs`**:
+  - `SetAffiliateName` now also accepts creator codes listed in the active custom season's `creator_codes[]`.
+- **VPS deploy**:
+  - Built & deployed `/opt/retrora-server/bin/retrora-server-20261225c` (SHA-256 `bdd540d0b795906f3edc049dd9b7e0c85d5397ee31bdff6300ecdcb355f4d5b2`) to `retrora-og` and `retrora-admin` (`.bak-20261225c` backups kept).
+  - Added nginx routes `/api/v1/season/active` and `/api/v1/admin/season` in `/etc/nginx/conf.d/retrora-acme.conf` (backup `.bak-20261225`, `nginx -t` passed, reloaded).
+  - All 4 services `active`; live smoke check verified (`season/active` = `200`, `POST /api/v1/admin/season` unauth = `401`, `admin.retrora.org/season` = `200`, `admin.retrora.lol/season` = `200`).

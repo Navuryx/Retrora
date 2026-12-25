@@ -3008,7 +3008,10 @@ async fn profile_command(
     }
     if command == "SetAffiliateName" && profile_id == "common_core" {
         let requested = body["affiliateName"].as_str().unwrap_or("").trim();
-        if !requested.is_empty() && crate::mcp::creator_code(requested).is_none() {
+        let in_custom_season = news_data_dir()
+            .and_then(|dir| crate::custom_season::active(&dir))
+            .is_some_and(|s| s.creator_codes.iter().any(|c| c.eq_ignore_ascii_case(requested)));
+        if !requested.is_empty() && crate::mcp::creator_code(requested).is_none() && !in_custom_season {
             return problem(
                 StatusCode::BAD_REQUEST,
                 "errors.com.epicgames.fortnite.invalid_affiliate",
