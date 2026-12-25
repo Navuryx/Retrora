@@ -4150,6 +4150,21 @@ impl App {
                         }
                     }
                 });
+                ui.add_space(10.0);
+                ui.label(RichText::new("Bot teammates difficulty (local / offline mode)").strong());
+                theme::prose(ui, "Controls fill bot teammates in Duos/Trios/Squads when playing offline/locally. Each teammate rolls a distinct personality (Aggressive, Builder, Looter, Sneaky, Marksman, Showboat).");
+                ui.add_space(4.0);
+                let mate_now = gameplay::teammate_difficulty();
+                ui.horizontal_wrapped(|ui| {
+                    for choice in gameplay::TeammateDifficulty::ALL {
+                        if ui.add(theme::segment(choice.label(), mate_now == choice)).clicked() && mate_now != choice {
+                            self.status = match gameplay::set_teammate_difficulty(choice) {
+                                Ok(()) => "Bot teammate difficulty saved.".into(),
+                                Err(e) => e,
+                            };
+                        }
+                    }
+                });
             });
 
             ui.add_space(18.0);

@@ -932,34 +932,96 @@ pub fn boss_difficulty() -> BossDifficulty {
         .unwrap_or_default()
 }
 
-pub fn set_bots(settings: BotSettings) -> Result<(), String> {
+/// Separate difficulty for local/offline fill bot teammates (never affects online matchmaking).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TeammateDifficulty {
+    Off,
+    Easy,
+    #[default]
+    Mid,
+    Hard,
+    FncPro,
+    Mixed,
+}
+
+impl TeammateDifficulty {
+    pub const ALL: [TeammateDifficulty; 6] = [
+        TeammateDifficulty::Off,
+        TeammateDifficulty::Easy,
+        TeammateDifficulty::Mid,
+        TeammateDifficulty::Hard,
+        TeammateDifficulty::FncPro,
+        TeammateDifficulty::Mixed,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Easy => "Easy (Rookie)",
+            Self::Mid => "Mid (Balanced)",
+            Self::Hard => "Hard (Sharp)",
+            Self::FncPro => "FNC Pro (Sweat)",
+            Self::Mixed => "Mixed",
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Easy => "easy",
+            Self::Mid => "mid",
+            Self::Hard => "hard",
+            Self::FncPro => "fnc_pro",
+            Self::Mixed => "mixed",
+        }
+    }
+
+    pub fn from_word(word: &str) -> Option<Self> {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "off" | "none" | "disabled" => Some(Self::Off),
+            "easy" | "rookie" => Some(Self::Easy),
+            "mid" | "normal" | "medium" | "balanced" => Some(Self::Mid),
+            "hard" | "sharp" => Some(Self::Hard),
+            "fnc_pro" | "pro" | "sweat" => Some(Self::FncPro),
+            "mixed" | "random" => Some(Self::Mixed),
+            _ => None,
+        }
+    }
+}
+
+pub fn teammate_difficulty() -> TeammateDifficulty {
+    std::fs::read_to_string(bots_path())
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|doc| doc["teammate_difficulty"].as_str().and_then(TeammateDifficulty::from_word))
+        .unwrap_or_default()
+}
+
+fn write_bots_json(settings: BotSettings, boss: BossDifficulty, teammate: TeammateDifficulty) -> Result<(), String> {
     let path = bots_path();
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
     }
-    let boss = boss_difficulty();
     let doc = serde_json::json!({
         "enabled": settings.enabled,
         "count": settings.count.clamp(1, MAX_BOTS),
         "difficulty": settings.difficulty.word(),
         "boss_difficulty": boss.word(),
+        "teammate_difficulty": teammate.word(),
     });
     std::fs::write(&path, doc.to_string()).map_err(|e| format!("Couldn't save {}: {e}", path.display()))
 }
 
+pub fn set_bots(settings: BotSettings) -> Result<(), String> {
+    write_bots_json(settings, boss_difficulty(), teammate_difficulty())
+}
+
 pub fn set_boss_difficulty(boss: BossDifficulty) -> Result<(), String> {
-    let path = bots_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
-    }
-    let settings = bots();
-    let doc = serde_json::json!({
-        "enabled": settings.enabled,
-        "count": settings.count.clamp(1, MAX_BOTS),
-        "difficulty": settings.difficulty.word(),
-        "boss_difficulty": boss.word(),
-    });
-    std::fs::write(&path, doc.to_string()).map_err(|e| format!("Couldn't save {}: {e}", path.display()))
+    write_bots_json(bots(), boss, teammate_difficulty())
+}
+
+pub fn set_teammate_difficulty(teammate: TeammateDifficulty) -> Result<(), String> {
+    write_bots_json(bots(), boss_difficulty(), teammate)
 }
 
 pub fn load() -> Gameplay {

@@ -2726,8 +2726,14 @@ fn purchase_flow_deliver_script(receipt_json: &str) -> String {
     )
 }
 
+fn purchase_flow_deliver_script_delayed(receipt_json: &str, delay_ms: u32) -> String {
+    format!(
+        "<script>function deliver(){{var receipt={receipt_json};var payload;try{{payload=JSON.stringify(receipt);}}catch(e){{payload='';}}function hit(bridge){{if(!bridge||typeof bridge!=='object')return;for(var method in bridge){{if(typeof bridge[method]!=='function')continue;var name=String(method).toLowerCase();if(name==='receipt'||name==='purchaseflowreceipt'){{try{{bridge[method](payload);}}catch(e1){{}}try{{bridge[method](receipt);}}catch(e2){{}}}}if(name==='requestclose'){{try{{bridge[method]('{{}}');}}catch(e3){{}}}}}}}}try{{var root=window.ue||{{}};hit(root.purchaseflow);hit(root.payment);hit(root.paymentweb);for(var key in root)hit(root[key]);}}catch(e){{}}}}setTimeout(deliver,{delay_ms});</script>"
+    )
+}
+
 fn payment_receipt_shell(title: &str, detail: &str, footer: &str, receipt_json: &str) -> String {
-    let script = purchase_flow_deliver_script(receipt_json);
+    let script = purchase_flow_deliver_script_delayed(receipt_json, 220);
     format!(
         "<!doctype html><html><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><title>Retrora</title>\
 <style>html,body{{margin:0;height:100%;background:#000;color:#fff;font:400 20px Arial,sans-serif}}main{{position:absolute;left:50%;top:50%;width:560px;transform:translate(-50%,-50%);text-align:center}}\
@@ -2763,14 +2769,40 @@ fn vbucks_payment_ready_receipt(state: &OgState, account: i64) -> Option<String>
 }
 
 fn vbucks_receipt_html(success: bool, pack: i64, message: &str) -> String {
-    let title = if success { format!("You received {pack} V-Bucks") } else { "Purchase not completed".into() };
-    let detail = if success { "No charge. Retrora receipt.".to_string() } else { receipt_escape(message) };
-    let receipt = if success {
-        purchase_flow_receipt_param(&format!("RTR-{pack}"), &format!("offer-vbucks-{pack}"), &format!("vbucks-{pack}"))
-    } else {
-        purchase_flow_failed_receipt_param()
-    };
-    payment_receipt_shell(&title, &detail, "Returning to the V-Bucks store", &receipt)
+    if !success {
+        let detail = receipt_escape(message);
+        let receipt = purchase_flow_failed_receipt_param();
+        return payment_receipt_shell("Purchase not completed", &detail, "Returning to the V-Bucks store", &receipt);
+    }
+    let receipt = purchase_flow_receipt_param(&format!("RTR-{pack}"), &format!("offer-vbucks-{pack}"), &format!("vbucks-{pack}"));
+    let deliver = purchase_flow_deliver_script_delayed(&receipt, 2400);
+    format!(
+        "<!doctype html><html><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><title>Retrora</title>\
+<style>html,body{{margin:0;height:100%;background:#000;color:#fff;font:400 20px Arial,sans-serif;overflow:hidden}}\
+.stage{{position:absolute;left:50%;top:50%;width:560px;transform:translate(-50%,-50%);text-align:center;transition:opacity .3s ease}}\
+.brand{{letter-spacing:4px;font-size:12px;color:#8fa8ff;margin-bottom:10px}}\
+h1{{font-weight:600;font-size:30px;margin:8px 0}}p{{color:#bbb;margin:8px 0}}\
+.bar{{height:6px;background:#222;margin-top:28px;overflow:hidden;border-radius:3px}}\
+.bar i{{display:block;height:100%;width:32%;background:#fff;animation:s 0.9s linear infinite}}\
+@keyframes s{{from{{margin-left:-32%}}to{{margin-left:100%}}}}\
+.amount{{font-size:64px;font-weight:800;letter-spacing:1px;color:#5ce1e6;margin:10px 0;text-shadow:0 0 28px rgba(92,225,230,.45)}}\
+.badge{{display:inline-block;padding:4px 12px;border-radius:999px;background:#16243d;color:#7df9ff;font-size:12px;letter-spacing:2px;margin-bottom:10px}}\
+</style></head><body>\
+<div id='loading' class='stage'><p class='brand'>RETRORA</p><h1>Processing your purchase</h1><p>{pack} V-Bucks</p><div class='bar'><i></i></div></div>\
+<div id='receipt' class='stage' style='opacity:0;pointer-events:none'>\
+<div class='badge'>RETRORA RECEIPT</div>\
+<div class='amount'><span id='counter'>0</span></div>\
+<h1>You received {pack} V-Bucks</h1>\
+<p>No charge. Added to your Retrora locker across all versions.</p>\
+<p style='font-size:14px;color:#777'>Returning to the V-Bucks store</p>\
+</div>\
+<script>(function(){{var target={pack};var el=document.getElementById('counter');var load=document.getElementById('loading');var rec=document.getElementById('receipt');\
+function fmt(n){{return String(n).replace(/\\B(?=(\\d{{3}})+(?!\\d))/g,',');}}\
+function countUp(){{var start=new Date().getTime();var dur=1100;var timer=setInterval(function(){{var t=(new Date().getTime()-start)/dur;if(t>=1){{t=1;clearInterval(timer);}}var eased=1-Math.pow(1-t,3);el.textContent=fmt(Math.round(target*eased));}},16);}}\
+setTimeout(function(){{load.style.opacity='0';load.style.pointerEvents='none';rec.style.opacity='1';rec.style.pointerEvents='auto';countUp();}},650);}})();</script>\
+{deliver}\
+</body></html>"
+    )
 }
 
 fn crew_receipt_html() -> String {
@@ -7799,7 +7831,7 @@ fn offer_for(offer_id: &str) -> Option<crate::mcp::Offer> {
 
 fn winterfest_shop_doc() -> &'static Value {
     static DOC: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
-    DOC.get_or_init(|| serde_json::from_str(include_str!("../data/winterfest-shop-2023-12-19.json")).expect("valid 19 December 2023 shop"))
+    DOC.get_or_init(|| serde_json::from_str(include_str!("../data/winterfest-shop-2023-12-25.json")).expect("valid 25 December 2023 shop"))
 }
 
 fn winterfest_dated_offer(offer_id: &str) -> Option<crate::mcp::Offer> {
@@ -8083,7 +8115,7 @@ fn account_storefronts(state: &OgState, gameplay: Option<&crate::gameplay::Gamep
                 meta.push(json!({ "key": "OfferGroupId", "value": group }));
                 meta.push(json!({ "key": "AnalyticOfferGroupId", "value": group }));
                 meta.push(json!({ "key": "TileSize", "value": "Normal" }));
-                meta.push(json!({ "key": "inDate", "value": "2023-12-19T00:00:00.000Z" }));
+                meta.push(json!({ "key": "inDate", "value": "2023-12-25T00:00:00.000Z" }));
                 meta.push(json!({ "key": "outDate", "value": "2027-12-31T23:59:59.999Z" }));
                 if display_asset.contains("DAv2") {
                     meta.push(json!({ "key": "NewDisplayAssetPath", "value": display_asset }));
@@ -8109,7 +8141,7 @@ fn account_storefronts(state: &OgState, gameplay: Option<&crate::gameplay::Gamep
                 offer["meta"]["OfferGroupId"] = json!(group);
                 offer["meta"]["AnalyticOfferGroupId"] = json!(group);
                 offer["meta"]["TileSize"] = json!("Normal");
-                offer["meta"]["inDate"] = json!("2023-12-19T00:00:00.000Z");
+                offer["meta"]["inDate"] = json!("2023-12-25T00:00:00.000Z");
                 offer["meta"]["outDate"] = json!("2027-12-31T23:59:59.999Z");
                 if display_asset.contains("DAv2") {
                     offer["meta"]["NewDisplayAssetPath"] = json!(display_asset);
@@ -20922,7 +20954,8 @@ mod tests {
         let daily = catalog["storefronts"].as_array().unwrap().iter().find(|front| front["name"] == "BRDailyStorefront").unwrap();
         assert!(featured["catalogEntries"].as_array().unwrap().iter().any(|offer| offer["title"] == "Daryl Dixon"));
         assert!(daily["catalogEntries"].as_array().unwrap().iter().any(|offer| offer["title"] == "Channel 6"));
-        assert_eq!(featured["catalogEntries"][0]["meta"]["inDate"], "2023-12-19T00:00:00.000Z");
+        assert_eq!(featured["catalogEntries"][0]["meta"]["inDate"], "2023-12-25T00:00:00.000Z");
+        assert!(featured["catalogEntries"].as_array().unwrap().iter().any(|offer| offer["title"] == "Ginger Gunner"));
         let tags = app.clone().oneshot(Request::builder().method("GET").uri("/api/v1/public/tags").header("user-agent", ua).body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(tags.status(), StatusCode::OK);
         let tags: Value = serde_json::from_slice(&axum::body::to_bytes(tags.into_body(), 1 << 20).await.unwrap()).unwrap();
@@ -20992,13 +21025,13 @@ mod tests {
         assert!(catalog.is_object());
         assert!(catalog["cursor"].is_null(), "a cursor makes the client ask for another page");
         let catalog = catalog["tags"].as_array().unwrap().clone();
-        assert_eq!(catalog.len(), 45);
+        assert_eq!(catalog.len(), 62);
         for tag in &catalog {
             for key in ["id", "name", "defaultLocaleName", "locale"] { assert!(tag[key].is_string(), "{key} in {tag}"); }
             assert!(tag["primary"].is_boolean());
             assert!(tag["types"].as_array().is_some_and(|types| !types.is_empty() && types.iter().all(Value::is_string)), "types in {tag}");
         }
-        for (category, expected) in [("game modes", 36), ("mood", 5), ("vibes", 5), ("competitive", 4)] {
+        for (category, expected) in [("game modes", 49), ("mood", 9), ("vibes", 9), ("competitive", 4)] {
             let count = catalog.iter().filter(|tag| tag["types"].as_array().unwrap().iter().any(|kind| kind == category)).count();
             assert_eq!(count, expected, "{category}");
         }

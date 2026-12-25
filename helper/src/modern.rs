@@ -1701,11 +1701,63 @@ const SOCIETY_BOSSES_CH5S1: [(&str, &str, BotWeapon); 5] = [
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TeammateDifficultyMode {
+    Off,
+    Easy,
+    Mid,
+    Hard,
+    FncPro,
+    Mixed,
+}
+
+impl TeammateDifficultyMode {
+    fn from_word(word: &str) -> Option<Self> {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "off" | "none" | "disabled" => Some(Self::Off),
+            "easy" | "rookie" => Some(Self::Easy),
+            "mid" | "normal" | "medium" | "balanced" => Some(Self::Mid),
+            "hard" | "sharp" => Some(Self::Hard),
+            "fnc_pro" | "fncpro" | "pro" | "sweat" => Some(Self::FncPro),
+            "mixed" | "random" => Some(Self::Mixed),
+            _ => None,
+        }
+    }
+
+    fn tier_for_slot(self, slot: usize, seed: u64) -> Option<BotTier> {
+        match self {
+            Self::Off => None,
+            Self::Easy => Some(BotTier::Easy),
+            Self::Mid => Some(BotTier::Mid),
+            Self::Hard => Some(BotTier::Hard),
+            Self::FncPro => Some(BotTier::FncPro),
+            Self::Mixed => {
+                let choices = [BotTier::Easy, BotTier::Mid, BotTier::Hard, BotTier::FncPro];
+                Some(choices[(slot as usize).wrapping_add(seed as usize) % choices.len()])
+            }
+        }
+    }
+}
+
 struct HeliosBotPlan {
     online: bool,
     mode: BotDifficultyMode,
     boss_difficulty: BossDifficulty,
+    teammate_difficulty: TeammateDifficultyMode,
     count: usize,
+}
+
+fn parse_teammate_difficulty_json(text: &str) -> TeammateDifficultyMode {
+    if let Some(pos) = text.find("\"teammate_difficulty\"") {
+        let tail = text[pos + 21..].trim_start_matches(|c: char| c.is_whitespace() || c == ':');
+        if let Some(rest) = tail.strip_prefix('"') {
+            if let Some(end) = rest.find('"') {
+                if let Some(parsed) = TeammateDifficultyMode::from_word(&rest[..end]) {
+                    return parsed;
+                }
+            }
+        }
+    }
+    TeammateDifficultyMode::Mid
 }
 
 fn parse_bots_json(text: &str) -> (bool, usize, BotDifficultyMode, BossDifficulty) {
@@ -1757,11 +1809,13 @@ fn resolve_helios_bot_plan(_host: &str, bots_json: Option<&str>, env_override: O
             online: true,
             mode: BotDifficultyMode::Mixed,
             boss_difficulty: BossDifficulty::Insane,
+            teammate_difficulty: TeammateDifficultyMode::Mid,
             count: 99,
         };
     }
     let (enabled, cfg_count, mode, boss_difficulty) =
         bots_json.map(parse_bots_json).unwrap_or((true, 99, BotDifficultyMode::Mixed, BossDifficulty::Insane));
+    let teammate_difficulty = bots_json.map(parse_teammate_difficulty_json).unwrap_or(TeammateDifficultyMode::Mid);
     let count = match env_override {
         Some(n) => n.clamp(0, 99) as usize,
         None if !enabled => 0,
@@ -1771,6 +1825,7 @@ fn resolve_helios_bot_plan(_host: &str, bots_json: Option<&str>, env_override: O
         online: false,
         mode,
         boss_difficulty,
+        teammate_difficulty,
         count,
     }
 }
@@ -9399,8 +9454,17 @@ fn ue5_seat_helios_fill_teammates(pc: usize, player_pawn: usize, ploc: [f64; 3],
             "modern build: fill teammates seated humans first ({humans} overlay humans, {bot_slots} bot slots of {slots})"
         ));
     }
+    let plan = resolve_current_helios_bot_plan();
+    if !plan.online && plan.teammate_difficulty == TeammateDifficultyMode::Off {
+        super::log("modern build: offline bot teammates disabled in bots.json");
+        return;
+    }
     let mut spawned = 0usize;
+    let seed = super::now_ms() as u64;
     for idx in 0..bot_slots {
+        let Some(mate_tier) = plan.teammate_difficulty.tier_for_slot(idx, seed) else {
+            break;
+        };
         let angle = forward_yaw + 0.55 + (idx as f64) * 0.7;
         let radius = 420.0 + (idx as f64) * 180.0;
         if let Some(bot) = ue5_spawn_single_helios_bot(
@@ -9411,13 +9475,17 @@ fn ue5_seat_helios_fill_teammates(pc: usize, player_pawn: usize, ploc: [f64; 3],
             radius,
             3,
             skin_base + idx,
-            BotTier::Mid,
+            mate_tier,
             idx,
             None,
         ) {
+            let pers = bot.personality.label();
             if let Ok(mut st) = UE5_BOTS_STATE.lock() {
                 st.bots.push(bot);
             }
+            super::log(&format!(
+                "modern build: seated bot teammate #{idx} (tier={mate_tier:?}, personality={pers}) on team 3"
+            ));
             spawned += 1;
         }
     }

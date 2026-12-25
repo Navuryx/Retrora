@@ -17850,3 +17850,21 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - Visually inspected both `PrintWindow` screenshots: compact cards, `Join the Discord`, divider rule, and `N builds installed` all cleanly aligned.
 - **Follow-up (`src/main.rs`)**: Per user request, removed the vertical slack spacer above the update card so **Auto updates** / **Manual updates**, **Join the Discord**, and the build count sit directly below **GAME** (`Fortnite | Roblox`) separated by a subtle rule. Rebuilt Auto Updates (`523BBC95...`) & Manual Update (`36EEFC53...`) and visually verified both windows.
 - **Follow-up 2 (`src/main.rs`)**: Added a scrollable **`What's new · v1.0.0`** card filling remaining sidebar height when `>= 76px` is available (Auto Updates shows it with zero dead space; Manual Update cleanly keeps `0 builds installed` visible inside the sidebar). Rebuilt Auto Updates (`10B32E5B...`) & Manual Update (`748D72E1...`) and visually verified both windows.
+
+## 2026-12-25 12/25/2023 Item Shop, V-Bucks Count-Up Receipt, 62 Social Tags, & Offline Bot Teammates Difficulty
+
+- **12/25/2023 Winterfest Item Shop (`server/data/winterfest-shop-2023-12-25.json`, `server/src/og.rs`)**:
+  - Added the authentic December 25, 2023 Winterfest shop rotation (**68 offers**, every template ID verified cooked in `dev-locker-28.01.json`): Ginger Gunner, Merry Marauder, Gingerbread Bundle, Yule Trooper, Branch Basher, Cozy Coaster, Gingerbread Raider, Gingersledge, Cookie Cutter, Gingersled, Nog Ops, Yuletide Ranger, Swirly Soarer, You Shouldn't Have!, John Wick, Sofia, Son Goku, plus remaining verified Daily/Featured offers.
+  - Switched `winterfest_shop_doc()` and `inDate` to `2023-12-25T00:00:00.000Z`.
+- **V-Bucks Black Loading Screen & Count-Up Receipt (`server/src/og.rs`)**:
+  - Upgraded `vbucks_receipt_html()` with a `#000` loading screen phase (`Processing your purchase` + animated progress bar) transitioning smoothly into the **RETRORA RECEIPT** screen with an **ease-out cubic `0 -> {pack}` animated count-up**, then delivering the UE purchase bridge receipt (`2400ms` delay so the animation plays visibly).
+- **All 62 Social Tags (`server/src/web_social_tags.rs`)**:
+  - Expanded from `45` to **`62`** tags (`49` Game Modes + `9` Vibes + `4` Competitive): added `Battle Royale`, `Zero Build`, `Solo`, `Creative`, `Ranked`, `Reload`, `Ship It Express`, `Winterfest`, `LEGO Fortnite`, `Rocket Racing`, `Fortnite Festival`, `Fill`, `No Fill`, `Casual`, `Competitive`, `Tryhard`, and `Funny`.
+- **Offline Bot Teammates Difficulty + Personalities (`src/gameplay.rs`, `src/main.rs`, `helper/src/modern.rs`)**:
+  - Added separate **`TeammateDifficulty`** setting (`Off`, `Easy (Rookie)`, `Mid (Balanced)`, `Hard (Sharp)`, `FNC Pro (Sweat)`, `Mixed`) saved as `"teammate_difficulty"` in `bots.json` without clobbering `enabled`, `count`, `difficulty`, or `boss_difficulty`.
+  - Wired `ue5_seat_helios_fill_teammates()` to honor `plan.teammate_difficulty` offline and log/assign each teammate's distinct `BotPersonality` (`Aggressive`, `Builder`, `Looter`, `Sneaky`, `Marksman`, `Showboat`).
+- **Verification**:
+  - `retrora-helper` unit tests: **89/89 passed** (`xinput1_3.dll` `A0FBA57F...` installed into `target\release\`, `dist\Retrora-Portable-ManualUpdate-1.0.0\`, and `28.01`).
+  - `retrora-server` targeted tests (`winterfest_`, `web_social_tags`, `all_2801_modes_appear_in_discovery_and_matchmaking`): **55/55 passed**.
+  - `cargo check --bin retrora`: **0 errors**; rebuilt `target\release\retrora.exe` (`6BB76B97...`) & `retrora-server.exe` (`39B7BC10...`).
+  - Deployed `/opt/retrora-server/bin/retrora-server-20261225m` (`0776723D...`) to `retrora-og` & `retrora-admin` (all 5 services `active`).
