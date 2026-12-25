@@ -266,7 +266,7 @@ fn shielded(db: &Db, account_id: i64) -> bool {
 }
 
 fn is_movement(kind: &str) -> bool {
-    matches!(kind, "native_speed" | "soft_movement_speed")
+    matches!(kind, "native_speed" | "native_fly" | "native_noclip" | "soft_movement_speed")
 }
 
 fn is_soft_aim(kind: &str) -> bool {
@@ -296,9 +296,11 @@ fn cross_teaming_decision(db: &Db, account_id: i64) -> crate::moderation::Verdic
 
 fn movement_decision(db: &Db, account_id: i64, kind: &str) -> crate::moderation::Verdict {
     use crate::moderation::Verdict;
-    let hard = crate::moderation::flags_of_kind_since(db, account_id, "native_speed", hour_ago());
+    let hard = crate::moderation::flags_of_kind_since(db, account_id, "native_speed", hour_ago())
+        + crate::moderation::flags_of_kind_since(db, account_id, "native_fly", hour_ago())
+        + crate::moderation::flags_of_kind_since(db, account_id, "native_noclip", hour_ago());
     // Pure soft_movement_speed flags (e.g. browser webport lag spikes) stay observational only;
-    // they only contribute to restriction/ban escalation when corroborated by a hard native_speed detection.
+    // they only contribute to restriction/ban escalation when corroborated by a hard movement/fly/noclip detection.
     if hard == 0 && kind == "soft_movement_speed" {
         return if matches!(crate::moderation::is_public_restricted(db, account_id), Ok(true)) {
             Verdict::Restricted
@@ -675,5 +677,25 @@ mod tests {
         let (_, admin_verdict) = record_integrity_report(&db, admin, &report);
         assert_eq!(admin_verdict, crate::moderation::Verdict::Noted);
         assert!(crate::moderation::active_ban(&db, admin).unwrap().is_none());
+    }
+
+    #[test]
+    fn rac_blocks_non_admin_fly_noclip_godmode_and_shields_admins() {
+        let (db, player, admin) = test_db("flygod");
+        for i in 0..MOVEMENT_RESTRICT_AFTER {
+            let kind = if i % 2 == 0 { "native_fly" } else { "native_noclip" };
+            crate::moderation::flag(&db, player, kind, "hack");
+        }
+        assert_eq!(after_detection(&db, player, "native_fly", 25), crate::moderation::Verdict::Restricted);
+        assert!(crate::moderation::is_public_restricted(&db, player).unwrap());
+
+        for _ in 0..3 {
+            crate::moderation::flag(&db, admin, "native_fly", "admin panel fly");
+            crate::moderation::flag(&db, admin, "native_godmode", "admin panel god");
+            assert_eq!(after_detection(&db, admin, "native_fly", 3), crate::moderation::Verdict::Noted);
+            assert_eq!(after_detection(&db, admin, "native_godmode", 3), crate::moderation::Verdict::Noted);
+        }
+        assert!(crate::moderation::active_ban(&db, admin).unwrap().is_none());
+        assert!(!crate::moderation::is_public_restricted(&db, admin).unwrap());
     }
 }

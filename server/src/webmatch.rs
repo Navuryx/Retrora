@@ -776,6 +776,17 @@ impl SharedMatch {
                 return Err("moved too far".into());
             }
         }
+        // Anti-noclip: non-admin players without admin-panel `noclip`/`fly` cannot travel far below the terrain surface.
+        if crate::moderation::enabled() && p.phase == WebPhase::Free && !p.admin && !p.cheats.noclip && !p.cheats.fly {
+            let feet_z = pos[2] - PAWN_HALF_HEIGHT;
+            if let Some(ground) = self.ground.ground_z(pos[0], pos[1]) {
+                if feet_z < ground - 350.0 {
+                    let found = p.aim.rejected_move(now);
+                    self.report_aim(id, found);
+                    return Err("moved too far".into());
+                }
+            }
+        }
         p.movement_credit -= step;
         if requested_bus_exit {
             p.phase = WebPhase::Free;

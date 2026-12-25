@@ -2,7 +2,7 @@
 //! client sends when it connects, so the protocol is built from evidence and not from memory.
 //!
 //! Why from scratch: the shipping clients of Seasons 1-5 have no server netcode (`UWorld::Listen` is a stub, see
-//! `docs/match-plan.md`), so nothing can host a match for them but a new program that speaks the client's UDP
+//! `docs/research-servers-and-voice.md`), so nothing can host a match for them but a new program that speaks the client's UDP
 //! protocol (Unreal Engine 4.12 for 0.6.5, 4.16 for 1.7.2/1.8.x, 4.19 for 1.11, ...).
 //!
 //! Stage 1 (this file): `retrora-server gameserver [port]` listens on UDP (default 7777), prints and appends to
@@ -189,13 +189,13 @@ pub struct Handshake {
 
 pub fn parse_handshake(packet: &[u8]) -> Option<Handshake> {
     let mut r = BitReader::new(packet)?;
-    if !r.bit()? {
-        return None; // not a handshake packet
+    if packet.len() != 25 || r.remaining() != 194 || !r.bit()? {
+        return None;
     }
     let restart = r.bit()?;
-    let ts = r.bytes(4)?;
-    let cookie = r.bytes(r.remaining() / 8)?;
-    Some(Handshake { restart, timestamp: f32::from_le_bytes(ts.try_into().ok()?), cookie })
+    let timestamp = f32::from_le_bytes(r.bytes(4)?.try_into().ok()?);
+    let cookie = r.bytes(20)?;
+    timestamp.is_finite().then_some(Handshake { restart, timestamp, cookie })
 }
 
 pub fn build_handshake(restart: bool, timestamp: f32, cookie: &[u8]) -> Vec<u8> {
@@ -402,11 +402,14 @@ pub fn load_object(r: &mut BitCursor, exporting: bool) -> Option<(u32, String)> 
     if exporting || guid == 1 {
         let flags = r.bits(8)? as u8;
         if flags & 1 != 0 {
-            let (_, outer) = load_object(r, exporting)?;
+            let (outer_guid, outer) = load_object(r, exporting)?;
             let name = read_fstring(r)?;
             if flags & 4 != 0 {
                 r.bits(32)?;
             }
+            // An outer the client names only by a guid the server gave it (a level the server exported) is kept as `#guid`, so the
+            // path can still be resolved (`Conn::resolve_path`).
+            let outer = if outer.is_empty() && outer_guid > 1 { format!("#{outer_guid}") } else { outer };
             let path = if outer.is_empty() { name } else { format!("{outer}.{name}") };
             return Some((guid, path));
         }
@@ -453,6 +456,10 @@ pub struct Shot {
     pub from: (f32, f32, f32),
     pub actor: u32,
     pub actor_path: String,
+    /// The hit surface's normal (`FHitResult.Normal`, three 16-bit fixed components); zero when not decoded.
+    pub normal: (f32, f32, f32),
+    /// The hit's physical material, as the client names it (a weak spot's is `WeakSpot_Wood`, `_Stone` or `_Metal`).
+    pub material: String,
     /// How many target data entries the batch carried (a shotgun sends one per pellet; the first is the one decoded).
     pub hits: u32,
 }
@@ -485,12 +492,18 @@ pub fn decode_shot(params: &[bool]) -> Option<Shot> {
 pub fn decode_target_data_rpc(params: &[bool]) -> Option<Shot> {
     let mut r = BitCursor::new(params);
     let handle = if r.bit()? { r.bits(32)? as u32 as i32 } else { 0 };
-    if r.bit()? && r.bit()? {
-        let has_base = r.bit()?;
-        r.bits(16)?;
-        if has_base {
+    // AbilityOriginalPredictionKey: its "not default" bit, then FPredictionKey's own (valid, has base, current int16, base int16)
+    // and one more bit, as in the batch; without that bit every real pickaxe hit read as "not a hit" (a dump of real swings on a
+    // house wall: valid, no base, current 2, then 0, then the target data's "not default" bit, one target, its struct by path).
+    if r.bit()? {
+        if r.bit()? {
+            let has_base = r.bit()?;
             r.bits(16)?;
+            if has_base {
+                r.bits(16)?;
+            }
         }
+        r.bit()?;
     }
     if !r.bit()? {
         return None;
@@ -513,7 +526,9 @@ fn read_target_hit(r: &mut BitCursor, handle: i32) -> Option<Shot> {
     r.bits(32)?; // time
     let quantized = |r: &mut BitCursor| -> Option<(f32, f32, f32)> { r.vector(1.0, 20) };
     let hit_at = quantized(&mut r)?;
-    r.bits(48)?; // normal
+    // `SerializeFixedVector<1, 16>`: each component as (value * 32767 + 32768) in 16 bits.
+    let mut fixed = || -> Option<f32> { Some((r.bits(16)? as f32 - 32768.0) / 32767.0) };
+    let normal = (fixed()?, fixed()?, fixed()?);
     if flags & 4 == 0 {
         quantized(&mut r)?; // impact point
     }
@@ -528,9 +543,9 @@ fn read_target_hit(r: &mut BitCursor, handle: i32) -> Option<Shot> {
     if flags & 16 == 0 {
         r.bits(32)?; // item
     }
-    load_object(&mut r, false)?; // physical material
+    let (_, material) = load_object(&mut r, false)?; // physical material
     let (actor, actor_path) = load_object(&mut r, false)?;
-    Some(Shot { handle, hit_at, from, actor, actor_path, hits: count as u32 })
+    Some(Shot { handle, hit_at, from, actor, actor_path, normal, material, hits: count as u32 })
 }
 
 /// The ability system's RPCs by net index (1.8.1, from the client's class net cache).
@@ -682,9 +697,34 @@ pub fn rpc_call(bits: &[bool], max_index: u32) -> Option<(u32, Vec<bool>)> {
     Some((field, params))
 }
 
-/// `ServerMove` / `ServerMoveNoBase` (Pawn fields 29 and 33 of 106): the client's position. Parameters, each behind a
-/// "not the default" bit: TimeStamp (f32), InAccel (Vector10), ClientLoc (Vector100).
-/// The time stamp a `ServerMove*` RPC starts with (its first parameter, a float behind its "not default" bit).
+fn split_actor_rpc_bunch(bunch: &InBunch, max_index: u32) -> Option<Vec<InBunch>> {
+    if bunch.control || bunch.open || bunch.close || bunch.exports || bunch.partial {
+        return None;
+    }
+    let mut cursor = BitCursor::new(&bunch.data);
+    let mut calls = Vec::new();
+    while cursor.remaining() > 0 {
+        if cursor.bit()? || !cursor.bit()? {
+            return None;
+        }
+        let payload_size = cursor.packed()? as usize;
+        let payload = cursor.take(payload_size)?;
+        let mut fields = BitCursor::new(&payload);
+        while fields.remaining() > 0 {
+            let field = fields.int(max_index + 1)?;
+            let size = fields.packed()? as usize;
+            let parameters = fields.take(size)?;
+            let mut writer = BitWriter::default();
+            for bit in parameters {
+                writer.bit(bit);
+            }
+            let data = rpc_bunch(bunch.sequence, bunch.channel, field, max_index, &writer).data;
+            calls.push(InBunch { data: (0..data.len_bits()).map(|index| data.bit_at(index)).collect(), ..bunch.clone() });
+        }
+    }
+    (calls.len() > 1).then_some(calls)
+}
+
 pub fn server_move_timestamp(params: &[bool]) -> Option<f32> {
     let mut r = BitCursor::new(params);
     if !r.bit()? {
@@ -707,9 +747,9 @@ pub fn server_move_location(params: &[bool]) -> Option<(f32, f32, f32)> {
     r.vector(100.0, 30)
 }
 
-/// The view yaw (degrees) a `ServerMove` / `ServerMoveNoBase` carries: after ClientLoc come CompressedMoveFlags (u8), ClientRoll (u8)
-/// and View (u32: the yaw's 16-bit compressed axis in the high half, the pitch in the low half), each behind its "not default" bit.
-pub fn server_move_view_yaw(params: &[bool]) -> Option<f32> {
+/// The view pitch and yaw (degrees) a `ServerMove` / `ServerMoveNoBase` carries: after ClientLoc come CompressedMoveFlags (u8),
+/// ClientRoll (u8) and View (u32: yaw in the high 16 bits, pitch in the low 16), each behind its "not default" bit.
+pub fn server_move_view(params: &[bool]) -> Option<(f32, f32)> {
     let mut r = BitCursor::new(params);
     if r.bit()? {
         r.bits(32)?;
@@ -726,10 +766,38 @@ pub fn server_move_view_yaw(params: &[bool]) -> Option<f32> {
         }
     }
     if !r.bit()? {
-        return Some(0.0);
+        return Some((0.0, 0.0));
     }
     let view = r.bits(32)? as u32;
-    Some((view >> 16) as f32 * 360.0 / 65536.0)
+    let pitch = (view & 0xffff) as f32 * 360.0 / 65536.0;
+    let yaw = (view >> 16) as f32 * 360.0 / 65536.0;
+    Some((pitch, yaw))
+}
+
+/// The view yaw alone (degrees). Prefer [`server_move_view`] when pitch is needed for cross-play.
+pub fn server_move_view_yaw(params: &[bool]) -> Option<f32> {
+    server_move_view(params).map(|(_, yaw)| yaw)
+}
+
+/// The newer of a dual move's two time stamps (its `TimeStamp`, after TimeStamp0, InAccel0, PendingFlags and View0).
+pub fn server_move_dual_timestamp(params: &[bool]) -> Option<f32> {
+    let mut r = BitCursor::new(params);
+    if r.bit()? {
+        r.bits(32)?;
+    }
+    if r.bit()? {
+        r.vector(10.0, 24)?;
+    }
+    if r.bit()? {
+        r.bits(8)?;
+    }
+    if r.bit()? {
+        r.bits(32)?;
+    }
+    if !r.bit()? {
+        return Some(0.0);
+    }
+    Some(f32::from_bits(r.bits(32)? as u32))
 }
 
 /// `ServerMoveDual` / `ServerMoveDualNoBase` (Pawn fields 30 and 32): an old move then the new one. Parameters (each behind a
@@ -781,13 +849,31 @@ pub fn read_fname(r: &mut BitCursor) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).to_string())
 }
 
-/// The emote a chat command names (`/dance`, `/ridethepony`): 1.8.1 has no emote wheel, so these are how emotes are played.
+/// The emote a chat command (`/dance`, `/ridethepony`, `/hoppin dih`, in the lobby) or the emote key (an item definition, `EID_DanceMoves`,
+/// `EID_RideThePony_Athena`, `EID_Hoppin`) names.
 pub fn emote_for(name: &str) -> Option<&'static Asset> {
-    match name.trim_start_matches('/').to_ascii_lowercase().as_str() {
+    let name = name.trim().trim_start_matches('/').trim().to_ascii_lowercase();
+    let name = name.strip_prefix("eid_").unwrap_or(&name);
+    let name = name.strip_suffix("_athena").unwrap_or(name);
+    match name {
         "dance" | "dancemoves" => Some(&EMOTE_DANCE),
         "ridethepony" | "pony" => Some(&EMOTE_PONY),
+        "hoppin" | "hoppindih" | "hoppin dih" => Some(&EMOTE_HOPPIN_DIH),
         _ => None,
     }
+}
+
+/// The emote item a `ServerPlayEmoteItem` names: the client sends the item definition as an object reference with its path (the
+/// server has never told it the item's guid), so the `EID_...` name is in the parameters as text, at any bit offset.
+pub fn emote_item_name(params: &[bool]) -> Option<String> {
+    for shift in 0..8 {
+        let bytes: Vec<u8> = params[shift..].chunks_exact(8).map(|c| c.iter().enumerate().fold(0u8, |b, (i, &bit)| b | ((bit as u8) << i))).collect();
+        if let Some(at) = bytes.windows(4).position(|w| w == b"EID_") {
+            let name: String = bytes[at..].iter().take_while(|b| b.is_ascii_alphanumeric() || **b == b'_').map(|&b| b as char).collect();
+            return Some(name);
+        }
+    }
+    None
 }
 
 /// The account id the game server runs for (the one account the services hold).
@@ -935,8 +1021,17 @@ pub fn split_bunch(b: &OutBunch) -> Vec<(OutBunch, Option<(bool, bool)>)> {
                 next_object += 1;
             }
         }
+        // A part with exports carries nothing else: the client appends a part's data after its exports from the byte the exports
+        // end in (`GetDataPosChecked`, whose alignment check a shipping build leaves out), so content behind exports that end
+        // mid-byte arrives shifted. The engine sends exports in parts of their own too (`AppendExportBunches`).
         let left = content.len() - next_bit;
-        let take = if next_object == objects.len() && left <= room { left } else { (room / 8 * 8).min(left / 8 * 8) };
+        let take = if !mine.is_empty() {
+            0
+        } else if left <= room {
+            left
+        } else {
+            room / 8 * 8
+        };
         pieces.push((mine, next_bit..next_bit + take));
         next_bit += take;
     }
@@ -1023,6 +1118,51 @@ pub fn build_packet(id: u32, acks: &[u32], bunches: &[(u32, Vec<u8>)]) -> Vec<u8
         })
         .collect();
     build_packet_with(id, acks, &out)
+}
+
+/// The most bits one server packet carries: the client reads at most 1024 bytes of a datagram and drops the rest, so the bunches past
+/// that were lost, and the reliable ones after them on their channel then waited forever ("Too many reliable messages queued up").
+pub const PACKET_BITS: usize = 7_900;
+/// A bunch header's bits at most (ack bit, control/open/close/dormant, paused, reliable, channel, exports, must-map, partial and its two
+/// flags, sequence, type, size).
+const BUNCH_HEADER_BITS: usize = 56;
+/// An unacknowledged reliable bunch goes again after this long (an implied loss, a later packet acknowledged first, sends it at once).
+const RESEND_AFTER: std::time::Duration = std::time::Duration::from_millis(600);
+/// At most this many reliable bunches wait for an acknowledgement; past it (a client that has stopped answering) the oldest are dropped.
+const MAX_UNACKED: usize = 20_000;
+/// Soft window for newly sent reliable bunches. Past this, further actor bunches wait in [`Conn::pending_out`] until
+/// acks free slots. The bus floor-loot dump (~1300 pickups) used to push `unacked` to 1536 in one tick and starve ServerMove.
+const SOFT_UNACKED: usize = 256;
+/// When already at [`SOFT_UNACKED`], still ship up to this many fresh same-tick bunches (bus / pawn) so they are not stuck
+/// behind held loot. A bulk flood larger than this is paced like anything else.
+const FRESH_PRIORITY: usize = 16;
+
+/// A reliable bunch sent and waiting for the client to acknowledge its packet (`UChannel::OutRec`): the engine sends every
+/// reliable bunch again until it is acknowledged, and a client that never gets one holds every later bunch on that channel. Over
+/// the internet a few packets are always lost, so without this an online match stalled: the pawn never arrived, or stopped moving.
+#[derive(Clone)]
+struct Unacked {
+    packet: u32,
+    sent: std::time::Instant,
+    bunch: OutBunch,
+    part: Option<(bool, bool)>,
+    /// Times it has gone again: each wait is twice the last (up to [`RESEND_MAX`]), so a client busy loading the map is not flooded.
+    tries: u32,
+}
+
+/// The longest wait before an unacknowledged bunch goes again.
+const RESEND_MAX: std::time::Duration = std::time::Duration::from_secs(5);
+
+impl Unacked {
+    fn overdue(&self) -> bool {
+        self.sent.elapsed() >= (RESEND_AFTER * 2u32.pow(self.tries.min(4))).min(RESEND_MAX)
+    }
+}
+
+/// Whether packet id `a` was sent before `b` (ids wrap at [`MAX_PACKET_ID`]).
+fn packet_before(a: u32, b: u32) -> bool {
+    let d = (b + MAX_PACKET_ID - a) % MAX_PACKET_ID;
+    d != 0 && d < MAX_PACKET_ID / 2
 }
 
 /// `FArchive::SerializeIntPacked`: seven bits at a time, low first, the low bit of each byte meaning more.
@@ -1123,13 +1263,21 @@ const RELOAD_ABILITY_INSTANCE: u32 = 46;
 const RIFLE_MAGAZINE: i32 = 30;
 const RIFLE_RELOAD_SECONDS: f32 = 2.2;
 
-/// The starter rifle: on in a match with bots (Retrora's Fortnite settings), or forced by `RETRORA_GS_LOADOUT=1` / `=0`.
+/// An armed match (weapons that fire: the ability system, the pickaxe handed to the pawn): on in a match with bots (Retrora's
+/// Fortnite settings), or forced by `RETRORA_GS_LOADOUT=1` / `=0`.
 fn loadout() -> bool {
     match std::env::var("RETRORA_GS_LOADOUT").as_deref() {
         Ok("1") => true,
         Ok("0") => false,
         _ => super::gameplay::bots().enabled,
     }
+}
+
+/// The starter rifle and its ammo in the inventory from the start. Off: as in the real game a player has only the pickaxe on the
+/// starter island and lands with nothing else (the owner, 2026-10-23: "we shouldnt land with weapons"); weapons come from the floor
+/// loot. `RETRORA_GS_LOADOUT=1` (test runs) gives it again.
+fn starter_rifle() -> bool {
+    std::env::var("RETRORA_GS_LOADOUT").as_deref() == Ok("1")
 }
 
 /// The PlayerState's ability system (what makes weapons fire): on with the loadout, or by `RETRORA_GS_ASC=1` / `=0`.
@@ -1199,8 +1347,16 @@ pub struct MapActor {
 
 /// The map's placed actors of one kind (`foundation`, `chest`, `floorloot`, `ammobox`, `playerstart`).
 pub fn map_actors(kind: &str) -> Vec<MapActor> {
-    const TABLE: &str = include_str!("../../data/map-actors-1.8.1.json");
-    let doc: serde_json::Value = serde_json::from_str(TABLE).unwrap_or(serde_json::Value::Null);
+    map_actors_for("1.8.1", kind)
+}
+
+/// The placed actors of `build` (`"1.8.1"` Athena or `"28.01"` Helios) of one kind.
+pub fn map_actors_for(build: &str, kind: &str) -> Vec<MapActor> {
+    let table = match build {
+        "28.01" => include_str!("../../data/map-actors-28.01.json"),
+        _ => include_str!("../../data/map-actors-1.8.1.json"),
+    };
+    let doc: serde_json::Value = serde_json::from_str(table).unwrap_or(serde_json::Value::Null);
     let Some(list) = doc["actors"].as_array() else { return vec![] };
     list.iter()
         .filter(|a| a["kind"].as_str() == Some(kind))
@@ -1385,6 +1541,8 @@ const PICKAXE_ABILITY_INSTANCE: u32 = 48;
 const PICKAXE_ACTOR: u32 = 18;
 /// Damage of one pickaxe hit on a player or bot.
 const PICKAXE_DAMAGE: f32 = 20.0;
+/// What a pickaxe swing does to a building piece: the game's own 50 (it does 20 to a player).
+const PICKAXE_BUILDING_DAMAGE: f32 = 50.0;
 
 /// The building materials (resource items), as the HUD's wood / stone / metal counters read them from the inventory.
 pub const WOOD: Asset = Asset { pkg_guid: 461, pkg: "/Game/Items/ResourcePickups/WoodItemData", guid: 463, name: "WoodItemData" };
@@ -1397,6 +1555,18 @@ pub const BUILD_WALL: Asset = Asset { pkg_guid: 12001, pkg: "/Game/Items/Weapons
 pub const BUILD_FLOOR: Asset = Asset { pkg_guid: 12005, pkg: "/Game/Items/Weapons/BuildingTools/BuildingItemData_Floor", guid: 12007, name: "BuildingItemData_Floor" };
 pub const BUILD_STAIR: Asset = Asset { pkg_guid: 12009, pkg: "/Game/Items/Weapons/BuildingTools/BuildingItemData_Stair_W", guid: 12011, name: "BuildingItemData_Stair_W" };
 pub const BUILD_ROOF: Asset = Asset { pkg_guid: 12013, pkg: "/Game/Items/Weapons/BuildingTools/BuildingItemData_RoofS", guid: 12015, name: "BuildingItemData_RoofS" };
+/// Each piece's edit-mode pattern (its item definition's `BuildingMetaData`, guids 12101-12115), which the building tool carries as
+/// `DefaultMetadata` (FortWeap_BuildingTool rep index 23: the weapon's handles, ItemEntryGuid as four, put it at 32). The client looks
+/// the piece's class up from it (rva 0x9428b0 -> 0x83ce10, `CurrentBuildableClass`); without it there is no preview and no placing.
+pub const BUILD_METADATA: [Asset; 4] = [
+    Asset { pkg_guid: 12101, pkg: "/Game/Building/EditModePatterns/Wall/EMP_Wall_Solid", guid: 12103, name: "EMP_Wall_Solid" },
+    Asset { pkg_guid: 12105, pkg: "/Game/Building/EditModePatterns/Floor/EMP_Floor_Floor", guid: 12107, name: "EMP_Floor_Floor" },
+    Asset { pkg_guid: 12109, pkg: "/Game/Building/EditModePatterns/Stair/EMP_Stair_StairW", guid: 12111, name: "EMP_Stair_StairW" },
+    Asset { pkg_guid: 12113, pkg: "/Game/Building/EditModePatterns/Roof/EMP_Roof_RoofC", guid: 12115, name: "EMP_Roof_RoofC" },
+];
+pub const BUILD_TOOL_METADATA_HANDLE: u32 = 32;
+/// The edit tool's `EditActor` (FortWeap_EditingTool rep 23, the same place in the layout as the building tool's metadata).
+pub const EDIT_TOOL_ACTOR_HANDLE: u32 = 32;
 pub const EDIT_TOOL: Asset = Asset { pkg_guid: 12017, pkg: "/Game/Items/Weapons/BuildingTools/EditTool", guid: 12019, name: "EditTool" };
 /// The pieces in quick bar order, then the edit tool (in the inventory, on no bar).
 pub const BUILD_ITEMS: [&Asset; 5] = [&BUILD_WALL, &BUILD_FLOOR, &BUILD_STAIR, &BUILD_ROOF, &EDIT_TOOL];
@@ -1407,11 +1577,33 @@ fn build_item_guid(k: usize) -> [u32; 4] {
     [b, b + 1, b + 2, b + 3]
 }
 
-/// Building is opt-in (`RETRORA_GS_BUILD=1`) for now: its join-time inventory update (five build items, ~1.6 KB) has to go in
-/// partial bunches, and the client still rejects one of those (ReadContentBlockHeader FAILED on channel 6, a10), which then
-/// stalls every later inventory update - looting included.
+/// Building is on (`RETRORA_GS_BUILD=0` turns it off). Its join-time inventory update (five build items, ~1.6 KB) goes in partial
+/// bunches, which the client rejected (ReadContentBlockHeader FAILED on channel 6, then it left the match) until parts carrying
+/// exports carried nothing else (`split_bunch`).
 fn building() -> bool {
-    std::env::var("RETRORA_GS_BUILD").as_deref() == Ok("1")
+    std::env::var("RETRORA_GS_BUILD").as_deref() != Ok("0")
+}
+
+/// Which Season 1 daily challenge an elimination with this gun counts for, by its WID: assault rifles, pistols, shotguns, SMGs and
+/// sniper rifles. Season 1 files its SMGs under pistols (`Pistol_AutoHeavy` the SMG, `Pistol_Scavenger` the suppressed one); the
+/// minigun (`Pistol_Gatling`), the zapper and the launchers count for no weapon daily.
+fn gun_daily_stat(wid: &str) -> Option<&'static str> {
+    let w = wid.to_ascii_lowercase();
+    if w.contains("_assault_") {
+        Some("killingblow_athena_player_assault")
+    } else if w.contains("_pistol_autoheavy") || w.contains("_pistol_scavenger") {
+        Some("killingblow_athena_player_smg")
+    } else if w.contains("_pistol_gatling") || w.contains("_pistol_zapper") {
+        None
+    } else if w.contains("_pistol_") {
+        Some("killingblow_athena_player_pistol")
+    } else if w.contains("_shotgun_") {
+        Some("killingblow_athena_player_shotgun")
+    } else if w.contains("_sniper_") {
+        Some("killingblow_athena_player_sniper")
+    } else {
+        None
+    }
 }
 
 /// The pickaxe's WeaponDef (its fire ability is the melee ability), from the weapon catalog.
@@ -1426,16 +1618,353 @@ fn harvest_of(path: &str) -> Option<(&'static Asset, i32)> {
     if name.is_empty() || name.contains("landscape") {
         return None;
     }
-    if ["car", "truck", "metal", "container", "vending", "dumpster"].iter().any(|k| name.contains(k)) {
+    // A name that says wood outright is wood, whatever else it holds (`WoodHouse_Railing`, `BP_FORT_Logcabin_Railing`).
+    if ["wood", "logcabin", "picket", "rural_house"].iter().any(|k| name.contains(k)) {
+        return Some((&WOOD, 6));
+    }
+    // **Metal fences and railings are metal** (the owner, 2026-10-31: "fences give me wood"). "fence" matched the wood list first,
+    // so `Fence_Chainlink_A01_BarbedWire`, `Fence_Iron`, guard rails and catwalk railings all gave wood.
+    if ["car", "truck", "metal", "container", "vending", "dumpster", "chainlink", "iron", "barbed", "spikewire", "guardrail", "railing", "girder", "streetlight", "rusty"]
+        .iter()
+        .any(|k| name.contains(k))
+    {
         return Some((&METAL, 4));
     }
-    if ["rock", "stone", "brick", "boulder"].iter().any(|k| name.contains(k)) {
+    if ["rock", "stone", "brick", "boulder", "concrete", "cinder", "blockwall"].iter().any(|k| name.contains(k)) {
         return Some((&STONE, 5));
     }
     if ["tree", "wood", "fence", "pallet", "plank", "log", "stump", "bush"].iter().any(|k| name.contains(k)) {
         return Some((&WOOD, 6));
     }
     Some((&WOOD, 3))
+}
+
+/// A level-placed actor's path as the client names it (`package.world.PersistentLevel.name`), split into (package, world, name).
+fn prop_path(path: &str) -> Option<(String, String, String)> {
+    let parts: Vec<&str> = path.split('.').collect();
+    match parts[..] {
+        [package, world, "PersistentLevel", name] if package.starts_with('/') && !name.is_empty() => Some((package.to_string(), world.to_string(), name.to_string())),
+        _ => None,
+    }
+}
+
+/// Whether a hit level actor is a prop that breaks: not the ground, a building foundation (that would unload its building), a volume,
+/// or a chest or ammo box (unbreakable in Season 1, and already open on a channel of its own).
+fn breakable_prop(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    !["landscape", "foundation", "volume", "lf_", "skydome", "water", "chest", "ammo"].iter().any(|k| low.contains(k))
+}
+
+/// A placed prop's real 1.8.1 health: its row of `AttributesBuildingProps` (by its `AttributeInitKey`), from
+/// `data/prop-health-1.8.1.json` (made by `webport/examples/prophealth.rs`), keyed by the level's template package and the actor's
+/// name. A building instance's package (`/Temp/Game/.../Athena_SUB_3x3_House_g_216`) is looked up as its template
+/// (`/game/.../athena_sub_3x3_house_g`). `None` for a prop the table does not have.
+fn real_prop_health(package: &str, name: &str) -> Option<f32> {
+    static TABLE: std::sync::OnceLock<std::collections::HashMap<String, std::collections::HashMap<String, f32>>> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let json: serde_json::Value = serde_json::from_str(include_str!("../../data/prop-health-1.8.1.json")).unwrap_or_default();
+        let mut out = std::collections::HashMap::new();
+        for (level, actors) in json["levels"].as_object().into_iter().flatten() {
+            let actors: std::collections::HashMap<String, f32> = actors.as_object().into_iter().flatten().filter_map(|(a, h)| Some((a.clone(), h.as_f64()? as f32))).collect();
+            out.insert(level.clone(), actors);
+        }
+        out
+    });
+    let low = package.to_ascii_lowercase();
+    let low = low.strip_prefix("/temp").unwrap_or(&low);
+    let template = match low.rsplit_once('_') {
+        Some((head, number)) if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) && !table.contains_key(low) => head,
+        _ => low,
+    };
+    table.get(template)?.get(name).copied()
+}
+
+/// A placed prop's real 1.8.1 rules beyond its health: what a pickaxe hit gives (`Some(None)`: its `ResourceType` is None, so
+/// nothing) and whether it can be damaged at all (`bCanBeDamaged`; the map makes some walls, fences and buses unbreakable). From
+/// `data/prop-rules-1.8.1.json` (made by `tools/prop-rules` from the paks: each prop or its class chain), keyed like
+/// [`real_prop_health`]. `None` for a prop the table does not have, which then falls back to its name ([`harvest_of`]). The owner,
+/// 2026-10-31: "make sure when you break something it gives you the right material". The same mesh can carry a different material
+/// in another building (`SM_Farm_Wall` is wood in one barn and stone in another), so a name alone cannot be right everywhere.
+#[derive(Clone, Copy, Default)]
+struct PropRule {
+    material: Option<Option<&'static Asset>>,
+    damageable: Option<bool>,
+}
+
+fn real_prop_rule(package: &str, name: &str) -> Option<PropRule> {
+    static TABLE: std::sync::OnceLock<std::collections::HashMap<String, std::collections::HashMap<String, PropRule>>> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let json: serde_json::Value = serde_json::from_str(include_str!("../../data/prop-rules-1.8.1.json")).unwrap_or_default();
+        let mut out = std::collections::HashMap::new();
+        for (level, actors) in json["levels"].as_object().into_iter().flatten() {
+            let actors: std::collections::HashMap<String, PropRule> = actors
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(actor, rule)| {
+                    let material = rule["material"].as_str().and_then(|m| match m {
+                        "wood" => Some(Some(&WOOD)),
+                        "stone" => Some(Some(&STONE)),
+                        "metal" => Some(Some(&METAL)),
+                        "none" => Some(None),
+                        _ => None,
+                    });
+                    (actor.clone(), PropRule { material, damageable: rule["damageable"].as_bool() })
+                })
+                .collect();
+            out.insert(level.clone(), actors);
+        }
+        out
+    });
+    let low = package.to_ascii_lowercase();
+    let low = low.strip_prefix("/temp").unwrap_or(&low);
+    let template = match low.rsplit_once('_') {
+        Some((head, number)) if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) && !table.contains_key(low) => head,
+        _ => low,
+    };
+    table.get(template)?.get(name).copied()
+}
+
+/// How much one pickaxe hit gives of a material (`harvest_of`'s amounts for a named prop).
+fn harvest_amount(material: &Asset) -> i32 {
+    if std::ptr::eq(material, &METAL) {
+        4
+    } else if std::ptr::eq(material, &STONE) {
+        5
+    } else {
+        6
+    }
+}
+
+/// What a pickaxe hit on `path` gives: the prop's real material when the 1.8.1 table has it, else a guess from its name. `None`:
+/// nothing (the landscape, a prop whose ResourceType is None, or one the map made unbreakable).
+fn harvest_for(path: &str) -> Option<(&'static Asset, i32)> {
+    if let Some((package, _, name)) = prop_path(path) {
+        if let Some(rule) = real_prop_rule(&package, &name) {
+            if rule.damageable == Some(false) {
+                return None;
+            }
+            if let Some(material) = rule.material {
+                return material.map(|m| (m, harvest_amount(m)));
+            }
+        }
+    }
+    harvest_of(path)
+}
+
+/// A prop's health against the pickaxe (50 a swing) when the real table does not have it: trees and rocks take several swings, cars
+/// and metal the most, small props a couple.
+fn prop_health_of(name: &str) -> f32 {
+    let low = name.to_ascii_lowercase();
+    if ["car", "truck", "vending", "dumpster", "container"].iter().any(|k| low.contains(k)) {
+        400.0
+    } else if ["rock", "boulder", "stone"].iter().any(|k| low.contains(k)) {
+        300.0
+    } else if low.contains("tree") {
+        250.0
+    } else if ["wall", "floor", "stair", "roof", "door"].iter().any(|k| low.contains(k)) {
+        200.0
+    } else {
+        100.0
+    }
+}
+
+/// Broken props' channels (from 7000) and static guids (odd, from 60001: clear of the foundations' 5001+, the catalog's 7001+ and the
+/// pieces' 13001+).
+const PROP_CHANNEL: u32 = 7000;
+const PROP_GUID: u32 = 60001;
+
+/// The harvesting weak spot (the blue circle): `/Game/Effects/Fort_Effects/BluePrints/WeakPointEffect/WeakSpot`, an actor the server
+/// places on the prop being harvested. Its capsule (radius 30) carries the `WeakSpot_*` physical material, so a swing that lands on it
+/// hits the weak spot instead of the prop. The blueprint plays the rest: its spawn sound, the crack sound that rises a level with each
+/// weak spot hit (`SoundCrack_Level_01`-`09`) and the crack line from the last weak spot to the next (`ConnectTheDots`).
+pub const WEAK_SPOT: Arch = Arch { pkg_guid: 16301, pkg: "/Game/Effects/Fort_Effects/BluePrints/WeakPointEffect/WeakSpot", guid: 16303, name: "Default__WeakSpot_C" };
+/// Weak spots' channels (7950-7989) and dynamic guids (even, from 70000).
+const WEAK_SPOT_CHANNEL: u32 = 7950;
+const WEAK_SPOT_GUID: u32 = 70000;
+/// A harvested prop's health: `BuildingActor.BuildingAttributeSet` (handle 22), a `UFortBuildingActorSet` the server makes (a dynamic
+/// sub-object of the prop's channel, guids even from 400000). The set is a `FortHealthSet`: each attribute is six handles in the client's
+/// layout (read from the helper's class dump), Health BaseValue 1 / CurrentValue 2, MaxHealth 7 / 8.
+/// With the set alone the client's building health bar (`BuildingInfoIndicator`) shows the health only when the prop comes into focus:
+/// the building binds its `OnBuildingHealthChanged` (rva 0x44bf90, from `OnRep_BuildingAttributeSet` / `OnRep_AbilitySystemComponent`)
+/// only once it has both the set and its `AbilitySystemComponent` (handle 23, a `UFortAbilitySystemComponent`, guids from 500000).
+pub const BUILDING_ATTRIBUTE_SET_HANDLE: u32 = 22;
+pub const BUILDING_ABILITY_SYSTEM_HANDLE: u32 = 23;
+pub const BUILDING_ATTRIBUTE_SET_CLASS: Asset = Asset { pkg_guid: 11, pkg: "/Script/FortniteGame", guid: 16351, name: "FortBuildingActorSet" };
+pub const BUILDING_ABILITY_SYSTEM_CLASS: Asset = Asset { pkg_guid: 11, pkg: "/Script/FortniteGame", guid: 16353, name: "FortAbilitySystemComponent" };
+const PROP_HEALTH_SET_GUID: u32 = 400_000;
+const PROP_ABILITY_SYSTEM_GUID: u32 = 500_000;
+
+/// Property updates for a dynamic sub-object the client already made (its guid resolves, so the header says "stably named" and no class
+/// follows).
+pub fn dynamic_subobject_update_bunch(sequence: u32, channel: u32, guid: u32, props: &[(u32, BitWriter)]) -> OutBunch {
+    let mut block = BitWriter::default();
+    block.bit(false); // checksum
+    for (handle, value) in props {
+        packed(&mut block, *handle);
+        block.append(value);
+    }
+    packed(&mut block, 0);
+    let mut d = BitWriter::default();
+    d.bit(true); // bHasRepLayout
+    d.bit(false); // bIsActor
+    packed(&mut d, guid);
+    d.bit(true); // bStablyNamed: already made
+    packed(&mut d, block.len_bits() as u32);
+    d.append(&block);
+    OutBunch { channel, open: false, close: false, must_map: false, exports: false, sequence, chtype: 2, data: d }
+}
+
+/// A health set's Health and MaxHealth (base and current values).
+pub fn health_set_props(health: f32, max: f32) -> Vec<(u32, BitWriter)> {
+    vec![(1, float(health)), (2, float(health)), (7, float(max)), (8, float(max))]
+}
+/// The weak spot blueprint's own sounds (`Default__WeakSpot_C`): `SpawnSound` as one appears, and `SoundCrack_Level_01`-`09`, one level
+/// higher with each weak spot hit in a row. The server plays them at the weak spot (`ClientPlaySoundAtLocation`, PlayerController
+/// field 33), which is also what tells the helper (`helper/src/lib.rs`, "Weak spots") where to start the weak spot's effects.
+pub const WEAK_SPOT_SPAWN_SOUND: Asset = Asset { pkg_guid: 16305, pkg: "/Game/Sounds/Fort_GamePlay_Sounds/Demolition/Crack_Spawn_Cue", guid: 16307, name: "Crack_Spawn_Cue" };
+pub const WEAK_SPOT_CRACK_SOUNDS: [Asset; 9] = [
+    Asset { pkg_guid: 16311, pkg: "/Game/Sounds/Fort_UI_Sounds/Gameplay/Sound_Crack_Level_01_Cue", guid: 16313, name: "Sound_Crack_Level_01_Cue" },
+    Asset { pkg_guid: 16315, pkg: "/Game/Sounds/Fort_UI_Sounds/Gameplay/Sound_Crack_Level_02_Cue", guid: 16317, name: "Sound_Crack_Level_02_Cue" },
+    Asset { pkg_guid: 16319, pkg: "/Game/Sounds/Fort_UI_Sounds/Gameplay/Sound_Crack_Level_03_Cue", guid: 16321, name: "Sound_Crack_Level_03_Cue" },
+    Asset { pkg_guid: 16323, pkg: "/Game/Sounds/Fort_UI_Sounds/Gameplay/Sound_Crack_Level_04_Cue", guid: 16325, name: "Sound_Crack_Level_04_Cue" },
+    Asset { pkg_guid: 16327, pkg: "/Game/Sounds/Fort_UI_Sounds/Gameplay/Sound_Crack_Level_05_Cue", guid: 16329, name: "Sound_Crack_Level_05_Cue" },
+    Asset { pkg_guid: 16331, pkg: "/Game/Sounds/Fort_UI_Sounds/Gameplay/Sound_Crack_Level_06_Cue", guid: 16333, name: "Sound_Crack_Level_06_Cue" },
+    Asset { pkg_guid: 16335, pkg: "/Game/Sounds/Fort_UI_Sounds/Gameplay/Sound_Crack_Level_07_Cue", guid: 16337, name: "Sound_Crack_Level_07_Cue" },
+    Asset { pkg_guid: 16339, pkg: "/Game/Sounds/Fort_UI_Sounds/Gameplay/Sound_Crack_Level_08_Cue", guid: 16341, name: "Sound_Crack_Level_08_Cue" },
+    Asset { pkg_guid: 16343, pkg: "/Game/Sounds/Fort_UI_Sounds/Gameplay/Sound_Crack_Level_09_Cue", guid: 16345, name: "Sound_Crack_Level_09_Cue" },
+];
+/// A swing that lands this close to the weak spot's centre hits it (its capsule's radius is 30).
+const WEAK_SPOT_REACH: f32 = 35.0;
+
+/// `ClientPlaySoundAtLocation(Sound, Location, VolumeMultiplier, PitchMultiplier)` (PlayerController field 33 of 252): the sound, the
+/// place as three floats (an FVector parameter is three raw floats), default volume and pitch.
+pub fn client_play_sound_at(sequence: u32, sound: &Asset, at: (f32, f32, f32)) -> OutBunch {
+    let mut p = BitWriter::default();
+    p.bit(true);
+    packed(&mut p, sound.guid);
+    p.bit(true);
+    for v in [at.0, at.1, at.2] {
+        p.bits(v.to_bits() as u64, 32);
+    }
+    p.bit(false);
+    p.bit(false);
+    rpc_bunch_assets(sequence, 2, &[sound], 33, 252, &p)
+}
+
+/// `ClientReportDamagedResourceBuilding(BuildingSMActor, PotentialResourceType, PotentialResourceCount, bDestroyed, bJustHitWeakspot)`
+/// (FortPlayerController field 122 of 252): the client's harvesting feedback (the "+3" of the material, the weak spot hit). An RPC's
+/// parameters each carry a "not the default" bit except bools, which are just their bit; `EFortResourceType` (Wood, Stone, Metal,
+/// Permanite, None, _MAX) is 3 bits.
+pub fn client_report_damaged_resource(sequence: u32, prop_guid: u32, resource: u32, count: i32, destroyed: bool, weak_spot: bool) -> OutBunch {
+    let mut p = BitWriter::default();
+    p.bit(true);
+    packed(&mut p, prop_guid);
+    p.bit(resource != 0);
+    if resource != 0 {
+        p.bits(resource as u64, 3);
+    }
+    p.bit(count != 0);
+    if count != 0 {
+        p.bits(count as u32 as u64, 32);
+    }
+    p.bit(destroyed);
+    p.bit(weak_spot);
+    rpc_bunch(sequence, 2, 122, 252, &p)
+}
+
+/// A harvested material's `EFortResourceType` value.
+pub fn resource_index(material: &Asset) -> u32 {
+    if material.guid == STONE.guid {
+        1
+    } else if material.guid == METAL.guid {
+        2
+    } else {
+        0
+    }
+}
+
+/// A swing on the weak spot does twice the pickaxe's damage.
+const WEAK_SPOT_DAMAGE_SCALE: f32 = 2.0;
+/// A weak spot nobody hits for this long goes away (the next hit on the prop makes a new one).
+const WEAK_SPOT_TIMEOUT: f32 = 6.0;
+
+/// Where the next weak spot goes: on the hit surface (`normal`), 30-70 units from `near` in a direction picked by `roll`, a little out
+/// from the surface so its circle is not inside it. A wall's spot moves sideways and up or down; a floor's moves across it.
+pub fn weak_spot_place(near: (f32, f32, f32), normal: (f32, f32, f32), roll: u64) -> (f32, f32, f32) {
+    let n = {
+        let len = (normal.0 * normal.0 + normal.1 * normal.1 + normal.2 * normal.2).sqrt();
+        if len > 0.1 { (normal.0 / len, normal.1 / len, normal.2 / len) } else { (1.0, 0.0, 0.0) }
+    };
+    // Two directions along the surface: one level (perpendicular to the normal and to up), one up the surface.
+    let up = if n.2.abs() > 0.9 { (1.0, 0.0, 0.0) } else { (0.0, 0.0, 1.0) };
+    let cross = |a: (f32, f32, f32), b: (f32, f32, f32)| (a.1 * b.2 - a.2 * b.1, a.2 * b.0 - a.0 * b.2, a.0 * b.1 - a.1 * b.0);
+    let norm = |v: (f32, f32, f32)| {
+        let l = (v.0 * v.0 + v.1 * v.1 + v.2 * v.2).sqrt().max(1e-6);
+        (v.0 / l, v.1 / l, v.2 / l)
+    };
+    let side = norm(cross(up, n));
+    let along = norm(cross(n, side));
+    let angle = (roll % 360) as f32 * std::f32::consts::PI / 180.0;
+    let distance = 30.0 + ((roll / 360) % 41) as f32;
+    let (c, s) = (angle.cos() * distance, angle.sin() * distance);
+    (
+        near.0 + side.0 * c + along.0 * s + n.0 * 2.0,
+        near.1 + side.1 * c + along.1 * s + n.1 * 2.0,
+        near.2 + side.2 * c + along.2 * s + n.2 * 2.0,
+    )
+}
+
+/// Below this the pawn is out of the world (the island's lowest ground is a little under 0, the sea floor far above this).
+const KILL_HEIGHT: f32 = -3_000.0;
+
+/// Whether falling out of the world kills: once the player has landed from the bus, unless god mode is on or
+/// `RETRORA_GS_NO_FALL_DEATH=1`. Before that the player is put back over the island.
+fn falls_to_death(landed: bool, god: bool) -> bool {
+    landed && !god && std::env::var("RETRORA_GS_NO_FALL_DEATH").as_deref() != Ok("1")
+}
+
+/// Whether a swing that landed at `hit` hit the weak spot centred at `spot`.
+pub fn weak_spot_reached(spot: (f32, f32, f32), hit: (f32, f32, f32)) -> bool {
+    let d = (spot.0 - hit.0, spot.1 - hit.1, spot.2 - hit.2);
+    (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).sqrt() <= WEAK_SPOT_REACH
+}
+
+/// The rotation that turns an actor's forward (+X) out of a surface with this normal: (pitch, yaw) in degrees.
+pub fn facing(normal: (f32, f32, f32)) -> (f32, f32) {
+    let flat = (normal.0 * normal.0 + normal.1 * normal.1).sqrt();
+    (normal.2.atan2(flat).to_degrees(), normal.1.atan2(normal.0).to_degrees())
+}
+
+/// `BuildingSMActor.WeakSpotEffects` (handle 45; rep index 36, notify `OnRep_WeakSpotPositions`): the prop's weak spot actors, as a
+/// replicated dynamic array of weak object references. A dynamic array goes as its element count (16 bits), then each element's own
+/// handle (1-based) and value, then handle 0.
+pub const WEAK_SPOT_EFFECTS_HANDLE: u32 = 45;
+
+pub fn weak_object_array(guids: &[u32]) -> BitWriter {
+    let mut w = BitWriter::default();
+    w.bits(guids.len() as u64, 16);
+    for (i, guid) in guids.iter().enumerate() {
+        packed(&mut w, i as u32 + 1);
+        packed(&mut w, *guid);
+    }
+    packed(&mut w, 0);
+    w
+}
+
+/// The weak spot on the prop the player is harvesting.
+#[derive(Clone, Debug)]
+pub struct WeakSpot {
+    pub channel: u32,
+    pub guid: u32,
+    /// The prop's full path (`package.world.PersistentLevel.name`).
+    pub prop: String,
+    pub at: (f32, f32, f32),
+    pub normal: (f32, f32, f32),
+    /// Seconds into the match it was last hit or made.
+    pub touched: f32,
+    /// Weak spot hits in a row on this prop.
+    pub streak: u32,
 }
 
 /// The PlayerController's ServerAttemptInteract(ReceivingActor, InteractComponent, InteractType): field 145.
@@ -1579,6 +2108,28 @@ struct Placed {
     yaw: f32,
     mirrored: bool,
     health: f32,
+}
+
+/// Which of a grid cell's places a piece takes: its floor, its middle (stairs and roofs), or a wall on one of its edges.
+fn build_slot(class: &str) -> &'static str {
+    let kind = class.splitn(3, '_').nth(2).unwrap_or(class);
+    if kind.starts_with("Floor") {
+        "floor"
+    } else if kind.starts_with("Stair") || kind.starts_with("Roof") {
+        "middle"
+    } else {
+        "wall"
+    }
+}
+
+/// Whether a standing piece already holds the place a new one asks for (the client asks again when its first request seems slow,
+/// and the real game keeps one piece per place): the same spot and slot, and for a wall the same edge (a yaw half a turn apart is
+/// the same edge).
+fn same_build_slot(standing: &Placed, piece: PieceClass, at: (f32, f32, f32), yaw: f32) -> bool {
+    let slot = build_slot(piece.class.name);
+    let near = (standing.at.0 - at.0).abs() < 1.0 && (standing.at.1 - at.1).abs() < 1.0 && (standing.at.2 - at.2).abs() < 1.0;
+    let turn = (standing.yaw - yaw).rem_euclid(180.0);
+    near && build_slot(standing.piece.class.name) == slot && (slot != "wall" || turn < 1.0 || turn > 179.0)
 }
 
 /// A pickup lying in the world (FortPickupAthena): its channel and guid, and the item it holds.
@@ -1780,6 +2331,11 @@ pub fn actor_bunch_at_with(sequence: u32, channel: u32, actor_guid: u32, arch: &
 /// [`actor_bunch_at_with`] with the spawn rotation's yaw as well (a placed building piece faces the way it was built).
 #[allow(clippy::too_many_arguments)]
 pub fn actor_bunch_spawned(sequence: u32, channel: u32, actor_guid: u32, arch: &Arch, player_index: Option<u8>, props: &[(u32, BitWriter)], location: Option<(f32, f32, f32)>, yaw: Option<f32>, extra: &[&Asset]) -> OutBunch {
+    actor_bunch_spawned_rotated(sequence, channel, actor_guid, arch, player_index, props, location, yaw.map(rotator_yaw), extra)
+}
+
+/// [`actor_bunch_spawned`] with any rotation (`rotator`), for an actor that faces a surface.
+pub fn actor_bunch_spawned_rotated(sequence: u32, channel: u32, actor_guid: u32, arch: &Arch, player_index: Option<u8>, props: &[(u32, BitWriter)], location: Option<(f32, f32, f32)>, rotation: Option<BitWriter>, extra: &[&Asset]) -> OutBunch {
     let mut d = BitWriter::default();
     d.bit(false); // bHasRepLayoutExport
     d.bits(1 + extra.len() as u64, 32); // the archetype, then the extra assets
@@ -1805,10 +2361,10 @@ pub fn actor_bunch_spawned(sequence: u32, channel: u32, actor_guid: u32, arch: &
         Some(at) => {
             d.bit(true); // bSerializeLocation
             packed_vector10(&mut d, at);
-            match yaw {
-                Some(y) => {
+            match rotation {
+                Some(r) => {
                     d.bit(true); // bSerializeRotation: FRotator::NetSerialize, three compressed shorts
-                    d.append(&rotator_yaw(y));
+                    d.append(&r);
                 }
                 None => d.bit(false),
             }
@@ -1885,6 +2441,19 @@ pub fn vector3(v: (f32, f32, f32)) -> BitWriter {
 }
 
 /// An `FRotator` (`SerializeCompressed`): per axis a "non-zero" bit, then 16 bits of angle when set. Yaw only.
+/// `FRotator::NetSerialize`: pitch, yaw and roll as compressed shorts, each behind a "not zero" bit.
+pub fn rotator(pitch: f32, yaw: f32, roll: f32) -> BitWriter {
+    let mut w = BitWriter::default();
+    for degrees in [pitch, yaw, roll] {
+        let units = ((degrees / 360.0 * 65536.0).round() as i64 & 0xffff) as u64;
+        w.bit(units != 0);
+        if units != 0 {
+            w.bits(units, 16);
+        }
+    }
+    w
+}
+
 pub fn rotator_yaw(yaw_degrees: f32) -> BitWriter {
     let mut w = BitWriter::default();
     w.bit(false); // pitch
@@ -1963,33 +2532,152 @@ pub const HEAD_PART: Asset = Asset { pkg_guid: 51, pkg: "/Game/Athena/Heroes/Mes
 pub const BODY_PART: Asset = Asset { pkg_guid: 55, pkg: "/Game/Athena/Heroes/Meshes/Bodies/CP_005_Athena_Body", guid: 57, name: "CP_005_Athena_Body" };
 pub const EMOTE_DANCE: Asset = Asset { pkg_guid: 63, pkg: "/Game/Animation/Game/MainPlayer/Montages/Emotes/Emote_DanceMoves", guid: 65, name: "Emote_DanceMoves" };
 pub const EMOTE_PONY: Asset = Asset { pkg_guid: 67, pkg: "/Game/Animation/Game/MainPlayer/Montages/Emotes/Emote_RideThePony", guid: 69, name: "Emote_RideThePony" };
+pub const EMOTE_HOPPIN_DIH: Asset = Asset { pkg_guid: 15_111, pkg: "/Game/Animation/Game/MainPlayer/Montages/Emotes/Emote_HoppinDih", guid: 15_113, name: "Emote_HoppinDih" };
+/// Dance Moves' music. The montage asks for it with a feedback line (`Dance_01` of `Soldier_Male_Feedback`) that nothing plays in
+/// these matches, so the server has the client play one of the original tracks (`ClientPlaySound`, PlayerController field 32), picked
+/// as the browser game and the lobby (`helper` `DANCE_MUSIC`) pick them: soldier half the time, outlander or ninja a quarter each.
+pub const DANCE_MUSIC: [Asset; 3] = [
+    Asset { pkg_guid: 16201, pkg: "/Game/Sounds/Fort_Music/Dance/dance_soldier_03", guid: 16203, name: "dance_soldier_03" },
+    Asset { pkg_guid: 16205, pkg: "/Game/Sounds/Fort_Music/Dance/outlander_dance01", guid: 16207, name: "outlander_dance01" },
+    Asset { pkg_guid: 16209, pkg: "/Game/Sounds/Fort_Music/Dance/ninja_dance_01", guid: 16211, name: "ninja_dance_01" },
+];
+
+/// Which of [`DANCE_MUSIC`] a dance gets, from any number (the server uses the clock).
+pub fn dance_music(roll: u64) -> &'static Asset {
+    &DANCE_MUSIC[match roll % 4 {
+        0 | 1 => 0,
+        2 => 1,
+        _ => 2,
+    }]
+}
+
+/// `ClientPlaySound(Sound, VolumeMultiplier, PitchMultiplier)` (PlayerController field 32 of 252) for `sound`, at the default volume
+/// and pitch (their "not the default" bits clear).
+pub fn client_play_sound(sequence: u32, sound: &Asset) -> OutBunch {
+    let mut p = BitWriter::default();
+    p.bit(true);
+    packed(&mut p, sound.guid);
+    p.bit(false);
+    p.bit(false);
+    rpc_bunch_assets(sequence, 2, &[sound], 32, 252, &p)
+}
 pub const HERO: Asset = Asset { pkg_guid: 71, pkg: "/Game/Athena/Heroes/HID_005_Athena_Commando_M", guid: 73, name: "HID_005_Athena_Commando_M" };
 pub const GLIDER: Asset = Asset { pkg_guid: 47, pkg: "/Game/Athena/Items/Cosmetics/Gliders/DefaultGlider", guid: 49, name: "DefaultGlider" };
 
+fn latest_athena_profile(name: &str) -> Option<serde_json::Value> {
+    let database = crate::open_db().ok()?;
+    let account = crate::db::account_by_name(&database, name).ok().flatten()?;
+    let base = format!("{:032x}", account.id);
+    let modern = format!("{base}@modern");
+    let conn = database.lock().ok()?;
+    let mut best: Option<(String, serde_json::Value)> = None;
+    for key in [base, modern] {
+        let Ok(raw) = conn.query_row(
+            "SELECT body FROM mcp_profiles WHERE account = ?1 AND profile_id = 'athena'",
+            [&key],
+            |row| row.get::<_, String>(0),
+        ) else {
+            continue;
+        };
+        let Ok(profile) = serde_json::from_str::<serde_json::Value>(&raw) else { continue };
+        let updated = profile["updated"].as_str().unwrap_or("").to_string();
+        if best.as_ref().is_none_or(|(prev, _)| updated >= *prev) {
+            best = Some((updated, profile));
+        }
+    }
+    best.map(|(_, profile)| profile)
+}
+
+fn equipped_slot_asset_id(profile: &serde_json::Value, stat: &str, prefix: &str) -> Option<String> {
+    let selected = profile["stats"]["attributes"][stat].as_str()?;
+    let template = profile["items"][selected]["templateId"].as_str().unwrap_or(selected);
+    let (kind, id) = template.split_once(':')?;
+    (kind.eq_ignore_ascii_case(prefix) && !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .then(|| id.to_string())
+}
+
 /// The outfit to draw: the one the lobby equipped (`equipped.json`, written by the services) when its parts are known
 /// (`data/skin-parts-1.8.1.json`, made by `tools/skin_parts.py`), else the Recruit. Returns the character item and its part meshes.
-fn outfit() -> (Asset, Vec<Asset>) {
+fn outfit(account: Option<&str>) -> (Asset, Vec<Asset>, Asset) {
+    let equipped = match account {
+        Some(name) => latest_athena_profile(name).and_then(|profile| equipped_character(&profile)),
+        None => super::gameplay::equipped("character"),
+    };
+    equipped.as_deref().and_then(outfit_for)
+        .unwrap_or_else(|| (CHARACTER, vec![HEAD_PART, BODY_PART], HERO))
+}
+
+/// The glider the account equipped in the Locker (its Athena profile's `favorite_glider`), as an asset the pawn's Glider (90) names; the
+/// default glider when there is none. The pawn used to get the default glider whatever the Locker said.
+fn equipped_glider(account: Option<&str>) -> Asset {
+    let id = account.and_then(|name| {
+        let profile = latest_athena_profile(name)?;
+        equipped_slot_asset_id(&profile, "favorite_glider", "AthenaGlider")
+    });
+    match id {
+        Some(id) if id != GLIDER.name => {
+            let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+            println!("[match] glider {id}");
+            Asset { pkg_guid: 15_101, pkg: leak(format!("/Game/Athena/Items/Cosmetics/Gliders/{id}")), guid: 15_103, name: leak(id) }
+        }
+        _ => GLIDER,
+    }
+}
+
+/// The pickaxe the account equipped in the Locker (its Athena profile's `favorite_pickaxe`), as an asset the pawn's Pickaxe (91) names; the
+/// default pickaxe when there is none.
+fn equipped_pickaxe(account: Option<&str>) -> Asset {
+    let id = account.and_then(|name| {
+        let profile = latest_athena_profile(name)?;
+        equipped_slot_asset_id(&profile, "favorite_pickaxe", "AthenaPickaxe")
+    });
+    match id {
+        Some(id) if id != COSMETIC_PICKAXE.name => {
+            let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+            println!("[match] pickaxe {id}");
+            Asset { pkg_guid: 15_105, pkg: leak(format!("/Game/Athena/Items/Cosmetics/Pickaxes/{id}")), guid: 15_107, name: leak(id) }
+        }
+        _ => COSMETIC_PICKAXE,
+    }
+}
+
+fn equipped_character(profile: &serde_json::Value) -> Option<String> {
+    let selected = profile["stats"]["attributes"]["favorite_character"].as_str()?;
+    let template = profile["items"][selected]["templateId"].as_str().unwrap_or(selected);
+    let (kind, id) = template.split_once(':')?;
+    (kind.eq_ignore_ascii_case("AthenaCharacter") && !id.is_empty()).then(|| id.to_string())
+}
+
+fn outfit_for(id: &str) -> Option<(Asset, Vec<Asset>, Asset)> {
     const TABLE: &str = include_str!("../../data/skin-parts-1.8.1.json");
-    let default = || (CHARACTER, vec![HEAD_PART, BODY_PART]);
     let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-    let Some(id) = super::gameplay::equipped("character") else { return default() };
     let table: serde_json::Value = serde_json::from_str(TABLE).unwrap_or(serde_json::Value::Null);
-    let Some(parts) = table[&id]["parts"].as_array().filter(|p| !p.is_empty()) else { return default() };
-    let mut guid = 51;
+    let (id, entry) = table.as_object()?.iter().find(|(key, _)| key.eq_ignore_ascii_case(id))?;
+    let mut parts = entry["parts"].as_array()?.iter().filter_map(|part| part.as_str()).collect::<Vec<_>>();
+    parts.sort_by_key(|part| if part.contains("/Heads/") { 0 } else if part.contains("/Bodies/") { 1 } else { 2 });
+    if parts.len() < 2 || parts.len() > 6 || !parts[0].contains("/Heads/") || !parts[1].contains("/Bodies/") {
+        return None;
+    }
+    if id == CHARACTER.name {
+        return Some((CHARACTER, vec![HEAD_PART, BODY_PART], HERO));
+    }
+    let mut guid = 15_009;
     let mut assets = Vec::new();
-    for part in parts.iter().filter_map(|p| p.as_str()) {
+    for part in parts {
         let name = part.rsplit('/').next().unwrap_or(part);
         assets.push(Asset { pkg_guid: guid, pkg: leak(part.to_string()), guid: guid + 2, name: leak(name.to_string()) });
         guid += 4;
     }
     let character = Asset {
-        pkg_guid: 39,
+        pkg_guid: 15_001,
         pkg: leak(format!("/Game/Athena/Items/Cosmetics/Characters/{id}")),
-        guid: 41,
-        name: leak(id.clone()),
+        guid: 15_003,
+        name: leak(id.to_string()),
     };
+    let hero = entry["hero"].as_str()?;
+    let hero = Asset { pkg_guid: 15_005, pkg: leak(hero.to_string()), guid: 15_007, name: leak(hero.rsplit('/').next()?.to_string()) };
     println!("[match] outfit {id} with {} part(s)", assets.len());
-    (character, assets)
+    Some((character, assets, hero))
 }
 
 /// A property update for a default sub-object of an actor whose channel is open (read from the client: the PlayerState's `HealthSet` and
@@ -2322,6 +3010,18 @@ pub mod nmt {
     pub const JOIN: u8 = 9;
 }
 
+/// What a connection last heard from its client, for the line that explains a client gone silent: whether it asked to leave,
+/// its last RPC, and whether it was still sending moves (a pawn that stands still while moves arrive is a player standing still;
+/// one with no moves at all is a client that stopped driving its pawn).
+#[derive(Default)]
+struct Heard {
+    moves_since_log: u32,
+    last_move_at: Option<f32>,
+    last_rpc: Option<(u32, u32)>,
+    asked_to_leave: bool,
+    tick_panics: u32,
+}
+
 /// A connection after the handshake.
 pub struct Conn {
     out_id: u32,
@@ -2329,8 +3029,12 @@ pub struct Conn {
     in_seq: u32,
     /// Client packet ids to acknowledge in the next packet.
     to_ack: Vec<u32>,
+    /// Every reliable bunch sent and not yet acknowledged, to send again if its packet is lost.
+    unacked: Vec<Unacked>,
     pub challenge: String,
-    /// What Welcome names: `RETRORA_GS_MAP` / `RETRORA_GS_MODE` override the 1.8.1 defaults.
+    /// Season 1 vs Winterfest/modern: Welcome map and whether Join may spawn 1.8.1 actors.
+    family: crate::match_family::MatchFamily,
+    /// What Welcome names: `RETRORA_GS_MAP` / `RETRORA_GS_MODE` override the family defaults.
     map: String,
     game_mode: String,
     joined: bool,
@@ -2367,6 +3071,8 @@ pub struct Conn {
     /// (the client drops an emote montage when the pawn walks, so it is played again once, with the pawn moving).
     emote: Option<(&'static Asset, (f32, f32, f32), bool)>,
     last_rescue: f32,
+    /// The player fell out of the world after landing (the level's kill height): eliminated on the next match tick.
+    fell_out: bool,
     move_parse_failures: u32,
     landing_ref: Option<(f32, f32)>,
     /// Seconds after the join when the bus started flying (its start time is two seconds later).
@@ -2376,6 +3082,8 @@ pub struct Conn {
     /// The bots of this match (Retrora's Fortnite settings), from the moment the bus sets off.
     bot_match: Option<BotMatch>,
     bots_checked: bool,
+    /// Cross-play: this client's place in the shared match (see `crossplay.rs`); None for a private match.
+    shared: Option<SharedPlay>,
     /// Voice chat: 0 nothing sent, 1 signed in, 2 joined the match channel.
     voice_step: u8,
     /// The map's building foundations have been opened (POI buildings stream in on the client only when the server shows them).
@@ -2384,6 +3092,41 @@ pub struct Conn {
     rifle_given: bool,
     /// The newest client move not yet acknowledged (its time stamp).
     move_to_ack: Option<f32>,
+    /// When the client's loading screen dropped (ServerLoadingScreenDropped, seconds after its join): the island is on screen. The
+    /// warmup counts from here, not from the join, which comes while the client is still loading (it used to see the island only as
+    /// the bus left); its first move is no signal either (0.7 s after the join, still loading). The shared match is joined here too.
+    ready_at: Option<f32>,
+    /// The warmup's end as the client was last told it (GameState WarmupCountdownEndTime, seconds after the join), with the HUD
+    /// refresh that goes with it (see `Conn::announce_warmup`).
+    warmup_end_sent: Option<f32>,
+    /// The player has a map marker (PlayerState MapIndicatorPos is set).
+    map_marker: bool,
+    /// Map props the pickaxe has hit (by path): health left. A prop at none is broken (`Conn::break_prop`), and kept at 0.
+    prop_health: std::collections::HashMap<String, f32>,
+    /// The weak spot on the prop being harvested, and how many weak spots have been made (their guids and channels).
+    weak_spot: Option<WeakSpot>,
+    weak_spots_made: u32,
+    /// Weak spot channels to close later (seconds into the match): a hit weak spot stays a second for its crack to play.
+    weak_spots_to_close: Vec<(u32, f32)>,
+    /// Props whose actor channel is open (for their weak spot list): path -> (channel, guid).
+    prop_channels: std::collections::HashMap<String, (u32, u32)>,
+    /// The health sets made for those props (`send_prop_health`): path -> the set's guid.
+    prop_health_sets: std::collections::HashMap<String, u32>,
+    prop_health_sets_made: u32,
+    /// The level-placed actors' static guids (`show_foundations`), kept so a broken prop names its level by the same guids; and the
+    /// guids for props themselves (from PROP_GUID, odd).
+    foundation_guids: Option<StaticGuids>,
+    prop_guids: StaticGuids,
+    /// PersistentLevel guids the server has exported, and their (package, world): a later hit names its actor by such a guid.
+    level_names: std::collections::HashMap<u32, (String, String)>,
+    props_broken: u32,
+    /// Server-side checks on the client's moves and hits (`native_integrity.rs`), and how many breaks have been flagged.
+    move_guard: super::native_integrity::MoveGuard,
+    shot_guard: super::native_integrity::ShotGuard,
+    flagged_breaks: u32,
+    /// The player boarded the bus without a pawn (PlayerController.Pawn cleared), as in the real game: the camera then follows
+    /// the aircraft instead of the warmup pawn, and the pawn is not carried along under the bus.
+    riding_without_pawn: bool,
     /// A partial bunch being joined on the PlayerState channel (its bits so far, and whether it starts with exports).
     partial: Option<(Vec<bool>, bool)>,
     /// The rifle's rounds in the magazine and in reserve (the inventory's ammo entry), a reload in progress (when it finishes,
@@ -2396,8 +3139,9 @@ pub struct Conn {
     /// The player's inventory (sent whole on every change) and the pickups in the world.
     inventory: Vec<InvItem>,
     pickups: Vec<Pickup>,
-    /// The player's view yaw (degrees), from their moves.
+    /// The player's view yaw and pitch (degrees), from their moves' packed View.
     view_yaw: f32,
+    view_pitch: f32,
     /// The chests and ammo boxes opened as static actors.
     containers: Vec<Container>,
     /// Weapons picked up, the primary quickbar's slots (item guids), the ability list's replication key, and which held weapon a
@@ -2409,11 +3153,19 @@ pub struct Conn {
     /// The player's account (from the AuthTicket at login) and whether it may use the admin panel; the cheat flags it has on, god
     /// mode, and admin actions waiting for the bot match (heal, win).
     account: Option<String>,
+    /// This match's counts for the Season 1 daily challenges (`mcp::ATHENA_DAILIES` stat names), saved once when the match ends
+    /// for the player (`send_daily_progress`), and the stat of the gun that last hit a bot (its elimination counts for it).
+    daily: Vec<(&'static str, i64)>,
+    daily_sent: bool,
+    last_gun_stat: Option<&'static str>,
     admin: bool,
+    admin_polled_at: Option<std::time::Instant>,
     cheats: Vec<&'static str>,
     god: bool,
     admin_heal: bool,
     admin_win: bool,
+    /// The admin panel's "start the bus now".
+    admin_bus: bool,
     /// Building: the pieces placed, the build item in hand (0 wall .. 3 roof, 4 the edit tool), the material chosen (0 wood, 1 stone,
     /// 2 metal), the tool channels already open, and the piece being edited.
     placed: Vec<Placed>,
@@ -2425,6 +3177,13 @@ pub struct Conn {
     shots: Vec<Shot>,
     /// The map's MapInfo actor has been named to the client.
     map_info_sent: bool,
+    /// The spawn island's floor loot has been placed for the warmup.
+    warmup_loot_sent: bool,
+    heard: Heard,
+    /// Actor bunches waiting to go out once [`SOFT_UNACKED`] has room (bus floor loot, foundations, etc.).
+    pending_out: Vec<OutBunch>,
+    /// Last time a pacing line was printed; drains spam every tick otherwise.
+    last_pace_log: Option<std::time::Instant>,
 }
 
 /// `ReplicatedWorldTimeSeconds` the server sent when the client joined; the match clock runs on from it.
@@ -2449,6 +3208,9 @@ const SKYDIVE_FLAG_DELAY: f32 = 1.5;
 /// Seconds after the jump the glider opens when the height above the ground is unknown, and the skydive state ends at the latest.
 const GLIDER_DELAY: f32 = 5.0;
 const SKYDIVE_END: f32 = 40.0;
+/// A client that has not moved this long after its join is taken as in the match (see `Conn::ready_at`).
+const READY_LATEST: f32 = 60.0;
+
 /// The glider opens this far above the ground (uu), as the real game opens it on its own near the ground.
 const GLIDER_HEIGHT: f32 = 4_000.0;
 /// ... and in any case this long after the jump.
@@ -2459,8 +3221,17 @@ const LANDED_MAX_ABOVE_TERRAIN: f32 = 3_000.0;
 
 /// The baked 1.8.1 height map, loaded once for the process (None when it cannot be found).
 pub(crate) fn island_map() -> Option<&'static super::heightmap::HeightMap> {
-    static MAP: std::sync::OnceLock<Option<super::heightmap::HeightMap>> = std::sync::OnceLock::new();
-    MAP.get_or_init(|| super::heightmap::HeightMap::load("1.8.1").ok()).as_ref()
+    island_map_for("1.8.1")
+}
+
+/// The baked height map for `build` (`"1.8.1"` Athena or `"28.01"` Helios), loaded once per process.
+pub(crate) fn island_map_for(build: &str) -> Option<&'static super::heightmap::HeightMap> {
+    static MAP_181: std::sync::OnceLock<Option<super::heightmap::HeightMap>> = std::sync::OnceLock::new();
+    static MAP_2801: std::sync::OnceLock<Option<super::heightmap::HeightMap>> = std::sync::OnceLock::new();
+    match build {
+        "28.01" => MAP_2801.get_or_init(|| super::heightmap::HeightMap::load("28.01").ok()).as_ref(),
+        _ => MAP_181.get_or_init(|| super::heightmap::HeightMap::load("1.8.1").ok()).as_ref(),
+    }
 }
 
 /// How high a pawn (its capsule centre) is above the baked ground under it; None off the map or without a height map.
@@ -2474,10 +3245,21 @@ const PAWN_MAX_INDEX: u32 = 106;
 impl Conn {
     /// Seeds from the cookie the handshake ack carried.
     pub fn new(cookie: &[u8]) -> Self {
+        Self::new_with_family(cookie, crate::match_family::from_env_or_active_build())
+    }
+
+    /// Seeds from the cookie with an explicit match family (e.g. `Winterfest28` from a UE5 `28.01` StatelessConnect ack).
+    pub fn new_with_family(cookie: &[u8], family: crate::match_family::MatchFamily) -> Self {
         let w0 = (u16::from_le_bytes([cookie[0], cookie[1]]) & 0x3fff) as u32;
         let w1 = (u16::from_le_bytes([cookie[2], cookie[3]]) & 0x3fff) as u32;
+        let (map, game_mode) = crate::match_family::welcome_map_mode(family);
+        println!("[match] family {} (map {})", family.label(), map);
         Self { out_id: w0, out_seq: w0 & (MAX_CHSEQUENCE - 1), in_seq: w1 & (MAX_CHSEQUENCE - 1), to_ack: Vec::new(),
+            unacked: Vec::new(),
             challenge: String::new(),
+            family,
+            map,
+            game_mode,
             joined: false,
             joined_at: None,
             last_sync: 0.0,
@@ -2499,6 +3281,7 @@ impl Conn {
             pawn_guid: 8,
             emote: None,
             last_rescue: -10.0,
+            fell_out: false,
             move_parse_failures: 0,
             landing_ref: None,
             bus_started_at: 0.0,
@@ -2514,10 +3297,29 @@ impl Conn {
             },
             bot_match: None,
             bots_checked: false,
+            shared: None,
             voice_step: 0,
             foundations_sent: false,
             rifle_given: false,
             move_to_ack: None,
+            ready_at: None,
+            warmup_end_sent: None,
+            map_marker: false,
+            prop_health: std::collections::HashMap::new(),
+            weak_spot: None,
+            weak_spots_made: 0,
+            prop_channels: std::collections::HashMap::new(),
+            prop_health_sets: std::collections::HashMap::new(),
+            prop_health_sets_made: 0,
+            weak_spots_to_close: Vec::new(),
+            foundation_guids: None,
+            prop_guids: StaticGuids::new(PROP_GUID),
+            level_names: std::collections::HashMap::new(),
+            props_broken: 0,
+            move_guard: Default::default(),
+            shot_guard: Default::default(),
+            flagged_breaks: 0,
+            riding_without_pawn: false,
             partial: None,
             rifle_mag: RIFLE_MAGAZINE,
             rifle_reserve: 240,
@@ -2526,7 +3328,7 @@ impl Conn {
             test_inv_sent: false,
             inventory: {
                 let mut inv = vec![InvItem { id: 1, asset: &PICKAXE, count: 1, guid: [1, 2, 3, 4], loaded: 0 }];
-                if loadout() {
+                if starter_rifle() {
                     inv.push(InvItem { id: 2, asset: &RIFLE_ITEM, count: 1, guid: RIFLE_GUID, loaded: RIFLE_MAGAZINE });
                     inv.push(InvItem { id: 3, asset: &RIFLE_AMMO, count: 240, guid: [21, 22, 23, 24], loaded: 0 });
                 }
@@ -2547,11 +3349,15 @@ impl Conn {
             },
             pickups: Vec::new(),
             view_yaw: 0.0,
+            view_pitch: 0.0,
             containers: Vec::new(),
+            daily: Vec::new(),
+            daily_sent: false,
+            last_gun_stat: None,
             held: Vec::new(),
             quickbar: {
                 let mut slots: Vec<Option<[u32; 4]>> = vec![Some([1, 2, 3, 4]), None, None, None, None, None];
-                if loadout() {
+                if starter_rifle() {
                     slots[1] = Some(RIFLE_GUID);
                 }
                 slots
@@ -2560,9 +3366,11 @@ impl Conn {
             reload_weapon: None,
             account: None,
             admin: false,
+            admin_polled_at: None,
             cheats: Vec::new(),
             god: false,
             admin_heal: false,
+            admin_bus: false,
             admin_win: false,
             placed: Vec::new(),
             build_item: 0,
@@ -2571,11 +3379,13 @@ impl Conn {
             editing: None,
             shots: Vec::new(),
             map_info_sent: false,
+            warmup_loot_sent: false,
+            heard: Heard::default(),
+            pending_out: Vec::new(),
+            last_pace_log: None,
             chan_seq: std::collections::HashMap::new(),
             seq_shift: std::collections::HashMap::new(),
             actor_seq: (w0 & (MAX_CHSEQUENCE - 1)) + 1,
-            map: std::env::var("RETRORA_GS_MAP").unwrap_or_else(|_| "/Game/Athena/Maps/Athena_Terrain".into()),
-            game_mode: std::env::var("RETRORA_GS_MODE").unwrap_or_else(|_| "/Script/FortniteGame.FortGameModeAthena".into()),
         }
     }
 
@@ -2583,7 +3393,11 @@ impl Conn {
     /// The pawn property update that makes the client (re)start `montage` (PawnMontage + RepAnimMontageInfo, play bits flipped).
     fn emote_bunch(&mut self, montage: &'static Asset, stop: bool) -> OutBunch {
         self.play_bit = !self.play_bit;
-        let seq = self.next_seq(self.pawn_ch);
+        self.pawn_emote_bunch(self.pawn_ch, montage, self.play_bit, stop)
+    }
+
+    fn pawn_emote_bunch(&mut self, channel: u32, montage: &'static Asset, play_bit: bool, stop: bool) -> OutBunch {
+        let seq = self.next_seq(channel);
         let mut m = BitWriter::default();
         packed(&mut m, montage.guid);
         let mut m2 = BitWriter::default();
@@ -2594,17 +3408,17 @@ impl Conn {
         // ForcePlayBit, IsStopped, SkipPositionCorrection.
         update_bunch_assets(
             seq,
-            5,
+            channel,
             &[montage],
             &[
                 (84, m),
-                (85, flag(self.play_bit)),
+                (85, flag(play_bit)),
                 (102, m2),
                 (103, float(1.0)),
                 (104, float(0.0)),
                 (105, float(0.25)),
                 (106, section),
-                (107, flag(self.play_bit)),
+                (107, flag(play_bit)),
                 (108, flag(stop)),
                 (109, flag(false)),
             ],
@@ -2630,9 +3444,36 @@ impl Conn {
             data.bytes(m);
             bunches.push(OutBunch { channel: 0, open: false, close: false, must_map: false, exports: false, sequence: self.out_seq, chtype: 1, data });
         }
+        // Fresh extras first (bus / pawn / control of this tick), then anything held back from an earlier flood.
+        // A few fresh bunches may still go when the soft window is full so bus/pawn are not stuck behind held loot;
+        // a bulk flood is capped at the soft window (see [`FRESH_PRIORITY`]).
+        let fresh = extra.len();
+        let mut queue = extra;
+        queue.extend(std::mem::take(&mut self.pending_out));
+        let headroom = SOFT_UNACKED.saturating_sub(self.unacked.len());
+        // Fresh priority may briefly exceed the soft window, but never past SOFT+FRESH_PRIORITY (bots used to climb to ~463).
+        let room = (SOFT_UNACKED + FRESH_PRIORITY).saturating_sub(self.unacked.len());
+        let take = room.min(headroom.max(fresh.min(FRESH_PRIORITY))).min(queue.len());
+        if take < queue.len() {
+            let pending = queue.split_off(take);
+            if pending.len() >= 16 {
+                let now = std::time::Instant::now();
+                let quiet = self.last_pace_log.is_none_or(|t| now.duration_since(t).as_secs() >= 2);
+                if quiet {
+                    println!(
+                        "[net] pacing outbound: {} unacked, holding {} bunch(es) (soft {})",
+                        self.unacked.len(),
+                        pending.len(),
+                        SOFT_UNACKED
+                    );
+                    self.last_pace_log = Some(now);
+                }
+            }
+            self.pending_out = pending;
+        }
         // A bunch too big for a packet goes in parts, one packet each, after the rest; its channel's later sequences move on.
         let mut big: Vec<OutBunch> = Vec::new();
-        for mut b in extra {
+        for mut b in queue {
             if b.channel != 0 {
                 let shift = self.seq_shift.get(&b.channel).copied().unwrap_or(0);
                 b.sequence = (b.sequence + shift) % MAX_CHSEQUENCE;
@@ -2647,19 +3488,89 @@ impl Conn {
             }
         }
         let mut packets = Vec::new();
-        if !bunches.is_empty() || big.is_empty() {
-            packets.push(build_packet_with(self.out_id, &acks, &bunches));
-            self.out_id = (self.out_id + 1) % MAX_PACKET_ID;
-            acks.clear();
-        }
+        let mut parts: Vec<(OutBunch, Option<(bool, bool)>, u32)> = bunches.into_iter().map(|b| (b, None, 0)).collect();
         for b in big {
-            for (part, flags) in split_bunch(&b) {
-                packets.push(build_packet_parts(self.out_id, &acks, &[(&part, flags)]));
+            parts.extend(split_bunch(&b).into_iter().map(|(b, p)| (b, p, 0)));
+        }
+        if parts.is_empty() {
+            if !acks.is_empty() {
+                packets.push(build_packet_parts(self.out_id, &acks, &[]));
                 self.out_id = (self.out_id + 1) % MAX_PACKET_ID;
-                acks.clear();
             }
+            return packets;
+        }
+        packets.extend(self.packets_of(parts, acks));
+        packets
+    }
+
+    /// Packs bunches (whole, or one part each of a split one) into packets of at most [`PACKET_BITS`], each kept until the client
+    /// acknowledges its packet. A split bunch's parts go one to a packet, as the engine sends them.
+    fn packets_of(&mut self, parts: Vec<(OutBunch, Option<(bool, bool)>, u32)>, mut acks: Vec<u32>) -> Vec<Vec<u8>> {
+        let mut packets = Vec::new();
+        let mut group: Vec<(OutBunch, Option<(bool, bool)>, u32)> = Vec::new();
+        let mut bits = 0;
+        let now = std::time::Instant::now();
+        let mut flush = |this: &mut Self, group: &mut Vec<(OutBunch, Option<(bool, bool)>, u32)>, acks: &mut Vec<u32>| {
+            let refs: Vec<(&OutBunch, Option<(bool, bool)>)> = group.iter().map(|(b, p, _)| (b, *p)).collect();
+            packets.push(build_packet_parts(this.out_id, acks, &refs));
+            for (bunch, part, tries) in group.drain(..) {
+                this.unacked.push(Unacked { packet: this.out_id, sent: now, bunch, part, tries });
+            }
+            this.out_id = (this.out_id + 1) % MAX_PACKET_ID;
+            acks.clear();
+        };
+        for (b, part, tries) in parts {
+            let size = BUNCH_HEADER_BITS + b.data.len_bits();
+            let header = 18 + 24 * acks.len();
+            if !group.is_empty() && (part.is_some() || group.iter().any(|(_, p, _)| p.is_some()) || header + bits + size > PACKET_BITS) {
+                flush(self, &mut group, &mut acks);
+                bits = 0;
+            }
+            bits += size;
+            group.push((b, part, tries));
+        }
+        if !group.is_empty() {
+            flush(self, &mut group, &mut acks);
+        }
+        if self.unacked.len() > MAX_UNACKED {
+            let excess = self.unacked.len() - MAX_UNACKED;
+            self.unacked.drain(..excess);
         }
         packets
+    }
+
+    /// The client acknowledged these packets: their bunches are delivered.
+    ///
+    /// Only the ids named in this datagram are cleared. Treating every older outstanding packet as
+    /// an implied NAK was wrong for 1.8.1: each client packet only lists a few recent acks (often
+    /// one to three), so "everything before the newest" resent the whole history as new packet ids,
+    /// unacked climbed past a thousand by bus loot (`ack starvation: 1536`), and ServerMove stopped.
+    /// True loss is recovered by [`Self::resend_overdue`].
+    fn on_acks(&mut self, acks: &[u32]) -> Vec<Vec<u8>> {
+        if acks.is_empty() || self.unacked.is_empty() {
+            return vec![];
+        }
+        self.unacked.retain(|u| !acks.contains(&u.packet));
+        vec![]
+    }
+
+    /// Sends bunches again (same channels and sequences, so the client keeps the first copy it gets and drops the rest).
+    fn resend(&mut self, lost: Vec<Unacked>) -> Vec<Vec<u8>> {
+        if lost.is_empty() {
+            return vec![];
+        }
+        if std::env::var("RETRORA_GS_LOG_RESEND").is_ok() {
+            println!("[net] resending {} reliable bunches", lost.len());
+        }
+        self.packets_of(lost.into_iter().map(|u| (u.bunch, u.part, u.tries + 1)).collect(), Vec::new())
+    }
+
+    /// Bunches whose packets have gone unacknowledged for [`RESEND_AFTER`] (the packet, or the client's acknowledgement, was lost).
+    fn resend_overdue(&mut self) -> Vec<Vec<u8>> {
+        let (overdue, kept): (Vec<Unacked>, Vec<Unacked>) =
+            std::mem::take(&mut self.unacked).into_iter().partition(Unacked::overdue);
+        self.unacked = kept;
+        self.resend(overdue)
     }
 
     /// What the server does on its own once a second or so: keeps the client's clock in step, runs the match
@@ -2676,24 +3587,57 @@ impl Conn {
             bunches.push(update_bunch(seq, 3, &[(19, float(server_time))]));
         }
         let warmup: f32 = std::env::var("RETRORA_GS_WARMUP").ok().and_then(|v| v.parse().ok()).unwrap_or(25.0);
-        if self.stage == 0 && elapsed >= warmup && self.bus_spawned {
+        // A client that has not dropped its loading screen by now is taken as in the match anyway.
+        if self.ready_at.is_none() && elapsed >= READY_LATEST {
+            self.mark_ready();
+        }
+        let ready = self.ready_at.unwrap_or(f32::INFINITY);
+        // Cross-play: the shared match decides when the bus leaves. Its welcome is waited for (10 s at most past the warmup); a
+        // client it turns away has the private match as before.
+        self.pump_shared(elapsed);
+        // Taken out of the shared match for teaming with an enemy after a warning (`webmatch::check_integrity`): back to the
+        // lobby (ClientReturnToMainMenu, field 41), as an anti-cheat ban does.
+        if self.shared.as_ref().is_some_and(|s| s.removed) {
+            println!("[crossplay] removed from the shared match for teaming with an enemy; back to the lobby");
+            self.shared = None;
+            let mut p = BitWriter::default();
+            p.bit(false);
+            let seq = self.next_seq(2);
+            bunches.push(rpc_bunch(seq, 2, 41, 252, &p));
+        }
+        let shared_bus_at = self.shared.as_ref().and_then(|s| s.bus_at());
+        let awaiting_shared = self.shared.as_ref().is_some_and(|s| s.you.is_none()) && elapsed < ready + warmup + 10.0;
+        let bus_due = match shared_bus_at {
+            Some(at) => elapsed >= at - 2.0,
+            None => (elapsed >= ready + warmup || (self.admin_bus && self.ready_at.is_some())) && !awaiting_shared,
+        };
+        if self.stage == 0 && self.ready_at.is_some() {
+            let warmup_end = shared_bus_at.map(|at| at - 2.0).unwrap_or(ready + warmup);
+            if self.warmup_end_sent.is_none_or(|sent| (sent - warmup_end).abs() > 1.0) {
+                bunches.extend(self.announce_warmup(warmup_end));
+            }
+        }
+        if self.stage == 0 && bus_due && self.bus_spawned {
             self.stage = 1;
             println!("[match] bus phase at {elapsed:.1}s");
-            let loot = self.spawn_floor_loot();
-            bunches.extend(loot);
-            self.bus_started_at = elapsed + 2.0;
+            // Hold floor loot behind the soft window so ~1300 pickup bunches do not fill OutRec in one tick.
+            let loot = self.spawn_floor_loot(false);
+            self.pending_out.extend(loot);
+            self.bus_started_at = shared_bus_at.unwrap_or(elapsed + 2.0);
             self.route.started_at = self.bus_started_at;
             println!("[bus] route: from ({:.0}, {:.0}) heading {:.0} degrees, {:.0} s, drop {:.0}-{:.0} s", self.route.start.0, self.route.start.1, self.route.yaw, self.route.duration, self.route.drop_from, self.route.drop_until);
-            let start = server_time + 2.0;
+            let start = WORLD_TIME_AT_JOIN + self.bus_started_at;
             let speed = self.route.speed;
             let end = start + self.route.duration;
-            // Aircraft layout: FlightStartLocation 17, FlightStartRotation 18, FlightSpeed 19, FlightStartTime 20,
+            // Aircraft layout: ReplicatedMovement 6 (its rotation turns the bus to face the route, which a shared match may have
+            // changed since the join), FlightStartLocation 17, FlightStartRotation 18, FlightSpeed 19, FlightStartTime 20,
             // FlightEndTime 21, DropStartTime 22, DropEndTime 23.
             let seq = self.next_seq(9);
             bunches.push(update_bunch(
                 seq,
                 9,
                 &[
+                    (6, rep_movement(self.route.start, self.route.yaw, (0.0, 0.0, 0.0))),
                     (17, vector3(self.route.start)),
                     (18, rotator_yaw(self.route.yaw)),
                     (19, float(speed)),
@@ -2710,6 +3654,17 @@ impl Conn {
             let mut aircraft = BitWriter::default();
             packed(&mut aircraft, 16);
             bunches.push(update_bunch(seq, 3, &[(88, float(start)), (99, phase), (101, aircraft), (102, flag(false))]));
+            // The player boards without a pawn (PlayerController.Pawn 16 = none), as in the real game. While the warmup pawn stayed
+            // possessed the client kept its camera on that pawn whatever the view target: with the pawn carried under the bus the
+            // camera looked at the horizon with the bus above the frame, and without the carry it stayed on the ground. The jump
+            // gives the player a fresh pawn anyway. `RETRORA_GS_BUS_UNPOSSESS=0` keeps the old ride.
+            if std::env::var("RETRORA_GS_BUS_UNPOSSESS").as_deref() != Ok("0") {
+                let mut none = BitWriter::default();
+                packed(&mut none, 0);
+                let seq = self.next_seq(2);
+                bunches.push(update_bunch(seq, 2, &[(16, none)]));
+                self.riding_without_pawn = true;
+            }
             // The camera follows the aircraft while the player rides it (ClientSetViewTarget, PlayerController field 50; the
             // transition parameters are left at their defaults).
             if bus_camera() {
@@ -2719,6 +3674,20 @@ impl Conn {
                 packed(&mut target, 16);
                 target.bit(false); // TransitionParams: the default
                 bunches.push(rpc_bunch(seq, 2, 50, 252, &target));
+            }
+            let seq = self.next_seq(self.pawn_ch);
+            bunches.push(update_bunch(seq, self.pawn_ch, &[(1, flag(true))]));
+            // The riding pawn is frozen (ReplicatedMovementMode 28 = MOVE_None): carried along under the bus by ClientSetLocation, it
+            // fell between the updates (gravity kept acting on it), so it was seen hanging and dropping below the bus and the camera
+            // ended up low over the hills (a real 1.8.1 run reported it at z 6185 under a bus at 20000). `RETRORA_GS_RIDE_FALLS=1` off.
+            // MOVE_None (0) froze it but also stopped the client sending ServerAttemptAircraftJump (Space did nothing, the bus dropped
+            // the player at the end of its route); MOVE_Flying (5) keeps it up without gravity. `RETRORA_GS_RIDE_MODE=n` tries another.
+            if std::env::var("RETRORA_GS_RIDE_FALLS").as_deref() != Ok("1") {
+                let ride_mode: u8 = std::env::var("RETRORA_GS_RIDE_MODE").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
+                let mut mode = BitWriter::default();
+                mode.byte(ride_mode);
+                let seq = self.next_seq(self.pawn_ch);
+                bunches.push(update_bunch(seq, self.pawn_ch, &[(28, mode)]));
             }
             // The pawn rides the bus: attached to the aircraft (Pawn AttachParent 7, LocationOffset 8).
             if std::env::var("RETRORA_GS_ATTACH").is_ok() {
@@ -2731,15 +3700,25 @@ impl Conn {
         if let Some(at) = self.pawn_at {
             if elapsed - self.last_pos_log >= 2.0 {
                 self.last_pos_log = elapsed;
-                println!("[match] pawn at ({:.0}, {:.0}, {:.0}) t={elapsed:.1}", at.0, at.1, at.2);
+                let moves = std::mem::take(&mut self.heard.moves_since_log);
+                println!("[match] pawn at ({:.0}, {:.0}, {:.0}) t={elapsed:.1} ({moves} moves)", at.0, at.1, at.2);
             }
         }
-        // Out of the world (jumped before the island, or fell through): put the player back over the island.
+        // Out of the world after landing: dead, as the real game's kill height does it (`falls_to_death`). Before landing (the
+        // warmup, the bus, a jump before the island) the player is put back over the island instead, which is the warmup's respawn.
         if let Some(at) = self.pawn_at {
-            if at.2 < -3_000.0 && elapsed - self.last_rescue > 3.0 {
+            if at.2 < KILL_HEIGHT && falls_to_death(self.skydive_ended, self.god) {
+                if !self.fell_out {
+                    println!("[match] pawn fell out of the world at ({:.0}, {:.0}, {:.0}): eliminated", at.0, at.1, at.2);
+                }
+                self.fell_out = true;
+            }
+        }
+        if let Some(at) = self.pawn_at.filter(|_| !self.fell_out) {
+            if at.2 < KILL_HEIGHT && elapsed - self.last_rescue > 3.0 {
                 self.last_rescue = elapsed;
                 println!("[match] pawn fell out of the world at ({:.0}, {:.0}, {:.0}); moved back over the island", at.0, at.1, at.2);
-                let back = (20_000.0f32, 20_000.0f32, 15_000.0f32);
+                let back = self.rescue_point(at).unwrap_or((20_000.0f32, 20_000.0f32, 15_000.0f32));
                 let mut params = BitWriter::default();
                 params.bit(true);
                 for c in [back.0, back.1, back.2] {
@@ -2750,12 +3729,14 @@ impl Conn {
                 let seq = self.next_seq(2);
                 bunches.push(rpc_bunch(seq, 2, 10, 252, &params));
                 self.pawn_at = Some(back);
+                self.move_guard.excuse(elapsed, 3.0);
                 self.landing_ref = None;
             }
         }
         // While the bus flies and the player has not jumped, carry the pawn along with it (ClientSetLocation, PlayerController field
         // 10 of 252): attaching the pawn put the camera inside the balloon, and a pawn left on the ground sees nothing of the bus.
-        if self.stage == 1 && self.jumped_at.is_none() && std::env::var("RETRORA_GS_NO_CARRY").is_err() {
+        // Not while riding without a pawn: ClientSetLocation also sets the control rotation, which would pin the bus camera.
+        if self.stage == 1 && self.jumped_at.is_none() && !self.riding_without_pawn && std::env::var("RETRORA_GS_NO_CARRY").is_err() {
             let bus = self.route.at(elapsed);
             let at = (bus.0, bus.1, bus.2 + BUS_CARRY_HEIGHT);
             let mut params = BitWriter::default();
@@ -2896,7 +3877,7 @@ impl Conn {
             let drop_at = match std::env::var("RETRORA_GS_AUTOJUMP").ok() {
                 Some(v) if v == "mid" => (self.route.drop_from + self.route.drop_until) / 2.0,
                 Some(v) => v.parse::<f32>().unwrap_or(self.route.drop_until),
-                None => self.route.drop_until,
+                None => self.route.auto_drop_at(),
             };
             if elapsed - self.bus_started_at >= drop_at {
                 let drop = self.jump_from_bus("end of the bus route");
@@ -2923,6 +3904,7 @@ impl Conn {
         // Every client move is acknowledged (ClientAckGoodMove, Character field 15: the Actor's 0-9, Pawn's 10-12, then Character's fields
         // in name order, which also gives the ServerMove 29 ... ServerMoveNoBase 33 seen from the client). Unacknowledged, the client's saved
         // moves pile up ("CreateSavedMove: Hit limit of 96 saved moves") and its movement stutters and snaps back.
+        bunches.extend(self.expire_weak_spot());
         if let Some(ts) = self.move_to_ack.take() {
             if std::env::var("RETRORA_GS_NO_MOVE_ACK").is_err() {
                 let mut p = BitWriter::default();
@@ -2934,6 +3916,13 @@ impl Conn {
         }
         // The minimap and the full map read the map's own MapInfo actor (GameState MapInfo, handle 98), a placed actor of the level, so it is
         // named by its path: /Game/Athena/Maps/Athena_Terrain . PersistentLevel . DefaultMapInfo_4 (read from the 1.8.1 pak).
+        // The spawn island's weapons, for the warmup (the rest of the island's loot appears when the bus sets off).
+        if !self.warmup_loot_sent && self.stage == 0 && elapsed >= 3.0 {
+            self.warmup_loot_sent = true;
+            let loot = self.spawn_floor_loot(true);
+            println!("[loot] spawn island: {} pickups for the warmup", loot.len());
+            bunches.extend(loot);
+        }
         if !self.map_info_sent && elapsed >= 1.0 && std::env::var("RETRORA_GS_NO_MAPINFO").is_err() {
             self.map_info_sent = true;
             let seq = self.next_seq(3);
@@ -2941,17 +3930,19 @@ impl Conn {
         }
         if loadout() && self.skydive_ended && !self.rifle_given {
             self.rifle_given = true;
-            bunches.extend(self.give_rifle());
+            bunches.extend(self.hand_weapons());
         }
         let mut bot_bunches = self.tick_bots(elapsed);
         if !self.foundations_sent && elapsed >= 2.0 && std::env::var("RETRORA_GS_NO_POI").is_err() {
             self.foundations_sent = true;
             bot_bunches.extend(self.show_foundations());
         }
+        let mut packets = self.resend_overdue();
         if bunches.is_empty() && bot_bunches.is_empty() {
-            return self.send(&[], vec![]);
+            packets.extend(self.send(&[], vec![]));
+            return packets;
         }
-        let mut packets: Vec<Vec<u8>> = bunches.into_iter().flat_map(|b| self.send(&[], vec![b])).collect();
+        packets.extend(bunches.into_iter().flat_map(|b| self.send(&[], vec![b])).collect::<Vec<_>>());
         packets.extend(self.send_batched(bot_bunches));
         packets
     }
@@ -2968,10 +3959,10 @@ impl Conn {
             if let Some((_, rounds)) = held.iter().find(|(g, _)| *g == item.guid) {
                 item.loaded = *rounds;
             }
-            if std::ptr::eq(item.asset, &RIFLE_ITEM) {
+            if item.asset.name == RIFLE_ITEM.name {
                 item.loaded = mag;
             }
-            if std::ptr::eq(item.asset, &RIFLE_AMMO) {
+            if item.asset.name == RIFLE_AMMO.name {
                 item.count = reserve;
             }
         }
@@ -3003,7 +3994,8 @@ impl Conn {
 
     /// The map's floor loot (FloorLoot spawns of the always-loaded levels, `map-actors` world positions): about 70% of the spots get
     /// a weapon (rarer ones less often) and a stack of its ammo beside it. `RETRORA_GS_NO_FLOOR_LOOT=1` off.
-    fn spawn_floor_loot(&mut self) -> Vec<OutBunch> {
+    /// The floor loot: `spawn_island` for the spawn island's spots (the warmup), otherwise every other spot (when the bus sets off).
+    fn spawn_floor_loot(&mut self, spawn_island: bool) -> Vec<OutBunch> {
         if std::env::var("RETRORA_GS_NO_FLOOR_LOOT").is_ok() {
             return vec![];
         }
@@ -3014,7 +4006,11 @@ impl Conn {
         }
         let mut rng = super::bots::Rng::new(std::env::var("RETRORA_GS_LOOT_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(41));
         // The spots of the always-loaded levels, and those inside the buildings the foundations stream in (one per foundation).
-        let spots: Vec<(f32, f32, f32)> = map_actors("floorloot").into_iter().flat_map(|a| a.world_at.into_iter().chain(a.instances)).collect();
+        let spots: Vec<(f32, f32, f32)> = map_actors("floorloot")
+            .into_iter()
+            .filter(|a| (a.world == SPAWN_ISLAND) == spawn_island)
+            .flat_map(|a| a.world_at.into_iter().chain(a.instances))
+            .collect();
         let mut out = Vec::new();
         let mut placed = 0;
         for at in spots {
@@ -3048,12 +4044,19 @@ impl Conn {
             println!("[loot] pickup {guid} is not one of ours (or already taken)");
             return vec![];
         };
-        self.pickups[i].open = false;
         let p = self.pickups[i];
+        let weapon = weapon_catalog().0.iter().find(|w| w.wid.guid == p.asset.guid && w.clip > 0).copied();
+        if weapon.is_some() && !self.quickbar.iter().skip(1).any(Option::is_none) {
+            println!("[loot] no free quickbar slot for {}", p.asset.name);
+            return vec![];
+        }
+        self.pickups[i].open = false;
+        if let (Some(shared), Some(at)) = (self.shared.as_mut(), self.pawn_at) {
+            shared.interact_near.push(at);
+        }
         let mut out = Vec::new();
         let seq = self.next_seq(p.channel);
         out.push(close_bunch(seq, p.channel));
-        let weapon = weapon_catalog().0.iter().find(|w| w.wid.guid == p.asset.guid && w.clip > 0).copied();
         if p.asset.guid == RIFLE_AMMO.guid {
             self.rifle_reserve += p.count;
         } else if let (None, Some(item)) = (weapon, self.inventory.iter_mut().find(|it| it.asset.guid == p.asset.guid)) {
@@ -3077,9 +4080,24 @@ impl Conn {
 
     /// Applies what the admin panel queued (only for an admin player, and only once the player is in the match).
     fn apply_admin_commands(&mut self) -> Vec<OutBunch> {
-        let cmds: Vec<AdminCmd> = ADMIN_QUEUE.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+        let mut cmds: Vec<AdminCmd> = if self.admin && self.joined {
+            ADMIN_QUEUE.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if self.admin && self.joined && self.admin_polled_at.is_none_or(|instant| instant.elapsed() >= std::time::Duration::from_millis(500)) {
+            self.admin_polled_at = Some(std::time::Instant::now());
+            if let (Some(account), Ok(database)) = (self.account.as_deref(), crate::open_db()) {
+                if let Ok(commands) = crate::native_admin::take(&database, account) {
+                    cmds.extend(commands);
+                }
+            }
+        }
         let mut out = Vec::new();
-        for cmd in cmds {
+        let mut next = 0;
+        while next < cmds.len() {
+            let cmd = cmds[next].clone();
+            next += 1;
             let message = if !self.admin {
                 "Not an admin account.".to_string()
             } else if !self.joined {
@@ -3129,9 +4147,16 @@ impl Conn {
                         out.extend(got);
                         if ok { format!("gave {part}") } else { format!("no weapon matches {part} (or no free slot)") }
                     }
-                    AdminCmd::Teleport(x, y) => {
+                    AdminCmd::Teleport(..) | AdminCmd::TeleportAt(..) => {
                         use super::bots::Ground;
-                        let z = island_map().and_then(|m| m.ground_z(x, y)).unwrap_or(2_000.0) + CAPSULE_HALF_HEIGHT + 150.0;
+                        // Well above the map's ground, so the player comes down on the game's own collision (the height map is the
+                        // lake bed at Loot Lake, under the water's floor, and a player put there fell out of the world). The match
+                        // server applies no fall damage.
+                        let (x, y, z) = match cmd {
+                            AdminCmd::TeleportAt(x, y, z) => (x, y, z + CAPSULE_HALF_HEIGHT + 60.0),
+                            AdminCmd::Teleport(x, y) => (x, y, island_map().and_then(|m| m.ground_z(x, y)).map(|g| g.max(0.0)).unwrap_or(2_000.0) + ADMIN_TELEPORT_DROP),
+                            _ => unreachable!(),
+                        };
                         let mut params = BitWriter::default();
                         params.bit(true);
                         for c in [x, y, z] {
@@ -3142,7 +4167,69 @@ impl Conn {
                         let seq = self.next_seq(2);
                         out.push(rpc_bunch(seq, 2, 10, 252, &params));
                         self.pawn_at = Some((x, y, z));
+                        let now = self.joined_at.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
+                        self.move_guard.excuse(now, 3.0);
+                        // In a shared match the teleport happens there too (the same admin command; the shared match checks the
+                        // account again), so the two do not disagree and the bridge does not put the player back.
+                        if let Some(shared) = self.shared.as_ref() {
+                            shared.link.send(&crate::protocol::ClientMessage::Admin { command: format!("tp:{x:.0},{y:.0}") });
+                        }
                         format!("teleported to ({x:.0}, {y:.0})")
+                    }
+                    AdminCmd::Mats => {
+                        for (k, asset) in [&WOOD, &STONE, &METAL].into_iter().enumerate() {
+                            match self.inventory.iter_mut().find(|i| i.asset.guid == asset.guid) {
+                                Some(item) => item.count = 999,
+                                None => {
+                                    let id = self.inventory.iter().map(|i| i.id).max().unwrap_or(0) + 1;
+                                    let base = 740 + 4 * k as u32;
+                                    self.inventory.push(InvItem { id, asset, count: 999, guid: [base, base + 1, base + 2, base + 3], loaded: 0 });
+                                }
+                            }
+                        }
+                        out.push(self.inventory_bunch());
+                        "999 wood, stone and metal".to_string()
+                    }
+                    AdminCmd::Bus => {
+                        if self.stage == 0 {
+                            self.admin_bus = true;
+                            "the bus is leaving".to_string()
+                        } else {
+                            "the bus has already left".to_string()
+                        }
+                    }
+                    AdminCmd::Storm => {
+                        let off = !self.cheats.contains(&"nostorm");
+                        if off {
+                            self.cheats.push("nostorm");
+                        } else {
+                            self.cheats.retain(|k| *k != "nostorm");
+                        }
+                        format!("the storm {}", if off { "no longer hurts you" } else { "hurts again" })
+                    }
+                    AdminCmd::Peaceful => match self.bot_match.as_mut() {
+                        Some(m) => {
+                            m.bots.peaceful = !m.bots.peaceful;
+                            let on = m.bots.peaceful;
+                            if on {
+                                self.cheats.push("peaceful");
+                            } else {
+                                self.cheats.retain(|k| *k != "peaceful");
+                            }
+                            format!("bots {}", if on { "are peaceful" } else { "fight again" })
+                        }
+                        None => "no bots in this match".to_string(),
+                    },
+                    AdminCmd::Chest => {
+                        let unsearched: Vec<(f32, f32, f32)> = self.containers.iter().filter(|c| c.actor.kind == "chest" && !c.searched).filter_map(|c| c.actor.world_at).collect();
+                        if unsearched.is_empty() {
+                            "no unsearched chest is known".to_string()
+                        } else {
+                            let pick = unsearched[(crate::db::now() as usize).wrapping_mul(2_654_435_761) % unsearched.len()];
+                            // A step off the chest, so the player does not stand inside it.
+                            cmds.push(AdminCmd::TeleportAt(pick.0 + 120.0, pick.1, pick.2));
+                            format!("to a chest at ({:.0}, {:.0})", pick.0, pick.1)
+                        }
                     }
                 }
             };
@@ -3179,8 +4266,27 @@ impl Conn {
             self.tools_open.push(channel);
             out.push(weapon_actor_bunch(seq, channel, actor, tool, asset, &props));
         }
+        // Handed to the pawn (`ClientGivenTo`, FortWeapon field 17; the building tool's own `DefaultMetadata`, or the edit tool's
+        // `EditActor`, makes 28 the highest index): that is where the client's tool caches its controller (+0xaa0), which the piece
+        // lookup needs.
+        if std::env::var("RETRORA_GS_NO_TOOL_GIVEN").as_deref() != Ok("1") {
+            let mut p = BitWriter::default();
+            p.bit(true);
+            packed(&mut p, self.pawn_guid);
+            let seq = self.next_seq(channel);
+            out.push(rpc_bunch(seq, channel, 17, 28, &p));
+        }
         let seq = self.next_seq(self.pawn_ch);
         out.push(update_bunch(seq, self.pawn_ch, &[(47, obj_ref(actor))]));
+        // The piece's pattern only after the pawn holds the tool: the tool's `OnRep_DefaultMetadata` looks the piece up through the
+        // controller the tool caches when it is equipped (+0xaa0), and does nothing before that. Cleared first so it always
+        // changes, and so its notify runs, on every equip.
+        if let Some(meta) = BUILD_METADATA.get(item).filter(|_| std::env::var("RETRORA_GS_NO_BUILD_METADATA").as_deref() != Ok("1")) {
+            let seq = self.next_seq(channel);
+            out.push(update_bunch(seq, channel, &[(BUILD_TOOL_METADATA_HANDLE, obj_ref(0))]));
+            let seq = self.next_seq(channel);
+            out.push(update_bunch_assets_loaded(seq, channel, &[meta], &[(BUILD_TOOL_METADATA_HANDLE, obj_ref(meta.guid))]));
+        }
         println!("[build] equipping the {} for {}", if item == 4 { "edit tool" } else { "building tool" }, asset.name);
         out
     }
@@ -3210,6 +4316,10 @@ impl Conn {
             return vec![];
         };
         self.build_material = piece.material;
+        if let Some(standing) = self.placed.iter().find(|p| p.health > 0.0 && same_build_slot(p, piece, at, yaw)) {
+            println!("[build] {} at ({:.0}, {:.0}, {:.0}): {} already stands there", piece.class.name, at.0, at.1, at.2, standing.piece.class.name);
+            return vec![];
+        }
         let free = self.cheats.contains(&"build");
         let mut out = Vec::new();
         if !free {
@@ -3236,18 +4346,72 @@ impl Conn {
         out
     }
 
+    /// Damage for one reported hit: the held weapon's per bullet times the pellets the batch carried, or the pickaxe's.
+    fn shot_damage(&self, shot: &Shot, pickaxe: f32) -> f32 {
+        self.held
+            .iter()
+            .find(|h| h.fire_handle == shot.handle)
+            .map(|h| h.def.damage * shot.hits.clamp(1, h.def.pellets.max(1)) as f32)
+            .unwrap_or(if shot.handle == PICKAXE_ABILITY_HANDLE { pickaxe } else { super::bots::ASSAULT_RIFLE.damage })
+    }
+
+    /// **Building pieces can be destroyed (2026-10-16).** A placed piece had health and nothing ever lowered it, so every wall
+    /// stood for the whole match. A hit the client reports on a piece's guid now takes the weapon's damage off it (a pickaxe
+    /// swing 50), and at nothing its actor channel closes, which is how the client removes it. The entry stays in `placed`
+    /// with no health, so channel and guid numbers stay unique. The other shots are left for the player and bot hits.
+    fn damage_pieces(&mut self) -> Vec<OutBunch> {
+        let mut out = Vec::new();
+        let shots = std::mem::take(&mut self.shots);
+        for shot in shots {
+            let Some(k) = self.placed.iter().position(|p| p.guid == shot.actor && p.health > 0.0) else {
+                self.shots.push(shot);
+                continue;
+            };
+            let damage = self.shot_damage(&shot, PICKAXE_BUILDING_DAMAGE);
+            self.placed[k].health -= damage;
+            let p = self.placed[k];
+            if p.health <= 0.0 {
+                out.push(close_bunch(self.next_seq(p.channel), p.channel));
+                println!("[build] {} destroyed", p.piece.class.name);
+            } else {
+                println!("[build] {} hit for {damage:.0} ({:.0} left)", p.piece.class.name, p.health);
+                // Its health bar and cracks: before, a piece showed nothing until it vanished on the last hit (the owner: "breaking
+                // barely works", 2026-10-30).
+                if std::env::var("RETRORA_GS_NO_PIECE_HEALTH").as_deref() != Ok("1") {
+                    let max = PIECE_HEALTH[p.piece.material];
+                    out.extend(self.send_health_set(&format!("piece:{}", p.guid), p.channel, p.health, max));
+                }
+            }
+        }
+        out
+    }
+
     /// `ServerBeginEditingBuildingActor` / `ServerEndEditingBuildingActor`: which piece is being edited (the edit tool goes in hand).
+    /// `ServerBeginEditingBuildingActor` / `ServerEndEditingBuildingActor`: the edit tool goes into the pawn's hands and is told which
+    /// piece it edits (FortWeap_EditingTool `EditActor`, rep 23 = handle 32, whose notify opens the edit), and the piece who edits
+    /// it (`EditingPlayer` 50, the player's PlayerState). Without `EditActor` the client showed the grid but never sent the edit
+    /// (`ServerEditBuildingActor`). Both are cleared at the end.
     fn set_editing(&mut self, actor: u32, begin: bool) -> Vec<OutBunch> {
         println!("[build] {} editing guid {actor}", if begin { "begin" } else { "end" });
+        let mut out = Vec::new();
+        let edited = if begin { actor } else { self.editing.unwrap_or(actor) };
         if begin {
             self.editing = Some(actor);
             if !self.tools_open.contains(&EDIT_TOOL_CHANNEL) || self.build_item != 4 {
-                return self.equip_build_tool(4);
+                out.extend(self.equip_build_tool(4));
             }
         } else {
             self.editing = None;
         }
-        vec![]
+        if self.tools_open.contains(&EDIT_TOOL_CHANNEL) {
+            let seq = self.next_seq(EDIT_TOOL_CHANNEL);
+            out.push(update_bunch(seq, EDIT_TOOL_CHANNEL, &[(EDIT_TOOL_ACTOR_HANDLE, obj_ref(if begin { actor } else { 0 }))]));
+        }
+        if let Some(piece) = self.placed.iter().find(|p| p.guid == edited && p.health > 0.0).map(|p| p.channel) {
+            let seq = self.next_seq(piece);
+            out.push(update_bunch(seq, piece, &[(50, obj_ref(if begin { 6 } else { 0 }))]));
+        }
+        out
     }
 
     /// `ServerEditBuildingActor`: the piece is replaced by the class the edit chose (a door, a window, a half wall...), at the same
@@ -3257,7 +4421,7 @@ impl Conn {
             println!("[build] ServerEditBuildingActor that does not decode ({} bits)", params.len());
             return vec![];
         };
-        let Some(k) = self.placed.iter().position(|p| p.guid == actor) else {
+        let Some(k) = self.placed.iter().position(|p| p.guid == actor && p.health > 0.0) else {
             println!("[build] edit of guid {actor}, which is not a placed piece");
             return vec![];
         };
@@ -3269,7 +4433,8 @@ impl Conn {
         let mut out = vec![close_bunch(self.next_seq(old.channel), old.channel)];
         let n = self.placed.len() as u32;
         let placed = Placed { channel: PIECE_CHANNEL + n, guid: PIECE_GUID + 2 * n, piece, at: old.at, yaw: old.yaw + 90.0 * turns as f32, mirrored, health: old.health };
-        self.placed[k] = placed;
+        self.placed[k].health = 0.0;
+        self.placed.push(placed);
         out.push(self.piece_bunch(&placed));
         println!("[build] edited guid {actor} into {} ({turns} quarter turns{})", piece.class.name, if mirrored { ", mirrored" } else { "" });
         out
@@ -3361,7 +4526,7 @@ impl Conn {
             entries.push((PICKAXE_ABILITY_HANDLE, ability_spec_full(PICKAXE_ABILITY_HANDLE, pick.fire_cdo, PICKAXE_ACTOR, &[PICKAXE_ABILITY_INSTANCE])));
             refs.push(pick.fire_cdo);
         }
-        if loadout() {
+        if starter_rifle() {
             entries.push((RIFLE_ABILITY_HANDLE, ability_spec_full(RIFLE_ABILITY_HANDLE, &RIFLE_FIRE_ABILITY, RIFLE_ACTOR, &[RIFLE_ABILITY_INSTANCE])));
             refs.push(&RIFLE_FIRE_ABILITY);
             if std::env::var("RETRORA_GS_NO_RELOAD").is_err() {
@@ -3420,9 +4585,305 @@ impl Conn {
         t
     }
 
-    /// A pickaxe hit on a placed object: its material joins the inventory (one stack per material, at most 999).
+    /// A pickaxe hit on a placed object: its material joins the inventory (one stack per material, at most 999), and the object takes
+    /// the pickaxe's building damage; at none it breaks (`break_prop`). Trees, rocks and the rest stood for the whole match before.
+    /// Counts one Season 1 daily challenge stat for this match.
+    fn count_daily(&mut self, stat: &'static str, n: i64) {
+        match self.daily.iter_mut().find(|(s, _)| *s == stat) {
+            Some((_, have)) => *have += n,
+            None => self.daily.push((stat, n)),
+        }
+    }
+
+    /// The match is over for the player (eliminated, the winner, or gone): it counts as a match played, the players they outlived,
+    /// and a top 25 finish, and every count goes to their dailies (`mcp::athena_daily_progress`) on a thread of its own. Once.
+    fn send_daily_progress(&mut self, place: i32, players: i32) {
+        if self.daily_sent || std::env::var("RETRORA_GS_NO_DAILIES").as_deref() == Ok("1") {
+            return;
+        }
+        self.daily_sent = true;
+        let outlived = (players - place).max(0) as i64;
+        self.count_daily("complete_athena", 1);
+        self.count_daily("outlive_athena", outlived);
+        self.count_daily("outlive_athena_solo", outlived);
+        if place <= 25 {
+            self.count_daily("complete_athena_solo_top", 1);
+        }
+        let counts = std::mem::take(&mut self.daily);
+        let Some(name) = self.account.clone() else { return };
+        println!("[quests] {name}: place {place} of {players}, {counts:?}");
+        std::thread::spawn(move || {
+            let Ok(database) = crate::open_db() else { return };
+            let Ok(Some(account)) = crate::db::account_by_name(&database, &name) else { return };
+            let store = crate::mcp::Store::with_db(database);
+            let now = crate::og::iso8601(crate::db::now() as i64);
+            let done = crate::mcp::athena_daily_progress(&store, &format!("{:032x}", account.id), &counts, &now);
+            if !done.is_empty() {
+                println!("[quests] {name} completed {done:?}");
+            }
+        });
+    }
+
     fn harvest(&mut self, path: &str) -> Vec<OutBunch> {
-        let Some((material, amount)) = harvest_of(path) else { return vec![] };
+        self.harvest_hit(path, false, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+    }
+
+    /// [`harvest`] for a swing that landed at `at` on a surface facing `normal`. `critical`: it landed on the prop's weak spot, which
+    /// doubles the damage and moves the weak spot; any other hit on a breakable prop gives it a weak spot near the hit if it has none.
+    fn harvest_hit(&mut self, path: &str, critical: bool, at: (f32, f32, f32), normal: (f32, f32, f32)) -> Vec<OutBunch> {
+        let resolved = self.resolve_path(path);
+        let path = resolved.as_str();
+        let Some((material, amount)) = harvest_for(path) else { return vec![] };
+        let mut out = self.harvest_materials(path, material, amount);
+        let mut broke = false;
+        if let Some((package, world, name)) = prop_path(path) {
+            if breakable_prop(&name) && std::env::var("RETRORA_GS_NO_PROP_BREAK").as_deref() != Ok("1") {
+                if !self.prop_health.contains_key(path) {
+                    let real = real_prop_health(&package, &name);
+                    println!("[harvest] {name} in {package}: health {}", real.map(|h| format!("{h:.0} (1.8.1 table)")).unwrap_or_else(|| format!("{:.0} (guessed from its name)", prop_health_of(&name))));
+                }
+                let full = real_prop_health(&package, &name).unwrap_or_else(|| prop_health_of(&name));
+                let left = self.prop_health.entry(path.to_string()).or_insert(full);
+                if *left > 0.0 {
+                    *left -= PICKAXE_BUILDING_DAMAGE * if critical { WEAK_SPOT_DAMAGE_SCALE } else { 1.0 };
+                    println!("[harvest] {name}: {:.0} health left{}", *left, if critical { " (weak spot)" } else { "" });
+                    broke = *left <= 0.0;
+                }
+                let left = *left;
+                let weak_spots = std::env::var("RETRORA_GS_NO_WEAK_SPOTS").as_deref() != Ok("1");
+                // The weak spot first (it opens the prop's channel, whose guid the report names), the report, then a break, which
+                // closes that channel.
+                if weak_spots && !broke {
+                    out.extend(self.place_weak_spot(path, critical, broke, at, normal));
+                }
+                if let Some(&(_, guid)) = self.prop_channels.get(path) {
+                    let seq = self.next_seq(2);
+                    out.push(client_report_damaged_resource(seq, guid, resource_index(material), amount, broke, critical));
+                }
+                if !broke && std::env::var("RETRORA_GS_NO_PROP_HEALTH").as_deref() != Ok("1") {
+                    out.extend(self.send_prop_health(path, left, full));
+                }
+                if broke {
+                    out.extend(self.break_prop(&package, &world, &name));
+                    if weak_spots {
+                        out.extend(self.place_weak_spot(path, critical, broke, at, normal));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// After a hit on a breakable prop: a broken prop loses its weak spot; a weak spot hit moves it (the old one goes, a new one appears
+    /// near it, and the blueprint draws the crack between them); a plain hit on a prop without one (or on another prop) makes one near
+    /// the hit. The weak spot's own channel is opened from its archetype at its place, facing out of the surface.
+    fn place_weak_spot(&mut self, prop: &str, critical: bool, broke: bool, at: (f32, f32, f32), normal: (f32, f32, f32)) -> Vec<OutBunch> {
+        let now = self.joined_at.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
+        let mut out = Vec::new();
+        let keep = self.weak_spot.as_ref().is_some_and(|w| w.prop == prop && !critical && !broke && now - w.touched < WEAK_SPOT_TIMEOUT);
+        if keep {
+            if let Some(w) = self.weak_spot.as_mut() {
+                w.touched = now;
+            }
+            return out;
+        }
+        let previous = self.weak_spot.take();
+        if let Some(old) = &previous {
+            if !broke && old.prop != prop {
+                out.extend(self.send_weak_spot_list(&old.prop.clone(), &[]));
+            }
+            if critical && !broke {
+                self.weak_spots_to_close.push((old.channel, now + 1.0));
+            } else {
+                let seq = self.next_seq(old.channel);
+                out.push(close_bunch(seq, old.channel));
+            }
+        }
+        if broke || normal == (0.0, 0.0, 0.0) {
+            return out;
+        }
+        // A moved weak spot stays on the surface it was on, near where it was; a new one goes near the hit.
+        let (near, surface) = match (&previous, critical) {
+            (Some(old), true) if old.prop == prop => (old.at, old.normal),
+            _ => (at, normal),
+        };
+        let streak = previous.as_ref().filter(|old| critical && old.prop == prop).map(|old| old.streak + 1).unwrap_or(0);
+        let roll = (self.weak_spots_made as u64).wrapping_mul(2_654_435_761).wrapping_add((near.0.abs() + near.1.abs()) as u64);
+        // `RETRORA_GS_WEAK_SPOT_AT_HIT=1` (tests): right where the swing landed, so the next swing at the same place lands on it.
+        let place = if std::env::var("RETRORA_GS_WEAK_SPOT_AT_HIT").as_deref() == Ok("1") {
+            (near.0 + surface.0 * 2.0, near.1 + surface.1 * 2.0, near.2 + surface.2 * 2.0)
+        } else {
+            weak_spot_place(near, surface, roll)
+        };
+        let channel = WEAK_SPOT_CHANNEL + (self.weak_spots_made % 40);
+        let guid = WEAK_SPOT_GUID + 2 * self.weak_spots_made;
+        self.weak_spots_made += 1;
+        let (pitch, yaw) = facing(surface);
+        let seq = self.next_seq(channel);
+        out.push(actor_bunch_spawned_rotated(seq, channel, guid, &WEAK_SPOT, None, &simulated_roles(), Some(place), Some(rotator(pitch, yaw, 0.0)), &[]));
+        println!("[harvest] weak spot at ({:.0}, {:.0}, {:.0}) on {} (streak {streak})", place.0, place.1, place.2, prop.rsplit('.').next().unwrap_or(prop));
+        if critical {
+            let sound = &WEAK_SPOT_CRACK_SOUNDS[(streak.saturating_sub(1) as usize).min(WEAK_SPOT_CRACK_SOUNDS.len() - 1)];
+            let seq = self.next_seq(2);
+            out.push(client_play_sound_at(seq, sound, near));
+        }
+        let seq = self.next_seq(2);
+        out.push(client_play_sound_at(seq, &WEAK_SPOT_SPAWN_SOUND, place));
+        self.weak_spot = Some(WeakSpot { channel, guid, prop: prop.to_string(), at: place, normal: surface, touched: now, streak });
+        out.extend(self.send_weak_spot_list(prop, &[guid]));
+        out
+    }
+
+    /// Sends a prop's health on its open channel: the first time a `FortBuildingActorSet` is made for it and named as its
+    /// `BuildingAttributeSet`, then only the values change. The client's building health bar reads that set.
+    fn send_prop_health(&mut self, prop: &str, health: f32, max: f32) -> Vec<OutBunch> {
+        let Some(&(channel, _)) = self.prop_channels.get(prop) else { return vec![] };
+        self.send_health_set(prop, channel, health, max)
+    }
+
+    /// A building actor's health on its open `channel` (a prop's, or a piece the player built, keyed `piece:<guid>`): the set and
+    /// its ability system the first time, then only the values. The client's health bar and damage cracks read it.
+    fn send_health_set(&mut self, prop: &str, channel: u32, health: f32, max: f32) -> Vec<OutBunch> {
+        let mut out = Vec::new();
+        let guid = match self.prop_health_sets.get(prop) {
+            Some(&guid) => guid,
+            None => {
+                let n = self.prop_health_sets_made;
+                self.prop_health_sets_made += 1;
+                let (guid, asc) = (PROP_HEALTH_SET_GUID + 2 * n, PROP_ABILITY_SYSTEM_GUID + 2 * n);
+                self.prop_health_sets.insert(prop.to_string(), guid);
+                let seq = self.next_seq(channel);
+                out.push(dynamic_subobject_bunch(seq, channel, guid, &BUILDING_ATTRIBUTE_SET_CLASS));
+                let mut props = vec![(BUILDING_ATTRIBUTE_SET_HANDLE, obj_ref(guid))];
+                if std::env::var("RETRORA_GS_NO_PROP_ASC").as_deref() != Ok("1") {
+                    let seq = self.next_seq(channel);
+                    out.push(dynamic_subobject_bunch(seq, channel, asc, &BUILDING_ABILITY_SYSTEM_CLASS));
+                    props.push((BUILDING_ABILITY_SYSTEM_HANDLE, obj_ref(asc)));
+                }
+                let seq = self.next_seq(channel);
+                out.push(update_bunch(seq, channel, &props));
+                // **Full first, then the hit** (the owner, 2026-10-31: "the first hit when breaking acts like its invincible then
+                // allows you to break it"). The client draws the health bar and the cracks when the health *changes*; a set that
+                // arrived already damaged was its starting value, so the first swing showed nothing and only the second did.
+                if health < max {
+                    let seq = self.next_seq(channel);
+                    out.push(dynamic_subobject_update_bunch(seq, channel, guid, &health_set_props(max, max)));
+                }
+                guid
+            }
+        };
+        let seq = self.next_seq(channel);
+        out.push(dynamic_subobject_update_bunch(seq, channel, guid, &health_set_props(health.max(0.0), max)));
+        out
+    }
+
+    /// Sends a prop's weak spot list (`WeakSpotEffects`), opening the prop's actor channel by its path the first time.
+    fn send_weak_spot_list(&mut self, prop: &str, guids: &[u32]) -> Vec<OutBunch> {
+        let value = weak_object_array(guids);
+        if let Some(&(channel, _)) = self.prop_channels.get(prop) {
+            let seq = self.next_seq(channel);
+            return vec![update_bunch(seq, channel, &[(WEAK_SPOT_EFFECTS_HANDLE, value)])];
+        }
+        let Some((package, world, name)) = prop_path(prop) else { return vec![] };
+        let level = match self.foundation_guids.as_mut().and_then(|g| g.levels.get(&package).copied()) {
+            Some(level) => level,
+            None => self.prop_guids.level(&package).0,
+        };
+        self.level_names.insert(level.2, (package.clone(), world.clone()));
+        let guid = self.prop_guids.actor();
+        let channel = PROP_CHANNEL + (self.props_broken % 900);
+        self.props_broken += 1;
+        self.prop_channels.insert(prop.to_string(), (channel, guid));
+        let actor = MapActor {
+            kind: "prop".into(),
+            class: String::new(),
+            package,
+            world,
+            name,
+            location: None,
+            always_loaded: false,
+            world_at: None,
+            instances: Vec::new(),
+            streams: Vec::new(),
+        };
+        let seq = self.next_seq(channel);
+        vec![static_actor_bunch(seq, channel, &actor, guid, level, &[(WEAK_SPOT_EFFECTS_HANDLE, value)])]
+    }
+
+    /// A weak spot left alone too long goes away (checked each tick).
+    fn expire_weak_spot(&mut self) -> Vec<OutBunch> {
+        let now = self.joined_at.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
+        let due: Vec<u32> = self.weak_spots_to_close.iter().filter(|(_, at)| *at <= now).map(|(c, _)| *c).collect();
+        self.weak_spots_to_close.retain(|(_, at)| *at > now);
+        let mut closed: Vec<OutBunch> = due.into_iter().map(|c| { let seq = self.next_seq(c); close_bunch(seq, c) }).collect();
+        closed.extend(self.expire_current_weak_spot(now));
+        closed
+    }
+
+    fn expire_current_weak_spot(&mut self, now: f32) -> Vec<OutBunch> {
+        match self.weak_spot.as_ref() {
+            Some(w) if now - w.touched >= WEAK_SPOT_TIMEOUT => {
+                let (channel, prop) = (w.channel, w.prop.clone());
+                self.weak_spot = None;
+                let mut out = self.send_weak_spot_list(&prop, &[]);
+                let seq = self.next_seq(channel);
+                out.push(close_bunch(seq, channel));
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// A hit actor's full path: one named under a level the server exported comes as `#<level guid>.<name>` (`load_object`), and is
+    /// turned back into `package.world.PersistentLevel.name`. Other paths are returned as they are.
+    fn resolve_path(&self, path: &str) -> String {
+        let Some(rest) = path.strip_prefix('#') else { return path.to_string() };
+        let Some((guid, name)) = rest.split_once('.') else { return path.to_string() };
+        match guid.parse::<u32>().ok().and_then(|g| self.level_names.get(&g)) {
+            Some((package, world)) => format!("{package}.{world}.PersistentLevel.{name}"),
+            None => path.to_string(),
+        }
+    }
+
+    /// Breaks a level-placed prop: its actor channel is opened by its path (a static actor the client already has) and closed at once,
+    /// and the client destroys a level actor whose channel the server closes.
+    fn break_prop(&mut self, package: &str, world: &str, name: &str) -> Vec<OutBunch> {
+        self.prop_health_sets.remove(&format!("{package}.{world}.PersistentLevel.{name}"));
+        if let Some((channel, guid)) = self.prop_channels.remove(&format!("{package}.{world}.PersistentLevel.{name}")) {
+            let seq = self.next_seq(channel);
+            println!("[harvest] {name} broke (channel {channel}, guid {guid})");
+            return vec![close_bunch(seq, channel)];
+        }
+        let level = match self.foundation_guids.as_mut().and_then(|g| g.levels.get(package).copied()) {
+            Some(level) => level,
+            None => self.prop_guids.level(package).0,
+        };
+        self.level_names.insert(level.2, (package.to_string(), world.to_string()));
+        let guid = self.prop_guids.actor();
+        let channel = PROP_CHANNEL + (self.props_broken % 900);
+        self.props_broken += 1;
+        let actor = MapActor {
+            kind: "prop".into(),
+            class: String::new(),
+            package: package.to_string(),
+            world: world.to_string(),
+            name: name.to_string(),
+            location: None,
+            always_loaded: false,
+            world_at: None,
+            instances: Vec::new(),
+            streams: Vec::new(),
+        };
+        let mut out = Vec::new();
+        let seq = self.next_seq(channel);
+        out.push(static_actor_bunch(seq, channel, &actor, guid, level, &[]));
+        let seq = self.next_seq(channel);
+        out.push(close_bunch(seq, channel));
+        println!("[harvest] {name} broke (channel {channel}, guid {guid})");
+        out
+    }
+
+    fn harvest_materials(&mut self, path: &str, material: &'static Asset, amount: i32) -> Vec<OutBunch> {
         if let Some(item) = self.inventory.iter_mut().find(|it| it.asset.guid == material.guid) {
             item.count = (item.count + amount).min(999);
         } else {
@@ -3507,6 +4968,8 @@ impl Conn {
         // Pawn: AttachParent 7, bIsSkydivingFromBus 118, bIsSkydiving 119.
         let variant: u32 = std::env::var("RETRORA_GS_JUMP").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         self.jumped_at = self.joined_at.map(|t| t.elapsed().as_secs_f32());
+        // The pawn is put where the bus is (below): the first moves after are not judged against the island.
+        self.move_guard.excuse(self.jumped_at.unwrap_or(0.0), 3.0);
         if variant & 4 != 0 {
             // Only the skydive flags: the client leaves the aircraft itself (detaching first leaves it nothing to leave).
             out.push(update_bunch(seq, self.pawn_ch, &[(118, flag(true)), (119, flag(true))]));
@@ -3542,14 +5005,16 @@ impl Conn {
             packed(&mut pawn_controller, 2);
             let seq = self.next_seq(ch);
             out.push(actor_bunch_at(seq, ch, guid, &PAWN, None, &[(4, role_byte(2)), (13, role_byte(3)), (16, pawn_state), (18, pawn_controller), (118, flag(true)), (119, flag(true))], Some(at)));
-            let worn = outfit();
+            let worn = outfit(self.account.as_deref());
             let r = |a: &Asset| {
                 let mut w = BitWriter::default();
                 packed(&mut w, a.guid);
                 w
             };
             let seq = self.next_seq(ch);
-            out.push(update_bunch_assets(seq, ch, &[&GLIDER, &COSMETIC_PICKAXE, &worn.0], &[(90, r(&GLIDER)), (91, r(&COSMETIC_PICKAXE)), (92, r(&worn.0))]));
+            let glider = equipped_glider(self.account.as_deref());
+            let pickaxe = equipped_pickaxe(self.account.as_deref());
+            out.push(update_bunch_assets(seq, ch, &[&glider, &pickaxe, &worn.0], &[(90, r(&glider)), (91, r(&pickaxe)), (92, r(&worn.0))]));
             // PlayerController.Pawn (16) and ClientRestart(NewPawn) (field 39).
             let seq = self.next_seq(2);
             out.push(update_bunch(seq, 2, &[(16, r(&Asset { pkg_guid: 0, pkg: "", guid, name: "" }))]));
@@ -3561,6 +5026,9 @@ impl Conn {
             self.pawn_ch = ch;
             self.pawn_guid = guid;
             println!("[match] new pawn for the skydive: channel {ch}, guid {guid}");
+        } else {
+            let seq = self.next_seq(self.pawn_ch);
+            out.push(update_bunch(seq, self.pawn_ch, &[(1, flag(false))]));
         }
         let mut params = BitWriter::default();
         params.bit(true);
@@ -3590,13 +5058,26 @@ impl Conn {
     pub fn handle(&mut self, bytes: &[u8]) -> (Vec<Vec<u8>>, String) {
         let Some(p) = parse_packet(bytes) else { return (vec![], "  (could not read this packet)\n".into()) };
         let mut log = format!("  packet id {} acks {:?}\n", p.id, p.acks);
+        let resent = self.on_acks(&p.acks);
+        if p.bunches.is_empty() {
+            return (resent, log);
+        }
         if !self.to_ack.contains(&p.id) {
             self.to_ack.push(p.id);
         }
         let mut replies: Vec<Vec<u8>> = Vec::new();
         let mut extra: Vec<OutBunch> = Vec::new();
         let mut later: Vec<OutBunch> = Vec::new();
-        for b in &p.bunches {
+        let bunches: Vec<InBunch> = p.bunches.iter().flat_map(|bunch| {
+            let max_index = match bunch.channel {
+                2 => Some(252),
+                7 => Some(19),
+                channel if channel == self.pawn_ch => Some(PAWN_MAX_INDEX),
+                _ => None,
+            };
+            max_index.and_then(|max| split_actor_rpc_bunch(bunch, max)).unwrap_or_else(|| vec![bunch.clone()])
+        }).collect();
+        for b in &bunches {
             let data = bits_to_bytes(&b.data);
             log.push_str(&format!(
                 "  bunch ch={} reliable={} open={} close={} seq={} chtype={} exports={} partial={}{}{} bits={} data={:02x?}\n",
@@ -3638,7 +5119,7 @@ impl Conn {
                     if let Some(k) = generic {
                         later.extend(self.equip_held(k));
                     }
-                    if slot == Some(1) && loadout() && generic.is_none() {
+                    if slot == Some(1) && starter_rifle() && generic.is_none() {
                         self.equipped = false;
                         println!("[match] ServerActivateSlotInternal: equipping the rifle");
                         let int = |v: i32| {
@@ -3670,27 +5151,8 @@ impl Conn {
                         later.push(update_bunch(seq, self.pawn_ch, &[(47, obj_ref(RIFLE_ACTOR))]));
                     }
                     if slot.is_some() && slot != Some(1) && !self.equipped && generic.is_none() {
-                        self.equipped = true;
                         println!("[match] ServerActivateSlotInternal: equipping the pickaxe");
-                        let seq = self.next_seq(10);
-                        let mut data = BitWriter::default();
-                        packed(&mut data, PICKAXE.guid);
-                        let mut guid = BitWriter::default();
-                        let mut level = BitWriter::default();
-                        level.bits(0, 32);
-                        // Weapon: WeaponData 19, ItemEntryGuid A-D 20-23, WeaponLevel 24, AmmoCount 25.
-                        let part = |v: u32| {
-                            let mut w = BitWriter::default();
-                            w.bits(v as u64, 32);
-                            w
-                        };
-                        let _ = &mut guid;
-                        later.push(update_bunch(seq, 10, &[(19, data), (20, part(1)), (21, part(2)), (22, part(3)), (23, part(4)), (24, level), (25, part(0)), (28, part(PICKAXE_ABILITY_HANDLE as u32))]));
-                        let seq = self.next_seq(self.pawn_ch);
-                        let mut weapon = BitWriter::default();
-                        packed(&mut weapon, 18);
-                        // Pawn: CurrentWeapon 47.
-                        later.push(update_bunch(seq, self.pawn_ch, &[(47, weapon)]));
+                        later.extend(self.pickaxe_in_hand());
                     }
                     if b.channel == 4 {
                         // A shot's target data is bigger than a packet: the client splits it into partial bunches, joined here first.
@@ -3717,8 +5179,54 @@ impl Conn {
                                     Some(shot) => {
                                         let what = if shot.actor_path.is_empty() { format!("guid {}", shot.actor) } else { shot.actor_path.rsplit('.').next().unwrap_or("").to_string() };
                                         println!("[shot] ability {} hit {what} at ({:.0}, {:.0}, {:.0})", shot.handle, shot.hit_at.0, shot.hit_at.1, shot.hit_at.2);
+                                        // Anti-cheat: more hits a second than any weapon fires, a trace from away from the pawn, beyond any
+                                        // range, through the terrain, or a pickaxe hit out of reach is dropped and counted (`native_integrity`).
+                                        let now = self.joined_at.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
+                                        let melee = shot.handle == PICKAXE_ABILITY_HANDLE;
+                                        let why = if !super::native_integrity::valid_position(shot.from)
+                                            || !super::native_integrity::valid_position(shot.hit_at)
+                                        {
+                                            Some("invalid shot coordinates")
+                                        } else if !crate::moderation::enabled() {
+                                            None
+                                        } else if !self.shot_guard.allow(now) {
+                                            Some("more hits a second than any weapon fires")
+                                        } else if let Some(me) = self.pawn_at {
+                                            use super::bots::Ground;
+                                            let from = if shot.from == (0.0, 0.0, 0.0) { (me.0, me.1, me.2 + 70.0) } else { shot.from };
+                                            super::native_integrity::implausible_hit(me, from, shot.hit_at, melee, island_map().map(|m| m as &dyn Ground))
+                                        } else {
+                                            None
+                                        };
+                                        if let Some(why) = why {
+                                            println!("[anticheat] hit dropped: {why}");
+                                            later.extend(self.cheat_break("native_hit", &format!("{why} (ability {}, at ({:.0}, {:.0}, {:.0}))", shot.handle, shot.hit_at.0, shot.hit_at.1, shot.hit_at.2)));
+                                            continue;
+                                        }
                                         if shot.handle == PICKAXE_ABILITY_HANDLE {
-                                            later.extend(self.harvest(&shot.actor_path));
+                                            // A weak spot hit: the swing's trace named the weak spot actor, or (the client's own `WeakSpotTrace`) the
+                                            // prop with a weak spot's physical material.
+                                            let on_weak_spot = self
+                                                .weak_spot
+                                                .as_ref()
+                                                .filter(|w| (shot.actor != 0 && shot.actor == w.guid) || (shot.material.contains("WeakSpot") && self.resolve_path(&shot.actor_path) == w.prop))
+                                                .map(|w| w.prop.clone());
+                                            // A prop whose channel the server opened (for its weak spot list) is named by that guid, not its path.
+                                            let hit_prop = if shot.actor_path.is_empty() {
+                                                self.prop_channels.iter().find(|(_, (_, guid))| *guid == shot.actor).map(|(path, _)| path.clone()).unwrap_or_default()
+                                            } else {
+                                                shot.actor_path.clone()
+                                            };
+                                            let on_weak_spot = on_weak_spot.or_else(|| {
+                                                self.weak_spot
+                                                    .as_ref()
+                                                    .filter(|w| w.prop == hit_prop && (shot.material.contains("WeakSpot") || weak_spot_reached(w.at, shot.hit_at)))
+                                                    .map(|w| w.prop.clone())
+                                            });
+                                            match on_weak_spot {
+                                                Some(prop) => later.extend(self.harvest_hit(&prop, true, shot.hit_at, shot.normal)),
+                                                None => later.extend(self.harvest_hit(&hit_prop, false, shot.hit_at, shot.normal)),
+                                            }
                                         } else if self.cheats.contains(&"ammo") {
                                             // infinite ammo (admin): the magazine stays full
                                         } else if let Some(h) = self.held.iter_mut().find(|h| h.fire_handle == shot.handle) {
@@ -3731,6 +5239,15 @@ impl Conn {
                                     None if rpc.field == 45 => {
                                         let shown: String = rpc.params.iter().take(200).map(|b| if *b { '1' } else { '0' }).collect();
                                         println!("[shot] target data that is not a hit ({} bits): {shown}", rpc.params.len());
+                                        // `RETRORA_GS_DUMP_MELEE=1`: the whole thing for decoding work (`melee-unread.txt` in the server's
+                                        // working folder), with the bunch's exports flag.
+                                        if rpc.params.len() > 200 && std::env::var("RETRORA_GS_DUMP_MELEE").as_deref() == Ok("1") {
+                                            let all: String = rpc.params.iter().map(|b| if *b { '1' } else { '0' }).collect();
+                                            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("melee-unread.txt") {
+                                                use std::io::Write as _;
+                                                let _ = writeln!(f, "exports={exports} {all}");
+                                            }
+                                        }
                                     }
                                     None => {
                                         println!("[shot] an ability batch that is not a hit ({} bits)", rpc.params.len());
@@ -3752,11 +5269,34 @@ impl Conn {
                             }
                         }
                     }
+                    // `RETRORA_GS_TRACE_PC=1`: every bunch on the controller's channel, its first bits and what `rpc_call` makes of it.
+                    if b.channel == 2 && std::env::var("RETRORA_GS_TRACE_PC").is_ok() {
+                        let head: String = b.data.iter().take(64).map(|bit| if *bit { '1' } else { '0' }).collect();
+                        println!(
+                            "[pc-trace] reliable {} partial {} exports {} {} bits: {head} -> {:?}",
+                            b.reliable, b.partial, b.exports, b.data.len(), rpc_call(&b.data, 252).map(|(field, params)| (field, params.len()))
+                        );
+                    }
                     if b.channel == 10 || b.channel == 2 || b.channel == 7 {
                         let max = match b.channel { 2 => 252, 7 => 19, _ => 40 };
                         if let Some((field, params)) = rpc_call(&b.data, max) {
                             if b.channel == 10 || !matches!(field, 208 | 207 | 64 | 80 | 152 | 191 | 203 | 222) {
                                 println!("[rpc] ch{} field {field} ({} param bits)", b.channel, params.len());
+                            }
+                            self.heard.last_rpc = Some((b.channel, field));
+                            // ServerSetClientHasFinishedLoading (PlayerController field 191): the client is loaded and drops its
+                            // loading screen in the same tick, so the warmup starts (see the 172 check below).
+                            if b.channel == 2 && field == 191 && self.ready_at.is_none() {
+                                println!("[match] the client says it has finished loading (ServerSetClientHasFinishedLoading)");
+                                self.mark_ready();
+                            }
+                            if b.channel == 2 && field == 188 {
+                                println!("[match] the client asked to leave the match (ServerReturnToMainMenu); sent back to the lobby");
+                                self.heard.asked_to_leave = true;
+                                let mut reason = BitWriter::default();
+                                reason.bit(false);
+                                let sequence = self.next_seq(2);
+                                later.push(rpc_bunch(sequence, 2, 41, 252, &reason));
                             }
                         }
                     }
@@ -3822,13 +5362,29 @@ impl Conn {
                         }
                     }
                     if b.channel == 2 {
-                        if let Some((161, params)) = rpc_call(&b.data, 252) {
-                            let mut r = BitCursor::new(&params);
-                            let name = read_fname(&mut r);
+                        // ServerEmote (161, a chat command's FName) or ServerPlayEmoteItem (176, the emote key: the equipped emote's item
+                        // definition, named by path in the parameters, e.g. `/Game/Athena/Items/Cosmetics/Dances/EID_DanceMoves`).
+                        let asked = match rpc_call(&b.data, 252) {
+                            Some((161, params)) => read_fname(&mut BitCursor::new(&params)),
+                            Some((176, params)) => {
+                                let named = emote_item_name(&params);
+                                println!("[match] ServerPlayEmoteItem {named:?}");
+                                named
+                            }
+                            _ => None,
+                        };
+                        if let Some(name) = asked {
                             println!("[match] ServerEmote {name:?}");
-                            if let Some(montage) = name.as_deref().and_then(emote_for) {
+                            if let Some(montage) = emote_for(&name) {
                                 let bunch = self.emote_bunch(montage, false);
                                 later.push(bunch);
+                                if montage.name == EMOTE_DANCE.name && std::env::var("RETRORA_GS_NO_DANCE_MUSIC").is_err() {
+                                    let roll = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+                                    let music = dance_music(roll);
+                                    println!("[match] dance music {}", music.name);
+                                    let seq = self.next_seq(2);
+                                    later.push(client_play_sound(seq, music));
+                                }
                                 self.emote = self.pawn_at.map(|at| (montage, at, false));
                             }
                         }
@@ -3839,15 +5395,17 @@ impl Conn {
                             if !matches!(field, 29 | 30 | 32 | 33) {
                                 println!("[rpc] pawn field {field} ({} param bits)", params.len());
                             }
-                            if matches!(field, 29 | 30 | 32 | 33) {
-                                if let Some(ts) = server_move_timestamp(&params) {
-                                    self.move_to_ack = Some(ts);
-                                }
-                            }
-                            if matches!(field, 29 | 33) {
-                                if let Some(yaw) = server_move_view_yaw(&params) {
-                                    self.view_yaw = yaw;
-                                }
+                            // A dual move carries an older move and then the newest: the newest is the one to acknowledge (it acknowledges
+                            // the older one with it), or the client keeps it saved.
+                            let stamp = match field {
+                                29 | 33 => server_move_timestamp(&params),
+                                30 | 32 => server_move_dual_timestamp(&params),
+                                _ => None,
+                            };
+                            if let Some(ts) = stamp.filter(|ts| ts.is_finite() && *ts >= 0.0) {
+                                self.move_to_ack = Some(ts);
+                                self.heard.moves_since_log += 1;
+                                self.heard.last_move_at = self.joined_at.map(|t| t.elapsed().as_secs_f32());
                             }
                             let at = match field {
                                 29 | 33 => server_move_location(&params),
@@ -3858,7 +5416,53 @@ impl Conn {
                                 self.move_debug += 1;
                                 println!("[debug] pawn ch{} field {field} ({} bits) -> {at:?}", self.pawn_ch, params.len());
                             }
+                            // Anti-cheat: from the jump on, a move faster than the game allows is put back (ClientSetLocation to the
+                            // last good spot) and counted (`native_integrity::MoveGuard`). Not with the admin's fly or ghost cheats.
+                            let reported = at;
+                            let at = match reported.filter(|position| super::native_integrity::valid_position(*position)) {
+                                Some(to) if crate::moderation::enabled() && self.jumped_at.is_some() && !self.admin && !self.cheats.iter().any(|c| matches!(*c, "fly" | "ghost")) => {
+                                    let now = self.joined_at.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
+                                    let rejection = match self.move_guard.check(now, to, !self.skydive_ended) {
+                                        super::native_integrity::MoveVerdict::PutBack(back) => {
+                                            let strikes = self.move_guard.strikes;
+                                            Some(("native_speed", back, format!("moved too fast to ({:.0}, {:.0}, {:.0}); put back ({strikes} so far)", to.0, to.1, to.2)))
+                                        }
+                                        super::native_integrity::MoveVerdict::Fine => {
+                                            self.move_guard.check_height(now, to, self.ground_z, !self.skydive_ended).map(|(kind, back)| {
+                                                let msg = if kind == "native_fly" {
+                                                    format!("unauthorized fly/hover at ({:.0}, {:.0}, {:.0}); put back ({} fly strikes)", to.0, to.1, to.2, self.move_guard.fly_strikes)
+                                                } else {
+                                                    format!("undermap noclip at ({:.0}, {:.0}, {:.0}); put back ({} noclip strikes)", to.0, to.1, to.2, self.move_guard.noclip_strikes)
+                                                };
+                                                (kind, back, msg)
+                                            })
+                                        }
+                                    };
+                                    if let Some((kind, back, detail)) = rejection {
+                                        let mut params = BitWriter::default();
+                                        params.bit(true);
+                                        for c in [back.0, back.1, back.2] {
+                                            params.bits(c.to_bits() as u64, 32);
+                                        }
+                                        params.bit(true);
+                                        params.append(&rotator_yaw(self.view_yaw));
+                                        let seq = self.next_seq(2);
+                                        later.push(rpc_bunch(seq, 2, 10, 252, &params));
+                                        later.extend(self.cheat_break(kind, &detail));
+                                        Some(back)
+                                    } else {
+                                        Some(to)
+                                    }
+                                }
+                                other => other,
+                            };
                             if let Some(at) = at {
+                                if reported == Some(at) && matches!(field, 29 | 33) {
+                                    if let Some((pitch, yaw)) = server_move_view(&params) {
+                                        self.view_pitch = pitch;
+                                        self.view_yaw = yaw;
+                                    }
+                                }
                                 // A jump on the ground: the height climbs well above where the pawn last stood still vertically.
                                 if let Some(before) = self.pawn_at {
                                     if self.skydive_ended && at.2 < 3_000.0 {
@@ -3903,6 +5507,31 @@ impl Conn {
                             println!("[bus] jump refused: {flown:.0} s into the flight, the drop opens at {:.0} s", self.route.drop_from);
                         }
                     }
+                    // ServerLoadingScreenDropped (FortPlayerController, field 172): the client's loading screen is gone and the island is on
+                    // screen, so the warmup starts now (see `Conn::ready_at`). The 1.8.1 client does not send it after a match load (the
+                    // loading screen's world is the front end's by then), but it does send ServerSetClientHasFinishedLoading (191) in the
+                    // same tick that it becomes ready and drops the loading screen, so that counts too.
+                    if b.channel == 2 && matches!(field, Some(172) | Some(191)) && self.ready_at.is_none() {
+                        self.mark_ready();
+                    }
+                    // Map markers: ServerPlaceMapCursor (FortPlayerControllerAthena field 245, CursorPos: an FVector_NetQuantize behind
+                    // its "not default" bit) and ServerRemoveMapCursor (246, no parameters). The server keeps the marker in the
+                    // PlayerState's MapIndicatorPos, which the HUD draws on the compass and the minimap (and teammates see).
+                    if b.channel == 2 && matches!(field, Some(245) | Some(246)) {
+                        let at = match rpc_call(&b.data, 252) {
+                            Some((245, params)) => {
+                                let mut r = BitCursor::new(&params);
+                                match r.bit() {
+                                    Some(true) => r.vector(1.0, 20).map(|v| (v.0, v.1)),
+                                    _ => Some((0.0, 0.0)),
+                                }
+                            }
+                            _ => Some((0.0, 0.0)),
+                        };
+                        if let Some(at) = at {
+                            later.extend(self.set_map_marker(at));
+                        }
+                    }
                 }
             }
             if b.channel != 0 || !b.reliable {
@@ -3917,7 +5546,28 @@ impl Conn {
                 Some(nmt::HELLO) => {
                     // IsLittleEndian u8, network version u32, then an encryption-token FString.
                     let version = data.get(2..6).map(|v| u32::from_le_bytes([v[0], v[1], v[2], v[3]]));
-                    log.push_str(&format!("  NMT_Hello little_endian={:?} version={:?}\n", data.get(1), version));
+                    let detected = crate::match_family::from_hello_version(version);
+                    if detected == crate::match_family::MatchFamily::Season1 {
+                        self.family = crate::match_family::MatchFamily::Season1;
+                    } else if self.family == crate::match_family::MatchFamily::Season1 {
+                        // Hello is not 1.8.1's version: keep Winterfest if active-build said so, else modern.
+                        let from_build = crate::match_family::from_env_or_active_build();
+                        self.family = if from_build == crate::match_family::MatchFamily::Season1 {
+                            detected
+                        } else {
+                            from_build
+                        };
+                    }
+                    if std::env::var("RETRORA_GS_MAP").is_err() {
+                        self.map = self.family.map().into();
+                        self.game_mode = self.family.game_mode().into();
+                    }
+                    log.push_str(&format!(
+                        "  NMT_Hello little_endian={:?} version={:?} family={}\n",
+                        data.get(1),
+                        version,
+                        self.family.label()
+                    ));
                     self.challenge = format!("{:08X}", 0x5EED_C0DEu32 ^ self.out_id);
                     let mut m = BitWriter::default();
                     m.byte(nmt::CHALLENGE);
@@ -3930,9 +5580,9 @@ impl Conn {
                     // Who is joining: the login URL carries the services' access token as AuthTicket.
                     let url = String::from_utf8_lossy(&data).to_string();
                     if let Some(ticket) = url.split("AuthTicket=").nth(1).map(|t| t.split(['?', '\0']).next().unwrap_or("").to_string()) {
-                        self.account = whois(&ticket);
+                        self.account = whois(&ticket, false);
                         self.admin = self.account.as_deref().map(is_admin_account).unwrap_or(false);
-                        println!("[admin] player account {:?} (ticket {}...), admin {}", self.account, ticket.chars().take(10).collect::<String>(), self.admin);
+                        println!("[admin] player account {:?}, admin {}", self.account, self.admin);
                         if let Ok(mut st) = ADMIN_STATUS.lock() {
                             *st = (self.account.clone().unwrap_or_default(), self.admin, Vec::new(), false, String::new());
                         }
@@ -3949,6 +5599,34 @@ impl Conn {
                 Some(nmt::JOIN) if !self.joined => {
                     self.joined = true;
                     self.joined_at = Some(std::time::Instant::now());
+                    if !self.family.speaks_season1_replication() {
+                        // Do not spawn 1.8.1 PlayerController/pawn layouts into a UE5 client.
+                        println!(
+                            "[match] {}: Join held without Season-1 actors (UE5 replication next). map={}",
+                            self.family.label(),
+                            self.map
+                        );
+                        log.push_str(&format!(
+                            "  NMT_Join -> held for {} (no Season-1 PlayerController spawn; map {})\n",
+                            self.family.label(),
+                            self.map
+                        ));
+                        // `RETRORA_GS_UE5_JOIN=1` opens the controller's channel with no properties at all, which is the
+                        // smallest thing a UE5 client can be told after Join: the channel exists, the class is the one it
+                        // already knows, and nothing in the 1.8.1 property layouts is sent. It is an experiment, not a
+                        // working match: the point is to see what the client says next in FortniteGame.log instead of
+                        // guessing at UE5 layouts. Off by default, so the hold above stays the shipped behaviour.
+                        if self.family == crate::match_family::MatchFamily::Winterfest28
+                            && std::env::var("RETRORA_EMBEDDED_OFFLINE").as_deref() == Ok("1")
+                            && std::env::var("RETRORA_GS_UE5_JOIN").as_deref() == Ok("1")
+                        {
+                            let seq = self.next_seq(2);
+                            later.push(actor_bunch(seq, 2, 2, &PLAYER_CONTROLLER, Some(0), &[]));
+                            println!("[match] {}: Join opened channel 2 (PlayerController, no properties)", self.family.label());
+                            log.push_str("  NMT_Join -> channel 2 opened with no properties (RETRORA_GS_UE5_JOIN)\n");
+                        }
+                        continue;
+                    }
                     // Channel 1 is the client's own voice channel, so actors start at 2. Dynamic guids are even.
                     // The inventory actor first (so the controller's WorldInventory, replication handle 36 in the 1.8.1
                     // PlayerController layout, refers to an actor the client already has), then the controller.
@@ -3964,7 +5642,7 @@ impl Conn {
                     if std::env::var("RETRORA_GS_NO_ITEMS").is_err() {
                         let seq = self.next_seq(7);
                         let mut slots: Vec<Option<[u32; 4]>> = vec![Some([1, 2, 3, 4]), None, None, None, None, None];
-                        if loadout() {
+                        if starter_rifle() {
                             slots[1] = Some(RIFLE_GUID);
                         }
                         later.push(update_bunch(seq, 7, &[(19, quickbar_slots(&slots))]));
@@ -3973,7 +5651,7 @@ impl Conn {
                     if std::env::var("RETRORA_GS_NO_ITEMS").is_err() {
                         let seq = self.next_seq(6);
                         let entry = item_entry(&PICKAXE, 1, [1, 2, 3, 4], 10);
-                        if loadout() {
+                        if starter_rifle() {
                             let rifle = item_entry_loaded(&RIFLE_ITEM, 1, RIFLE_GUID, 10, 30);
                             let ammo = item_entry(&RIFLE_AMMO, 240, [21, 22, 23, 24], 10);
                             later.push(custom_delta_bunch(seq, 6, &[&PICKAXE, &RIFLE_ITEM, &RIFLE_AMMO], 11, 14, &fast_array_adds(1, &[(1, entry), (2, rifle), (3, ammo)])));
@@ -4003,7 +5681,7 @@ impl Conn {
                     // controller is the AutonomousProxy. Left at the class default it was a SimulatedProxy, IsLocalController() was false, and the
                     // client skipped what only a local controller sets up (its IndicatorManager: no minimap indicator). `RETRORA_GS_PC_ROLES=0` off.
                     let pc_roles = std::env::var("RETRORA_GS_PC_ROLES").as_deref() != Ok("0");
-                    let mut pc_props = vec![(16, pawn), (17, player_state), (22, flag(true)), (23, flag(true)), (33, quick_bars), (36, world_inventory)];
+                    let mut pc_props = vec![(16, pawn), (17, player_state), (22, flag(true)), (23, flag(true)), (33, quick_bars), (36, world_inventory), (54, int32(5))];
                     if pc_roles {
                         pc_props.insert(0, (13, role_byte(3)));
                         pc_props.insert(0, (4, role_byte(2)));
@@ -4039,6 +5717,11 @@ impl Conn {
                     game_phase.bits(std::env::var("RETRORA_GS_PHASE").ok().and_then(|v| v.parse().ok()).unwrap_or(2), 3);
                     let mut gs_props = simulated_roles();
                     gs_props.extend([(18, flag(true)), (19, float(120.0)), (20, match_state), (34, tod_ref), (99, game_phase)]);
+                    // FortGameStateZone's bAllowBuildingAtLayoutRequirements 69 / bAllowBuildingWithoutLayoutRequirements 70: both
+                    // false by default, and then the client shows no build preview and never asks to place a piece.
+                    if building() {
+                        gs_props.extend([(69, flag(true)), (70, flag(true))]);
+                    }
                     gs_props.sort_by_key(|p| p.0);
                     // Bisecting a replication error: `RETRORA_GS_SKIP=19,20` leaves those handles out.
                     if let Ok(skip) = std::env::var("RETRORA_GS_SKIP") {
@@ -4054,6 +5737,14 @@ impl Conn {
                     // players by this id; with none, `GetOrInitializeHero called with invalid player info`. The wire format is tried by
                     // `RETRORA_GS_UID` (1 = flags + type hash + string, 2 = type hash + string, 3 = string only, 0 = not sent).
                     let mut ps_props: Vec<(u32, BitWriter)> = vec![(18, name), (29, flag(true)), (30, flag(true))];
+                    // Owner (Actor handle 5) = the PlayerController: the ability system finds its controller up the PlayerState's owner
+                    // chain (FGameplayAbilityActorInfo::InitFromActor). Without it the client took the player as not locally controlled
+                    // and refused every locally predicted ability ("Can't activate LocalOnly or LocalPredicted ability ...Sprint when not
+                    // local"): no jump, no sprint, no pickaxe swing. `RETRORA_GS_PS_OWNER=0` leaves it out.
+                    if std::env::var("RETRORA_GS_PS_OWNER").as_deref() != Ok("0") {
+                        ps_props.push((5, obj_ref(2)));
+                        ps_props.sort_by_key(|p| p.0);
+                    }
                     if athena_player_state() {
                         ps_props.push((PS_TEAM_INDEX, team_value(PLAYER_TEAM)));
                     }
@@ -4061,12 +5752,17 @@ impl Conn {
                         ps_props.push((26, uid));
                         ps_props.sort_by_key(|p| p.0);
                     }
-                    // PlayerState health (CurrentHealth 203, MaxHealth 204, CurrentShield 205, MaxShield 206). Off by default: sent as 100/100 or 77/120 the HUD
-                    // bars did not change (they read the pawn's attribute sets), so this is only kept for experiments (`RETRORA_GS_PS_HP=1`).
-                    if std::env::var("RETRORA_GS_PS_HP").as_deref() == Ok("1") {
-                        let hp: Vec<f32> = std::env::var("RETRORA_GS_HP").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect()).unwrap_or_default();
-                        let hp = |i: usize, default: f32| hp.get(i).copied().unwrap_or(default);
-                        ps_props.extend([(203, float(hp(0, 100.0))), (204, float(hp(1, 100.0))), (205, float(hp(2, 0.0))), (206, float(hp(3, 100.0)))]);
+                    // Health, max health, shield, max shield (`RETRORA_GS_HEALTHSET`'s 1st, 3rd, 5th and 7th numbers, for test runs).
+                    let hp = |k: usize| {
+                        let default = [100.0, 100.0, 0.0, 100.0][k];
+                        std::env::var("RETRORA_GS_HEALTHSET").ok().and_then(|s| s.split(',').nth(k * 2).and_then(|x| x.trim().parse::<f32>().ok())).unwrap_or(default)
+                    };
+                    // PlayerState health (CurrentHealth 203, MaxHealth 204, CurrentShield 205, MaxShield 206): what the Battle Royale HUD shows
+                    // while GamePhase is Warmup. Without them the starter island's bars read 0 | 0; from the bus on the HUD reads the HealthSet
+                    // below instead (a real run with the two set apart showed the island's shield from these and the skydive's from the
+                    // HealthSet). Kept equal to the HealthSet (`Conn::health_bunches`). `RETRORA_GS_PS_HP=0` leaves them out.
+                    if std::env::var("RETRORA_GS_PS_HP").as_deref() != Ok("0") {
+                        ps_props.extend([(203, float(hp(0))), (204, float(hp(1))), (205, float(hp(2))), (206, float(hp(3)))]);
                         ps_props.sort_by_key(|p| p.0);
                     }
                     later.push(actor_bunch(seq, 4, 6, player_state_arch(), None, &ps_props));
@@ -4074,8 +5770,7 @@ impl Conn {
                     // each attribute takes six handles in the client's layout (read from the helper's dump): attribute i has BaseValue 6i+1 and CurrentValue 6i+2 (Health 1-2, MaxHealth 7-8, CurrentShield 13-14, Shield 19-20). `RETRORA_GS_NO_HP=1` turns it off.
                     if std::env::var("RETRORA_GS_NO_HP").as_deref() != Ok("1") {
                         let seq = self.next_seq(4);
-                        let v = |i: usize, default: f32| std::env::var("RETRORA_GS_HEALTHSET").ok().and_then(|s| s.split(',').nth(i).and_then(|x| x.trim().parse().ok())).unwrap_or(default);
-                        let props: Vec<(u32, BitWriter)> = (0..8u32).map(|i| (6 * (i / 2) + 1 + i % 2, float(v(i as usize / 2 * 2, [100.0, 100.0, 0.0, 100.0][i as usize / 2])))).collect();
+                        let props: Vec<(u32, BitWriter)> = (0..8u32).map(|i| (6 * (i / 2) + 1 + i % 2, float(hp(i as usize / 2)))).collect();
                         later.push(subobject_bunch(seq, 4, 101, 6, "HealthSet", &props));
                     }
                     // `RETRORA_GS_ASC=1`: the PlayerState's `AbilitySystemComponent` with no properties, so the client dumps its layout (helper log).
@@ -4101,7 +5796,7 @@ impl Conn {
                                 later.push(dynamic_subobject_bunch(seq, 4, PICKAXE_ABILITY_INSTANCE, pick.fire_class));
                             }
                             // The rifle ability's live instance comes first (lower sequence), so it exists when the spec names it.
-                            if loadout() {
+                            if starter_rifle() {
                                 let seq = self.next_seq(4);
                                 later.push(dynamic_subobject_bunch(seq, 4, RIFLE_ABILITY_INSTANCE, &RIFLE_FIRE_ABILITY_CLASS));
                                 if std::env::var("RETRORA_GS_NO_RELOAD").is_err() {
@@ -4116,7 +5811,7 @@ impl Conn {
                                 entries.push((PICKAXE_ABILITY_HANDLE, ability_spec_full(PICKAXE_ABILITY_HANDLE, pick.fire_cdo, PICKAXE_ACTOR, &[PICKAXE_ABILITY_INSTANCE])));
                                 refs.push(pick.fire_cdo);
                             }
-                            if loadout() {
+                            if starter_rifle() {
                                 // The rifle's fire ability, under the handle its weapon actor names (PrimaryAbilitySpecHandle).
                                 entries.push((RIFLE_ABILITY_HANDLE, ability_spec_full(RIFLE_ABILITY_HANDLE, &RIFLE_FIRE_ABILITY, RIFLE_ACTOR, &[RIFLE_ABILITY_INSTANCE])));
                                 refs.push(&RIFLE_FIRE_ABILITY);
@@ -4144,7 +5839,7 @@ impl Conn {
                     // Must-be-mapped: a client that came straight from the sign-in screen has not loaded the time-of-day class yet,
                     // and without it the world is dark.
                     later.push(actor_bunch_loaded(seq, 8, 14, &TIME_OF_DAY, &[]));
-                    let worn = outfit();
+                    let worn = outfit(self.account.as_deref());
                     // What the player wears and carries (Pawn: Glider 90, Pickaxe 91, Character 92), so the pawn is drawn as a
                     // character rather than a bare ghost.
                     {
@@ -4154,7 +5849,9 @@ impl Conn {
                             packed(&mut w, a.guid);
                             w
                         };
-                        later.push(update_bunch_assets(seq, self.pawn_ch, &[&GLIDER, &COSMETIC_PICKAXE, &worn.0], &[(90, r(&GLIDER)), (91, r(&COSMETIC_PICKAXE)), (92, r(&worn.0))]));
+                        let glider = equipped_glider(self.account.as_deref());
+                        let pickaxe = equipped_pickaxe(self.account.as_deref());
+                        later.push(update_bunch_assets(seq, self.pawn_ch, &[&glider, &pickaxe, &worn.0], &[(90, r(&glider)), (91, r(&pickaxe)), (92, r(&worn.0))]));
                     }
                     // The character's parts on the PlayerState (CharacterParts 45-50: head, body, ...).
                     {
@@ -4171,9 +5868,9 @@ impl Conn {
                         let mut props = props;
                         if std::env::var("RETRORA_GS_NO_HERO").is_err() {
                             // PlayerState HeroType (38): the hero the player is, so the client can build its hero and abilities.
-                            assets.push(&HERO);
+                            assets.push(&worn.2);
                             let mut h = BitWriter::default();
-                            packed(&mut h, HERO.guid);
+                            packed(&mut h, worn.2.guid);
                             props.push((38, h));
                             props.sort_by_key(|p| p.0);
                         }
@@ -4199,7 +5896,12 @@ impl Conn {
                         packed(&mut owner, 8);
                         // Owner and Instigator (5, 15): a weapon reaches its abilities through its Instigator.
                         later.push(actor_bunch(seq, 10, 18, &PICKAXE_WEAPON, None, &[(5, owner), (15, obj_ref(8))]));
-                        if loadout() {
+                        // In the hand from the start, as in the real game. Before, it only appeared once the player pressed 1 (the
+                        // owner, 2026-10-30): the actor was opened with no weapon data and the pawn had no CurrentWeapon.
+                        if !starter_rifle() && std::env::var("RETRORA_GS_PICKAXE_ON_1").as_deref() != Ok("1") {
+                            later.extend(self.pickaxe_in_hand());
+                        }
+                        if starter_rifle() {
                             let seq = self.next_seq(RIFLE_CHANNEL);
                             later.push(actor_bunch_loaded(seq, RIFLE_CHANNEL, RIFLE_ACTOR, &RIFLE_WEAPON, &[(5, obj_ref(8)), (15, obj_ref(8))]));
                         }
@@ -4207,7 +5909,9 @@ impl Conn {
                     // The battle bus (experiment, `RETRORA_GS_BUS=1`): spawned high over the island.
                     if std::env::var("RETRORA_GS_NO_BUS").is_err() {
                         let seq = self.next_seq(9);
-                        later.push(actor_bunch_at(seq, 9, 16, &AIRCRAFT, None, &simulated_roles(), Some(self.route.start)));
+                        // Facing the route: the client flies the aircraft along FlightStartRotation but never turns it, so spawned with
+                        // no rotation it always faced +X and flew sideways or backwards on most routes.
+                        later.push(actor_bunch_spawned(seq, 9, 16, &AIRCRAFT, None, &simulated_roles(), Some(self.route.start), Some(self.route.yaw), &[]));
                         self.bus_spawned = true;
                     }
                     // ClientRestart(NewPawn): PlayerController field 39 of 252.
@@ -4225,7 +5929,8 @@ impl Conn {
                 None => {}
             }
         }
-        let mut packets = self.send(&replies, extra);
+        let mut packets = resent;
+        packets.extend(self.send(&replies, extra));
         for bunch in later {
             packets.extend(self.send(&[], vec![bunch]));
         }
@@ -4261,13 +5966,18 @@ struct BotOutfit {
 
 /// The outfits bots wear (see the note in [`bot_outfit_table`]'s caller below).
 fn bot_outfits() -> Vec<BotOutfit> {
-    // Bots wear the Recruit (the player's own default, whose parts the client always has): other outfits' meshes were never loaded by the
-    // client and those bots were invisible (seen live). `RETRORA_GS_BOT_OUTFIT=all` gives them every outfit again, for that work.
-    let table = bot_outfit_table();
-    if table.is_empty() || std::env::var("RETRORA_GS_BOT_OUTFIT").as_deref() != Ok("all") {
-        return vec![BotOutfit { character: CHARACTER, hero: Some(HERO), parts: vec![HEAD_PART, BODY_PART] }];
+    // Bots wear the eight default recruits (CID_001-008 `_Default`, the game's own stock outfits, whose parts every 1.8.1 install has), as
+    // players without a skin look in the real game: they all wore the one Recruit before, so every bot looked the same. Other outfits'
+    // meshes were never loaded by the client and those bots were invisible (seen live). `RETRORA_GS_BOT_OUTFIT=all` gives them every
+    // outfit, `=recruit` the one Recruit.
+    let recruit = || vec![BotOutfit { character: CHARACTER, hero: Some(HERO), parts: vec![HEAD_PART, BODY_PART] }];
+    let choice = std::env::var("RETRORA_GS_BOT_OUTFIT").unwrap_or_default();
+    if choice == "recruit" {
+        return recruit();
     }
-    table
+    let table = bot_outfit_table();
+    let chosen: Vec<BotOutfit> = if choice == "all" { table } else { table.into_iter().filter(|o| o.character.name.ends_with("_Default")).collect() };
+    if chosen.is_empty() { recruit() } else { chosen }
 }
 
 /// Every outfit in `data/skin-parts-1.8.1.json` whose parts are known, each asset with its own static NetGUID.
@@ -4291,7 +6001,9 @@ fn bot_outfit_table() -> Vec<BotOutfit> {
             let Some(parts) = entry["parts"].as_array().filter(|p| !p.is_empty()) else { continue };
             let character = asset(&format!("/Game/Athena/Items/Cosmetics/Characters/{id}"));
             let hero = entry["hero"].as_str().map(&mut asset);
-            let parts = parts.iter().filter_map(|p| p.as_str()).map(&mut asset).collect();
+            let mut paths = parts.iter().filter_map(|part| part.as_str()).collect::<Vec<_>>();
+            paths.sort_by_key(|part| if part.contains("/Heads/") { 0 } else if part.contains("/Bodies/") { 1 } else { 2 });
+            let parts = paths.into_iter().map(&mut asset).collect();
             out.push(BotOutfit { character, hero, parts });
         }
     }
@@ -4300,9 +6012,14 @@ fn bot_outfit_table() -> Vec<BotOutfit> {
 
 /// The ground bots walk on: the baked height map, or a flat square for testing (`RETRORA_GS_FLAT_GROUND=z[,cx,cy,half]`).
 pub(crate) fn bot_ground() -> Result<Box<dyn super::bots::Ground + Send>, String> {
+    bot_ground_for("1.8.1")
+}
+
+/// The ground bots walk on for `build` (`"1.8.1"` Athena or `"28.01"` Helios).
+pub(crate) fn bot_ground_for(build: &str) -> Result<Box<dyn super::bots::Ground + Send>, String> {
     Ok(match std::env::var("RETRORA_GS_FLAT_GROUND").ok().and_then(|v| super::heightmap::FlatGround::parse(&v)) {
         Some(flat) => Box::new(flat),
-        None => Box::new(super::heightmap::HeightMap::load("1.8.1")?),
+        None => Box::new(super::heightmap::HeightMap::load(build)?),
     })
 }
 
@@ -4317,6 +6034,81 @@ fn bots_near() -> Option<((f32, f32), f32)> {
 
 /// The ground, with bots' landing spots kept within `radius` of `center` (`RETRORA_GS_BOTS_NEAR=x,y,r`, for test runs that need
 /// bots where the player is).
+/// The bots' ground with the player's built pieces in it: a line of sight that crosses a standing piece is blocked. Each piece is a
+/// box in its own frame (the pivot and yaw the client placed it with), as the 1.8.1 meshes are laid out (`webport/src/build_geometry.rs`):
+/// a wall 512 wide on its pivot and 384 high, a floor 512 deep from its edge, a stair or roof over the same cell (a stair as the
+/// whole box, which errs on the side of cover). Edited windows and doors are not cut out.
+struct BuiltCover<'a> {
+    inner: &'a dyn super::bots::Ground,
+    pieces: &'a [Placed],
+}
+
+impl BuiltCover<'_> {
+    fn blocked(&self, from: super::bots::Vec3, to: super::bots::Vec3) -> bool {
+        self.blocked_matching(from, to, |_| true)
+    }
+
+    fn blocked_matching(&self, from: super::bots::Vec3, to: super::bots::Vec3, keep: impl Fn(&str) -> bool) -> bool {
+        const HALF: f32 = 256.0;
+        self.pieces.iter().filter(|p| p.health > 0.0 && keep(p.piece.class.name)).any(|p| {
+            let name = p.piece.class.name;
+            let (low, high) = if name.contains("Floor") {
+                ([-HALF, 0.0, -10.0], [HALF, 512.0, 25.0])
+            } else if name.contains("Stair") {
+                ([-HALF, 0.0, 0.0], [HALF, 512.0, 384.0])
+            } else if name.contains("Roof") {
+                ([-HALF, 0.0, 0.0], [HALF, 512.0, 180.0])
+            } else {
+                ([-HALF, -15.0, 0.0], [HALF, 15.0, 384.0])
+            };
+            let (s, c) = p.yaw.to_radians().sin_cos();
+            let local = |q: super::bots::Vec3| {
+                let d = (q.0 - p.at.0, q.1 - p.at.1, q.2 - p.at.2);
+                [d.0 * c + d.1 * s, -d.0 * s + d.1 * c, d.2]
+            };
+            let (a, b) = (local(from), local(to));
+            // The segment's middle (the ends are the eyes of whoever looks, and may stand on or against a piece).
+            let (mut enter, mut leave) = (0.02f32, 0.98f32);
+            for axis in 0..3 {
+                let d = b[axis] - a[axis];
+                if d.abs() < 1e-6 {
+                    if a[axis] < low[axis] || a[axis] > high[axis] {
+                        return false;
+                    }
+                } else {
+                    let (t0, t1) = ((low[axis] - a[axis]) / d, (high[axis] - a[axis]) / d);
+                    enter = enter.max(t0.min(t1));
+                    leave = leave.min(t0.max(t1));
+                    if enter > leave {
+                        return false;
+                    }
+                }
+            }
+            true
+        })
+    }
+}
+
+impl super::bots::Ground for BuiltCover<'_> {
+    fn ground_z(&self, x: f32, y: f32) -> Option<f32> {
+        self.inner.ground_z(x, y)
+    }
+    fn line_of_sight(&self, from: super::bots::Vec3, to: super::bots::Vec3) -> bool {
+        self.inner.line_of_sight(from, to) && !self.blocked(from, to)
+    }
+    fn random_land(&self, rng: &mut super::bots::Rng) -> (f32, f32) {
+        self.inner.random_land(rng)
+    }
+    fn walkable_z(&self, x: f32, y: f32, from_z: f32) -> Option<f32> {
+        self.inner.walkable_z(x, y, from_z)
+    }
+    fn can_walk(&self, from: super::bots::Vec3, to: super::bots::Vec3) -> bool {
+        let wall_only = |name: &str| !name.contains("Floor") && !name.contains("Stair") && !name.contains("Roof");
+        self.inner.can_walk(from, to)
+            && !self.blocked_matching(super::bots::eye(from), super::bots::eye(to), wall_only)
+    }
+}
+
 struct NearGround<'a> {
     inner: &'a dyn super::bots::Ground,
     center: (f32, f32),
@@ -4395,6 +6187,8 @@ enum GameResult {
 /// Athena PlayerState handles (FortPlayerStateAthena, read from the client's RepLayout, 2026-10-09): TeamIndex 212 (EFortTeam, 104
 /// values, so 7 bits), Place 213, KillScore 214. GameState WinningTeam 96 (int32).
 const PS_TEAM_INDEX: u32 = 212;
+/// MapIndicatorPos (an FVector2D, one handle): DownScore 215 comes between KillScore and it.
+const PS_MAP_INDICATOR_POS: u32 = 216;
 const PS_PLACE: u32 = 213;
 const PS_KILL_SCORE: u32 = 214;
 const GS_WINNING_TEAM: u32 = 96;
@@ -4426,7 +6220,13 @@ fn piece_props(p: &Placed) -> Vec<(u32, BitWriter)> {
     if std::env::var("RETRORA_GS_NO_PIECE_PROPS").is_ok() {
         return props;
     }
-    props.push((27, flag(true)));
+    // bCanBeDamaged (14). Without it a piece kept its class default and the pickaxe's melee trace never counted it: the owner's
+    // swings at their own walls reached the server with zero hits, while the map's props (bCanBeDamaged from their level) broke
+    // as they should (2026-10-30). `RETRORA_GS_NO_PIECE_DAMAGEABLE=1` leaves it out.
+    if std::env::var("RETRORA_GS_NO_PIECE_DAMAGEABLE").as_deref() != Ok("1") {
+        props.push((14, flag(true)));
+    }
+    props.push((27, flag(true))); // bPlayerPlaced
     props.push((35, team_value(PLAYER_TEAM)));
     if std::env::var("RETRORA_GS_PIECE_RESOURCE").is_ok() {
         props.push((42, resource_type_value(p.piece.material)));
@@ -4510,10 +6310,41 @@ struct BotNet {
     sent_state: Option<super::bots::State>,
     died_at: Option<f32>,
     closed: bool,
+    /// Its two guns' weapon actors (channels `BOT_WEAPON_CHANNEL + 2i (+1)`, guids `BOT_WEAPON_GUID + 4i (+2)`), opened once it is
+    /// armed, and which of them its pawn holds (`CurrentWeapon`).
+    weapons_open: bool,
+    holding: Option<usize>,
+    emote_sent: Option<&'static Asset>,
+    play_bit: bool,
+}
+
+/// Bots' weapon actors (`BotNet::weapons_open`): channels clear of the pickups (1000+) and the building (3990+), even guids clear of the
+/// bots' own (2000-2400) and below the bots' static assets (3001+).
+const BOT_WEAPON_CHANNEL: u32 = 8000;
+const BOT_WEAPON_GUID: u32 = 2400;
+
+/// The 1.8.1 weapon a bot's gun is drawn as: its kind (`bots::Weapon::name`) at its rarity (0 common .. 4 legendary).
+fn bot_weapon_def(name: &str, tier: u8) -> Option<&'static WeaponDef> {
+    let prefix = match (name, tier) {
+        ("assault rifle", 0) => "WID_Assault_Auto_Athena_C",
+        ("assault rifle", 1) => "WID_Assault_Auto_Athena_UC",
+        ("assault rifle", 2) => "WID_Assault_Auto_Athena_R",
+        ("assault rifle", 3) => "WID_Assault_AutoHigh_Athena_VR",
+        ("assault rifle", _) => "WID_Assault_AutoHigh_Athena_SR",
+        ("pump shotgun", 0) => "WID_Shotgun_Standard_Athena_C",
+        ("pump shotgun", _) => "WID_Shotgun_Standard_Athena_UC",
+        ("SMG", 0) => "WID_Pistol_AutoHeavy_Athena_C",
+        ("SMG", 1) => "WID_Pistol_AutoHeavy_Athena_UC",
+        ("SMG", _) => "WID_Pistol_AutoHeavy_Athena_R",
+        _ => return None,
+    };
+    weapon_catalog().0.iter().find(|w| w.wid.name.starts_with(prefix))
 }
 
 /// The bots of one match, and the player's side of the fight with them.
 pub struct BotMatch {
+    /// Names this match in reward ids (an elimination or a win pays once).
+    match_id: u64,
     bots: super::bots::Bots,
     ground: Box<dyn super::bots::Ground>,
     bus: super::bots::BusPath,
@@ -4537,6 +6368,22 @@ pub struct BotMatch {
     last_storm_tick: f32,
     logged_jumps: u32,
     logged_landings: u32,
+    bot_next_build: std::collections::HashMap<u32, f32>,
+}
+
+/// Snaps a protective 512-unit wall between `bot_pos` (feet) and `threat` (centre), returning `(world_pivot, yaw)`
+/// matching `BuiltCover`'s local frame (`yaw = 90` blocks X-rays, `yaw = 0` blocks Y-rays).
+fn bot_cover_wall(bot_pos: (f32, f32, f32), threat: (f32, f32, f32)) -> ((f32, f32, f32), f32) {
+    let (dx, dy) = (threat.0 - bot_pos.0, threat.1 - bot_pos.1);
+    let cell_x = (bot_pos.0 / 512.0).floor() * 512.0;
+    let cell_y = (bot_pos.1 / 512.0).floor() * 512.0;
+    if dx.abs() > dy.abs() {
+        let edge_x = if dx >= 0.0 { cell_x + 512.0 } else { cell_x };
+        ((edge_x, cell_y + 256.0, bot_pos.2), 90.0)
+    } else {
+        let edge_y = if dy >= 0.0 { cell_y + 512.0 } else { cell_y };
+        ((cell_x + 256.0, edge_y, bot_pos.2), 0.0)
+    }
 }
 
 /// The island as one circle: the middle of the land and a radius that takes in nearly all of it.
@@ -4549,11 +6396,726 @@ pub(crate) fn island_zone(ground: &dyn super::bots::Ground, rng: &mut super::bot
     super::bots::Zone { center, radius: d[(d.len() * 95 / 100).min(d.len() - 1)] * 1.1 }
 }
 
+/// One shared-match participant as this client sees it: the channels and guids of its PlayerState and pawn (the bots' ranges: a
+/// shared match takes the place of the private bot match).
+struct RemoteNet {
+    ps_channel: u32,
+    ps_guid: u32,
+    pawn_channel: u32,
+    pawn_guid: u32,
+    outfit: usize,
+    pawn_open: bool,
+    last_sent: f32,
+    sent_air: Option<(bool, bool)>,
+    /// Where it was last told to be, and when (seconds after this client's join), for its velocity.
+    last_at: Option<((f32, f32, f32), f32)>,
+    died_at: Option<f32>,
+    closed: bool,
+}
+
+/// The most participants one client is shown (the bot channel and guid ranges hold 200).
+const MAX_REMOTE: u32 = 199;
+
+/// Cross-play (`crossplay.rs`): this client's place in the shared match the website and Retrora for Xbox play, and what it has been
+/// shown of it. While this is set and welcomed, the shared match is the match: its bus, its storm, its players and bots, its damage.
+struct SharedPlay {
+    link: super::crossplay::Link,
+    /// This client's id in the shared match, once welcomed.
+    you: Option<u32>,
+    /// This client's clock (seconds after its join) minus the shared match's clock.
+    clock: f32,
+    bus: Option<crate::protocol::BusView>,
+    actors: Vec<crate::protocol::Actor>,
+    players_left: u32,
+    sent_left: u32,
+    storm: Option<crate::protocol::StormView>,
+    storm_sent: Option<(u32, bool)>,
+    events: Vec<crate::protocol::ServerMessage>,
+    nets: std::collections::HashMap<u32, RemoteNet>,
+    outfits: Vec<BotOutfit>,
+    inventory: crate::protocol::InventoryView,
+    items: Vec<crate::protocol::Item>,
+    /// Where this client searched or picked something up, to do the same in the shared match.
+    interact_near: Vec<(f32, f32, f32)>,
+    ground: Option<Box<dyn super::bots::Ground + Send>>,
+    last_move: f32,
+    /// Last yaw/pitch sent on a Move (for look flush, same 2 deg rule as the browser).
+    last_sent_yaw: f32,
+    last_sent_pitch: f32,
+    seq: u32,
+    last_pos: Option<((f32, f32, f32), f32)>,
+    /// How often the shared match refused a move and put this player back, and when the two positions were last logged.
+    corrections: u32,
+    last_report: f32,
+    /// After the shared match refused a move: no moves until this time (a second's pause gives the next move ten ticks' reach
+    /// there), the place it put this player back, refusals in a row, and when the client was last corrected.
+    hold_until: f32,
+    put_back: Option<[f32; 3]>,
+    refused_in_a_row: u32,
+    last_refusal: f32,
+    last_correction: f32,
+    health: f32,
+    shield: f32,
+    dead_at: Option<f32>,
+    won_at: Option<f32>,
+    menu_sent: bool,
+    kills: u32,
+    /// The shared match took this player out for teaming with an enemy (`webmatch::TEAMING_REMOVED`).
+    removed: bool,
+}
+
+impl SharedPlay {
+    fn new(link: super::crossplay::Link) -> Self {
+        SharedPlay {
+            link,
+            you: None,
+            clock: 0.0,
+            bus: None,
+            actors: Vec::new(),
+            players_left: 0,
+            sent_left: 0,
+            storm: None,
+            storm_sent: None,
+            events: Vec::new(),
+            nets: std::collections::HashMap::new(),
+            outfits: bot_outfits(),
+            inventory: Default::default(),
+            items: Vec::new(),
+            interact_near: Vec::new(),
+            ground: bot_ground().ok(),
+            last_move: -1.0,
+            last_sent_yaw: 0.0,
+            last_sent_pitch: 0.0,
+            seq: 0,
+            last_pos: None,
+            corrections: 0,
+            last_report: 0.0,
+            hold_until: 0.0,
+            put_back: None,
+            refused_in_a_row: 0,
+            last_refusal: -10.0,
+            last_correction: -10.0,
+            health: 100.0,
+            shield: 0.0,
+            dead_at: None,
+            won_at: None,
+            menu_sent: false,
+            kills: 0,
+            removed: false,
+        }
+    }
+
+    /// When the shared bus sets off, in this client's clock.
+    fn bus_at(&self) -> Option<f32> {
+        self.bus.as_ref().map(|b| b.depart_at as f32 + self.clock)
+    }
+
+    fn me(&self) -> Option<&crate::protocol::Actor> {
+        let you = self.you?;
+        self.actors.iter().find(|a| a.id == you)
+    }
+}
+
+impl Conn {
+    /// The client is in the match (its first move, or [`READY_LATEST`] after the join): the warmup starts, and the shared match is
+    /// joined.
+    fn mark_ready(&mut self) {
+        let now = self.joined_at.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
+        // No loading screen dropped by READY_LATEST: the warmup counts from the join, as it did before.
+        let now = if now >= READY_LATEST { 0.0 } else { now };
+        self.ready_at = Some(now);
+        println!("[match] the client is in the match {now:.1}s after joining; the warmup starts");
+        self.join_shared();
+    }
+
+    /// The warmup as the starter island's HUD shows it, sent once the loading screen has dropped (and again if the shared match moves
+    /// the bus). The countdown to the bus is GameState WarmupCountdownStartTime 86 / WarmupCountdownEndTime 87 (it read 0:00 while
+    /// neither was sent), with PlayersLeft 92 / TeamsLeft 93 (the player and the bots that will board; it read 0).
+    /// `RETRORA_GS_NO_WARMUP_HUD=1` leaves it out.
+    fn announce_warmup(&mut self, end: f32) -> Vec<OutBunch> {
+        let mut out = Vec::new();
+        if std::env::var("RETRORA_GS_NO_WARMUP_HUD").as_deref() == Ok("1") {
+            self.warmup_end_sent = Some(end);
+            return out;
+        }
+        let ready = self.ready_at.unwrap_or(0.0);
+        let mut props = vec![(86, float(WORLD_TIME_AT_JOIN + ready)), (87, float(WORLD_TIME_AT_JOIN + end))];
+        // A shared match counts its own players (`pump_shared`).
+        if self.shared.is_none() {
+            let bots = super::player_settings::bots_for(self.account.as_deref());
+            let players = 1 + if bots.enabled { bots.count as i32 } else { 0 };
+            props.extend([(92, int32(players)), (93, int32(players))]);
+        }
+        let seq = self.next_seq(3);
+        out.push(update_bunch(seq, 3, &props));
+        println!("[match] warmup: the bus leaves {:.0}s after the join", end);
+        self.warmup_end_sent = Some(end);
+        out
+    }
+
+    /// One broken anti-cheat rule (already undone by the caller). Every fifth is flagged to the account's anti-cheat record, which bans
+    /// after enough in an hour (`moderation::AntiCheat`, never the owner or an admin); a banned player goes back to the lobby at once
+    /// (ClientReturnToMainMenu, field 41). Single breaks are not flagged: one lag spike can look like one.
+    fn cheat_break(&mut self, kind: &str, detail: &str) -> Vec<OutBunch> {
+        self.flagged_breaks += 1;
+        if self.flagged_breaks % 5 != 0 {
+            return vec![];
+        }
+        let Some(name) = self.account.clone() else { return vec![] };
+        let Ok(database) = crate::open_db() else { return vec![] };
+        let Ok(Some(account)) = crate::db::account_by_name(&database, &name) else { return vec![] };
+        let anticheat = crate::moderation::AntiCheat::new(database);
+        let verdict = anticheat.observe(account.id, kind, &format!("{detail}; {} breaks this match", self.flagged_breaks));
+        println!("[anticheat] {name}: {kind} flagged ({} breaks this match): {verdict:?}", self.flagged_breaks);
+        if verdict == crate::moderation::Verdict::Noted {
+            return vec![];
+        }
+        let mut p = BitWriter::default();
+        p.bit(false);
+        let seq = self.next_seq(2);
+        vec![rpc_bunch(seq, 2, 41, 252, &p)]
+    }
+
+    /// The player's map marker (FortPlayerStateAthena MapIndicatorPos, handle 216 after DownScore 215; RepIndex 140 in the client's
+    /// class dump), or (0, 0) for none. An FVector2D has a net serializer of its own, so it is one handle holding X then Y: sent as
+    /// two handles (X 216, Y 217) the client misread the update and dropped the connection ("received non custom delta property
+    /// value AttachmentReplication"). `RETRORA_GS_NO_MARKERS=1` leaves the marker to the client alone.
+    fn set_map_marker(&mut self, at: (f32, f32)) -> Vec<OutBunch> {
+        if std::env::var("RETRORA_GS_NO_MARKERS").as_deref() == Ok("1") || !athena_player_state() {
+            return vec![];
+        }
+        let placed = at != (0.0, 0.0);
+        if !placed && !self.map_marker {
+            return vec![];
+        }
+        self.map_marker = placed;
+        println!("[marker] map marker {}", if at == (0.0, 0.0) { "removed".to_string() } else { format!("at ({:.0}, {:.0})", at.0, at.1) });
+        let mut pos = BitWriter::default();
+        pos.bits(at.0.to_bits() as u64, 32);
+        pos.bits(at.1.to_bits() as u64, 32);
+        let seq = self.next_seq(4);
+        vec![update_bunch(seq, 4, &[(PS_MAP_INDICATOR_POS, pos)])]
+    }
+
+    /// The player's health and shield as the client is told them: the PlayerState's HealthSet (sub-object guid 101: Health BaseValue
+    /// 1 / CurrentValue 2, CurrentShield 13 / 14), which the HUD reads from the bus on, and the PlayerState's own CurrentHealth 203 /
+    /// CurrentShield 205, which it reads in the warmup (see the join).
+    fn health_bunches(&mut self, health: f32, shield: f32) -> Vec<OutBunch> {
+        let mut out = Vec::new();
+        let seq = self.next_seq(4);
+        out.push(subobject_bunch(seq, 4, 101, 6, "HealthSet", &[(1, float(health)), (2, float(health)), (13, float(shield)), (14, float(shield))]));
+        if std::env::var("RETRORA_GS_PS_HP").as_deref() != Ok("0") {
+            let seq = self.next_seq(4);
+            out.push(update_bunch(seq, 4, &[(203, float(health)), (205, float(shield))]));
+        }
+        out
+    }
+
+    /// Joins the shared match for cross-play as this client's account, when the server runs one and can sign for the account.
+    fn join_shared(&mut self) {
+        if !super::crossplay::enabled() {
+            return;
+        }
+        let Some(build) = self.family.shared_release() else { return };
+        let Some(account) = self.account.clone() else {
+            println!("[crossplay] no account on this connection; private match");
+            return;
+        };
+        match super::crossplay::token_for(&account) {
+            Some(token) => {
+                let port = super::crossplay::web_port();
+                println!("[crossplay] joining the {build} shared match on port {port}");
+                let link = super::crossplay::Link::join(port, &token, &account, build);
+                self.shared = Some(SharedPlay::new(link));
+            }
+            None => println!("[crossplay] no match token for {account} (no signing key, or no such account); private match"),
+        }
+    }
+
+    /// Takes what the shared match said since the last tick. The welcome lines up the bus; a link that ends before it (the match
+    /// turned the client away) falls back to the private match.
+    fn pump_shared(&mut self, elapsed: f32) {
+        let Some(s) = self.shared.as_mut() else { return };
+        for message in s.link.take() {
+            use crate::protocol::ServerMessage as M;
+            match message {
+                M::Welcome { you, time, bus, .. } => {
+                    s.you = Some(you);
+                    s.clock = elapsed - time as f32;
+                    if let Some(bus) = bus {
+                        s.bus = Some(bus);
+                        if self.stage == 0 {
+                            self.route = super::crossplay::route_from(&bus);
+                        }
+                    }
+                    println!(
+                        "[crossplay] welcomed as {you}; the shared bus leaves at {:.1}s on this clock{}",
+                        s.bus_at().unwrap_or(-1.0),
+                        if self.stage == 0 { "" } else { " (this client's bus already left: positions on the bus will differ)" }
+                    );
+                }
+                M::State { actors, storm, players_left, .. } => {
+                    s.actors = actors;
+                    s.storm = storm;
+                    s.players_left = players_left;
+                }
+                M::Inventory { inventory, .. } => s.inventory = inventory,
+                M::Items { items } => s.items = items,
+                M::ItemsChanged { items } => {
+                    for item in items {
+                        match s.items.iter_mut().find(|i| i.id == item.id) {
+                            Some(old) => *old = item,
+                            None => s.items.push(item),
+                        }
+                    }
+                }
+                M::Error { reason } => {
+                    println!("[crossplay] the shared match says: {reason}");
+                    s.removed |= reason == super::webmatch::TEAMING_REMOVED;
+                }
+                M::Teleport { pos } => {
+                    s.corrections += 1;
+                    s.refused_in_a_row += 1;
+                    s.last_refusal = elapsed;
+                    s.hold_until = elapsed + 1.05;
+                    s.put_back = Some(pos);
+                    if s.corrections <= 3 || s.corrections % 50 == 0 {
+                        println!("[crossplay] the shared match put this player back at ({:.0}, {:.0}, {:.0}) ({} times so far)", pos[0], pos[1], pos[2], s.corrections);
+                    }
+                }
+                other => s.events.push(other),
+            }
+        }
+        if s.you.is_none() {
+            if let Some(why) = s.link.ended() {
+                println!("[crossplay] the shared match did not take this client ({why}); private match");
+                self.shared = None;
+            }
+        }
+    }
+
+    /// The shared match, as this client is shown it: everyone in it, its storm and its outcome; and this client's moves, shots and
+    /// searches sent to it.
+    fn tick_shared(&mut self, elapsed: f32) -> Vec<OutBunch> {
+        let mut out = Vec::new();
+        let Some(mut s) = self.shared.take() else { return out };
+        let shared_time = elapsed - s.clock;
+        let jumped = self.jumped_at.is_some();
+        let me = match self.pawn_at {
+            Some(at) if jumped || self.stage == 0 => at,
+            _ => s.bus.map(|b| { let p = b.at(shared_time as f64); (p[0], p[1], p[2]) }).or(self.pawn_at).unwrap_or((0.0, 0.0, 0.0)),
+        };
+
+        // A move the shared match keeps refusing after the pause: the shared match is the match, so the client is put where it
+        // has this player (ClientSetLocation, PlayerController field 10, as the out-of-world rescue does), if that is on the island.
+        if elapsed - s.last_refusal > 2.0 {
+            s.refused_in_a_row = 0;
+        }
+        // On the warmup island too, not only after landing (2026-10-30): the shared match spawns the player at its own spot, and
+        // until the drop the two disagreed for the whole warmup (the owner's match: "put back" over and over, 0 others shown).
+        // Never on the bus or in the drop, where the client flies the route itself.
+        let walking = self.skydive_ended || (self.stage == 0 && self.jumped_at.is_none());
+        if s.refused_in_a_row >= 2 && elapsed - s.last_correction > 5.0 && s.dead_at.is_none() && walking {
+            if let Some(back) = s.put_back {
+                let on_island = s.ground.as_ref().and_then(|g| g.ground_z(back[0], back[1])).is_some_and(|z| back[2] > z - 500.0);
+                if on_island {
+                    s.last_correction = elapsed;
+                    s.refused_in_a_row = 0;
+                    println!("[crossplay] the client and the shared match disagreed; the client is moved to ({:.0}, {:.0}, {:.0})", back[0], back[1], back[2]);
+                    let mut params = BitWriter::default();
+                    params.bit(true);
+                    for c in [back[0], back[1], back[2] + 50.0] {
+                        params.bits(c.to_bits() as u64, 32);
+                    }
+                    params.bit(true);
+                    params.append(&rotator_yaw(self.view_yaw));
+                    let seq = self.next_seq(2);
+                    out.push(rpc_bunch(seq, 2, 10, 252, &params));
+                    self.pawn_at = Some((back[0], back[1], back[2] + 50.0));
+                    self.move_guard.excuse(elapsed, 3.0);
+                }
+            }
+        }
+
+        // Moves at the shared match tick (20 Hz), or sooner when look changes by more than 2 deg (browser look flush).
+        let look_flush = super::crossplay::look_needs_flush(s.last_sent_yaw, s.last_sent_pitch, self.view_yaw, self.view_pitch)
+            && elapsed - s.last_move >= super::crossplay::MOVE_INTERVAL_SECS * 0.25;
+        if (elapsed - s.last_move >= super::crossplay::MOVE_INTERVAL_SECS || look_flush) && elapsed >= s.hold_until && s.dead_at.is_none() {
+            let speed = s.last_pos.map(|(p, t)| super::bots::distance(p, me) / (elapsed - t).max(0.01)).unwrap_or(0.0);
+            s.last_pos = Some((me, elapsed));
+            s.last_move = elapsed;
+            s.last_sent_yaw = self.view_yaw;
+            s.last_sent_pitch = self.view_pitch;
+            s.seq = s.seq.wrapping_add(1);
+            let pose = super::crossplay::pose_of(jumped, self.skydive_ended, self.parachute_open, speed);
+            s.link.send(&crate::protocol::ClientMessage::Move {
+                seq: s.seq,
+                pos: [me.0, me.1, me.2],
+                yaw: self.view_yaw,
+                pitch: self.view_pitch,
+                pose,
+            });
+        }
+
+        // Searches and pickups: the same chest, ammo box or weapon in the shared match, which is what gives this player its weapons there.
+        for at in std::mem::take(&mut s.interact_near) {
+            use crate::protocol::ItemKind;
+            let near = s
+                .items
+                .iter()
+                .filter(|i| !(i.opened && i.kind != ItemKind::Pickup))
+                .map(|i| (i.id, super::bots::distance((i.pos[0], i.pos[1], i.pos[2]), at)))
+                .filter(|(_, d)| *d < 450.0)
+                .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+            if let Some((item, _)) = near {
+                s.link.send(&crate::protocol::ClientMessage::Interact { item });
+            }
+        }
+
+        // Shots at someone in the shared match go to it, which traces them and applies the damage.
+        for shot in std::mem::take(&mut self.shots) {
+            let Some((&target, _)) = s.nets.iter().find(|(_, n)| n.pawn_guid == shot.actor && n.pawn_open && !n.closed) else { continue };
+            let origin = (me.0, me.1, me.2 + 70.0);
+            let to = (shot.hit_at.0 - origin.0, shot.hit_at.1 - origin.1, shot.hit_at.2 - origin.2);
+            let length = (to.0 * to.0 + to.1 * to.1 + to.2 * to.2).sqrt().max(1.0);
+            let slot = super::crossplay::slot_for_shot(&s.inventory, shot.handle == PICKAXE_ABILITY_HANDLE);
+            s.seq = s.seq.wrapping_add(1);
+            s.link.send(&crate::protocol::ClientMessage::Fire { seq: s.seq, slot, origin: [origin.0, origin.1, origin.2], dir: [to.0 / length, to.1 / length, to.2 / length] });
+            println!("[crossplay] shot at {target} from slot {slot}");
+        }
+
+        // Every 10 s: where the shared match has this player, beside where the client is.
+        if elapsed - s.last_report >= 10.0 {
+            s.last_report = elapsed;
+            if let Some(a) = s.me() {
+                println!(
+                    "[crossplay] shared match has this player at ({:.0}, {:.0}, {:.0}) pose {} alive {}; the client is at ({:.0}, {:.0}, {:.0}); {} others shown",
+                    a.pos[0], a.pos[1], a.pos[2], a.pose, a.alive, me.0, me.1, me.2,
+                    s.nets.values().filter(|n| n.pawn_open && !n.closed).count()
+                );
+            }
+        }
+
+        // This client's health, as the shared match keeps it.
+        if let Some((health, shield, alive)) = s.me().map(|a| (a.health, a.shield, a.alive)) {
+            if (health - s.health).abs() > 0.5 || (shield - s.shield).abs() > 0.5 {
+                s.health = health;
+                s.shield = shield;
+                out.extend(self.health_bunches(health, shield));
+            }
+            if (!alive || self.fell_out) && s.dead_at.is_none() {
+                out.extend(self.shared_eliminated(&mut s, elapsed, None));
+            }
+        }
+
+        // Eliminations and the end.
+        for event in std::mem::take(&mut s.events) {
+            use crate::protocol::ServerMessage as M;
+            match event {
+                M::Eliminated { victim, by, cause } => {
+                    if Some(victim) == s.you {
+                        if s.dead_at.is_none() {
+                            out.extend(self.shared_eliminated(&mut s, elapsed, by));
+                        }
+                        println!("[crossplay] eliminated ({cause:?})");
+                        continue;
+                    }
+                    if by.is_some() && by == s.you {
+                        s.kills += 1;
+                        if athena_player_state() {
+                            let seq = self.next_seq(4);
+                            out.push(update_bunch(seq, 4, &[(PS_KILL_SCORE, int32(s.kills as i32))]));
+                        }
+                    }
+                    if let Some(n) = s.nets.get_mut(&victim) {
+                        if n.died_at.is_none() {
+                            n.died_at = Some(elapsed);
+                            if n.pawn_open && !n.closed {
+                                let ch = n.pawn_channel;
+                                let seq = self.next_seq(ch);
+                                out.push(update_bunch(seq, ch, &[(48, flag(true))]));
+                            }
+                        }
+                    }
+                }
+                M::End { winner, .. } => {
+                    if winner.is_some() && winner == s.you && s.won_at.is_none() && s.dead_at.is_none() {
+                        out.extend(self.shared_victory(&mut s, elapsed));
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Everyone else: their PlayerState once, their pawn once they are off the bus and near, then movement, then death.
+        let departed = s.bus.as_ref().is_some_and(|b| shared_time as f64 >= b.depart_at);
+        let actors = s.actors.clone();
+        for actor in actors.iter().filter(|a| Some(a.id) != s.you) {
+            if !s.nets.contains_key(&actor.id) {
+                let slot = s.nets.len() as u32;
+                if slot >= MAX_REMOTE {
+                    continue;
+                }
+                let net = RemoteNet {
+                    ps_channel: BOT_PS_CHANNEL + slot,
+                    ps_guid: BOT_GUID + 4 * slot,
+                    pawn_channel: BOT_PAWN_CHANNEL + slot,
+                    pawn_guid: BOT_GUID + 4 * slot + 2,
+                    outfit: actor.id as usize % s.outfits.len().max(1),
+                    pawn_open: false,
+                    last_sent: 0.0,
+                    sent_air: None,
+                    last_at: None,
+                    died_at: None,
+                    closed: false,
+                };
+                // PlayerState: PlayerName 18, bIsABot 21, bHasFinishedLoading 29, bHasStartedPlaying 30; its team; HeroType 38 and
+                // CharacterParts 45-50, as for a bot.
+                let seq = self.next_seq(net.ps_channel);
+                let mut props = vec![(18, string_value(&actor.name)), (21, flag(actor.kind == crate::protocol::ActorKind::Bot)), (29, flag(true)), (30, flag(true))];
+                if athena_player_state() {
+                    props.push((PS_TEAM_INDEX, team_value(4 + slot)));
+                }
+                out.push(actor_bunch(seq, net.ps_channel, net.ps_guid, player_state_arch(), None, &props));
+                if let Some(outfit) = s.outfits.get(net.outfit) {
+                    let mut assets: Vec<&Asset> = outfit.parts.iter().collect();
+                    let mut props: Vec<(u32, BitWriter)> = outfit.parts.iter().take(6).enumerate().map(|(i, a)| (45 + i as u32, obj_ref(a.guid))).collect();
+                    if let Some(hero) = &outfit.hero {
+                        assets.push(hero);
+                        props.push((38, obj_ref(hero.guid)));
+                    }
+                    props.sort_by_key(|p| p.0);
+                    let seq = self.next_seq(net.ps_channel);
+                    out.push(update_bunch_assets_loaded(seq, net.ps_channel, &assets, &props));
+                }
+                if actor.kind == crate::protocol::ActorKind::Player {
+                    println!("[crossplay] {} is in the match (id {})", actor.name, actor.id);
+                }
+                s.nets.insert(actor.id, net);
+            }
+            let character = s.nets.get(&actor.id).and_then(|n| s.outfits.get(n.outfit)).map(|o| &o.character);
+            let on_bus = s.bus.as_ref().is_some_and(|b| {
+                let t = shared_time as f64;
+                let p = b.at(t);
+                t >= b.depart_at && t <= b.depart_at + b.duration && actor.pose == 0 && ((actor.pos[0] - p[0]).powi(2) + (actor.pos[1] - p[1]).powi(2)).sqrt() < 2_000.0
+            });
+            let net = s.nets.get_mut(&actor.id).unwrap();
+            if net.closed {
+                continue;
+            }
+            let pos = (actor.pos[0], actor.pos[1], actor.pos[2]);
+            let air = (matches!(actor.pose, 2 | 3), actor.pose == 3);
+            let mode = |in_air: bool| -> BitWriter {
+                let mut w = BitWriter::default();
+                w.byte(if in_air { 3 } else { 1 }); // MOVE_Falling / MOVE_Walking
+                w
+            };
+            let air_props = |(in_air, gliding): (bool, bool)| [(118, flag(in_air)), (119, flag(in_air)), (120, flag(gliding))];
+            let vel = match net.last_at {
+                Some((p, t)) if elapsed > t => ((pos.0 - p.0) / (elapsed - t), (pos.1 - p.1) / (elapsed - t), (pos.2 - p.2) / (elapsed - t)),
+                _ => (0.0, 0.0, 0.0),
+            };
+            if !net.pawn_open {
+                // Players and bots on the warmup island show too, as in the real game; before, nobody appeared until the shared
+                // bus had left. `on_bus` still hides anyone riding the bus.
+                if !on_bus && actor.alive && super::bots::distance(pos, me) <= BOT_RELEVANT {
+                    net.pawn_open = true;
+                    net.last_sent = elapsed;
+                    net.sent_air = Some(air);
+                    net.last_at = Some((pos, elapsed));
+                    // The roles are the server's: Authority (3), and the client is a SimulatedProxy (1).
+                    let mut props = vec![(4, role_byte(1)), (6, rep_movement(pos, actor.yaw, (0.0, 0.0, 0.0))), (13, role_byte(3)), (16, obj_ref(net.ps_guid)), (28, mode(air.0))];
+                    props.extend(air_props(air));
+                    let seq = self.next_seq(net.pawn_channel);
+                    out.push(actor_bunch_at(seq, net.pawn_channel, net.pawn_guid, &PAWN, None, &props, Some(pos)));
+                    if let Some(character) = character {
+                        let seq = self.next_seq(net.pawn_channel);
+                        out.push(update_bunch_assets_loaded(
+                            seq,
+                            net.pawn_channel,
+                            &[&GLIDER, &COSMETIC_PICKAXE, character],
+                            &[(90, obj_ref(GLIDER.guid)), (91, obj_ref(COSMETIC_PICKAXE.guid)), (92, obj_ref(character.guid))],
+                        ));
+                    }
+                }
+                continue;
+            }
+            if !actor.alive && net.died_at.is_none() {
+                net.died_at = Some(elapsed);
+                let seq = self.next_seq(net.pawn_channel);
+                out.push(update_bunch(seq, net.pawn_channel, &[(48, flag(true))]));
+            }
+            if let Some(at) = net.died_at {
+                if elapsed - at >= 3.0 {
+                    net.closed = true;
+                    let seq = self.next_seq(net.pawn_channel);
+                    out.push(close_bunch(seq, net.pawn_channel));
+                }
+                continue;
+            }
+            let d = super::bots::distance(pos, me);
+            if d > BOT_NEAR && elapsed - net.last_sent < 1.0 {
+                continue;
+            }
+            if elapsed - net.last_sent < 0.05 {
+                continue;
+            }
+            net.last_sent = elapsed;
+            net.last_at = Some((pos, elapsed));
+            let mut props = vec![(6, rep_movement(pos, actor.yaw, vel))];
+            if net.sent_air != Some(air) {
+                props.push((28, mode(air.0)));
+                props.extend(air_props(air));
+                net.sent_air = Some(air);
+            }
+            let seq = self.next_seq(net.pawn_channel);
+            out.push(update_bunch(seq, net.pawn_channel, &props));
+        }
+
+        // The storm as the shared match has it: the indicator actor (channel 15, guid 40) with this phase's circles and times (see
+        // `tick_bots`). The shared match says how long the current wait or shrink has left; a shrink is given 45 s when it has not begun.
+        if let (Some(storm), Some(ground)) = (s.storm, s.ground.as_ref()) {
+            if s.storm_sent != Some((storm.phase, storm.shrinking)) && std::env::var("RETRORA_GS_NO_STORM").is_err() {
+                let world = |t: f32| WORLD_TIME_AT_JOIN + elapsed + t;
+                let (wait_end, shrink_end) = if storm.shrinking { (world(-1.0), world(storm.ends_in)) } else { (world(storm.ends_in), world(storm.ends_in + 45.0)) };
+                let z = ground.ground_z(storm.center[0], storm.center[1]).unwrap_or(0.0);
+                let mut props = if s.storm_sent.is_none() { simulated_roles() } else { vec![] };
+                props.extend([
+                    (16, float(storm.radius)),
+                    (17, float(storm.next_radius)),
+                    (18, vector3((storm.center[0], storm.center[1], z))),
+                    (19, vector3((storm.next_center[0], storm.next_center[1], z))),
+                    (20, float(wait_end)),
+                    (21, float(shrink_end)),
+                ]);
+                let seq = self.next_seq(15);
+                if s.storm_sent.is_none() {
+                    out.push(actor_bunch_loaded(seq, 15, 40, &SAFE_ZONE, &props));
+                } else {
+                    out.push(update_bunch(seq, 15, &props));
+                }
+                let mut phase = BitWriter::default();
+                phase.byte(storm.phase as u8 + 1);
+                let seq = self.next_seq(3);
+                // SafeZonesStartTime (89) with the first storm, as the private match sends it (`tick_bots`). Without it the timer under
+                // the minimap showed a plain white square instead of the storm icon in online matches (the owner, 2026-10-31).
+                let mut game_state = vec![(97, obj_ref(40)), (100, phase)];
+                if s.storm_sent.is_none() {
+                    game_state.insert(0, (89, float(world(0.0))));
+                }
+                out.push(update_bunch(seq, 3, &game_state));
+                s.storm_sent = Some((storm.phase, storm.shrinking));
+            }
+        }
+
+        // Players left (GameState PlayersLeft 92, TeamsLeft 93): on the starter island too (it read 0 there in a shared match).
+        if (departed || s.players_left > 0) && s.players_left != s.sent_left {
+            s.sent_left = s.players_left;
+            let seq = self.next_seq(3);
+            out.push(update_bunch(seq, 3, &[(92, int32(s.players_left as i32)), (93, int32(s.players_left as i32))]));
+        }
+        if departed && s.players_left == 1 && s.dead_at.is_none() && s.won_at.is_none() && self.skydive_ended && s.me().is_some_and(|a| a.alive) {
+            out.extend(self.shared_victory(&mut s, elapsed));
+        }
+
+        // Back to the lobby a little after the end (ClientReturnToMainMenu, field 41).
+        let back_at = s.dead_at.map(|t| t + 8.0).or(s.won_at.map(|t| t + 12.0));
+        if let Some(t) = back_at {
+            if elapsed >= t && !s.menu_sent && std::env::var("RETRORA_GS_STAY").is_err() {
+                s.menu_sent = true;
+                println!("[crossplay] back to the lobby");
+                let mut p = BitWriter::default();
+                p.bit(false);
+                let seq = self.next_seq(2);
+                out.push(rpc_bunch(seq, 2, 41, 252, &p));
+            }
+        }
+        if let Some(why) = s.link.ended() {
+            if s.dead_at.is_none() && s.won_at.is_none() {
+                println!("[crossplay] the link to the shared match ended mid-match: {why}");
+            }
+        }
+        self.shared = Some(s);
+        out
+    }
+
+    /// Where the out-of-world rescue puts a player in a shared match: the land nearest to where they fell (stepping towards the
+    /// island's middle, from 2,000 to 20,000 units, above the sea), 3,000 over it, and moves held for a second, so the shared match takes the move
+    /// (its reach after a second's pause is 25,000). None outside a shared match, or with no land that near.
+    fn rescue_point(&mut self, at: (f32, f32, f32)) -> Option<(f32, f32, f32)> {
+        let shared = self.shared.as_mut()?;
+        let ground = shared.ground.as_ref()?;
+        let (cx, cy) = super::bots::ISLAND_CENTER;
+        let (dx, dy) = (cx - at.0, cy - at.1);
+        let length = (dx * dx + dy * dy).sqrt().max(1.0);
+        // From 2,000 units in: where the player fell is where the client's world let them through, so not there again; and
+        // ground above the sea, since the height map also has the sea floor under the coast.
+        let found = (4..=40).map(|i| i as f32 * 500.0).find_map(|d| {
+            let (x, y) = (at.0 + dx / length * d.min(length), at.1 + dy / length * d.min(length));
+            ground.ground_z(x, y).filter(|z| *z > 200.0).map(|z| (x, y, z + 3_000.0))
+        });
+        if found.is_some() {
+            shared.hold_until = self.joined_at.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0) + 1.05;
+        }
+        found
+    }
+
+    /// This client was eliminated in the shared match: its place, the dying pawn, and the elimination report naming who did it.
+    fn shared_eliminated(&mut self, s: &mut SharedPlay, elapsed: f32, by: Option<u32>) -> Vec<OutBunch> {
+        let mut out = Vec::new();
+        s.dead_at = Some(elapsed);
+        let killer = by.and_then(|id| s.nets.get(&id)).map(|n| (n.ps_guid, n.pawn_guid)).unwrap_or((0, 0));
+        println!("[crossplay] this client was eliminated (by {:?})", by.and_then(|id| s.actors.iter().find(|a| a.id == id)).map(|a| a.name.clone()));
+        if athena_player_state() {
+            let seq = self.next_seq(4);
+            out.push(update_bunch(seq, 4, &[(PS_PLACE, int32(s.players_left as i32 + 1))]));
+        }
+        let seq = self.next_seq(self.pawn_ch);
+        out.push(update_bunch(seq, self.pawn_ch, &[(48, flag(true))]));
+        if std::env::var("RETRORA_GS_NO_DEATH_REPORT").is_err() {
+            let seq = self.next_seq(2);
+            out.push(rpc_bunch(seq, 2, 217, 252, &death_report_params(killer.0, killer.1, 100.0)));
+        }
+        out
+    }
+
+    /// The last one standing in the shared match: Victory Royale, as in `tick_bots`.
+    fn shared_victory(&mut self, s: &mut SharedPlay, elapsed: f32) -> Vec<OutBunch> {
+        let mut out = Vec::new();
+        s.won_at = Some(elapsed);
+        let name = self.account.clone().unwrap_or_else(|| PLAYER_NAME.to_string());
+        println!("[crossplay] victory");
+        let seq = self.next_seq(3);
+        let mut winner = vec![(95, string_value(&name))];
+        if athena_player_state() {
+            winner.push((GS_WINNING_TEAM, int32(PLAYER_TEAM as i32)));
+            let seq = self.next_seq(4);
+            out.push(update_bunch(seq, 4, &[(PS_PLACE, int32(1))]));
+        }
+        out.push(update_bunch(seq, 3, &winner));
+        let seq = self.next_seq(2);
+        out.push(rpc_bunch(seq, 2, 234, 252, &BitWriter::default()));
+        if std::env::var("RETRORA_GS_NO_GAME_OVER").is_err() {
+            let seq = self.next_seq(2);
+            out.push(rpc_bunch(seq, 2, 228, 252, &game_over_params(GameResult::Win)));
+        }
+        let mut phase = BitWriter::default();
+        phase.bits(5, 3);
+        let seq = self.next_seq(3);
+        out.push(update_bunch(seq, 3, &[(90, float(WORLD_TIME_AT_JOIN + elapsed)), (99, phase)]));
+        out
+    }
+}
+
 impl Conn {
     /// Starts the bots when the bus sets off, if the launcher's setting (`bots.json`) asks for them. Returns the bunches that open
     /// every bot's PlayerState, so the players-left count and names are right from the start.
     fn start_bots(&mut self) -> Vec<OutBunch> {
-        let settings = super::gameplay::bots();
+        // The account whose match this is, not the server-wide file: bots.json is the
+        // same for everybody on a hosted server, and reading it here is what made the
+        // launcher's Bots-in-matches setting do nothing. See player_settings::bots_for,
+        // which falls back to the file when there is nothing per-player to go on.
+        let settings = super::player_settings::bots_for(self.account.as_deref());
         if !settings.enabled {
             println!("[bots] off (Retrora's Fortnite settings: Bots in matches)");
             return vec![];
@@ -4570,13 +7132,17 @@ impl Conn {
         let seed = std::env::var("RETRORA_GS_BOT_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or_else(|| {
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)
         });
-        let bots = match bots_near() {
+        let mut bots = match bots_near() {
             Some((center, radius)) => {
                 let near = NearGround { inner: ground.as_ref(), center, radius };
                 super::bots::Bots::new(settings.count, settings.difficulty, seed, &bus, outfits.len(), &near)
             }
             None => super::bots::Bots::new(settings.count, settings.difficulty, seed, &bus, outfits.len(), ground.as_ref()),
         };
+        // Online servers always mix tiers; a local one when the player picked Mixed (`Bots::new` set it then).
+        if super::gameplay::mixed_bot_tiers() {
+            bots.use_online_difficulty();
+        }
         let mut storm_rng = super::bots::Rng::new(seed ^ 0x5707_u64);
         let island = island_zone(ground.as_ref(), &mut storm_rng);
         let storm = super::bots::Storm::new(self.bus_started_at + self.route.duration, island, &mut storm_rng, ground.as_ref());
@@ -4592,9 +7158,14 @@ impl Conn {
                 sent_state: None,
                 died_at: None,
                 closed: false,
+                weapons_open: false,
+                holding: None,
+                emote_sent: None,
+                play_bit: false,
             })
             .collect();
-        println!("[bots] spawned {} ({:?}, seed {seed}) on the bus", settings.count, settings.difficulty);
+        let effective_label = if bots.mixed_difficulty { "Mixed".to_string() } else { format!("{:?}", settings.difficulty) };
+        println!("[bots] spawned {} ({effective_label}, seed {seed}) on the bus", settings.count);
         let mut out = Vec::new();
         for (bot, n) in bots.bots.iter().zip(&net) {
             let outfit = &outfits[bot.outfit];
@@ -4617,6 +7188,7 @@ impl Conn {
             out.push(update_bunch_assets_loaded(seq, n.ps_channel, &assets, &props));
         }
         self.bot_match = Some(BotMatch {
+            match_id: seed,
             bots,
             ground,
             bus,
@@ -4637,6 +7209,7 @@ impl Conn {
             last_storm_tick: self.bus_started_at,
             logged_jumps: 0,
             logged_landings: 0,
+            bot_next_build: std::collections::HashMap::new(),
         });
         out
     }
@@ -4644,12 +7217,20 @@ impl Conn {
     /// One step of the bots: their moves and shots, then what the client must be told (pawns coming into view, movement, flags,
     /// deaths, the player's health, players left, the end of the match).
     fn tick_bots(&mut self, elapsed: f32) -> Vec<OutBunch> {
-        let mut out = Vec::new();
+        // Shots at placed pieces first, whichever match this is; what is left are shots at players and bots.
+        let mut out = self.damage_pieces();
+        if self.shared.as_ref().is_some_and(|s| s.you.is_some()) {
+            out.extend(self.tick_shared(elapsed));
+            return out;
+        }
         if self.bot_match.is_none() && self.stage == 1 && !self.bots_checked {
             self.bots_checked = true;
             out.extend(self.start_bots());
         }
-        let Some(mut m) = self.bot_match.take() else { return out };
+        let Some(mut m) = self.bot_match.take() else {
+            self.shots.clear();
+            return out;
+        };
         use super::bots::{Event, Killer, Player, State};
         let on_bus = self.stage == 1 && self.jumped_at.is_none();
         let me = match (on_bus, self.pawn_at) {
@@ -4682,7 +7263,10 @@ impl Conn {
         // GameState pointing at it (SafeZoneIndicator 97, SafeZonePhase 100, SafeZonesStartTime 89). Handles: the Actor's 1-15, then the
         // indicator's replicated fields in order (RepIndex 10-15 in the client's class): LastRadius 16, NextRadius 17, LastCenter 18,
         // NextCenter 19, SafeZoneStartShrinkTime 20, SafeZoneFinishShrinkTime 21. Times are the match clock the client was given.
-        if formed && m.storm_sent != Some(storm.phase) && std::env::var("RETRORA_GS_NO_STORM").is_err() {
+        // Sent from the landing too, before the storm forms: the landing switches the HUD to the storm (GamePhase SafeZones), and a
+        // player who landed before the bus finished its route had a storm timer with no storm behind it until then. Before the storm
+        // forms, `Storm::at` is phase 1's wait, so the timer counts down to the first shrink as it will once the storm is there.
+        if (formed || self.skydive_ended) && m.storm_sent != Some(storm.phase) && std::env::var("RETRORA_GS_NO_STORM").is_err() {
             let to_world = |t: f32| WORLD_TIME_AT_JOIN + t;
             let (wait_end, shrink_end) = m.storm.phase_times(storm.phase);
             let (last, next) = (m.storm.circles[storm.phase], m.storm.circles[storm.phase + 1]);
@@ -4709,9 +7293,12 @@ impl Conn {
             m.storm_sent = Some(storm.phase);
             println!("[storm] client told: phase {} circle {:.0} -> {:.0}", storm.phase + 1, last.radius, next.radius);
         }
-        let mut events = m.bots.tick(elapsed, dt, &m.bus, m.ground.as_ref(), &[player], m.zone);
+        // The player's own builds block the bots' sight and shots (they shot straight through a wall the player had just put up).
+        let built = BuiltCover { inner: m.ground.as_ref(), pieces: &self.placed };
+        let mut events = m.bots.tick(elapsed, dt, &m.bus, &built, &[player], m.zone);
         // The player's shots: a hit on a bot's pawn (by its guid) damages that bot. The rifle's damage per bullet; the client decided the
         // hit with its own trace, and the server only checks that the bot is alive and near where the client says it hit.
+        let mut kill_gun_stats: std::collections::HashMap<u32, Option<&'static str>> = std::collections::HashMap::new();
         for shot in std::mem::take(&mut self.shots) {
             let Some(n) = m.net.iter().position(|net| net.pawn_guid == shot.actor && net.pawn_open && !net.closed) else { continue };
             let bot = &m.bots.bots[n];
@@ -4721,14 +7308,12 @@ impl Conn {
             }
             let id = bot.id;
             // Per bullet times the hits the batch carried (a shotgun's pellets), capped at the weapon's bullets per cartridge.
-            let damage = self
-                .held
-                .iter()
-                .find(|h| h.fire_handle == shot.handle)
-                .map(|h| h.def.damage * shot.hits.clamp(1, h.def.pellets.max(1)) as f32)
-                .unwrap_or(if shot.handle == PICKAXE_ABILITY_HANDLE { PICKAXE_DAMAGE } else { super::bots::ASSAULT_RIFLE.damage });
+            let damage = self.shot_damage(&shot, PICKAXE_DAMAGE);
+            let gun_stat = self.held.iter().find(|h| h.fire_handle == shot.handle).and_then(|h| gun_daily_stat(h.def.wid.name));
+            self.last_gun_stat = gun_stat;
             println!("[shot] you hit {} for {damage:.0}", bot.name);
             if let Some(e) = m.bots.damage(id, damage, Killer::Player(0)) {
+                kill_gun_stats.insert(id, gun_stat);
                 events.push(e);
             }
         }
@@ -4746,18 +7331,21 @@ impl Conn {
                 events.extend(m.bots.damage(id, 10_000.0, Killer::Player(0)));
             }
         }
+        let fell = self.fell_out && m.dead_at.is_none();
+        if fell {
+            events.push(Event::ShotPlayer { bot: 0, player: 0, damage: 1_000_000.0 });
+        }
         if std::mem::take(&mut self.admin_heal) {
             m.health = 100.0;
             m.shield = 100.0;
-            let seq = self.next_seq(4);
-            out.push(subobject_bunch(seq, 4, 101, 6, "HealthSet", &[(1, float(100.0)), (2, float(100.0)), (13, float(100.0)), (14, float(100.0))]));
+            out.extend(self.health_bunches(100.0, 100.0));
         }
         if formed && elapsed - m.last_storm_tick >= 1.0 {
             let step = elapsed - m.last_storm_tick;
             m.last_storm_tick = elapsed;
             events.extend(m.bots.storm_damage(storm.zone, storm.damage, step));
             // The player is hurt by the storm only where they can see it (the storm wall is not replicated yet): `RETRORA_GS_STORM_HURTS=1`.
-            if std::env::var("RETRORA_GS_STORM_HURTS").as_deref() != Ok("0") && m.dead_at.is_none() && self.skydive_ended && !storm.zone.contains(me.0, me.1) {
+            if std::env::var("RETRORA_GS_STORM_HURTS").as_deref() != Ok("0") && !self.cheats.contains(&"nostorm") && m.dead_at.is_none() && self.skydive_ended && !storm.zone.contains(me.0, me.1) {
                 events.push(super::bots::Event::ShotPlayer { bot: 0, player: 0, damage: storm.damage * step });
             }
         }
@@ -4768,18 +7356,27 @@ impl Conn {
                     let (h, s) = super::bots::apply_damage(m.health, m.shield, damage);
                     m.health = h;
                     m.shield = s;
-                    let who = if bot == 0 { "the storm".to_string() } else { name(&m, bot) };
+                    let who = if bot == 0 && fell { "a fall out of the world".to_string() } else if bot == 0 { "the storm".to_string() } else { name(&m, bot) };
                     println!("[bots] {who} hit you for {damage:.0} (health {h:.0}, shield {s:.0})");
-                    // HealthSet (sub-object guid 101 of the PlayerState): Health BaseValue 1 / CurrentValue 2, CurrentShield 13 / 14.
-                    let seq = self.next_seq(4);
-                    out.push(subobject_bunch(seq, 4, 101, 6, "HealthSet", &[(1, float(h)), (2, float(h)), (13, float(s)), (14, float(s))]));
+                    out.extend(self.health_bunches(h, s));
                     if h <= 0.0 {
                         m.dead_at = Some(elapsed);
+                        if bot != 0 {
+                            if let Some(killer_bot) = m.bots.bots.iter_mut().find(|b| b.id == bot) {
+                                killer_bot.celebrate(elapsed);
+                            }
+                        }
                         println!("[match] you were eliminated by {who}");
+                        let place = m.bots.alive() + 1;
+                        self.send_daily_progress(place as i32, m.bots.bots.len() as i32 + 1);
+                        if self.skydive_ended {
+                            if let Some(account) = self.account.clone() {
+                                super::api::reward_vbucks_later(account, super::gameplay::MatchReward::Placement(place), format!("m{}-place", m.match_id));
+                            }
+                        }
                         if athena_player_state() {
-                            let place = m.bots.alive() as i32 + 1;
                             let seq = self.next_seq(4);
-                            out.push(update_bunch(seq, 4, &[(PS_PLACE, int32(place))]));
+                            out.push(update_bunch(seq, 4, &[(PS_PLACE, int32(place as i32))]));
                         }
                         // Pawn bIsDying 48.
                         let seq = self.next_seq(self.pawn_ch);
@@ -4792,7 +7389,10 @@ impl Conn {
                                 .bots
                                 .iter()
                                 .position(|b| b.id == bot)
-                                .map(|n| (m.net[n].ps_guid, m.net[n].pawn_guid))
+                                .map(|n| {
+                                    let pawn = if m.net[n].pawn_open && !m.net[n].closed { m.net[n].pawn_guid } else { 0 };
+                                    (m.net[n].ps_guid, pawn)
+                                })
                                 .unwrap_or((0, 0));
                             let seq = self.next_seq(2);
                             out.push(rpc_bunch(seq, 2, 217, 252, &death_report_params(killer_state, killer_pawn, damage)));
@@ -4839,6 +7439,18 @@ impl Conn {
                         Killer::Storm => "the storm".to_string(),
                     };
                     println!("[bots] {} eliminated by {killer} ({} left)", name(&m, victim), m.bots.alive());
+                    // "Earned in matches": V-Bucks for each elimination (paid only when the player chose that setting).
+                    if let (Killer::Player(_), Some(account)) = (by, self.account.clone()) {
+                        super::api::reward_vbucks_later(account, super::gameplay::MatchReward::Elimination, format!("m{}-k{victim}", m.match_id));
+                    }
+                    if matches!(by, Killer::Player(_)) {
+                        self.count_daily("killingblow_athena_player", 1);
+                        if let Some(gun) = kill_gun_stats.get(&victim).copied().flatten().or_else(|| {
+                            (!kill_gun_stats.contains_key(&victim)).then_some(self.last_gun_stat).flatten()
+                        }) {
+                            self.count_daily(gun, 1);
+                        }
+                    }
                     if matches!(by, Killer::Player(_)) && athena_player_state() {
                         m.kills += 1;
                         let seq = self.next_seq(4);
@@ -4855,11 +7467,66 @@ impl Conn {
                 }
             }
         }
+        // Bots place protective walls on the 512-unit grid when fighting or under fire, spending real wood.
+        if building() && self.placed.len() < 256 {
+            if let Some(wall_piece) = default_piece(0, 0) {
+                for i in 0..m.bots.bots.len() {
+                    if self.placed.len() >= 256 {
+                        break;
+                    }
+                    let bot_id = m.bots.bots[i].id;
+                    let difficulty = m.bots.difficulty_for(bot_id);
+                    let reaction = super::bots::reaction(difficulty);
+                    let threat = {
+                        let bot = &mut m.bots.bots[i];
+                        let cover_bot = bot.cover_attacker.take();
+                        if !bot.alive() || bot.state.in_air() || bot.emoting(elapsed) || bot.materials[0] < PIECE_COST as u32 {
+                            continue;
+                        }
+                        let bot_eye = (bot.pos.0, bot.pos.1, bot.pos.2 + CAPSULE_HALF_HEIGHT);
+                        // Only replicate cover walls within player relevance so off-screen brawls never exhaust the 256-piece cap.
+                        if super::bots::distance(bot_eye, me) > BOT_RELEVANT {
+                            continue;
+                        }
+                        if let Some(attacker) = cover_bot {
+                            (difficulty != super::gameplay::Difficulty::Easy)
+                                .then(|| m.bots.get(attacker).filter(|a| a.alive()).map(|a| (a.pos.0, a.pos.1, a.pos.2 + CAPSULE_HALF_HEIGHT)))
+                                .flatten()
+                        } else if let State::Fighting { since } = bot.state {
+                            (difficulty != super::gameplay::Difficulty::Easy
+                                && elapsed >= since + reaction
+                                && super::bots::distance(bot_eye, me) <= 3_500.0)
+                                .then_some(me)
+                        } else {
+                            None
+                        }
+                    };
+                    let Some(threat) = threat else { continue };
+                    let due = m.bot_next_build.get(&bot_id).copied().unwrap_or(0.0);
+                    if elapsed < due {
+                        continue;
+                    }
+                    let (at, yaw) = bot_cover_wall(m.bots.bots[i].pos, threat);
+                    if m.ground.ground_z(at.0, at.1).is_none()
+                        || super::bots::distance(at, me) < 120.0
+                        || self.placed.iter().any(|p| p.health > 0.0 && same_build_slot(p, wall_piece, at, yaw))
+                    {
+                        continue;
+                    }
+                    m.bots.bots[i].materials[0] -= PIECE_COST as u32;
+                    m.bot_next_build.insert(bot_id, elapsed + (reaction * 2.5).max(1.2));
+                    let n = self.placed.len() as u32;
+                    let placed = Placed { channel: PIECE_CHANNEL + n, guid: PIECE_GUID + 2 * n, piece: wall_piece, at, yaw, mirrored: false, health: PIECE_HEALTH[0] };
+                    self.placed.push(placed);
+                    out.push(self.piece_bunch(&placed));
+                }
+            }
+        }
         // Pawns: open when in range, movement and state while alive, closed a few seconds after death.
         for i in 0..m.bots.bots.len() {
             let bot = &m.bots.bots[i];
             let net = &mut m.net[i];
-            if net.closed || bot.state == State::OnBus {
+            if net.closed || bot.state == State::OnBus || (!net.pawn_open && !bot.alive()) {
                 continue;
             }
             let pos = (bot.pos.0, bot.pos.1, bot.pos.2 + CAPSULE_HALF_HEIGHT);
@@ -4896,24 +7563,85 @@ impl Conn {
                     net.closed = true;
                     let seq = self.next_seq(net.pawn_channel);
                     out.push(close_bunch(seq, net.pawn_channel));
+                    if net.weapons_open {
+                        for k in 0..2 {
+                            let ch = BOT_WEAPON_CHANNEL + 2 * i as u32 + k;
+                            let seq = self.next_seq(ch);
+                            out.push(close_bunch(seq, ch));
+                        }
+                    }
                 }
                 continue;
             }
-            if d > BOT_NEAR && elapsed - net.last_sent < 1.0 {
-                continue;
-            }
-            net.last_sent = elapsed;
-            let mut props = vec![(6, rep_movement(pos, bot.yaw, bot.vel))];
-            if net.sent_state != Some(bot.state) {
-                let was = net.sent_state.map(|s| (s.in_air(), s == State::Gliding));
-                if was != Some((bot.state.in_air(), bot.state == State::Gliding)) {
-                    props.push((28, mode(bot.state)));
-                    props.extend(air(bot.state));
+            let want_emote: Option<&'static Asset> = bot.emoting(elapsed).then(|| match bot.personality {
+                super::bots::Personality::Sweaty => &EMOTE_DANCE,
+                _ => &EMOTE_PONY,
+            });
+            let mut emote_update = None;
+            if net.emote_sent.map(|a| a.guid) != want_emote.map(|a| a.guid) {
+                net.play_bit = !net.play_bit;
+                let play_bit = net.play_bit;
+                let ch = net.pawn_channel;
+                match want_emote {
+                    Some(montage) => {
+                        net.emote_sent = Some(montage);
+                        emote_update = Some((ch, montage, play_bit, false));
+                    }
+                    None => {
+                        if let Some(prev) = net.emote_sent.take() {
+                            emote_update = Some((ch, prev, play_bit, true));
+                        }
+                    }
                 }
-                net.sent_state = Some(bot.state);
             }
-            let seq = self.next_seq(net.pawn_channel);
-            out.push(update_bunch(seq, net.pawn_channel, &props));
+            // Its guns, once it has them (a bot lands with nothing, `Bot::armed_from`): two weapon actors owned by its pawn (Owner 5,
+            // Instigator 15, WeaponData 19, then ClientGivenTo(pawn), FortWeapon field 17 of 27), and the pawn's CurrentWeapon (47)
+            // on the one in its hands. Bots used to shoot with empty hands. `RETRORA_GS_BOT_GUNS=0` leaves them out.
+            let mut holds = None;
+            if bot.armed() && std::env::var("RETRORA_GS_BOT_GUNS").as_deref() != Ok("0") {
+                if !net.weapons_open {
+                    net.weapons_open = true;
+                    for (k, gun) in bot.loadout.iter().enumerate() {
+                        let Some(def) = bot_weapon_def(gun.name, bot.tier) else { continue };
+                        let (ch, guid) = (BOT_WEAPON_CHANNEL + 2 * i as u32 + k as u32, BOT_WEAPON_GUID + 4 * i as u32 + 2 * k as u32);
+                        let seq = self.next_seq(ch);
+                        out.push(weapon_actor_bunch(seq, ch, guid, def.actor_arch, def.wid, &[(5, obj_ref(net.pawn_guid)), (15, obj_ref(net.pawn_guid)), (19, obj_ref(def.wid.guid))]));
+                        let mut given = BitWriter::default();
+                        given.bit(true);
+                        packed(&mut given, net.pawn_guid);
+                        let seq = self.next_seq(ch);
+                        out.push(rpc_bunch(seq, ch, 17, 27, &given));
+                    }
+                }
+                let k = bot.loadout.iter().position(|g| g.name == bot.weapon.name).unwrap_or(0);
+                if net.holding != Some(k) && bot_weapon_def(bot.loadout[k].name, bot.tier).is_some() {
+                    net.holding = Some(k);
+                    holds = Some(BOT_WEAPON_GUID + 4 * i as u32 + 2 * k as u32);
+                }
+            }
+            let pawn_channel = net.pawn_channel;
+            let skip_move = d > BOT_NEAR && elapsed - net.last_sent < 1.0 && holds.is_none();
+            if !skip_move {
+                net.last_sent = elapsed;
+                let mut props = vec![(6, rep_movement(pos, bot.yaw, bot.vel))];
+                if let Some(guid) = holds {
+                    props.push((47, obj_ref(guid)));
+                }
+                if net.sent_state != Some(bot.state) {
+                    let was = net.sent_state.map(|s| (s.in_air(), s == State::Gliding));
+                    if was != Some((bot.state.in_air(), bot.state == State::Gliding)) {
+                        props.push((28, mode(bot.state)));
+                        props.extend(air(bot.state));
+                    }
+                    net.sent_state = Some(bot.state);
+                }
+                props.sort_by_key(|p| p.0);
+                let seq = self.next_seq(pawn_channel);
+                out.push(update_bunch(seq, pawn_channel, &props));
+            }
+            if let Some((ch, montage, play_bit, stop)) = emote_update {
+                out.push(self.pawn_emote_bunch(ch, montage, play_bit, stop));
+            }
         }
         // Players left (GameState PlayersLeft 92, TeamsLeft 93).
         let left = m.bots.alive() as u32 + u32::from(m.dead_at.is_none());
@@ -4926,6 +7654,10 @@ impl Conn {
         if m.bots.alive() == 0 && m.dead_at.is_none() && m.won_at.is_none() && self.skydive_ended {
             m.won_at = Some(elapsed);
             println!("[match] victory");
+            self.send_daily_progress(1, m.bots.bots.len() as i32 + 1);
+            if let Some(account) = self.account.clone() {
+                super::api::reward_vbucks_later(account, super::gameplay::MatchReward::Victory, format!("m{}-win", m.match_id));
+            }
             let seq = self.next_seq(3);
             let mut winner = vec![(95, string_value(PLAYER_NAME))];
             if athena_player_state() {
@@ -5006,50 +7738,76 @@ impl Conn {
         }
     }
 
-    /// Hands the starter rifle to the player's pawn the way the server game mode does: the weapon actor is told what it is (owner, item,
-    /// ammo, the handle of its fire ability), `ClientGivenTo(pawn)` (FortWeapon field 17: the client's net fields are the Actor's 0-9, then
-    /// FortWeapon's in name order, ActiveAbility 10 ... ClientGivenTo 17 ... WeaponLevel 27), and the pawn's CurrentWeapon (47) points at it.
-    fn give_rifle(&mut self) -> Vec<OutBunch> {
+    /// Puts the pickaxe in the pawn's hand: the weapon actor (channel 10, guid 18) is told what it is (WeaponData 19, ItemEntryGuid
+    /// A-D 20-23 = the inventory entry 1,2,3,4, WeaponLevel 24, AmmoCount 25, PrimaryAbilitySpecHandle 28) and the pawn's
+    /// CurrentWeapon (47) points at it. The same bunches pressing 1 has always sent; now also sent at spawn.
+    fn pickaxe_in_hand(&mut self) -> Vec<OutBunch> {
+        self.equipped = true;
+        let int = |v: u32| {
+            let mut w = BitWriter::default();
+            w.bits(v as u64, 32);
+            w
+        };
+        let seq = self.next_seq(10);
+        let data = obj_ref(PICKAXE.guid);
+        let weapon = update_bunch(
+            seq,
+            10,
+            &[(19, data), (20, int(1)), (21, int(2)), (22, int(3)), (23, int(4)), (24, int(0)), (25, int(0)), (28, int(PICKAXE_ABILITY_HANDLE as u32))],
+        );
+        let seq = self.next_seq(self.pawn_ch);
+        let hand = update_bunch(seq, self.pawn_ch, &[(47, obj_ref(PICKAXE_ACTOR))]);
+        vec![weapon, hand]
+    }
+
+    /// Hands the player's weapons to the landed pawn the way the server game mode does: the pickaxe always, and the starter rifle when
+    /// there is one (`starter_rifle`). A weapon actor is told what it is (owner, item, ammo, the handle of its fire ability), then
+    /// `ClientGivenTo(pawn)` (FortWeapon field 17: the client's net fields are the Actor's 0-9, then FortWeapon's in name order,
+    /// ActiveAbility 10 ... ClientGivenTo 17 ... WeaponLevel 27), and the pawn's CurrentWeapon (47) points at the rifle, or else the pickaxe.
+    fn hand_weapons(&mut self) -> Vec<OutBunch> {
         let int = |v: i32| {
             let mut w = BitWriter::default();
             w.bits(v as u32 as u64, 32);
             w
         };
         let mut out = Vec::new();
-        let seq = self.next_seq(RIFLE_CHANNEL);
-        out.push(update_bunch_assets_loaded(
-            seq,
-            RIFLE_CHANNEL,
-            &[&RIFLE_ITEM],
-            &[
-                (5, obj_ref(self.pawn_guid)),
-                (15, obj_ref(self.pawn_guid)),
-                (19, obj_ref(RIFLE_ITEM.guid)),
-                (20, int(RIFLE_GUID[0] as i32)),
-                (21, int(RIFLE_GUID[1] as i32)),
-                (22, int(RIFLE_GUID[2] as i32)),
-                (23, int(RIFLE_GUID[3] as i32)),
-                (24, int(0)),
-                (25, int(30)),
-                (28, int(RIFLE_ABILITY_HANDLE)),
-                (30, int(RIFLE_RELOAD_HANDLE)),
-            ],
-        ));
         let given_to: u32 = std::env::var("RETRORA_GS_GIVEN_FIELD").ok().and_then(|v| v.parse().ok()).unwrap_or(17);
-        let mut p = BitWriter::default();
-        p.bit(true);
-        packed(&mut p, self.pawn_guid);
-        let seq = self.next_seq(RIFLE_CHANNEL);
-        out.push(rpc_bunch(seq, RIFLE_CHANNEL, given_to, 27, &p));
-        // The ability system's AvatarActor (handle 17 of the PlayerState's AbilitySystemComponent, guid 103) still names the bus pawn; the
-        // rifle's fire ability only activates for the pawn that is the avatar.
+        if starter_rifle() {
+            let seq = self.next_seq(RIFLE_CHANNEL);
+            out.push(update_bunch_assets_loaded(
+                seq,
+                RIFLE_CHANNEL,
+                &[&RIFLE_ITEM],
+                &[
+                    (5, obj_ref(self.pawn_guid)),
+                    (15, obj_ref(self.pawn_guid)),
+                    (19, obj_ref(RIFLE_ITEM.guid)),
+                    (20, int(RIFLE_GUID[0] as i32)),
+                    (21, int(RIFLE_GUID[1] as i32)),
+                    (22, int(RIFLE_GUID[2] as i32)),
+                    (23, int(RIFLE_GUID[3] as i32)),
+                    (24, int(0)),
+                    (25, int(30)),
+                    (28, int(RIFLE_ABILITY_HANDLE)),
+                    (30, int(RIFLE_RELOAD_HANDLE)),
+                ],
+            ));
+            let mut p = BitWriter::default();
+            p.bit(true);
+            packed(&mut p, self.pawn_guid);
+            let seq = self.next_seq(RIFLE_CHANNEL);
+            out.push(rpc_bunch(seq, RIFLE_CHANNEL, given_to, 27, &p));
+        }
+        // The ability system's AvatarActor (handle 17 of the PlayerState's AbilitySystemComponent, guid 103) still names the bus pawn; a
+        // weapon's fire ability only activates for the pawn that is the avatar.
         if ability_system() {
             let seq = self.next_seq(4);
             out.push(subobject_bunch(seq, 4, 103, 6, "AbilitySystemComponent", &[(17, obj_ref(self.pawn_guid))]));
         }
+        let held = if starter_rifle() { RIFLE_ACTOR } else { PICKAXE_ACTOR };
         let seq = self.next_seq(self.pawn_ch);
-        out.push(update_bunch(seq, self.pawn_ch, &[(47, obj_ref(RIFLE_ACTOR))]));
-        println!("[match] rifle handed to the pawn (guid {}): ClientGivenTo field {given_to}", self.pawn_guid);
+        out.push(update_bunch(seq, self.pawn_ch, &[(47, obj_ref(held))]));
+        println!("[match] weapons handed to the pawn (guid {}, rifle {}): ClientGivenTo field {given_to}", self.pawn_guid, starter_rifle());
         // The pickaxe too: owned by the warmup pawn until now, and never handed to a pawn (its melee ability needs one).
         // Its full weapon properties first (WeaponData 19, ItemEntryGuid 20-23, level 24, ammo 25, Primary 28), as for every other
         // weapon: handed over without them, the client had no ability to bind to its fire input.
@@ -5096,6 +7854,7 @@ impl Conn {
         let foundations: Vec<MapActor> = map_actors("foundation").into_iter().filter(|a| a.always_loaded).collect();
         for (i, f) in foundations.iter().enumerate() {
             let (level, _) = guids.level(&f.package);
+            self.level_names.insert(level.2, (f.package.clone(), f.world.clone()));
             let guid = guids.actor();
             let channel = 500 + i as u32;
             let mut p: Vec<(u32, BitWriter)> = props.iter().map(|(h, v)| (*h, flag(*v))).collect();
@@ -5113,6 +7872,7 @@ impl Conn {
                 let list: Vec<MapActor> = map_actors(kind).into_iter().filter(|a| a.always_loaded && a.world_at.is_some()).collect();
                 for (i, a) in list.into_iter().enumerate() {
                     let (level, _) = guids.level(&a.package);
+                    self.level_names.insert(level.2, (a.package.clone(), a.world.clone()));
                     let guid = guids.actor();
                     let channel = base + i as u32;
                     let seq = self.next_seq(channel);
@@ -5122,6 +7882,7 @@ impl Conn {
             }
             println!("[loot] {} chests and ammo boxes opened", self.containers.len());
         }
+        self.foundation_guids = Some(guids);
         out
     }
 
@@ -5139,6 +7900,9 @@ impl Conn {
         self.containers[i].searched = true;
         let c = self.containers[i].clone();
         let Some(at) = c.actor.world_at else { return vec![] };
+        if let Some(shared) = self.shared.as_mut() {
+            shared.interact_near.push(at);
+        }
         let mut out = Vec::new();
         let mut rng = super::bots::Rng::new(guid as u64 * 7919 + 1);
         let table = floor_loot_weapons();
@@ -5165,6 +7929,7 @@ impl Conn {
                 }
                 println!("[loot] chest searched: {}", w.wid.name);
             }
+            self.count_daily("interact_athena_treasurechest", 1);
         } else {
             let ammo = &weapon_catalog().1;
             for n in 0..2 {
@@ -5173,6 +7938,7 @@ impl Conn {
                 }
             }
             println!("[loot] ammo box searched");
+            self.count_daily("interact_athena_ammobox", 1);
         }
         // BuildingContainer (chest and ammo box alike, from the client's RepLayout, v71): bAlreadySearched 59, SearchAnimationCount 65
         // (a uint32 the client plays the opening animation on when it changes).
@@ -5204,7 +7970,7 @@ impl Conn {
     }
 }
 
-// ---- Admin panel (F2 in the game; the helper shows `http://127.0.0.1:7778/admin`) -------------------------------------------------
+// ---- Admin panel (Insert in the game unless changed at admin.retrora.org; the helper shows `http://127.0.0.1:7778/admin`) -------------------------------------------------
 // The match server's control port (loopback only, `RETRORA_GS_CONTROL`, default 7778) serves the panel page and queues what is
 // clicked; the connection applies it at its next tick, and only when the player's account is an admin (the owner, or an account
 // with the admin flag). The account comes from the game's AuthTicket, looked up at the services (`GET /retrora/whois`).
@@ -5218,7 +7984,19 @@ pub enum AdminCmd {
     Heal,
     Give(String),
     Teleport(f32, f32),
+    /// To an exact place (a chest's floor).
+    TeleportAt(f32, f32, f32),
     Win,
+    /// 999 wood, stone and metal.
+    Mats,
+    /// The bus leaves now (the warmup ends).
+    Bus,
+    /// The storm stops hurting the player (and on again).
+    Storm,
+    /// Bots stop fighting (and back).
+    Peaceful,
+    /// To a chest nobody has searched yet, anywhere on the island.
+    Chest,
 }
 
 /// The cheat flags the panel toggles: (key, label, PlayerController replication handle).
@@ -5226,7 +8004,7 @@ pub const ADMIN_FLAGS: [(&str, &str, u32); 5] = [
     ("fly", "Fly", 47),
     ("ghost", "Ghost (no collision)", 48),
     ("ammo", "Infinite ammo", 49),
-    ("build", "Free building", 31),
+    ("build", "Infinite materials (building is free)", 31),
     ("cooldown", "No cooldowns", 51),
 ];
 
@@ -5243,10 +8021,52 @@ pub fn parse_admin_request(path: &str) -> Option<AdminCmd> {
         "heal" => Some(AdminCmd::Heal),
         "win" => Some(AdminCmd::Win),
         "give" => Some(AdminCmd::Give(get("w").unwrap_or_default())),
-        "tp" => Some(AdminCmd::Teleport(get("x")?.parse().ok()?, get("y")?.parse().ok()?)),
+        "tp" => Some(AdminCmd::Teleport(get("x")?.trim().parse().ok()?, get("y")?.trim().parse().ok()?)),
+        "mats" => Some(AdminCmd::Mats),
+        "bus" => Some(AdminCmd::Bus),
+        "storm" => Some(AdminCmd::Storm),
+        "peaceful" => Some(AdminCmd::Peaceful),
+        "chest" => Some(AdminCmd::Chest),
         flag => ADMIN_FLAGS.iter().find(|f| f.0 == flag).map(|f| AdminCmd::Toggle(f.0)),
     }
 }
+
+/// How far above the map's ground a panel teleport puts the player (they land on the game's own collision).
+const ADMIN_TELEPORT_DROP: f32 = 1_500.0;
+
+/// The panel's weapons: (label, a part of the weapon's item name).
+const ADMIN_WEAPONS: [(&str, &str); 10] = [
+    ("Assault rifle (legendary)", "Assault_AutoHigh_Athena_SR"),
+    ("Assault rifle (burst)", "Assault_Surgical_Athena_R"),
+    ("Scavenger (epic)", "Pistol_Scavenger_Athena_VR"),
+    ("Pump shotgun", "Shotgun_Standard_Athena_UC"),
+    ("Tactical shotgun", "Shotgun_SemiAuto_Athena_VR"),
+    ("SMG", "Pistol_AutoHeavy_Athena_R"),
+    ("Pistol", "Pistol_SemiAuto_Athena_UC"),
+    ("Sniper (bolt)", "Sniper_BoltAction_Scope_Athena_SR"),
+    ("Rocket launcher", "Launcher_Rocket_Athena_SR"),
+    ("Minigun", "Pistol_Gatling_Athena_SR"),
+];
+
+/// The panel's places: the island's named spots, each the middle of its level's loot (`data/map-actors-1.8.1.json`'s chests and floor
+/// loot, by package; the earlier presets agree within 2,000 units). Unnamed in Season 1's map are given their level's own name.
+const ADMIN_PLACES: [(&str, i32, i32); 15] = [
+    ("Anarchy Acres", 104960, -18432),
+    ("Wailing Woods", 86020, 57824),
+    ("Loot Lake", 70064, -43008),
+    ("Lonely Lodge", 53320, 71684),
+    ("Dusty Depot", 46104, -4048),
+    ("Retail Row", 26118, 45488),
+    ("Greasy Grove", 4558, -100372),
+    ("Fatal Fields", -33792, 1536),
+    ("Moisty Mire", -39056, 57584),
+    ("Flush Factory", -63392, -63592),
+    ("Container yard", 57840, 32864),
+    ("RV park", 34048, 61440),
+    ("Prison", -25742, 41908),
+    ("Island centre", 32512, -24192),
+    ("Spawn island", -124946, -115866),
+];
 
 /// The panel page: plain HTML and links (the helper's web control is the old IE engine: no scripts needed).
 fn admin_page() -> String {
@@ -5255,33 +8075,42 @@ fn admin_page() -> String {
         body{margin:0;background:#0b0d15;color:#e9ebf5;font:14px Segoe UI,Arial,sans-serif;padding:14px}h1{font-size:18px;margin:0 0 4px}\
         .who{color:#9aa0b8;margin-bottom:10px}h2{font-size:12px;letter-spacing:1px;color:#a078f0;margin:14px 0 6px}\
         a.b{display:block;padding:8px 10px;margin:4px 0;background:#10131e;border:1px solid #1c2030;color:#e9ebf5;text-decoration:none}\
-        a.on{border-color:#3ec28f;color:#3ec28f}.msg{color:#3ec28f;margin-top:8px}.bad{color:#e0536a}.k{color:#636984;font-size:12px;margin-top:12px}\
+        a.on{border-color:#3ec28f;color:#3ec28f}.msg{color:#3ec28f;margin:6px 0;padding:6px 8px;border:1px solid #1d3b30}\
+        form.tp{margin:4px 0;padding:6px 8px;background:#10131e;border:1px solid #1c2030}form.tp input{background:#0b0d15;color:#e9ebf5;border:1px solid #2a2f45;padding:3px}.bad{color:#e0536a}.k{color:#636984;font-size:12px;margin-top:12px}\
         </style></head><body><h1>Retrora admin</h1>");
     if account.is_empty() {
         h.push_str("<div class='who bad'>No player in a match on this server yet.</div>");
     } else if !admin {
         h.push_str(&format!("<div class='who bad'>{} is not an admin account.</div>", html_escape(&account)));
     } else {
-        h.push_str(&format!("<div class='who'>Signed in as {} (admin)</div><h2>CHEATS</h2>", html_escape(&account)));
-        for (key, label, _) in ADMIN_FLAGS {
-            let is_on = on.contains(&key);
-            h.push_str(&format!("<a class='b{}' href='/admin/do?a={key}'>{label}: {}</a>", if is_on { " on" } else { "" }, if is_on { "ON" } else { "off" }));
+        h.push_str(&format!("<div class='who'>Signed in as {} (admin)</div>", html_escape(&account)));
+        if !message.is_empty() {
+            h.push_str(&format!("<div class='msg'>{}</div>", html_escape(&message)));
         }
-        h.push_str(&format!("<a class='b{}' href='/admin/do?a=god'>God mode: {}</a>", if god { " on" } else { "" }, if god { "ON" } else { "off" }));
-        h.push_str("<a class='b' href='/admin/do?a=heal'>Full health and shield</a><h2>GIVE</h2>");
-        for (label, part) in [("Assault rifle (legendary)", "Assault_AutoHigh_Athena_SR"), ("Pump shotgun", "Shotgun_Standard_Athena_UC"), ("Tactical shotgun", "Shotgun_SemiAuto_Athena_VR"), ("SMG", "Pistol_AutoHeavy_Athena_R"), ("Sniper (bolt)", "Sniper_BoltAction_Scope_Athena_SR"), ("Rocket launcher", "Launcher_Rocket_Athena_SR"), ("Minigun / Gatling", "Pistol_Gatling_Athena_SR")] {
+        let toggle = |h: &mut String, key: &str, label: &str, is_on: bool| {
+            h.push_str(&format!("<a class='b{}' href='/admin/do?a={key}'>{label}: {}</a>", if is_on { " on" } else { "" }, if is_on { "ON" } else { "off" }));
+        };
+        h.push_str("<h2>PLAYER</h2>");
+        toggle(&mut h, "god", "God mode", god);
+        h.push_str("<a class='b' href='/admin/do?a=heal'>Full health and shield</a><a class='b' href='/admin/do?a=mats'>Max materials (999 wood, stone and metal)</a>");
+        for (key, label, _) in ADMIN_FLAGS {
+            toggle(&mut h, key, label, on.contains(&key));
+        }
+        h.push_str("<h2>GIVE</h2>");
+        for (label, part) in ADMIN_WEAPONS {
             h.push_str(&format!("<a class='b' href='/admin/do?a=give&w={part}'>{label}</a>"));
         }
-        h.push_str("<h2>TELEPORT</h2>");
-        for (label, x, y) in [("Tilted... (Loot Lake)", 70534, -45135), ("Dusty Depot", 45662, -3965), ("Moisty Mire", -39363, 55285), ("Flush Factory", -63085, -63852), ("Island centre", 32512, -24192)] {
+        h.push_str("<h2>TELEPORT</h2><form class='tp' method='get' action='/admin/do'><input type='hidden' name='a' value='tp'>X <input name='x' size='7'> Y <input name='y' size='7'> <button>Go</button></form>");
+        h.push_str("<a class='b' href='/admin/do?a=chest'>To a chest nobody has searched</a>");
+        for (label, x, y) in ADMIN_PLACES {
             h.push_str(&format!("<a class='b' href='/admin/do?a=tp&x={x}&y={y}'>{label}</a>"));
         }
-        h.push_str("<h2>MATCH</h2><a class='b' href='/admin/do?a=win'>Eliminate every bot (win)</a>");
+        h.push_str("<h2>MATCH</h2><a class='b' href='/admin/do?a=bus'>Start the bus now (end the warmup)</a>");
+        toggle(&mut h, "storm", "Storm hurts you", !on.contains(&"nostorm"));
+        toggle(&mut h, "peaceful", "Bots peaceful", on.contains(&"peaceful"));
+        h.push_str("<a class='b' href='/admin/do?a=win'>Eliminate every bot (win)</a>");
     }
-    if !message.is_empty() {
-        h.push_str(&format!("<div class='msg'>{}</div>", html_escape(&message)));
-    }
-    h.push_str("<div class='k'>F2 or Esc closes this panel.</div></body></html>");
+    h.push_str("<div class='k'>The admin key (Insert unless changed) or Esc closes this panel.</div></body></html>");
     h
 }
 
@@ -5305,7 +8134,7 @@ fn serve_admin_control() {
             let Ok(n) = stream.read(&mut buf) else { continue };
             let request = String::from_utf8_lossy(&buf[..n]).to_string();
             let path = request.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/").to_string();
-            // The helper asks this before it opens the panel, so F2 stays the floor key for everyone who is not an admin.
+            // The helper asks this before it opens the panel, so the key stays the game's for everyone who is not an admin.
             if path.starts_with("/admin/am-i") {
                 let admin = ADMIN_STATUS.lock().map(|g| g.1).unwrap_or(false);
                 let body = if admin { "yes" } else { "no" };
@@ -5329,14 +8158,22 @@ fn serve_admin_control() {
     });
 }
 
+pub(crate) fn valid_match_ticket(ticket: &str) -> bool {
+    (1..=1024).contains(&ticket.len()) && ticket.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
 /// The account behind the game's AuthTicket (the services' `GET /retrora/whois`, plain content port on loopback).
-fn whois(ticket: &str) -> Option<String> {
+pub(crate) fn whois(ticket: &str, winterfest: bool) -> Option<String> {
     use std::io::{Read, Write};
+    if !valid_match_ticket(ticket) {
+        return None;
+    }
     let port: u16 = std::env::var("RETRORA_OG_CONTENT_HTTP").ok().and_then(|v| v.parse().ok()).unwrap_or(8455);
     let mut s = std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), std::time::Duration::from_secs(1)).ok()?;
     s.set_read_timeout(Some(std::time::Duration::from_secs(2))).ok()?;
     // One write: the content server reads the request once, and `write!` would send it in pieces (the token arriving after that read).
-    s.write_all(format!("GET /retrora/whois HTTP/1.0\r\nAuthorization: bearer {ticket}\r\n\r\n").as_bytes()).ok()?;
+    let path = if winterfest { "/retrora/whois/28.01" } else { "/retrora/whois" };
+    s.write_all(format!("GET {path} HTTP/1.0\r\nAuthorization: bearer {ticket}\r\n\r\n").as_bytes()).ok()?;
     let mut out = String::new();
     s.read_to_string(&mut out).ok()?;
     if !out.starts_with("HTTP/1.1 200") {
@@ -5348,6 +8185,9 @@ fn whois(ticket: &str) -> Option<String> {
 /// Whether an account may use the admin panel: the owner, an account with the admin flag in the database, or one named in
 /// `RETRORA_GS_ADMINS` (comma-separated).
 fn is_admin_account(name: &str) -> bool {
+    if std::env::var("RETRORA_PANEL_FOR_PLAYERS").as_deref() == Ok("1") && !name.trim().is_empty() {
+        return true;
+    }
     if crate::db::is_owner(name) {
         return true;
     }
@@ -5357,30 +8197,162 @@ fn is_admin_account(name: &str) -> bool {
     crate::open_db().ok().and_then(|db| crate::db::account_by_name(&db, name).ok().flatten()).map(|a| a.is_admin).unwrap_or(false)
 }
 
+impl Conn {
+    /// Whether a silent client left on purpose (Leave Match), rather than losing the connection.
+    fn left_on_purpose(&self) -> bool {
+        self.heard.asked_to_leave
+    }
+
+    /// Why a client that has been silent `quiet` seconds probably went quiet: where it was in the match, its last RPC, how long
+    /// since its last move, and how many reliable bunches it had not acknowledged (a large number is the server's sends piling up).
+    fn silence_report(&self, quiet: f32) -> String {
+        let into = self.joined_at.map_or(0.0, |j| j.elapsed().as_secs_f32());
+        let heard_at = into - quiet;
+        let cause = if self.heard.asked_to_leave {
+            "it asked to leave the match (ServerReturnToMainMenu)".to_string()
+        } else if self.heard.tick_panics > 0 {
+            format!("the server's match tick panicked {} time(s) for it, so updates stopped", self.heard.tick_panics)
+        } else {
+            match self.heard.last_move_at {
+                Some(m) if self.skydive_ended && heard_at - m > 10.0 => format!("its pawn sent no move for {:.0} s before it went quiet", heard_at - m),
+                None if self.jumped_at.is_some() => "its pawn never sent a move".to_string(),
+                _ => "no cause seen on the server".to_string(),
+            }
+        };
+        let last_rpc = self.heard.last_rpc.map_or("none".to_string(), |(ch, field)| format!("ch{ch} field {field}"));
+        let pawn = self.pawn_at.map_or("unknown".to_string(), |p| format!("({:.0}, {:.0}, {:.0})", p.0, p.1, p.2));
+        format!(
+            "stage {}, {into:.0} s into the match; {cause}; last RPC {last_rpc}; pawn at {pawn}; {} reliable bunch(es) unacknowledged",
+            self.stage,
+            self.unacked.len()
+        )
+    }
+}
+
+/// Seconds since a client was last heard from (0 for one never heard).
+fn quiet_secs(last_heard: &std::collections::HashMap<std::net::SocketAddr, std::time::Instant>, addr: &std::net::SocketAddr, now: std::time::Instant) -> f32 {
+    last_heard.get(addr).map_or(0.0, |t| now.duration_since(*t).as_secs_f32())
+}
+
+/// The message a caught panic carried.
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    payload.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| payload.downcast_ref::<String>().cloned()).unwrap_or_else(|| "(no message)".to_string())
+}
+
+/// True when reliable bunches are piling up while the client is still talking: the usual shape before
+/// "connection to the host has been lost" from ack starvation (not Leave Match, not a silent hang).
+fn ack_starvation_should_warn(unacked: usize, quiet_secs: f32) -> bool {
+    quiet_secs <= 5.0 && unacked >= 500
+}
+
 pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let port: u16 = args.first().and_then(|p| p.parse().ok()).or_else(|| std::env::var("RETRORA_GAME_PORT").ok().and_then(|p| p.parse().ok())).unwrap_or(7777);
-    let socket = UdpSocket::bind(("0.0.0.0", port))?;
-    socket.set_read_timeout(Some(std::time::Duration::from_millis(500)))?;
+    let winterfest = crate::match_family::from_env_or_active_build() == crate::match_family::MatchFamily::Winterfest28;
+    let offline = std::env::var("RETRORA_EMBEDDED_OFFLINE").as_deref() == Ok("1");
+    let startup_probe = (offline && winterfest) || std::env::var("RETRORA_GS_BEACON_STARTUP_ACK").as_deref() == Ok("1");
+    let host = if offline { "127.0.0.1" } else { "0.0.0.0" };
+    let socket = UdpSocket::bind((host, port))?;
+    socket.set_read_timeout(Some(std::time::Duration::from_millis(8)))?;
+    // 28.01 probes the session's beacon port before it travels to the match server, and times out
+    // before Helios loads when nothing answers (docs/netcode-28.01-gap.md). 1.8.1 never probes one,
+    // so the listener only starts for a Winterfest build or an explicitly configured beacon port.
+    if winterfest || std::env::var("RETRORA_WINTERFEST_BEACON_PORT").is_ok() {
+        let beacon_port = crate::beacon::configured_port();
+        if let Err(error) = crate::beacon::spawn(beacon_port, offline, startup_probe) {
+            let message = format!("Cannot start the 28.01 content beacon on UDP {beacon_port}: {error}");
+            if winterfest {
+                return Err(std::io::Error::new(error.kind(), message).into());
+            }
+            eprintln!("[beacon] {message}");
+        }
+    }
     serve_admin_control();
     if std::env::var("RETRORA_GS_WEB").as_deref() != Ok("0") {
         super::webmatch::serve(std::env::var("RETRORA_GS_WEB_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(7790));
     }
-    println!("game server (capture mode) listening on UDP {port}; every datagram is printed and appended to gameserver-capture.txt");
-    let mut log = std::fs::OpenOptions::new().create(true).append(true).open("gameserver-capture.txt")?;
+    // The packet dump is a debugging aid, kept in a file only when asked for (`RETRORA_GS_CAPTURE=1`): the launcher starts this
+    // server on a player's PC for local play, and appending every datagram there grew the file without end (337 MB on the
+    // owner's PC, 2026-10-23). The launcher keeps the event lines from stdout in logs\gameserver.log either way.
+    let mut log = if std::env::var("RETRORA_GS_CAPTURE").as_deref() == Ok("1") {
+        println!("game server listening on UDP {port}; every datagram is printed and appended to gameserver-capture.txt");
+        Some(std::fs::OpenOptions::new().create(true).append(true).open("gameserver-capture.txt")?)
+    } else {
+        println!("game server listening on UDP {port}");
+        None
+    };
     let mut buf = vec![0u8; 65536];
     let mut count = 0u64;
     let started = std::time::Instant::now();
     let mut conns: std::collections::HashMap<std::net::SocketAddr, Conn> = std::collections::HashMap::new();
-    let secret: Vec<u8> = (0..32).map(|i| (std::process::id() as u8).wrapping_mul(31).wrapping_add(i * 7)).collect();
+    let mut ue5_startup = crate::beacon::GameStartup::default();
+    // When each client was last heard from, and which ones have already been reported as quiet: a client whose screen says
+    // "connection to the host has been lost" simply stops sending, and without this the server ticked the dead connection forever
+    // and `gameserver.log` showed nothing about the drop. Logging when and at what match stage a client goes silent makes the next
+    // such match say why.
+    let mut last_heard: std::collections::HashMap<std::net::SocketAddr, std::time::Instant> = std::collections::HashMap::new();
+    let mut reported_quiet: std::collections::HashSet<std::net::SocketAddr> = std::collections::HashSet::new();
+    // Ack starvation shows up before the client goes silent: the server keeps hearing moves while reliable bunches pile up
+    // unacked, then the client times out ("connection to the host has been lost"). One warning at the threshold is enough.
+    let mut reported_ack_starvation: std::collections::HashSet<std::net::SocketAddr> = std::collections::HashSet::new();
+    let secret: [u8; 32] = rand::random();
     let mut last_tick = std::time::Instant::now();
+    // `RETRORA_GS_LOSE=n`: drop n percent of the match packets sent, as the internet does (a test of resending on one PC).
+    let lose: u64 = std::env::var("RETRORA_GS_LOSE").ok().and_then(|v| v.parse().ok()).unwrap_or(0).min(90);
+    let mut dice = super::bots::Rng::new(started.elapsed().as_nanos() as u64 | 1);
+    let lost = |dice: &mut super::bots::Rng| lose > 0 && dice.next_u64() % 100 < lose;
     loop {
         // The match clock runs on time, not on traffic: a client that keeps sending would otherwise starve it.
-        if last_tick.elapsed() >= std::time::Duration::from_millis(150) {
+        if last_tick.elapsed() >= std::time::Duration::from_millis(16) {
             last_tick = std::time::Instant::now();
+            let now = std::time::Instant::now();
+            // Drop a client that has been silent for 30 s (it is gone; the match should stop ticking it), or 5 s once it has asked to
+            // leave, and the moment one first goes quiet past 5 s, say so with the likely cause - that is the line that explains a
+            // "connection lost" screen, and tells it apart from a player who chose Leave Match.
+            let gone: Vec<std::net::SocketAddr> =
+                conns.iter().filter(|(a, c)| quiet_secs(&last_heard, a, now) > if c.left_on_purpose() { 5.0 } else { 30.0 }).map(|(a, _)| *a).collect();
+            for addr in gone {
+                if let Some(conn) = conns.remove(&addr) {
+                    let quiet = quiet_secs(&last_heard, &addr, now);
+                    if conn.left_on_purpose() {
+                        println!("[conn] {addr} left the match: silent for {quiet:.0} s after Leave Match ({})", conn.silence_report(quiet));
+                    } else {
+                        println!("[conn] {addr} dropped: silent for {quiet:.0} s ({}); its screen said \"connection to the host has been lost\"", conn.silence_report(quiet));
+                    }
+                }
+                last_heard.remove(&addr);
+                reported_quiet.remove(&addr);
+                reported_ack_starvation.remove(&addr);
+            }
             for (addr, conn) in conns.iter_mut() {
-                let packets = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| conn.tick())).unwrap_or_default();
+                let quiet = quiet_secs(&last_heard, addr, now);
+                if quiet > 5.0 && reported_quiet.insert(*addr) {
+                    println!("[conn] {addr} has sent nothing for {quiet:.0} s ({})", conn.silence_report(quiet));
+                }
+                if ack_starvation_should_warn(conn.unacked.len(), quiet) && reported_ack_starvation.insert(*addr) {
+                    println!(
+                        "[conn] {addr} ack starvation: {} reliable bunch(es) unacknowledged while still hearing it ({})",
+                        conn.unacked.len(),
+                        conn.silence_report(quiet)
+                    );
+                }
+                if conn.unacked.len() < 100 {
+                    reported_ack_starvation.remove(addr);
+                }
+                let packets = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| conn.tick())) {
+                    Ok(packets) => packets,
+                    Err(payload) => {
+                        conn.heard.tick_panics += 1;
+                        let n = conn.heard.tick_panics;
+                        if n == 1 || n % 100 == 0 {
+                            println!("[conn] {addr} match tick panicked ({n} so far, stage {}): {}; nothing sent this tick", conn.stage, panic_text(payload.as_ref()));
+                        }
+                        Vec::new()
+                    }
+                };
                 for p in packets {
-                    let _ = socket.send_to(&p, addr);
+                    if !lost(&mut dice) {
+                        let _ = socket.send_to(&p, addr);
+                    }
                 }
             }
         }
@@ -5392,8 +8364,21 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             Err(e) => return Err(e.into()),
         };
         count += 1;
+        match ue5_startup.receive(&socket, &buf[..n], from, &secret, started.elapsed().as_secs_f64(), startup_probe) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(error) => {
+                eprintln!("[match:28.01] Could not send startup response to {from}: {error}");
+                continue;
+            }
+        }
+        // Heard from this client: it is not the one that drops. Clearing the quiet mark lets a client that was briefly silent (a
+        // hitch, a packet lost) be reported again if it goes quiet a second time. Ack-starvation stays set until unacked drains.
+        last_heard.insert(from, std::time::Instant::now());
+        reported_quiet.remove(&from);
         let mut entry = format!("#{count} {n} bytes from {from}\n{}", hex_dump(&buf[..n], 256));
-        if let Some(h) = parse_handshake(&buf[..n]) {
+        let handshake = parse_handshake(&buf[..n]);
+        if let Some(h) = &handshake {
             entry.push_str(&format!("  handshake: restart={} timestamp={} cookie={:02x?}\n", h.restart, h.timestamp, h.cookie));
             // Stage 2: answer the client's first packet (zero timestamp and cookie) with a challenge; a packet that
             // already carries our cookie is logged so its shape can be read from the capture.
@@ -5411,8 +8396,15 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                 conns.insert(from, Conn::new(&h.cookie));
                 entry.push_str(&format!("  -> valid response; sent ack ({} bytes): {:02x?}\n", reply.len(), reply));
             }
+        } else if n > 0 && !conns.contains_key(&from) {
+            // UE5 / other families may use a different StatelessConnect layout; keep the bytes for the next pass.
+            entry.push_str(&format!(
+                "  non-4.16-handshake {} bytes from new peer (family hint {}); capture for UE5 layout\n",
+                n,
+                crate::match_family::from_env_or_active_build().label()
+            ));
         }
-        if parse_handshake(&buf[..n]).is_none() {
+        if handshake.is_none() {
             if let Some(conn) = conns.get_mut(&from) {
                 // A bug in one packet's handling must not take the whole game server down.
                 let (replies, text) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| conn.handle(&buf[..n])))
@@ -5420,18 +8412,348 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 ".to_string()));
                 entry.push_str(&text);
                 for r in replies {
-                    let _ = socket.send_to(&r, from);
+                    if !lost(&mut dice) {
+                        let _ = socket.send_to(&r, from);
+                    }
                 }
             }
         }
         print!("{entry}");
-        let _ = log.write_all(entry.as_bytes());
-        let _ = log.flush();
+        if let Some(log) = log.as_mut() {
+            let _ = log.write_all(entry.as_bytes());
+            let _ = log.flush();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn built_cover_blocks_walking_through_walls_but_not_floors() {
+        struct Flat;
+        impl super::super::bots::Ground for Flat {
+            fn ground_z(&self, _: f32, _: f32) -> Option<f32> { Some(0.0) }
+            fn line_of_sight(&self, _: (f32, f32, f32), _: (f32, f32, f32)) -> bool { true }
+            fn random_land(&self, _: &mut super::super::bots::Rng) -> (f32, f32) { (0.0, 0.0) }
+        }
+        let wall = super::Placed {
+            channel: super::PIECE_CHANNEL,
+            guid: super::PIECE_GUID,
+            piece: super::default_piece(0, 0).unwrap(),
+            at: (512.0, 256.0, 0.0),
+            yaw: 90.0,
+            mirrored: false,
+            health: super::PIECE_HEALTH[0],
+        };
+        let cover = super::BuiltCover { inner: &Flat, pieces: &[wall] };
+        assert!(!super::super::bots::Ground::can_walk(&cover, (450.0, 256.0, 0.0), (570.0, 256.0, 0.0)));
+        let floor = super::Placed { piece: super::default_piece(1, 0).unwrap(), yaw: 0.0, ..wall };
+        let floor_cover = super::BuiltCover { inner: &Flat, pieces: &[floor] };
+        assert!(super::super::bots::Ground::can_walk(&floor_cover, (512.0, 200.0, 0.0), (512.0, 500.0, 0.0)));
+    }
+
+    /// A dual move (an older move, then the newest) is acknowledged by its newest time stamp; acknowledging the older one
+    /// left the newest saved on the client, which then piled up saved moves.
+    /// The emote key sends the equipped emote's item definition by path (`ServerPlayEmoteItem`, PlayerController field 176).
+    /// The weak spot sits on the hit surface, 30-70 units from the hit, a little out from it; its actor faces out of the surface.
+    #[test]
+    fn a_weak_spot_sits_on_the_surface_near_the_hit() {
+        use super::*;
+        for (normal, roll) in [((1.0, 0.0, 0.0), 7u64), ((0.0, -1.0, 0.0), 12_345), ((0.0, 0.0, 1.0), 999_999), ((0.6, 0.8, 0.0), 42)] {
+            let hit = (-70_944.0, -35_297.0, 2_067.0);
+            let at = weak_spot_place(hit, normal, roll);
+            let d = (at.0 - hit.0, at.1 - hit.1, at.2 - hit.2);
+            let out = d.0 * normal.0 + d.1 * normal.1 + d.2 * normal.2;
+            assert!((out - 2.0).abs() < 0.01, "{normal:?}: {out}");
+            let along = ((d.0 * d.0 + d.1 * d.1 + d.2 * d.2) - out * out).sqrt();
+            assert!((29.9..=70.1).contains(&along), "{normal:?}: {along}");
+        }
+        assert_eq!(facing((1.0, 0.0, 0.0)), (0.0, 0.0));
+        let (pitch, yaw) = facing((0.0, -1.0, 0.0));
+        assert!(pitch.abs() < 0.01 && (yaw + 90.0).abs() < 0.01);
+        assert!((facing((0.0, 0.0, 1.0)).0 - 90.0).abs() < 0.01);
+    }
+
+    /// Metal fences and railings give metal, wooden ones wood (the 1.8.1 level actors' own names).
+    #[test]
+    fn metal_fences_give_metal_and_wooden_ones_wood() {
+        let of = |name: &str| super::harvest_of(&format!("/Game/Athena/Maps/Athena_Terrain.Athena_Terrain.PersistentLevel.{name}")).map(|(m, _)| m.name);
+        for metal in ["Fence_Chainlink_A01_BarbedWire_3", "Fence_Chainlink_B_12", "Fence_Iron_Tall_2", "GuardRail_2b", "IND_Rusty_Catwalk_Railing_4", "SM_FORT_DecoBarriers_MetalRailing01_C_1", "Bridge_Railing_01b"] {
+            assert_eq!(of(metal), Some("MetalItemData"), "{metal}");
+        }
+        for wood in ["Fence_Rural_Low_7", "SM_Fence_Picket_3", "Fence_Picket01_Doorway", "WoodHouse_Railing_Full", "BP_FORT_Logcabin_Railing_2", "Athena_Tree_Pine_18"] {
+            assert_eq!(of(wood), Some("WoodItemData"), "{wood}");
+        }
+        assert_eq!(of("Rock_Boulder_3"), Some("StoneItemData"));
+        for stone in ["BrickSimple_Chimney_4", "FORT_Brick_ChimneyTop_C_2", "Construction_ConcreteWall_Trim_7", "Corner_Generic_ChunkyBrick01"] {
+            assert_eq!(of(stone), Some("StoneItemData"), "{stone}");
+        }
+    }
+
+    /// The real 1.8.1 rules win over the name: the same wall mesh is stone in one shack and wood in another, a placed building
+    /// instance (`/Temp/..._12`) reads its template's rules, and the spawn island's school buses cannot be harvested at all.
+    #[test]
+    fn a_hit_gives_the_props_real_material() {
+        let at = |package: &str, actor: &str| {
+            let level = package.rsplit('/').next().unwrap();
+            super::harvest_for(&format!("{package}.{level}.PersistentLevel.{actor}")).map(|(m, _)| m.name)
+        };
+        assert_eq!(at("/Game/Athena/Maps/Buildings/1x1/Athena_REM_1x1_Shack_c", "SM_Farm_Wall_10"), Some("StoneItemData"));
+        assert_eq!(at("/Game/Athena/Maps/Buildings/1x1/Athena_NP_1x1_Shack_001", "SM_Farm_Wall_11"), Some("WoodItemData"));
+        assert_eq!(at("/Temp/Game/Athena/Maps/Buildings/5x5/Athena_REM_5x5_Shack_b_12", "Fence_Chainlink_B09_2"), Some("MetalItemData"));
+        assert_eq!(at("/Game/Athena/Maps/POI/Athena_POI_Lobby_001", "Car_SchoolBus2"), None, "unbreakable on the spawn island");
+        // Bricks: the generic wall kit is stone where its skin is brick (the car dealer) and wood where it is siding (the ranger
+        // station), as the game sets each one.
+        assert_eq!(at("/Game/Athena/Maps/Buildings/3x3/Athena_SUB_3x3_Commerce_CarDealer_b", "BrickSimple_AAA_SolidWall_1"), Some("StoneItemData"));
+        assert_eq!(at("/Game/Athena/Maps/Buildings/5x5/Athena_REM_5x5_RangerStation_b", "BrickSimple_AAA_SolidWall"), Some("WoodItemData"));
+        // Not in the table: the name decides.
+        assert_eq!(at("/Game/Athena/Maps/Buildings/1x1/Athena_REM_1x1_Shack_c", "Fence_Iron_Tall_99"), Some("MetalItemData"));
+    }
+
+    /// A pickaxe hit gives the prop a weak spot (its actor's channel opens); a hit on that weak spot does double damage and moves it
+    /// (the old channel closes, a new one opens); breaking the prop removes it.
+    #[test]
+    fn harvesting_makes_a_weak_spot_and_hitting_it_doubles_the_damage() {
+        use super::*;
+        let bits: Vec<bool> = include_str!("../../data/melee-hit-1.8.1.txt").trim().chars().map(|c| c == '1').collect();
+        let shot = decode_target_data_rpc(&bits).expect("a hit");
+        assert!(shot.normal.0.abs() > 0.9, "a wall facing along x: {:?}", shot.normal);
+        let mut c = Conn::new(&[0; 20]);
+        c.joined_at = Some(std::time::Instant::now());
+        let out = c.harvest_hit(&shot.actor_path, false, shot.hit_at, shot.normal);
+        let spot = c.weak_spot.clone().expect("a weak spot");
+        assert!(out.iter().any(|b| b.open && b.channel == spot.channel), "its actor channel opens");
+        assert_eq!(c.prop_health.values().copied().next(), Some(250.0));
+        assert_eq!(c.prop_health_sets.len(), 1, "the wall got a health set");
+        assert!(out.iter().any(|b| b.data.len_bits() > 0 && !b.open && !b.close && b.exports), "made on the wall's channel");
+        let out = c.harvest_hit(&spot.prop, true, spot.at, spot.normal);
+        assert_eq!(c.prop_health.values().copied().next(), Some(150.0), "twice the damage");
+        let moved = c.weak_spot.clone().expect("moved, not gone");
+        assert!(!out.iter().any(|b| b.close && b.channel == spot.channel) && out.iter().any(|b| b.open && b.channel == moved.channel), "the hit one stays a second");
+        assert_eq!(c.weak_spots_to_close.first().map(|w| w.0), Some(spot.channel));
+        assert_eq!(moved.streak, 1);
+        assert!(weak_spot_reached(moved.at, (moved.at.0 + 20.0, moved.at.1, moved.at.2 + 20.0)) && !weak_spot_reached(moved.at, (moved.at.0, moved.at.1 + 40.0, moved.at.2)));
+        c.harvest_hit(&moved.prop, true, moved.at, moved.normal);
+        let out = c.harvest_hit(&shot.actor_path, false, shot.hit_at, shot.normal);
+        assert!(c.weak_spot.is_none() && out.iter().any(|b| b.close && b.channel >= PROP_CHANNEL && b.channel < WEAK_SPOT_CHANNEL), "the wall broke and its weak spot went");
+        assert!(c.prop_channels.is_empty(), "the wall's channel closed with it");
+        assert!(c.prop_health_sets.is_empty(), "and its health set went with it");
+        let set = health_set_props(250.0, 300.0);
+        assert_eq!(set.iter().map(|p| p.0).collect::<Vec<_>>(), vec![1, 2, 7, 8]);
+        let report = client_report_damaged_resource(0, 60_007, resource_index(&WOOD), 3, false, true);
+        let bits: Vec<bool> = (0..report.data.len_bits()).map(|i| report.data.bit_at(i)).collect();
+        assert!(!bits.is_empty());
+        assert_eq!(resource_index(&STONE), 1);
+        assert_eq!(resource_index(&METAL), 2);
+        let list = weak_object_array(&[70_000]);
+        assert_eq!(list.len_bits(), 16 + 8 + 24 + 8, "count, then handle 1 and the guid, then handle 0");
+    }
+
+    /// Props break after their real 1.8.1 health, found by their level's template and their name (a town's house is an instance).
+    #[test]
+    fn props_take_their_real_health_from_their_level() {
+        use super::*;
+        assert_eq!(real_prop_health("/Temp/Game/Athena/Maps/Buildings/3x3/Athena_RUR_3x3_House_c_217", "Rural_House_Wall_2"), Some(300.0));
+        assert_eq!(real_prop_health("/Game/Athena/Maps/Buildings/3x3/Athena_RUR_3x3_House_c", "LCD_Refrigerator_01_C_7"), Some(120.0));
+        assert_eq!(real_prop_health("/Temp/Game/Athena/Maps/Buildings/3x3/Athena_REM_3x3_RangerStation_b_9", "Rural_House_Wall_2"), Some(200.0), "the same name, another level");
+        assert_eq!(real_prop_health("/Game/Athena/Maps/Buildings/3x3/Athena_RUR_3x3_House_c", "No_Such_Prop"), None);
+    }
+
+    #[test]
+    fn the_emote_key_names_its_emote_by_item() {
+        use super::*;
+        let mut w = BitWriter::default();
+        w.bit(true);
+        w.bits(5, 3); // whatever comes before the path, so it is not byte-aligned
+        w.fstring("/Game/Athena/Items/Cosmetics/Dances/EID_DanceMoves");
+        let params: Vec<bool> = (0..w.len_bits()).map(|i| w.bit_at(i)).collect();
+        assert_eq!(emote_item_name(&params).as_deref(), Some("EID_DanceMoves"));
+        assert_eq!(emote_for("EID_DanceMoves").map(|a| a.name), Some(EMOTE_DANCE.name));
+        assert_eq!(emote_for("EID_RideThePony_Athena").map(|a| a.name), Some(EMOTE_PONY.name));
+        assert_eq!(emote_for("/dance").map(|a| a.name), Some(EMOTE_DANCE.name));
+        assert_eq!(emote_for("/hoppin dih").map(|a| a.name), Some(EMOTE_HOPPIN_DIH.name));
+        assert_eq!(emote_for("/hoppindih").map(|a| a.name), Some(EMOTE_HOPPIN_DIH.name));
+        assert_eq!(emote_for("EID_Hoppin").map(|a| a.name), Some(EMOTE_HOPPIN_DIH.name));
+        assert!(emote_for("EID_GunShow").is_none());
+    }
+
+    #[test]
+    fn dance_music_is_one_of_the_original_tracks_and_played_on_the_controller() {
+        use super::*;
+        let picks: Vec<&str> = (0..4).map(|roll| dance_music(roll).name).collect();
+        assert_eq!(picks, ["dance_soldier_03", "dance_soldier_03", "outlander_dance01", "ninja_dance_01"]);
+        let bunch = client_play_sound(0, &DANCE_MUSIC[0]);
+        assert_eq!(bunch.channel, 2);
+        assert!(bunch.exports, "the client is told the track's path");
+    }
+
+    #[test]
+    fn a_dual_move_is_acknowledged_by_its_newest_time_stamp() {
+        use super::*;
+        let mut w = BitWriter::default();
+        w.bit(true);
+        w.bits(12.5f32.to_bits() as u64, 32); // TimeStamp0
+        w.bit(true);
+        packed_vector10(&mut w, (1.0, 2.0, 0.0)); // InAccel0
+        w.bit(true);
+        w.bits(3, 8); // PendingFlags
+        w.bit(true);
+        w.bits(0x4000_2000, 32); // View0
+        w.bit(true);
+        w.bits(12.6f32.to_bits() as u64, 32); // TimeStamp
+        w.bit(true);
+        packed_vector10(&mut w, (1.0, 2.0, 0.0)); // InAccel
+        w.bit(true);
+        packed_vector(&mut w, (1000.0, -2000.0, 300.0), 100.0, 30); // ClientLoc
+        let params: Vec<bool> = (0..w.len_bits()).map(|i| w.bit_at(i)).collect();
+        assert_eq!(server_move_timestamp(&params), Some(12.5), "the first stamp is the older move's");
+        assert_eq!(server_move_dual_timestamp(&params), Some(12.6));
+        let at = server_move_dual_location(&params).unwrap();
+        assert!((at.0 - 1000.0).abs() < 0.1 && (at.1 + 2000.0).abs() < 0.1, "{at:?}");
+    }
+
+    #[test]
+    fn server_move_view_reads_packed_pitch_and_yaw() {
+        use super::*;
+        let mut w = BitWriter::default();
+        w.bit(true);
+        w.bits(1.0f32.to_bits() as u64, 32);
+        w.bit(true);
+        packed_vector10(&mut w, (0.0, 0.0, 0.0));
+        w.bit(true);
+        packed_vector(&mut w, (0.0, 0.0, 100.0), 100.0, 30);
+        w.bit(true);
+        w.bits(0, 8);
+        w.bit(true);
+        w.bits(0, 8);
+        w.bit(true);
+        w.bits(0x4000_2000, 32);
+        let params: Vec<bool> = (0..w.len_bits()).map(|i| w.bit_at(i)).collect();
+        let (pitch, yaw) = server_move_view(&params).expect("view");
+        assert!((pitch - 45.0).abs() < 0.01, "pitch={pitch}");
+        assert!((yaw - 90.0).abs() < 0.01, "yaw={yaw}");
+        assert_eq!(server_move_view_yaw(&params), Some(yaw));
+    }
+
+    #[test]
+    fn bus_passengers_are_hidden_until_the_jump_pawn_takes_over() {
+        use super::*;
+        let mut connection = Conn::new(&[0; 20]);
+        connection.joined_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(120));
+        connection.bus_spawned = true;
+        let passenger_channel = connection.pawn_ch;
+        let expected = update_bunch(0, passenger_channel, &[(1, flag(true))]);
+        let expected_bits: Vec<bool> = (0..expected.data.len_bits()).map(|index| expected.data.bit_at(index)).collect();
+        let packets = connection.tick();
+        assert_eq!(connection.stage, 1);
+        assert!(!connection.jumped);
+        assert!(packets.iter().filter_map(|packet| parse_packet(packet)).flat_map(|packet| packet.bunches).any(|bunch| bunch.channel == passenger_channel && bunch.data == expected_bits));
+        // The player boards without a pawn (PlayerController.Pawn = none), so the client's camera follows the aircraft.
+        if std::env::var("RETRORA_GS_BUS_UNPOSSESS").as_deref() != Ok("0") {
+            let mut none = BitWriter::default();
+            packed(&mut none, 0);
+            let unpossess = update_bunch(0, 2, &[(16, none)]);
+            let unpossess_bits: Vec<bool> = (0..unpossess.data.len_bits()).map(|index| unpossess.data.bit_at(index)).collect();
+            assert!(connection.riding_without_pawn);
+            assert!(packets.iter().filter_map(|packet| parse_packet(packet)).flat_map(|packet| packet.bunches).any(|bunch| bunch.channel == 2 && bunch.data == unpossess_bits));
+        }
+        let jump = connection.jump_from_bus("test jump");
+        assert!(connection.jumped);
+        if std::env::var("RETRORA_GS_NEW_PAWN").as_deref() == Ok("0") {
+            let visible = update_bunch(0, passenger_channel, &[(1, flag(false))]);
+            assert!(jump.iter().any(|bunch| bunch.channel == passenger_channel && bunch.data.len_bits() == visible.data.len_bits() && (0..visible.data.len_bits()).all(|index| bunch.data.bit_at(index) == visible.data.bit_at(index))));
+        } else {
+            assert_ne!(connection.pawn_ch, passenger_channel);
+            assert!(jump.iter().any(|bunch| bunch.channel == connection.pawn_ch && bunch.open));
+        }
+    }
+
+    /// A real pickaxe swing on a house wall (1.8.1, ServerSetReplicatedTargetData parameters, `data/melee-hit-1.8.1.txt`) reads as a hit
+    /// on that wall, and four such swings break it: the wall's channel is opened by its path and closed.
+    #[test]
+    fn a_real_pickaxe_swing_on_a_wall_is_read_and_six_break_it() {
+        use super::*;
+        let bits: Vec<bool> = include_str!("../../data/melee-hit-1.8.1.txt").trim().chars().map(|c| c == '1').collect();
+        let shot = decode_target_data_rpc(&bits).expect("a hit");
+        assert_eq!(shot.handle, PICKAXE_ABILITY_HANDLE);
+        assert!(shot.actor_path.ends_with("PersistentLevel.Rural_House_Wall_2"), "{}", shot.actor_path);
+        assert!((shot.hit_at.0 + 70_944.0).abs() < 1.0 && (shot.hit_at.1 + 35_310.0).abs() < 1.0);
+        let (package, world, name) = prop_path(&shot.actor_path).expect("a level actor");
+        assert!(package.starts_with("/Temp/Game/Athena/Maps/Buildings/3x3/Athena_RUR_3x3_House_c"), "{package}");
+        assert_eq!((world.as_str(), name.as_str()), ("Athena_RUR_3x3_House_c", "Rural_House_Wall_2"));
+        // Its real health (AttributesBuildingProps, `data/prop-health-1.8.1.json`) is 300: six pickaxe swings of 50.
+        let mut c = Conn::new(&[0; 20]);
+        for swing in 1..=6 {
+            let out = c.harvest(&shot.actor_path);
+            let broke = out.iter().any(|b| b.close && b.channel >= PROP_CHANNEL);
+            assert_eq!(broke, swing == 6, "swing {swing}");
+        }
+        assert!(c.harvest(&shot.actor_path).iter().all(|b| !b.close), "a broken wall does not break again");
+        // Now that its level has a guid, the client names the next wall under it by that guid; it still takes damage.
+        let (&level, _) = c.level_names.iter().find(|(_, (p, _))| *p == package).expect("the level is known");
+        let next = format!("#{level}.Rural_House_Wall88");
+        assert_eq!(c.resolve_path(&next), format!("{package}.Athena_RUR_3x3_House_c.PersistentLevel.Rural_House_Wall88"));
+        c.harvest(&next);
+        assert_eq!(c.prop_health.get(&c.resolve_path(&next)).copied(), Some(250.0));
+        assert!(!breakable_prop("BuildingFoundation3x310") && !breakable_prop("LandscapeStreamingProxy_0") && !breakable_prop("Tiered_Chest_6_C_3"));
+    }
+
+    /// A wall the player built blocks the bots' line of sight through it, and nothing beside it.
+    #[test]
+    fn a_built_wall_blocks_the_bots_line_of_sight() {
+        use super::*;
+        struct Open;
+        impl super::super::bots::Ground for Open {
+            fn ground_z(&self, _: f32, _: f32) -> Option<f32> { Some(0.0) }
+            fn line_of_sight(&self, _: super::super::bots::Vec3, _: super::super::bots::Vec3) -> bool { true }
+            fn random_land(&self, _: &mut super::super::bots::Rng) -> (f32, f32) { (0.0, 0.0) }
+        }
+        let wall = *piece_classes().iter().find(|p| p.class.name.contains("_Solid")).expect("a solid wall class");
+        let placed = [Placed { channel: PIECE_CHANNEL, guid: PIECE_GUID, piece: wall, at: (0.0, 0.0, 0.0), yaw: 0.0, mirrored: false, health: 150.0 }];
+        let cover = BuiltCover { inner: &Open, pieces: &placed };
+        use super::super::bots::Ground;
+        assert!(!cover.line_of_sight((0.0, -800.0, 100.0), (0.0, 800.0, 100.0)), "through the wall");
+        assert!(cover.line_of_sight((900.0, -800.0, 100.0), (900.0, 800.0, 100.0)), "beside it");
+        assert!(cover.line_of_sight((0.0, -800.0, 600.0), (0.0, 800.0, 600.0)), "over it");
+        let broken = [Placed { health: 0.0, ..placed[0] }];
+        assert!(BuiltCover { inner: &Open, pieces: &broken }.line_of_sight((0.0, -800.0, 100.0), (0.0, 800.0, 100.0)), "a broken wall is gone");
+    }
+
+    /// Once the loading screen has dropped, the island's HUD is told when the bus leaves (GameState WarmupCountdownStartTime 86 /
+    /// WarmupCountdownEndTime 87; it read 0:00 without them), and told again only when that changes.
+    #[test]
+    fn the_warmup_countdown_is_sent_once_the_client_has_loaded() {
+        use super::*;
+        let mut connection = Conn::new(&[0; 20]);
+        connection.joined_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(5));
+        connection.tick();
+        assert_eq!(connection.warmup_end_sent, None, "nothing before the loading screen drops");
+        connection.ready_at = Some(2.0);
+        let warmup: f32 = std::env::var("RETRORA_GS_WARMUP").ok().and_then(|v| v.parse().ok()).unwrap_or(25.0);
+        let seq = connection.chan_seq.get(&3).copied();
+        connection.tick();
+        assert_eq!(connection.warmup_end_sent, Some(2.0 + warmup));
+        assert_ne!(connection.chan_seq.get(&3).copied(), seq, "a GameState update went out");
+        let seq = connection.chan_seq.get(&3).copied();
+        connection.tick();
+        assert_eq!(connection.chan_seq.get(&3).copied(), seq, "sent once");
+    }
+
+    /// The warmup is on the spawn island: a player starts at one of its start points, and some of the floor loot is the island's.
+    #[test]
+    fn the_warmup_starts_on_the_spawn_island() {
+        let starts = super::warmup_starts();
+        assert!(starts.len() >= 100, "the spawn island has its start points: {}", starts.len());
+        // The island lies off the south-west of the main island, around (-130000, -115000).
+        assert!(starts.iter().all(|s| s.0 < -110_000.0 && s.1 < -100_000.0), "{:?}", &starts[..3]);
+        if std::env::var("RETRORA_GS_SPAWN").is_err() {
+            let at = super::spawn_point();
+            assert!(starts.iter().any(|s| (s.0 - at.0).abs() < 1.0 && (s.1 - at.1).abs() < 1.0), "spawn {at:?} is a start point");
+        }
+        let island_loot = super::map_actors("floorloot").into_iter().filter(|a| a.world == super::SPAWN_ISLAND).count();
+        assert!(island_loot > 0 && island_loot < super::map_actors("floorloot").len());
+    }
+
     use super::hex_dump;
 
     /// A real shot from the 1.8.1 client (the starter rifle fired at the ground), as it arrived on the PlayerState channel.
@@ -5466,6 +8788,10 @@ mod tests {
         assert_eq!(parse_admin_request("/admin/do?a=god"), Some(AdminCmd::God));
         assert_eq!(parse_admin_request("/admin/do?a=give&w=Shotgun_Standard"), Some(AdminCmd::Give("Shotgun_Standard".into())));
         assert_eq!(parse_admin_request("/admin/do?a=tp&x=100&y=-20.5"), Some(AdminCmd::Teleport(100.0, -20.5)));
+        assert_eq!(parse_admin_request("/admin/do?a=tp&x=+100&y=200+"), Some(AdminCmd::Teleport(100.0, 200.0)), "the form's own spaces");
+        assert_eq!(parse_admin_request("/admin/do?a=mats"), Some(AdminCmd::Mats));
+        assert_eq!(parse_admin_request("/admin/do?a=bus"), Some(AdminCmd::Bus));
+        assert_eq!(parse_admin_request("/admin/do?a=chest"), Some(AdminCmd::Chest));
         assert_eq!(parse_admin_request("/admin/do?a=nope"), None);
         assert_eq!(parse_admin_request("/admin"), None);
         assert!(admin_page().contains("Retrora admin"));
@@ -5510,6 +8836,8 @@ mod tests {
                 exported += n;
             }
             let rest = b.data[r.pos..].to_vec();
+            // The client joins a part's data from the byte its exports end in, so a part with exports carries nothing after them.
+            assert!(!b.exports || rest.is_empty(), "part {k} has {} content bits after its exports", rest.len());
             if k + 1 < parts.len() {
                 assert_eq!(rest.len() % 8, 0, "part {k} leaves {} bits", rest.len());
             }
@@ -5520,6 +8848,29 @@ mod tests {
         // A small bunch is left whole.
         let small = OutBunch { channel: 6, open: false, close: false, must_map: false, exports: false, sequence: 3, chtype: 2, data: BitWriter::default() };
         assert!(matches!(split_bunch(&small).as_slice(), [(_, None)]));
+    }
+
+    #[test]
+    fn falling_out_of_the_world_kills_only_after_landing() {
+        use super::*;
+        assert!(falls_to_death(true, false));
+        assert!(!falls_to_death(false, false), "the warmup and the bus put you back instead");
+        assert!(!falls_to_death(true, true), "not in god mode");
+    }
+
+    #[test]
+    fn a_place_already_built_takes_no_second_piece() {
+        use super::*;
+        let piece = |name: &str| *piece_classes().iter().find(|p| p.class.name == name).expect(name);
+        let wall = Placed { channel: 1, guid: 2, piece: piece("PBWA_W1_Solid_C"), at: (0.0, 0.0, 0.0), yaw: 90.0, mirrored: false, health: 150.0 };
+        assert!(same_build_slot(&wall, piece("PBWA_S1_Solid_C"), (0.0, 0.0, 0.0), 270.0), "the same edge, either way round");
+        assert!(!same_build_slot(&wall, piece("PBWA_W1_Solid_C"), (0.0, 0.0, 0.0), 0.0), "another edge of the cell");
+        assert!(!same_build_slot(&wall, piece("PBWA_W1_Floor_C"), (0.0, 0.0, 0.0), 90.0), "a floor goes with a wall");
+        let floor = Placed { piece: piece("PBWA_W1_Floor_C"), ..wall };
+        assert!(!same_build_slot(&floor, piece("PBWA_W1_StairW_C"), (0.0, 0.0, 0.0), 0.0), "and stairs with a floor");
+        assert!(same_build_slot(&floor, piece("PBWA_M1_Floor_C"), (0.0, 0.0, 0.0), 0.0));
+        assert!(!same_build_slot(&floor, piece("PBWA_W1_Floor_C"), (512.0, 0.0, 0.0), 0.0), "the next cell");
+        assert_eq!(build_slot("PBWA_W1_RoofC_C"), "middle");
     }
 
     #[test]
@@ -5588,12 +8939,226 @@ mod tests {
         let placed = Placed { channel: PIECE_CHANNEL, guid: PIECE_GUID, piece, at: (0.0, 0.0, 0.0), yaw: 0.0, mirrored: true, health: PIECE_HEALTH[piece.material] };
         let props = piece_props(&placed);
         let handles: Vec<u32> = props.iter().map(|p| p.0).collect();
-        assert_eq!(handles, vec![4, 13, 27, 35, 43, 50]);
+        assert_eq!(handles, vec![4, 13, 14, 27, 35, 43, 50], "roles, bCanBeDamaged, bPlayerPlaced, Team, bMirrored, EditingPlayer");
         assert!(handles.windows(2).all(|w| w[0] < w[1]), "handles must be ascending");
         let player_placed = &props.iter().find(|p| p.0 == 27).unwrap().1;
         assert_eq!(player_placed.len_bits(), 1);
         let mirrored = &props.iter().find(|p| p.0 == 43).unwrap().1;
         assert_eq!((mirrored.bytes[0] & 1 == 1), true);
+    }
+
+    #[test]
+    fn native181_leave_match_returns_the_client_to_the_lobby() {
+        use super::*;
+        let mut connection = Conn::new(&[0; 20]);
+        let request = rpc_bunch(1, 2, 188, 252, &BitWriter::default());
+        let (replies, _) = connection.handle(&build_packet_with(1, &[], &[request]));
+        let returned = replies.iter().filter_map(|packet| parse_packet(packet)).flat_map(|packet| packet.bunches).any(|bunch| {
+            bunch.channel == 2 && rpc_call(&bunch.data, 252).is_some_and(|(field, reason)| field == 41 && reason == [false])
+        });
+        assert!(returned);
+        assert!(connection.left_on_purpose());
+        assert!(connection.silence_report(6.0).contains("asked to leave"), "{}", connection.silence_report(6.0));
+    }
+
+    /// A client that goes silent is reported with the likely cause, so a "connection lost" is told apart from Leave Match, from a
+    /// landed pawn whose client stopped sending moves, and from the server's own tick failing.
+    #[test]
+    fn native181_a_silent_client_is_reported_with_its_likely_cause() {
+        use super::*;
+        let mut connection = Conn::new(&[0; 20]);
+        connection.joined_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(200));
+        assert!(connection.silence_report(6.0).contains("no cause seen"));
+        connection.jumped_at = Some(60.0);
+        assert!(connection.silence_report(6.0).contains("never sent a move"));
+        connection.skydive_ended = true;
+        connection.heard.last_move_at = Some(80.0);
+        connection.heard.last_rpc = Some((2, 78));
+        connection.pawn_at = Some((41_900.0, -34_280.0, 468.0));
+        let report = connection.silence_report(6.0);
+        assert!(report.contains("sent no move for 114 s") && report.contains("last RPC ch2 field 78") && report.contains("(41900, -34280, 468)"), "{report}");
+        connection.heard.last_move_at = Some(193.0);
+        assert!(connection.silence_report(6.0).contains("no cause seen"), "a pawn still moving just before the silence");
+        connection.heard.tick_panics = 3;
+        assert!(connection.silence_report(6.0).contains("panicked 3 time(s)"));
+        assert!(!connection.left_on_purpose());
+    }
+
+    #[test]
+    fn a_caught_panic_names_its_message() {
+        use super::*;
+        assert_eq!(panic_text(&"tick broke"), "tick broke");
+        assert_eq!(panic_text(&String::from("owned")), "owned");
+        assert_eq!(panic_text(&42u8), "(no message)");
+    }
+
+    #[test]
+    fn ack_starvation_warns_only_while_the_client_is_still_heard() {
+        use super::*;
+        assert!(!ack_starvation_should_warn(499, 0.0));
+        assert!(ack_starvation_should_warn(500, 0.0));
+        assert!(ack_starvation_should_warn(500, 5.0));
+        assert!(!ack_starvation_should_warn(500, 5.1), "a silent client is the quiet line, not ack starvation");
+    }
+
+    #[test]
+    fn native181_repeated_edits_keep_distinct_actor_identities() {
+        use super::*;
+        let mut connection = Conn::new(&[0; 20]);
+        let piece = default_piece(0, 0).unwrap();
+        connection.placed.push(Placed { channel: PIECE_CHANNEL, guid: PIECE_GUID, piece, at: (0.0, 0.0, 0.0), yaw: 0.0, mirrored: false, health: 100.0 });
+        let mut identities = std::collections::HashSet::from([(PIECE_CHANNEL, PIECE_GUID)]);
+        for _ in 0..3 {
+            let old = *connection.placed.iter().find(|piece| piece.health > 0.0).unwrap();
+            let mut params = BitWriter::default();
+            params.bit(true);
+            packed(&mut params, old.guid);
+            params.bit(true);
+            packed(&mut params, piece.class.guid);
+            params.bit(true);
+            params.bits(1, 32);
+            params.bit(false);
+            let params: Vec<bool> = (0..params.len_bits()).map(|index| params.bit_at(index)).collect();
+            let replies = connection.edit_building(&params);
+            let current = *connection.placed.iter().find(|piece| piece.health > 0.0).unwrap();
+            assert!(identities.insert((current.channel, current.guid)), "an edit reused a destroyed actor identity");
+            assert_eq!(current.health, 100.0);
+            assert!(replies.iter().any(|reply| reply.close && reply.channel == old.channel));
+            assert!(replies.iter().any(|reply| reply.open && reply.channel == current.channel));
+        }
+        assert_eq!(connection.placed.iter().filter(|piece| piece.health > 0.0).count(), 1);
+        assert_eq!(connection.placed.len(), 4);
+    }
+
+    #[test]
+    fn native181_full_inventory_leaves_the_weapon_on_the_ground() {
+        use super::*;
+        let mut connection = Conn::new(&[0; 20]);
+        connection.quickbar.fill(Some([9; 4]));
+        let inventory_size = connection.inventory.len();
+        connection.spawn_pickup(&RIFLE_ITEM, 1, RIFLE_MAGAZINE, (0.0, 0.0, 100.0));
+        let pickup = connection.pickups.last().unwrap().guid;
+        assert!(connection.take_pickup(pickup).is_empty());
+        assert!(connection.pickups.last().unwrap().open);
+        assert_eq!(connection.inventory.len(), inventory_size);
+        assert!(connection.held.is_empty());
+        connection.quickbar[1] = None;
+        assert!(!connection.take_pickup(pickup).is_empty());
+        assert!(!connection.pickups.last().unwrap().open);
+        assert_eq!(connection.held.len(), 1);
+        assert!(connection.quickbar[1].is_some());
+        assert!(connection.take_pickup(pickup).is_empty());
+        assert_eq!(connection.held.len(), 1);
+    }
+
+    #[test]
+    fn corrected_native_move_keeps_the_last_accepted_view() {
+        use super::*;
+        let mut connection = Conn::new(&[0; 20]);
+        connection.jumped_at = Some(0.0);
+        connection.skydive_ended = true;
+        let origin = (0.0, 0.0, 100.0);
+        connection.move_guard.check(0.0, origin, false);
+        connection.view_yaw = 12.0;
+        connection.view_pitch = 6.0;
+        let mut movement = BitWriter::default();
+        movement.bit(true);
+        movement.bits(1.0f32.to_bits() as u64, 32);
+        movement.bit(false);
+        movement.bit(true);
+        packed_vector(&mut movement, (4_000.0, 0.0, 100.0), 100.0, 30);
+        movement.bit(false);
+        movement.bit(false);
+        movement.bit(true);
+        movement.bits(0x4000_2000, 32);
+        let bunch = rpc_bunch(1, connection.pawn_ch, 29, PAWN_MAX_INDEX, &movement);
+        connection.handle(&build_packet_with(1, &[], &[bunch]));
+        assert_eq!(connection.move_guard.strikes, 1);
+        assert_eq!(connection.pawn_at, Some(origin));
+        assert_eq!((connection.view_yaw, connection.view_pitch), (12.0, 6.0));
+    }
+
+    #[test]
+    fn native181_batched_movement_does_not_drop_weapon_pickup_or_newer_position() {
+        use super::*;
+        let mut connection = Conn::new(&[0; 20]);
+        connection.spawn_pickup(&RIFLE_ITEM, 1, RIFLE_MAGAZINE, (100.0, 200.0, 300.0));
+        let pickup = connection.pickups.last().unwrap().guid;
+        let movement = |timestamp: f32, position| {
+            let mut params = BitWriter::default();
+            params.bit(true);
+            params.bits(timestamp.to_bits() as u64, 32);
+            params.bit(false);
+            params.bit(true);
+            packed_vector(&mut params, position, 100.0, 30);
+            params.bit(false);
+            params.bit(false);
+            params.bit(false);
+            params
+        };
+        let mut take = BitWriter::default();
+        take.bit(true);
+        packed(&mut take, pickup);
+        let calls = [(29, movement(1.0, (100.0, 200.0, 400.0))), (PAWN_SERVER_HANDLE_PICKUP, take), (29, movement(2.0, (110.0, 210.0, 350.0)))];
+        let mut payload = BitWriter::default();
+        for (field, params) in calls {
+            payload.int(field, PAWN_MAX_INDEX + 1);
+            packed(&mut payload, params.len_bits() as u32);
+            payload.append(&params);
+        }
+        let mut bunch = rpc_bunch(1, connection.pawn_ch, 29, PAWN_MAX_INDEX, &BitWriter::default());
+        bunch.data = BitWriter::default();
+        bunch.data.bit(false);
+        bunch.data.bit(true);
+        packed(&mut bunch.data, payload.len_bits() as u32);
+        bunch.data.append(&payload);
+        let packet = build_packet_with(1, &[], &[bunch]);
+        connection.handle(&packet);
+        assert_eq!(connection.pawn_at, Some((110.0, 210.0, 350.0)));
+        assert_eq!(connection.move_to_ack, Some(2.0));
+        assert_eq!(connection.heard.moves_since_log, 2, "both moves counted for the position line");
+        assert_eq!(connection.held.len(), 1);
+        assert!(!connection.pickups.last().unwrap().open);
+    }
+
+    #[test]
+    fn native181_batched_editing_finishes_and_the_edited_piece_breaks() {
+        use super::*;
+        let mut connection = Conn::new(&[0; 20]);
+        let piece = default_piece(0, 0).unwrap();
+        connection.placed.push(Placed { channel: PIECE_CHANNEL, guid: PIECE_GUID, piece, at: (0.0, 0.0, 0.0), yaw: 0.0, mirrored: false, health: 100.0 });
+        let mut actor = BitWriter::default();
+        actor.bit(true);
+        packed(&mut actor, PIECE_GUID);
+        let mut edit = actor.clone();
+        edit.bit(true);
+        packed(&mut edit, piece.class.guid);
+        edit.bit(false);
+        edit.bit(false);
+        let calls = [(PC_SERVER_BEGIN_EDITING, actor.clone()), (PC_SERVER_EDIT_BUILDING_ACTOR, edit), (PC_SERVER_END_EDITING, actor)];
+        let mut contents = BitWriter::default();
+        for (field, params) in calls {
+            contents.append(&rpc_bunch(1, 2, field, 252, &params).data);
+        }
+        let mut bunch = rpc_bunch(1, 2, PC_SERVER_BEGIN_EDITING, 252, &BitWriter::default());
+        bunch.data = contents;
+        connection.handle(&build_packet_with(1, &[], &[bunch]));
+        assert_eq!(connection.editing, None);
+        let replacement = *connection.placed.iter().find(|piece| piece.health > 0.0).unwrap();
+        assert_ne!(replacement.guid, PIECE_GUID);
+        connection.shots = (0..2).map(|_| Shot {
+            handle: PICKAXE_ABILITY_HANDLE,
+            hit_at: (0.0, 0.0, 100.0),
+            from: (0.0, -200.0, 100.0),
+            actor: replacement.guid,
+            actor_path: String::new(),
+            normal: (0.0, -1.0, 0.0),
+            material: String::new(),
+            hits: 1,
+        }).collect();
+        let replies = connection.damage_pieces();
+        assert!(replies.iter().any(|reply| reply.close && reply.channel == replacement.channel));
+        assert!(connection.placed.iter().all(|piece| piece.health <= 0.0));
     }
 
     #[test]
@@ -5778,6 +9343,45 @@ mod tests {
     }
 
     #[test]
+    fn equipped_character_resolves_owned_item_ids_and_canonical_asset_names() {
+        let profile = serde_json::json!({
+            "stats": { "attributes": { "favorite_character": "locker-outfit-one" } },
+            "items": { "locker-outfit-one": { "templateId": "athenacharacter:cid_028_athena_commando_f" } }
+        });
+        let selected = super::equipped_character(&profile).unwrap();
+        let (character, parts, _) = super::outfit_for(&selected).unwrap();
+        assert_eq!(character.name, "CID_028_Athena_Commando_F");
+        assert!(parts.len() >= 2);
+        assert!(super::equipped_character(&serde_json::json!({})).is_none());
+        assert!(super::equipped_character(&serde_json::json!({"stats":{"attributes":{"favorite_character":"AthenaPickaxe:WrongSlot"}}})).is_none());
+    }
+
+    #[test]
+    fn equipped_outfits_keep_part_slots_and_do_not_reuse_core_or_bot_guids() {
+        let table: serde_json::Value = serde_json::from_str(include_str!("../../data/skin-parts-1.8.1.json")).unwrap();
+        let mut reserved = std::collections::HashSet::from([39, 41, 51, 53, 55, 57, 61, 63, 65, 67, 69, 71, 73]);
+        for outfit in super::bot_outfit_table() {
+            for asset in std::iter::once(&outfit.character).chain(outfit.hero.iter()).chain(outfit.parts.iter()) {
+                reserved.extend([asset.pkg_guid, asset.guid]);
+            }
+        }
+        for id in table.as_object().unwrap().keys().filter(|id| id.as_str() != super::CHARACTER.name) {
+            let (character, parts, hero) = super::outfit_for(id).expect(id);
+            assert!(parts[0].pkg.contains("/Heads/") && parts[1].pkg.contains("/Bodies/"), "{id}");
+            assert_eq!(Some(hero.pkg), table[id]["hero"].as_str());
+            let mut used = reserved.clone();
+            for asset in [&character, &hero].into_iter().chain(parts.iter()) {
+                assert!(asset.pkg_guid % 2 == 1 && asset.guid % 2 == 1);
+                assert!(used.insert(asset.pkg_guid) && used.insert(asset.guid), "{id}: {}", asset.pkg);
+            }
+        }
+        let (_, parts, _) = super::outfit_for("CID_028_Athena_Commando_F").unwrap();
+        assert!(parts[2].pkg.ends_with("Hat_F_Commando_08_V01"));
+        assert_ne!(parts[2].guid, super::TEAM_INFO.guid);
+        assert!(super::outfit_for("unknown").is_none());
+    }
+
+    #[test]
     fn packed_integers_use_seven_bits_per_byte() {
         let mut w = super::BitWriter::default();
         super::packed(&mut w, 5);
@@ -5812,6 +9416,185 @@ mod tests {
     }
 
     #[test]
+    fn a_match_counts_for_the_season_one_dailies() {
+        use super::*;
+        assert_eq!(gun_daily_stat("WID_Pistol_AutoHeavy_Athena_C_Ore_T02"), Some("killingblow_athena_player_smg"));
+        assert_eq!(gun_daily_stat("WID_Pistol_SixShooter_Athena_UC_Ore_T03"), Some("killingblow_athena_player_pistol"));
+        assert_eq!(gun_daily_stat("WID_Shotgun_Standard_Athena_C_Ore_T03"), Some("killingblow_athena_player_shotgun"));
+        assert_eq!(gun_daily_stat("WID_Pistol_Gatling_Athena_SR_Ore_T03"), None);
+        assert_eq!(gun_daily_stat("WID_Launcher_Rocket_Athena_R_Ore_T03"), None);
+        // Every stat counted is one a daily reads.
+        for stat in ["killingblow_athena_player_assault", "killingblow_athena_player_sniper", "interact_athena_ammobox", "complete_athena_solo_top"] {
+            assert!(crate::mcp::ATHENA_DAILIES.iter().any(|d| d.3 == stat), "{stat}");
+        }
+        let mut c = Conn::new(&[0; 20]);
+        c.count_daily("interact_athena_treasurechest", 1);
+        c.count_daily("interact_athena_treasurechest", 1);
+        c.send_daily_progress(12, 50);
+        assert!(c.daily_sent && c.daily.is_empty(), "sent once, with no account nothing is saved");
+        c.count_daily("complete_athena", 1);
+        c.send_daily_progress(1, 50);
+        assert_eq!(c.daily.len(), 1, "a second end does not send again");
+    }
+
+    #[test]
+    fn a_placed_piece_can_be_damaged_and_is_player_placed() {
+        use super::*;
+        let piece = default_piece(0, 0).expect("a wood wall class");
+        let placed = Placed { channel: PIECE_CHANNEL, guid: PIECE_GUID, piece, at: (0.0, 0.0, 0.0), yaw: 0.0, mirrored: false, health: PIECE_HEALTH[0] };
+        let handles: Vec<u32> = piece_props(&placed).iter().map(|(h, _)| *h).collect();
+        assert!(handles.contains(&14), "bCanBeDamaged: {handles:?}");
+        assert!(handles.contains(&27), "bPlayerPlaced: {handles:?}");
+        assert!(handles.windows(2).all(|w| w[0] < w[1]), "handles go out in order: {handles:?}");
+    }
+
+    #[test]
+    fn hits_wear_a_building_piece_down_and_a_broken_one_closes() {
+        use super::*;
+        let mut c = Conn::new(&[0; 20]);
+        let piece = default_piece(0, 0).expect("a wood wall class");
+        c.placed.push(Placed { channel: PIECE_CHANNEL, guid: PIECE_GUID, piece, at: (0.0, 0.0, 0.0), yaw: 0.0, mirrored: false, health: PIECE_HEALTH[0] });
+        let swing = |actor: u32| Shot { handle: PICKAXE_ABILITY_HANDLE, hit_at: (0.0, 0.0, 100.0), from: (0.0, -200.0, 100.0), actor, actor_path: String::new(), normal: (0.0, 0.0, 0.0), material: String::new(), hits: 1 };
+        // A wood wall takes three swings (150 health, 50 a swing); a shot at something else is left alone.
+        c.shots = vec![swing(PIECE_GUID), swing(PIECE_GUID + 999)];
+        let first = c.damage_pieces();
+        assert_eq!(c.placed[0].health, 100.0);
+        assert_eq!(c.shots.len(), 1, "the other shot is kept for the player and bot hits");
+        // Its health bar: the set and its ability system made on the piece's channel, named, then full health (150 of 150) and the
+        // hit (100 of 150), so the client sees a change and draws the bar and the cracks on the first swing.
+        assert_eq!(first.len(), 5, "the health set is made, filled, then hit on the first swing");
+        assert!(first.iter().all(|b| b.channel == PIECE_CHANNEL && !b.close));
+        c.shots = vec![swing(PIECE_GUID), swing(PIECE_GUID)];
+        let out = c.damage_pieces();
+        assert_eq!(out.len(), 2, "the second swing sends only the new health (50), the third closes the broken piece's channel");
+        assert!(!out[0].close && out[1].close);
+        assert!(c.placed[0].health <= 0.0);
+        // Nothing more happens to a piece that is already gone.
+        c.shots = vec![swing(PIECE_GUID)];
+        assert!(c.damage_pieces().is_empty());
+        assert_eq!(c.shots.len(), 1);
+    }
+
+    /// A reliable bunch whose packet is never named in an ack goes again after the resend wait, with the same channel and
+    /// sequence; acknowledging a later packet alone must not treat the earlier one as lost (1.8.1 only lists a few recent acks).
+    #[test]
+    fn a_lost_reliable_bunch_is_sent_again() {
+        use super::*;
+        let mut c = Conn::new(&[0; 20]);
+        let first = c.send(&[], vec![update_bunch(40, 3, &[(19, float(1.0))])]);
+        let second = c.send(&[], vec![update_bunch(41, 3, &[(19, float(2.0))])]);
+        let (lost, got) = (parse_packet(&first[0]).unwrap().id, parse_packet(&second[0]).unwrap().id);
+        assert_eq!(c.unacked.len(), 2);
+        assert!(c.on_acks(&[got]).is_empty(), "a later ack clears only that packet");
+        assert_eq!(c.unacked.len(), 1);
+        assert_eq!(c.unacked[0].packet, lost);
+        c.unacked[0].sent -= RESEND_AFTER;
+        let resent = c.resend_overdue();
+        assert_eq!(resent.len(), 1, "the earlier packet goes again after the wait");
+        let again = parse_packet(&resent[0]).unwrap();
+        assert!(again.id != lost);
+        assert_eq!((again.bunches[0].channel, again.bunches[0].sequence, again.bunches[0].reliable), (3, 40, true));
+        assert!(c.on_acks(&[again.id]).is_empty());
+        assert!(c.unacked.is_empty());
+    }
+
+    /// 1.8.1 client packets name only a few recent server packet ids. Clearing those must not resend every older outstanding
+    /// bunch (that was the bus-phase `ack starvation: 1536` path).
+    #[test]
+    fn a_partial_ack_list_does_not_resend_every_older_bunch() {
+        use super::*;
+        let mut c = Conn::new(&[0; 20]);
+        let mut ids = Vec::new();
+        for k in 0..50 {
+            let packets = c.send(&[], vec![update_bunch(k, 3, &[(19, float(k as f32))])]);
+            ids.push(parse_packet(&packets[0]).unwrap().id);
+        }
+        assert_eq!(c.unacked.len(), 50);
+        let resent = c.on_acks(&[ids[47], ids[48], ids[49]]);
+        assert!(resent.is_empty(), "must not implied-NAK the other 47: got {} resend packet(s)", resent.len());
+        assert_eq!(c.unacked.len(), 47);
+        assert!(c.unacked.iter().all(|u| !ids[47..].contains(&u.packet)));
+    }
+
+    /// A bus-sized flood of reliable bunches must not fill OutRec past [`SOFT_UNACKED`]; the rest wait in `pending_out` and drain
+    /// once acks free slots (the live `ack starvation: 1536` / `(0 moves)` path).
+    #[test]
+    fn a_bus_loot_flood_stays_under_soft_unacked() {
+        use super::*;
+        let mut c = Conn::new(&[0; 20]);
+        let flood: Vec<OutBunch> = (0..800).map(|k| update_bunch(k, 10 + k % 200, &[(19, float(k as f32))])).collect();
+        let _ = c.send(&[], flood);
+        assert!(c.unacked.len() <= SOFT_UNACKED, "unacked {}", c.unacked.len());
+        assert!(!c.pending_out.is_empty(), "overflow must wait in pending_out");
+        let held = c.pending_out.len();
+        let ids: Vec<u32> = c.unacked.iter().map(|u| u.packet).collect();
+        assert!(c.on_acks(&ids).is_empty());
+        assert!(c.unacked.is_empty());
+        let more = c.send(&[], vec![]);
+        assert!(!more.is_empty(), "pending drains once acks free the soft window");
+        assert!(c.unacked.len() <= SOFT_UNACKED);
+        assert!(c.pending_out.len() < held);
+    }
+
+    /// Same-tick extras (bus / pawn) still go out when the soft window is full; held loot stays behind them.
+    #[test]
+    fn fresh_bunches_still_send_when_soft_window_full() {
+        use super::*;
+        let mut c = Conn::new(&[0; 20]);
+        let flood: Vec<OutBunch> = (0..SOFT_UNACKED as u32).map(|k| update_bunch(k, 3, &[(19, float(k as f32))])).collect();
+        let _ = c.send(&[], flood);
+        assert_eq!(c.unacked.len(), SOFT_UNACKED);
+        c.pending_out.push(update_bunch(900, 4, &[(19, float(9.0))]));
+        let before = c.unacked.len();
+        let packets = c.send(&[], vec![update_bunch(901, 5, &[(19, float(1.0))])]);
+        assert!(!packets.is_empty());
+        assert!(c.unacked.len() > before, "fresh bunch must ship past a full soft window");
+        assert_eq!(c.pending_out.len(), 1, "held loot must stay pending");
+    }
+
+    /// Unacknowledged bunches go again after a wait that doubles each time, and many small ones share a packet the client can read
+    /// whole (at most 1024 bytes).
+    #[test]
+    fn overdue_bunches_go_again_in_packets_the_client_reads_whole() {
+        use super::*;
+        let mut c = Conn::new(&[0; 20]);
+        let bunches: Vec<OutBunch> = (0..200).map(|k| update_bunch(k, 3 + k % 50, &[(19, float(k as f32))])).collect();
+        let packets = c.send(&[], bunches);
+        assert!(packets.len() > 1);
+        assert!(packets.iter().all(|p| p.len() <= 1024), "{:?}", packets.iter().map(|p| p.len()).collect::<Vec<_>>());
+        assert_eq!(packets.iter().map(|p| parse_packet(p).unwrap().bunches.len()).sum::<usize>(), 200);
+        assert!(c.resend_overdue().is_empty(), "not yet");
+        for u in &mut c.unacked {
+            u.sent -= RESEND_AFTER;
+        }
+        let again = c.resend_overdue();
+        assert_eq!(again.iter().map(|p| parse_packet(p).unwrap().bunches.len()).sum::<usize>(), 200);
+        assert!(c.unacked.iter().all(|u| u.tries == 1));
+        for u in &mut c.unacked {
+            u.sent -= RESEND_AFTER;
+        }
+        assert!(c.resend_overdue().is_empty(), "the second wait is twice as long");
+    }
+
+    #[test]
+    fn acknowledgments_do_not_trigger_acknowledgment_loops() {
+        let mut connection = super::Conn::new(&[0; 20]);
+        let packet = super::build_packet_with(77, &[5, 6], &[]);
+        let (replies, _) = connection.handle(&packet);
+        assert!(replies.is_empty());
+        assert!(connection.to_ack.is_empty());
+        assert!(connection.send(&[], vec![]).is_empty());
+    }
+
+    #[test]
+    fn packets_with_bunches_are_still_acknowledged() {
+        let mut connection = super::Conn::new(&[0; 20]);
+        let packet = super::build_packet(77, &[], &[(1, vec![255])]);
+        let (replies, _) = connection.handle(&packet);
+        assert!(replies.iter().any(|reply| super::parse_packet(reply).is_some_and(|packet| packet.acks.contains(&77))));
+    }
+
+    #[test]
     fn the_clients_first_packet_is_a_zero_handshake() {
         let observed: Vec<u8> = std::iter::once(0x01).chain(std::iter::repeat(0).take(23)).chain(std::iter::once(0x04)).collect();
         let h = super::parse_handshake(&observed).unwrap();
@@ -5824,6 +9607,19 @@ mod tests {
         let packet = super::build_handshake(true, 1234.5, &[7; 20]);
         let h = super::parse_handshake(&packet).unwrap();
         assert_eq!((h.restart, h.timestamp, h.cookie), (true, 1234.5, vec![7; 20]));
+    }
+
+    #[test]
+    fn a_winterfest_beacon_packet_is_not_a_season_one_handshake() {
+        let mut packet = [0; 52];
+        packet[..6].copy_from_slice(&[0x47, 0x1a, 0x20, 0, 8, 0x50]);
+        packet[51] = 0x10;
+        assert!(super::parse_handshake(&packet).is_none());
+        let mut legacy = super::build_handshake(false, 0.0, &[0; 20]);
+        legacy[24] = 8;
+        assert!(super::parse_handshake(&legacy).is_none());
+        let nonfinite = super::build_handshake(false, f32::NAN, &[0; 20]);
+        assert!(super::parse_handshake(&nonfinite).is_none());
     }
 
     #[test]
@@ -5844,6 +9640,28 @@ mod tests {
         assert_eq!(d, "0000  01 02 03 ff \n");
         assert!(hex_dump(&[0; 40], 16).ends_with("... 24 more bytes\n"));
     }
+
+    #[test]
+    fn bot_cover_walls_block_sight_and_bot_emote_bunches_target_the_bot_pawn_channel() {
+        use super::*;
+        for (bot_pos, threat) in [((800.0, 256.0, 0.0), (100.0, 256.0, 88.0)), ((256.0, 100.0, 0.0), (256.0, 800.0, 88.0))] {
+            let (at, yaw) = bot_cover_wall(bot_pos, threat);
+            let wall = Placed { channel: PIECE_CHANNEL, guid: PIECE_GUID, piece: default_piece(0, 0).unwrap(), at, yaw, mirrored: false, health: PIECE_HEALTH[0] };
+            let pieces = [wall];
+            struct Flat;
+            impl super::super::bots::Ground for Flat {
+                fn ground_z(&self, _: f32, _: f32) -> Option<f32> { Some(0.0) }
+                fn line_of_sight(&self, _: (f32, f32, f32), _: (f32, f32, f32)) -> bool { true }
+                fn random_land(&self, _: &mut super::super::bots::Rng) -> (f32, f32) { (0.0, 0.0) }
+            }
+            let cover = BuiltCover { inner: &Flat, pieces: &pieces };
+            assert!(!super::super::bots::Ground::line_of_sight(&cover, (bot_pos.0, bot_pos.1, 70.0), (threat.0, threat.1, 70.0)));
+        }
+        let mut conn = Conn::new(&[0; 20]);
+        let bunch = conn.pawn_emote_bunch(317, &EMOTE_PONY, true, false);
+        assert_eq!(bunch.channel, 317);
+        assert!(bunch.exports);
+    }
 }
 
 /// Where the player's pawn is placed: `RETRORA_GS_SPAWN=x,y,z` (world units), else high over the middle of the island so
@@ -5855,5 +9673,24 @@ pub fn spawn_point() -> (f32, f32, f32) {
             let p: Vec<f32> = v.split(',').filter_map(|c| c.trim().parse().ok()).collect();
             (p.len() == 3).then(|| (p[0], p[1], p[2]))
         })
+        .or_else(|| {
+            // The warmup is on the spawn island, as in the real game: one of its own start points (`FortPlayerStartWarmup` in
+            // `Athena_POI_Lobby_001`, a level the client always has loaded), a little above it.
+            let starts = warmup_starts();
+            let pick = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() as usize).unwrap_or(0);
+            starts.get(pick % starts.len().max(1)).map(|at| (at.0, at.1, at.2 + 100.0))
+        })
         .unwrap_or((20_000.0, 20_000.0, 20_000.0))
 }
+
+/// The spawn island's warmup start points.
+pub fn warmup_starts() -> Vec<(f32, f32, f32)> {
+    map_actors("playerstart")
+        .into_iter()
+        .filter(|a| a.class == "FortPlayerStartWarmup" && a.world == SPAWN_ISLAND)
+        .filter_map(|a| a.world_at)
+        .collect()
+}
+
+/// The spawn island's level: where the warmup is, and the loot that is there before the bus.
+pub const SPAWN_ISLAND: &str = "Athena_POI_Lobby_001";
