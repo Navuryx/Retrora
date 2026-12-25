@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Retrora Admin</title>
+<link rel="icon" href="/assets/admin-logo.png">
+<style>
+:root{--bg:#090c14;--side:#0d121e;--panel:#131a2b;--panel-2:#182136;--line:#242f48;--blue:#4f7cff;--blue-hi:#7496ff;--violet:#8b5cf6;--text:#eef2fc;--dim:#8a98b4;--ok:#34d399;--ok-bg:rgba(52,211,153,.14);--bad:#f87171;--bad-bg:rgba(248,113,113,.14);--warn:#fbbf24;--warn-bg:rgba(251,191,36,.14);--info:#60a5fa;--info-bg:rgba(96,165,250,.14)}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at top right,#161d36 0%,var(--bg) 48%);background-attachment:fixed;color:var(--text);font:14px/1.55 "Segoe UI",system-ui,-apple-system,sans-serif;min-height:100vh}
+a{color:var(--blue-hi);text-decoration:none}a:hover{text-decoration:underline}
+.shell{display:flex;min-height:100vh}
+aside{width:236px;flex:0 0 236px;background:var(--side);border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
+.brand{display:flex;align-items:center;gap:10px;margin-bottom:22px}
+.brand b{display:block;font-size:15px;letter-spacing:.12em}
+.brand span{display:block;font-size:10px;font-weight:700;letter-spacing:.14em;color:var(--violet)}
+.nav-label{font-size:10px;font-weight:700;letter-spacing:.1em;color:var(--dim);margin:0 0 6px 8px}
+nav{display:flex;flex-direction:column;gap:4px}
+nav button{display:flex;align-items:center;justify-content:space-between;width:100%;background:none;border:1px solid transparent;color:var(--dim);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer;padding:9px 11px;border-radius:8px;text-align:left;transition:all .12s}
+nav button:hover{color:var(--text);background:rgba(255,255,255,.04)}
+nav button[aria-current="page"]{color:#fff;background:rgba(79,124,255,.18);border-color:rgba(79,124,255,.45)}
+.rac-chip{margin-top:18px;padding:12px;border-radius:10px;background:var(--panel);border:1px solid var(--line);display:flex;align-items:center;gap:10px}
+.rac-chip b{display:block;font-size:11.5px;letter-spacing:.06em}
+.rac-chip small{display:block;font-size:11px;color:var(--ok)}
+.side-foot{margin-top:auto;display:flex;flex-direction:column;gap:8px}
+.me-card{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:10px 12px}
+.me-card small{display:block;font-size:9.5px;letter-spacing:.08em;color:var(--dim)}
+main{flex:1;padding:24px 28px 48px;min-width:0;max-width:1280px}
+.page-head{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.page-head h1{margin:0;font-size:23px;letter-spacing:-.01em}
+.page-head p{margin:2px 0 0;color:var(--dim);font-size:12.5px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px;margin:14px 0;box-shadow:0 8px 24px rgba(0,0,0,.22)}
+.card h2{margin:0 0 12px;font-size:17px}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.card-head h2{margin:0}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}.row>*{flex:1;min-width:140px}
+.row>button{flex:0 0 auto;min-width:0}
+input,select{background:#0a0e18;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:9px 12px;width:100%;font:inherit}
+input:focus,select:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 2px rgba(79,124,255,.25)}
+button.btn,.btn{display:inline-flex;align-items:center;justify-content:center;background:var(--blue);color:#fff;border:1px solid transparent;border-radius:7px;padding:8px 16px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+button.ghost{background:var(--panel-2);color:var(--text);border:1px solid var(--line);border-radius:7px;padding:6px 12px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+button.ghost:hover{border-color:var(--blue)}
+button.danger{background:var(--bad-bg);color:var(--bad);border:1px solid rgba(248,113,113,.38);border-radius:7px;padding:6px 12px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+button.danger:hover{background:rgba(248,113,113,.24)}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+td,th{border-bottom:1px solid var(--line);padding:10px;text-align:left;vertical-align:middle}
+tbody tr:hover{background:rgba(255,255,255,.025)}
+th{color:var(--dim);font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.07em}
+.msg{min-height:18px;margin:0 0 10px;font-weight:600}.msg.bad{color:var(--bad)}.msg.ok{color:var(--ok)}
+.dim{color:var(--dim)}.hidden{display:none!important}
+.pill{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:700;letter-spacing:.03em;margin-right:4px}
+.pill-ok{background:var(--ok-bg);color:var(--ok)}.pill-bad{background:var(--bad-bg);color:var(--bad)}.pill-warn{background:var(--warn-bg);color:var(--warn)}.pill-info{background:var(--info-bg);color:var(--info)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:14px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:14px 16px;position:relative;overflow:hidden}
+.stat::before{content:"";position:absolute;top:0;left:0;right:0;height:3px;background:var(--bar,var(--blue))}
+.stat b{display:block;font-size:26px;line-height:1.15;margin:2px 0}
+.stat span{font-size:11px;font-weight:700;letter-spacing:.05em;color:var(--dim);text-transform:uppercase}
+.login-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.login-card{width:100%;max-width:410px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:30px;box-shadow:0 18px 46px rgba(0,0,0,.4)}
+.login-brand{text-align:center;margin-bottom:18px}
+.login-brand h1{margin:10px 0 2px;font-size:21px;letter-spacing:.12em}
+.login-brand span{color:var(--blue)}
+.login-brand p{margin:0;color:var(--dim);font-size:12.5px}
+.rac-foot{margin-top:16px;padding-top:12px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:center;gap:8px;color:var(--dim);font-size:11.5px}
+@media(max-width:860px){.shell{flex-direction:column}aside{width:100%;flex:none;height:auto;position:static;border-right:0;border-bottom:1px solid var(--line)}nav{flex-direction:row;flex-wrap:wrap}.rac-chip{display:none}main{padding:16px}}
+</style>
+</head>
+<body>
+<section id="login" class="login-wrap">
+  <div class="login-card">
+    <div class="login-brand">
+      <img src="/assets/admin-logo.png" width="76" height="76" alt="Retrora Admin">
+      <h1>RETRORA <span>ADMIN</span></h1>
+      <p>Operations, Accounts &amp; RAC Moderation</p>
+    </div>
+    <label class="dim" style="font-size:12px">Username</label>
+    <input id="username" autocomplete="username" style="margin:4px 0 12px" placeholder="Admin username">
+    <label class="dim" style="font-size:12px">Password</label>
+    <input id="password" type="password" autocomplete="current-password" style="margin:4px 0 8px" placeholder="Password">
+    <p id="login-msg" class="msg"></p>
+    <button class="btn" id="login-btn" style="width:100%;padding:10px">Sign in</button>
+    <div class="rac-foot"><img src="/assets/rac-logo.svg" width="18" height="18" alt="RAC"><span>Protected by Retrora Anti-Cheat (RAC)</span></div>
+  </div>
+</section>
+
+<div id="shell" class="shell hidden">
+  <aside>
+    <div class="brand">
+      <img src="/assets/admin-logo.png" width="38" height="38" alt="Retrora Admin">
+      <div><b>RETRORA</b><span>ADMIN CONSOLE</span></div>
+    </div>
+    <div class="nav-label">NAVIGATION</div>
+    <nav id="nav">
+      <button data-tab="accounts" aria-current="page">Accounts</button>
+      <button data-tab="bans">Bans</button>
+      <button data-tab="reports">Reports</button>
+      <button data-tab="flags">RAC Flags</button>
+      <button data-tab="status">Server Status</button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+    <div class="rac-chip">
+      <img src="/assets/rac-logo.svg" width="30" height="30" alt="RAC Shield">
+      <div><b>RAC SHIELD</b><small id="rac-chip-text">Active monitoring</small></div>
+    </div>
+    <div class="side-foot">
+      <div class="me-card"><small>SIGNED IN AS</small><strong id="admin-badge"></strong></div>
+      <button class="btn" id="refresh-btn">Refresh All</button>
+      <button class="ghost" id="sign-out">Sign out</button>
+    </div>
+  </aside>
+  <main>
+    <p id="msg" class="msg"></p>
+    <div class="stats" id="stats"></div>
+
+    <section id="tab-accounts">
+      <div class="page-head"><div><h1>Accounts</h1><p>Inspect players, saved MCP profiles, roles, and moderation state.</p></div></div>
+      <div class="card">
+        <div class="row"><input id="search" placeholder="Search by username"><button class="btn" id="search-btn">Search</button></div>
+        <div class="table-wrap"><table><thead><tr><th>ID</th><th>Username</th><th>Role</th><th>Platform</th><th title="Saved MCP rows: athena (locker), common_core (V-Bucks), common_public, metadata, outpost0, profile0, theater0, collection_book_people0, collection_book_schematics0">Saved Profiles</th><th>Status</th><th>Created</th><th></th></tr></thead><tbody id="account-rows"></tbody></table></div>
+        <div class="row" style="justify-content:space-between;margin-top:10px"><span id="acct-page-info" class="dim"></span><div style="display:flex;gap:8px;flex:0 0 auto"><button class="ghost" id="acct-prev">&larr; Prev</button><button class="ghost" id="acct-next">Next &rarr;</button></div></div>
+      </div>
+      <div id="account-card" class="card hidden">
+        <div class="card-head"><h2 id="picked-name"></h2><button class="ghost" id="close-picked">Close</button></div>
+        <p class="dim" id="picked-meta"></p>
+        <div class="row"><select id="ban-preset"><option value="RAC: Hacking / Cheating">RAC: Hacking / Cheating</option><option value="RAC: Cross-Teaming">RAC: Cross-Teaming</option><option value="RAC: Text Chat Abuse">RAC: Text Chat Abuse</option><option value="RAC: Voice Chat Abuse">RAC: Voice Chat Abuse</option><option value="">Custom Reason</option></select><input id="ban-reason" placeholder="Extra detail or custom reason"><input id="ban-days" placeholder="Days (blank = permanent)"><button class="btn" id="ban-btn">Ban</button><button class="ghost" id="unban-btn">Unban</button></div>
+        <div class="row"><input id="mute-minutes" placeholder="Text chat mute minutes"><button class="btn" id="mute-btn">Mute text</button><button class="ghost" id="unmute-btn">Unmute</button></div>
+        <div class="row"><input id="voice-minutes" placeholder="Voice chat ban minutes"><button class="btn" id="voice-btn">Voice ban</button><button class="ghost" id="unvoice-btn">Lift voice ban</button></div>
+        <div class="row"><input id="restrict-minutes" placeholder="Restrict minutes"><button class="btn" id="restrict-btn">Restrict public play</button><button class="ghost" id="unrestrict-btn">Lift restriction</button></div>
+        <div class="row"><button class="ghost" id="admin-btn">Toggle admin</button><button class="ghost" id="clear-player-flags-btn">Clear player flags</button><button class="danger" id="delete-account-btn">Delete account</button></div>
+        <div class="row"><input id="new-password" type="password" placeholder="New password (min 8 chars)"><button class="ghost" id="password-btn">Reset password</button></div>
+        <div class="row"><input id="msg-player-text" maxlength="280" placeholder="Send live message to player..."><button class="btn" id="msg-player-btn">Message player</button></div>
+        <div class="row"><select id="troll-action"><option value="confetti">Troll: Confetti burst</option><option value="dance">Troll: Force emote</option><option value="boing">Troll: Low-gravity bounce</option><option value="flip">Troll: Upside-down screen</option><option value="disco">Troll: Disco strobe</option><option value="fake_ban">Troll: Fake warning popup</option></select><button class="danger" id="troll-btn">Troll player</button></div>
+      </div>
+    </section>
+
+    <section id="tab-bans" class="hidden">
+      <div class="page-head"><img src="/assets/rac-logo.svg" width="34" height="34" alt="RAC"><div><h1>Active Bans</h1><p>Manage active account bans issued by admins or RAC.</p></div></div>
+      <div class="card"><div class="table-wrap"><table><thead><tr><th>Player</th><th>Reason</th><th>By</th><th></th></tr></thead><tbody id="ban-rows"></tbody></table></div></div>
+    </section>
+
+    <section id="tab-reports" class="hidden">
+      <div class="page-head"><img src="/assets/rac-logo.svg" width="34" height="34" alt="RAC"><div><h1>Open Reports</h1><p>Review and resolve incoming player reports.</p></div></div>
+      <div class="card"><div class="table-wrap"><table><thead><tr><th>From</th><th>Target</th><th>Reason</th><th></th></tr></thead><tbody id="report-rows"></tbody></table></div></div>
+    </section>
+
+    <section id="tab-flags" class="hidden">
+      <div class="page-head"><img src="/assets/rac-logo.svg" width="34" height="34" alt="RAC"><div><h1>RAC Flags</h1><p>Cheat detector events refused by the server.</p></div></div>
+      <div class="card"><div class="card-head"><h2>Flag History</h2><button class="danger" id="clear-all-flags-btn">Clear all flags</button></div><div class="table-wrap"><table><thead><tr><th>Player</th><th>Kind</th><th>Detail</th><th></th></tr></thead><tbody id="flag-rows"></tbody></table></div></div>
+    </section>
+
+    <section id="tab-status" class="hidden">
+      <div class="page-head"><div><h1>Server Status</h1><p>Live API health, maintenance state, and regional servers.</p></div></div>
+      <div class="card"><div id="status-summary" class="dim" style="margin-bottom:12px"></div><div class="table-wrap"><table><thead><tr><th>Region</th><th>Status</th></tr></thead><tbody id="region-rows"></tbody></table></div></div>
+    </section>
+
+    <section id="tab-settings" class="hidden">
+      <div class="page-head"><div><h1>Settings</h1><p>Display preferences matching the native Retrora Admin app.</p></div></div>
+      <div class="card">
+        <h2>Time format</h2>
+        <div class="row"><select id="clock-mode" style="max-width:260px"><option value="12">12-hour (AM / PM)</option><option value="24">24-hour (00:00 – 23:59)</option></select><button class="btn" id="save-clock-btn">Save</button></div>
+        <p class="dim" id="clock-preview"></p>
+      </div>
+      <div class="card">
+        <h2>About Saved Profiles</h2>
+        <p class="dim">The saved profile count (e.g. 9 saved) is the number of Fortnite MCP profile rows stored in SQLite: athena (BR locker/skins/emotes), common_core (V-Bucks &amp; receipts), common_public, metadata, outpost0, profile0, theater0, collection_book_people0, and collection_book_schematics0.</p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+"use strict";
+const API = (location.hostname === "127.0.0.1" || location.hostname === "localhost")
+  ? location.origin
+  : "https://api.retrora.org";
+const $ = (id) => document.getElementById(id);
+const esc = (value) => String(value == null ? "" : value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+let token = "";
+let picked = null;
+let allAccounts = [];
+let acctPage = 1;
+const PAGE_SIZE = 50;
+let use24h = localStorage.getItem("retrora_clock") === "24";
+function fmtTime(unix) {
+  if (!unix || unix <= 0) return "—";
+  const d = new Date(unix * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  const date = d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate());
+  const h = d.getUTCHours(), m = pad(d.getUTCMinutes());
+  if (use24h) return date + " " + pad(h) + ":" + m;
+  return date + " " + ((h % 12) || 12) + ":" + m + (h < 12 ? " AM" : " PM");
+}
+function renderAccountsPage() {
+  const total = allAccounts.length;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  acctPage = Math.max(1, Math.min(acctPage, pages));
+  const start = (acctPage - 1) * PAGE_SIZE;
+  const slice = allAccounts.slice(start, start + PAGE_SIZE);
+  $("acct-page-info").textContent = total ? ("Showing " + (start + 1) + "–" + (start + slice.length) + " of " + total + " (Page " + acctPage + "/" + pages + ")") : "0 accounts";
+  $("acct-prev").disabled = acctPage <= 1;
+  $("acct-next").disabled = acctPage >= pages;
+  $("account-rows").innerHTML = slice.map((row) => "<tr><td class=\"dim\">#" + esc(row.id) + "</td><td><strong>" + esc(row.username) + "</strong></td><td>" + (row.is_admin ? '<span class="pill pill-info">ADMIN</span>' : '<span class="dim">Member</span>') + "</td><td class=\"dim\">" + esc(row.signup_platform || "Unknown") + "</td><td title=\"Saved MCP rows: athena, common_core, common_public, metadata, outpost0, profile0, theater0, collection_book_people0, collection_book_schematics0\">" + esc(row.profiles) + " saved</td><td>" + statusBadges(row) + "</td><td class=\"dim\" style=\"white-space:nowrap\">" + esc(fmtTime(row.created_at)) + "</td><td style=\"text-align:right\"><button class=\"ghost\" data-user=\"" + esc(row.username) + "\">Manage</button></td></tr>").join("");
+  $("account-rows").querySelectorAll("button[data-user]").forEach((button) => { button.onclick = () => pick(button.dataset.user); });
+}
+function say(text, kind) { $("msg").textContent = text || ""; $("msg").className = "msg" + (kind ? " " + kind : ""); }
+function loginSay(text, kind) { $("login-msg").textContent = text || ""; $("login-msg").className = "msg" + (kind ? " " + kind : ""); }
+async function call(path, options) {
+  const headers = Object.assign({ authorization: token ? "Bearer " + token : undefined }, (options && options.headers) || {});
+  const response = await fetch(API + path, Object.assign({}, options, { headers }));
+  let body = {};
+  try { body = await response.json(); } catch (e) {}
+  if (!response.ok) {
+    const error = new Error((body.error && body.error.message) || "The Retrora service answered " + response.status + ".");
+    error.status = response.status;
+    error.body = body;
+    throw error;
+  }
+  return body;
+}
+function showApp(on) {
+  $("login").classList.toggle("hidden", on);
+  $("shell").classList.toggle("hidden", !on);
+}
+async function finishLogin(access) {
+  token = access;
+  const me = await call("/api/v1/me");
+  if (!me.is_admin) {
+    token = "";
+    throw new Error("Only the owner and admins can use this page.");
+  }
+  $("admin-badge").textContent = me.username;
+  showApp(true);
+  await refresh();
+}
+async function waitTwoFactor(challenge) {
+  loginSay("Check Discord and approve the sign-in.", "ok");
+  for (let i = 0; i < 60; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    try {
+      const body = await call("/api/v1/auth/login/2fa/wait", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ challenge }) });
+      if (body.access) return body.access;
+    } catch (e) {
+      if (e.status && e.status !== 401) throw e;
+    }
+  }
+  throw new Error("The Discord approval timed out.");
+}
+$("login-btn").onclick = async () => {
+  loginSay("");
+  try {
+    const body = await call("/api/v1/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: $("username").value.trim(), password: $("password").value }) });
+    $("password").value = "";
+    await finishLogin(body.access);
+  } catch (e) {
+    if (e.body && e.body.challenge) {
+      try { await finishLogin(await waitTwoFactor(e.body.challenge)); } catch (inner) { loginSay(inner.message, "bad"); }
+      return;
+    }
+    loginSay(e.message, "bad");
+  }
+};
+$("password").onkeydown = (e) => { if (e.key === "Enter") $("login-btn").click(); };
+$("sign-out").onclick = () => { token = ""; picked = null; showApp(false); };
+$("refresh-btn").onclick = () => refresh().catch((e) => say(e.message, "bad"));
+$("close-picked").onclick = () => { picked = null; $("account-card").classList.add("hidden"); };
+document.querySelectorAll("#nav [data-tab]").forEach((button) => {
+  button.onclick = () => {
+    document.querySelectorAll("#nav [data-tab]").forEach((other) => other.removeAttribute("aria-current"));
+    button.setAttribute("aria-current", "page");
+    ["accounts", "bans", "reports", "flags", "status", "settings"].forEach((tab) => $("tab-" + tab).classList.toggle("hidden", tab !== button.dataset.tab));
+  };
+});
+function statusBadges(row) {
+  const bits = [];
+  if (row.banned) bits.push('<span class="pill pill-bad">BANNED</span>');
+  if (row.muted) bits.push('<span class="pill pill-warn">MUTED</span>');
+  if (row.voice_banned) bits.push('<span class="pill pill-warn">VOICE BAN</span>');
+  if (row.restricted) bits.push('<span class="pill pill-bad">RESTRICTED</span>');
+  return bits.join("") || '<span class="pill pill-ok">CLEAR</span>';
+}
+function statusText(row) {
+  const bits = [];
+  if (row.banned) bits.push("banned");
+  if (row.muted) bits.push("muted");
+  if (row.voice_banned) bits.push("voice banned");
+  if (row.restricted) bits.push("public play restricted");
+  return bits.join(", ") || "clear";
+}
+async function refresh() {
+  const q = $("search").value.trim();
+  const [accounts, bans, reports, flags, status, health] = await Promise.all([
+    call("/api/v1/admin/accounts" + (q ? "?q=" + encodeURIComponent(q) : "")),
+    call("/api/v1/admin/bans"),
+    call("/api/v1/admin/reports?status=open"),
+    call("/api/v1/admin/flags"),
+    call("/api/v1/status").catch(() => null),
+    call("/health").catch(() => null)
+  ]);
+  const maintenanceLabel = status ? (status.maintenance ? "Maintenance" : "Online") : "Unknown";
+  $("rac-chip-text").textContent = flags.length ? flags.length + " flag(s) queued" : "No active flags";
+  $("rac-chip-text").style.color = flags.length ? "var(--warn)" : "var(--ok)";
+  $("stats").innerHTML =
+    '<div class="stat" style="--bar:var(--blue)"><span>Accounts</span><b>' + accounts.length + '</b></div>' +
+    '<div class="stat" style="--bar:var(--bad)"><span>Active Bans</span><b>' + bans.length + '</b></div>' +
+    '<div class="stat" style="--bar:var(--info)"><span>Open Reports</span><b>' + reports.length + '</b></div>' +
+    '<div class="stat" style="--bar:var(--violet)"><span>RAC Flags</span><b>' + flags.length + '</b></div>' +
+    '<div class="stat" style="--bar:var(--ok)"><span>Service</span><b>' + esc(maintenanceLabel) + '</b></div>';
+  allAccounts = accounts;
+  acctPage = 1;
+  renderAccountsPage();
+  $("ban-rows").innerHTML = bans.map((row) => "<tr><td><strong>" + esc(row.username) + "</strong></td><td>" + esc(row.reason) + "</td><td class=\"dim\">" + esc(row.banned_by) + "</td><td style=\"text-align:right\"><button class=\"ghost\" data-unban=\"" + esc(row.username) + "\">Lift</button></td></tr>").join("") || '<tr><td colspan="4" class="dim">No active bans.</td></tr>';
+  $("ban-rows").querySelectorAll("button[data-unban]").forEach((button) => { button.onclick = () => act("/api/v1/admin/bans/" + encodeURIComponent(button.dataset.unban) + "/lift"); });
+  $("report-rows").innerHTML = reports.map((row) => "<tr><td>" + esc(row.reporter) + "</td><td><strong>" + esc(row.target) + "</strong></td><td>" + esc(row.reason) + "</td><td style=\"text-align:right\"><button class=\"btn\" data-report=\"" + esc(row.id) + "\" data-status=\"actioned\">Actioned</button> <button class=\"ghost\" data-report=\"" + esc(row.id) + "\" data-status=\"dismissed\">Dismiss</button></td></tr>").join("") || '<tr><td colspan="4" class="dim">No open reports.</td></tr>';
+  $("report-rows").querySelectorAll("button[data-report]").forEach((button) => { button.onclick = () => act("/api/v1/admin/reports/" + button.dataset.report + "/resolve", { status: button.dataset.status }); });
+  $("flag-rows").innerHTML = flags.map((row) => "<tr><td><strong>" + esc(row.username) + "</strong></td><td><span class=\"pill pill-warn\">" + esc(row.kind) + "</span></td><td>" + esc(row.detail || "") + "</td><td style=\"text-align:right\"><button class=\"ghost\" data-clear-user=\"" + esc(row.username) + "\">Clear player</button> <button class=\"danger\" data-delete-flag=\"" + esc(row.id) + "\">Delete</button></td></tr>").join("") || '<tr><td colspan="4" class="dim">No cheat detector flags.</td></tr>';
+  $("flag-rows").querySelectorAll("button[data-clear-user]").forEach((button) => { button.onclick = () => act("/api/v1/admin/flags/clear", { target: button.dataset.clearUser }); });
+  $("flag-rows").querySelectorAll("button[data-delete-flag]").forEach((button) => { button.onclick = () => act("/api/v1/admin/flags/" + button.dataset.deleteFlag + "/clear"); });
+  const summaryParts = [];
+  if (health) summaryParts.push("API health: " + (health.ok ? "ok" : "degraded") + " (" + health.accounts + " total accounts)");
+  if (status) {
+    summaryParts.push("Maintenance: " + (status.maintenance ? (status.message || "enabled") : "off"));
+    if (status.notice) summaryParts.push("Launcher notice: " + status.notice);
+  }
+  $("status-summary").textContent = summaryParts.join(" · ") || "Status unavailable.";
+  try {
+    const serversUrl = (location.hostname === "127.0.0.1" || location.hostname === "localhost") ? "/servers.json" : "https://retrora.org/servers.json";
+    const res = await fetch(serversUrl);
+    if (res.ok) {
+      const data = await res.json();
+      const regions = Array.isArray(data.regions) ? data.regions : [];
+      $("region-rows").innerHTML = regions.map((r) => "<tr><td><strong>" + esc(r.name || r.id) + "</strong></td><td><span class=\"pill pill-ok\">" + esc(r.status) + "</span></td></tr>").join("") || '<tr><td colspan="2" class="dim">No regions reported.</td></tr>';
+    }
+  } catch (e) {}
+}
+async function pick(name) {
+  picked = await call("/api/v1/admin/accounts/" + encodeURIComponent(name));
+  $("account-card").classList.remove("hidden");
+  $("picked-name").textContent = picked.username;
+  $("picked-meta").textContent = "Account #" + picked.id + " · " + (picked.profiles || 0) + " saved MCP game profiles · " + (picked.is_admin ? "Administrator · " : "") + statusText(picked);
+  $("admin-btn").textContent = picked.is_admin ? "Take away admin" : "Make administrator";
+}
+async function act(path, body) {
+  say("");
+  try {
+    await call(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) });
+    say("Saved.", "ok");
+    await refresh();
+    if (picked) await pick(picked.username);
+  } catch (e) { say(e.message, "bad"); }
+}
+function buildBanReason() {
+  const preset = $("ban-preset").value;
+  const extra = $("ban-reason").value.trim();
+  if (!preset) return extra;
+  return extra ? (preset + " - " + extra) : preset;
+}
+$("search-btn").onclick = () => refresh().catch((e) => say(e.message, "bad"));
+$("search").onkeydown = (e) => { if (e.key === "Enter") $("search-btn").click(); };
+$("clear-all-flags-btn").onclick = () => confirm("Clear ALL cheat detector flags?") && act("/api/v1/admin/flags/clear", {});
+$("clear-player-flags-btn").onclick = () => picked && act("/api/v1/admin/flags/clear", { target: picked.username });
+$("ban-btn").onclick = () => picked && act("/api/v1/admin/bans", { target: picked.username, reason: buildBanReason(), days: parseInt($("ban-days").value, 10) || null });
+$("unban-btn").onclick = () => picked && act("/api/v1/admin/bans/" + encodeURIComponent(picked.username) + "/lift");
+$("mute-btn").onclick = () => picked && act("/api/v1/admin/mutes", { target: picked.username, minutes: parseInt($("mute-minutes").value, 10) || null });
+$("unmute-btn").onclick = () => picked && act("/api/v1/admin/mutes/" + encodeURIComponent(picked.username) + "/lift");
+$("voice-btn").onclick = () => picked && act("/api/v1/admin/voice-bans", { target: picked.username, minutes: parseInt($("voice-minutes").value, 10) || null });
+$("unvoice-btn").onclick = () => picked && act("/api/v1/admin/voice-bans/" + encodeURIComponent(picked.username) + "/lift");
+$("restrict-btn").onclick = () => picked && act("/api/v1/admin/restricts", { target: picked.username, minutes: parseInt($("restrict-minutes").value, 10) || null });
+$("unrestrict-btn").onclick = () => picked && act("/api/v1/admin/restricts/" + encodeURIComponent(picked.username) + "/lift");
+$("admin-btn").onclick = () => picked && act("/api/v1/admin/accounts/" + encodeURIComponent(picked.username) + "/admin", { admin: !picked.is_admin });
+$("acct-prev").onclick = () => { acctPage--; renderAccountsPage(); };
+$("acct-next").onclick = () => { acctPage++; renderAccountsPage(); };
+$("clock-mode").value = use24h ? "24" : "12";
+$("clock-preview").textContent = "Preview: " + fmtTime(Math.floor(Date.now() / 1000)) + " UTC";
+$("save-clock-btn").onclick = () => {
+  use24h = $("clock-mode").value === "24";
+  localStorage.setItem("retrora_clock", use24h ? "24" : "12");
+  $("clock-preview").textContent = "Preview: " + fmtTime(Math.floor(Date.now() / 1000)) + " UTC";
+  renderAccountsPage();
+  say("Time format saved.", "ok");
+};
+$("delete-account-btn").onclick = async () => {
+  if (!picked || !confirm("Permanently delete account " + picked.username + " and all saved profiles?")) return;
+  try {
+    await call("/api/v1/admin/accounts/" + encodeURIComponent(picked.username) + "/delete", { method: "POST" });
+    picked = null;
+    $("account-card").classList.add("hidden");
+    say("Account deleted.", "ok");
+    await refresh();
+  } catch (e) { say(e.message, "bad"); }
+};
+$("msg-player-btn").onclick = () => {
+  if (!picked) return;
+  const message = $("msg-player-text").value.trim();
+  if (!message) return say("Enter a message first.", "bad");
+  $("msg-player-text").value = "";
+  act("/api/v1/admin/accounts/" + encodeURIComponent(picked.username) + "/message", { message });
+};
+$("troll-btn").onclick = () => {
+  if (!picked) return;
+  act("/api/v1/admin/accounts/" + encodeURIComponent(picked.username) + "/troll", { action: $("troll-action").value });
+};
+$("password-btn").onclick = () => {
+  if (!picked) return;
+  const password = $("new-password").value;
+  $("new-password").value = "";
+  act("/api/v1/admin/accounts/" + encodeURIComponent(picked.username) + "/password", { password });
+};
+</script>
+</body>
+</html>

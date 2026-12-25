@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#05060a">
+<title>Retrora | Downloads</title>
+<meta name="description" content="Find current Retrora downloads and check package availability for your platform.">
+<link rel="canonical" href="https://retrora.org/downloads">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+:root{color-scheme:dark;--bg:#05060a;--panel:#0b0d15;--panel2:#10131e;--line:#1c2030;--blue:#2347d9;--bluehi:#5a7bff;--purple:#6b2fd0;--text:#e9ebf5;--dim:#9aa0b8;--faint:#737991;--ok:#3ec28f;--soon:#e0a84a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Segoe UI",system-ui,sans-serif}a{color:var(--bluehi);text-decoration:none}a:hover{text-decoration:underline}.wrap{width:min(1000px,calc(100% - 32px));margin:auto}header{position:sticky;top:0;z-index:2;background:rgba(5,6,10,.96);border-bottom:1px solid var(--line)}.bar{min-height:64px;display:flex;align-items:center;gap:20px}.brand{display:inline-flex;align-items:center;gap:10px;color:var(--text);font-weight:800;letter-spacing:.15em}.nav{display:flex;gap:20px;margin-left:auto}.nav a{color:var(--dim);font-size:14px}.nav a[aria-current="page"]{color:#fff}.hero{padding:60px 0 34px;border-bottom:1px solid var(--line);background:radial-gradient(ellipse 55% 80% at 85% 0%,rgba(35,71,217,.12),transparent 70%)}.eyebrow{color:#a078f0;text-transform:uppercase;letter-spacing:.18em;font-size:12px;font-weight:700}h1{font-size:clamp(34px,5vw,50px);line-height:1.08;margin:10px 0}h2{font-size:23px;margin:0 0 6px}.lead,.card p{color:var(--dim)}.lead{max-width:68ch;margin:0}.section{padding:30px 0 38px;border-bottom:1px solid var(--line)}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px;margin-top:18px}.card{display:flex;flex-direction:column;align-items:flex-start;min-width:0;padding:22px;background:var(--panel);border:1px solid var(--line)}.card p{font-size:14px;margin:8px 0 16px}.tag{display:inline-block;margin:4px 0 8px;padding:3px 9px;border:1px solid var(--line);font-size:12px;font-weight:700}.tag.ready{color:var(--ok);border-color:#287c5c}.tag.pending{color:var(--soon);border-color:#755727}.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:auto}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:9px 16px;background:var(--blue);color:#fff;font-size:14px;font-weight:700;border:1px solid transparent}.btn.secondary{background:var(--panel2);border-color:var(--line);color:var(--text)}.btn:hover{text-decoration:none;background:#2d55f0}.btn.secondary:hover{border-color:var(--bluehi)}footer{padding:24px 0 38px;color:var(--faint);font-size:13px}
+@media(max-width:620px){.bar{min-height:58px}.nav{gap:14px}.hero{padding:42px 0 28px}.section{padding:24px 0 30px}.cards{grid-template-columns:1fr}.card{padding:17px}}
+.nav .nav-primary{display:inline-flex;align-items:center;min-height:38px;padding:6px 12px;border:1px solid var(--blue);background:var(--panel);color:var(--text);font-weight:700}
+.skip-link{position:absolute;left:12px;top:8px;padding:8px 12px;background:var(--panel);transform:translateY(-160%);z-index:5}
+.skip-link:focus{transform:none}
+a:focus-visible,summary:focus-visible{outline:2px solid #9cb0ff;outline-offset:3px}
+.bar{flex-wrap:wrap;gap:4px 14px}.nav{flex-wrap:wrap}.nav a[aria-current="page"]{color:var(--text);font-weight:700}
+.guide{margin:0 0 24px;padding:18px 20px;border:1px solid var(--line);border-left:3px solid var(--bluehi);background:var(--panel)}
+.guide h2{margin:0 0 6px;font-size:1.15rem}.guide p{margin:6px 0}.guide details{margin-top:10px}
+.guide summary{cursor:pointer;color:var(--text);font-weight:650}
+.guide ol{margin:8px 0;padding-left:24px}
+[id]{scroll-margin-top:110px}
+.meta{font-size:13px;color:var(--faint);margin:0 0 14px;width:100%}.meta code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--dim);word-break:break-all}
+@media(max-width:620px){.bar{padding-block:7px}.nav a:nth-child(3){display:inline}.guide{padding:14px 16px}}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header><div class="wrap bar"><a class="brand" href="/"><img src="/logo.png" width="34" height="34" alt="">RETRORA</a><nav class="nav" aria-label="Main navigation"><a href="/">Back home</a><a href="/status">Status</a></nav></div></header>
+<main class="wrap" id="main">
+<section class="hero"><span class="eyebrow">Get Retrora</span><h1>Downloads</h1><p class="lead">Choose a platform to see its downloads. <a href="/status">Check Status</a> for updates.</p></section>
+<section class="section" aria-labelledby="available-title"><h2 id="available-title">Available now</h2><div class="cards">
+<article class="card" data-platform="Windows"><h2>Windows</h2><span class="tag ready">v1.0.0 available</span><p>Get the Retrora launcher for Windows (Auto-Update or Manual Update).</p><div class="actions"><a class="btn" href="/windows-downloads">Windows downloads</a></div></article>
+<article class="card" data-platform="VPS Servers"><h2>VPS &amp; Dedicated Servers</h2><span class="tag ready">Auto-relay included</span><p>Separate download area for self-hosted <code>retrora-server</code> packages (VPS bundle, Linux, and Windows).</p><div class="actions"><a class="btn secondary" href="/server-downloads/">Server downloads</a></div></article>
+<article class="card" data-platform="Retrora Hybrid"><h2>Retrora Hybrid</h2><span class="tag ready">Available</span><p>Hybrid cosmetic lobby launcher downloads.</p><div class="actions"><a class="btn secondary" href="/hybrid-downloads">Retrora Hybrid downloads</a></div></article>
+</div></section>
+<section class="section" aria-labelledby="coming-soon-title"><h2 id="coming-soon-title">Coming soon</h2><div class="cards">
+<article class="card" data-platform="Linux and Steam Deck"><h2>Linux and Steam Deck</h2><span class="tag pending">Coming soon</span><p>AppImage, Debian, Arch, and archive packages are being prepared.</p><p><a href="/linux-downloads/">Linux and Steam Deck page</a></p></article>
+<article class="card" data-platform="macOS"><h2>macOS</h2><span class="tag pending">Coming soon</span><p>macOS disk images are being prepared.</p><p><a href="/macos-downloads/">macOS page</a></p></article>
+<article class="card" data-platform="Xbox"><h2>Xbox</h2><span class="tag pending">Coming soon</span><p>Developer Mode bundles are being updated.</p><p><a href="/xbox-downloads">Xbox page</a></p></article>
+<article class="card" data-platform="iOS"><h2>iOS</h2><span class="tag pending">Coming soon</span><p>The sideload IPA is being updated.</p></article>
+<article class="card" data-platform="Android"><h2>Android</h2><span class="tag pending">Coming soon</span><p>The Android APK is being updated.</p></article>
+<article class="card" data-platform="PlayStation"><h2>PlayStation</h2><span class="tag pending">Coming soon</span><p>PS4 tester package is currently offline. PS5 is not yet released.</p></article>
+<article class="card" data-platform="Nintendo Switch"><h2>Nintendo Switch</h2><span class="tag pending">Coming soon</span><p>No public installer is available yet.</p></article>
+</div></section>
+</main>
+<footer class="wrap">Retrora by Navuryx. Unofficial and not associated with Epic Games.</footer>
+</body>
+</html>

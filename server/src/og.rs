@@ -38,9 +38,9 @@
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::body::Bytes;
 use axum::extract::{Path, Request, State};
-use axum::http::{Method, StatusCode, Uri};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Map, Value, json};
@@ -62,6 +62,12 @@ pub struct OgState {
 
 #[derive(Default)]
 struct Inner {
+    winterfest_endpoint: Option<crate::match_family::WinterfestEndpoint>,
+    winterfest_solo: Mutex<Option<WinterfestWarmup>>,
+    winterfest_native_solo: Mutex<Option<WinterfestWarmup>>,
+    // Digest and expiry only; never persist or log a consumed reservation secret.
+    #[allow(dead_code)]
+    helios_claims: Mutex<HashMap<[u8; 32], i64>>,
     /// Every open STOMP socket, keyed by account id.
     ///
     /// A chat server only exists if two clients can reach each other, and STOMP has no
@@ -78,6 +84,8 @@ struct Inner {
     /// Watches what accounts do and bans the ones that keep breaking the rules. Only with accounts.
     anticheat: Option<crate::moderation::AntiCheat>,
     tokens: Mutex<HashMap<String, Session>>,
+    /// Refresh token -> the session it renews (`grant_type=refresh_token`).
+    refresh: Mutex<HashMap<String, Session>>,
     codes: Mutex<HashMap<String, String>>,
     /// Who this player has added, so a friend can actually be added.
     friends: Mutex<Vec<Value>>,
@@ -88,6 +96,10 @@ struct Inner {
     /// taking the name from the environment — which is what the protocol work needed before
     /// there were accounts, and what the tests still use.
     db: Option<crate::db::Db>,
+    rac_sessions: Mutex<HashMap<String, u64>>,
+    rac_challenges: crate::rac::Challenges,
+    rac_key: Option<Vec<u8>>,
+    rac_enforce: bool,
     /// How many bare-origin POSTs this login cycle has made, and the bearer token that
     /// cycle started on.
     ///
@@ -114,24 +126,14 @@ struct Inner {
     get_slot: Mutex<(String, u32)>,
 }
 
-/// Access token -> account name, for the match server (a separate process), which only sees the token: the game passes it as
-/// `AuthTicket` when it joins. Answered by `GET /retrora/whois` on the plain content port, to loopback callers only.
-static WHO: std::sync::OnceLock<Mutex<HashMap<String, String>>> = std::sync::OnceLock::new();
-
-fn who() -> &'static Mutex<HashMap<String, String>> {
-    WHO.get_or_init(Default::default)
-}
-
-/// The account behind an access token, if this process issued it.
-pub fn account_for_token(token: &str) -> Option<String> {
-    who().lock().ok()?.get(token.trim()).cloned()
-}
-
 /// Who a token belongs to.
 #[derive(Clone)]
 struct Session {
     account_id: String,
     display: String,
+    player: bool,
+    matchmaking_build: Option<MatchmakingBuild>,
+    match_initialization: Option<MatchInitialization>,
     /// V-Bucks held, in the smallest unit the client's price fields use.
     ///
     /// On the session rather than a constant so the wallet, the shop and the profile all read
@@ -139,6 +141,21 @@ struct Session {
     /// the symptom of drift - an item the shop shows and the wallet cannot pay for - looks
     /// exactly like a broken shop.
     vbucks: i64,
+}
+
+#[derive(Clone)]
+struct MatchmakingBuild {
+    id: String,
+    release_major: Option<u32>,
+    client_cl: Option<u64>,
+    hosted_native_2801: bool,
+    playlist: Option<&'static str>,
+}
+
+#[derive(Clone)]
+struct MatchInitialization {
+    token: String,
+    expires_at: i64,
 }
 
 impl Default for Session {
@@ -151,6 +168,9 @@ impl Default for Session {
             // every code.
             account_id: render_account_id(0),
             display: std::env::var("RETRORA_OG_NAME").unwrap_or_else(|_| "Player".into()),
+            player: true,
+            matchmaking_build: None,
+            match_initialization: None,
             vbucks: 0,
         }
     }
@@ -170,7 +190,13 @@ impl OgState {
 
     /// Services with no account database behind them: every login is accepted.
     pub fn new() -> Self {
-        Self { inner: Arc::new(Inner::default()), early: false }
+        Self {
+            inner: Arc::new(Inner {
+                winterfest_endpoint: crate::match_family::WinterfestEndpoint::configured(),
+                ..Inner::default()
+            }),
+            early: false,
+        }
     }
 
     /// Which bare-origin POST this is, counting from 1 within the current login cycle.
@@ -197,9 +223,12 @@ impl OgState {
     pub fn with_accounts(db: crate::db::Db) -> Self {
         Self {
             inner: Arc::new(Inner {
+                winterfest_endpoint: crate::match_family::WinterfestEndpoint::configured(),
                 mcp: crate::mcp::Store::with_db(db.clone()),
                 anticheat: Some(crate::moderation::AntiCheat::new(db.clone())),
                 db: Some(db),
+                rac_key: crate::rac::ticket_key_from_env(),
+                rac_enforce: !cfg!(test) && crate::rac::hosted_public(),
                 ..Default::default()
             }),
             early: false,
@@ -211,15 +240,17 @@ impl OgState {
     /// The session carries no revision of its own, so this is derived from the account, which
     /// is the thing that actually moves when something is bought or equipped.
     fn profile_version(&self) -> u64 {
-        self.inner.current.lock().unwrap().account_id.len() as u64
+        self.account_id().len() as u64
     }
 
+    /// The account the request being answered is for: the caller's own (`CALLER`, set by `with_caller` from its token), else the
+    /// last sign-in (a request with no token, on a local server with one player).
     fn account_id(&self) -> String {
-        self.inner.current.lock().unwrap().account_id.clone()
+        CALLER.try_with(|s| s.account_id.clone()).unwrap_or_else(|_| self.inner.current.lock().unwrap().account_id.clone())
     }
 
     fn display(&self) -> String {
-        self.inner.current.lock().unwrap().display.clone()
+        CALLER.try_with(|s| s.display.clone()).unwrap_or_else(|_| self.inner.current.lock().unwrap().display.clone())
     }
 
     /// Records who signed in, so the documents that follow describe them.
@@ -234,12 +265,19 @@ impl OgState {
     /// Fortnite service.
     fn authenticate(&self, login: &str, password: &str) -> Result<Session, LoginRefusal> {
         let Some(db) = &self.inner.db else {
-            // Standalone: no database to check against.
             return Ok(self.inner.current.lock().unwrap().clone());
         };
+        if !crate::db::valid_login_identifier(login) {
+            return Err(LoginRefusal::Invalid);
+        }
         let who = crate::db::username_from_login(login);
         let account = crate::db::account_by_name(db, who).ok().flatten().ok_or(LoginRefusal::Invalid)?;
-        if !crate::auth::verify_password(password, &account.password_hash) {
+        // A Discord-linked account (two-factor) signs the game in with a game pass from the launcher, never the bare password: the
+        // password alone would get round the Discord code (`two_factor.rs`). Other accounts take either.
+        let pass = crate::two_factor::game_pass_ok(db, account.id, password);
+        let two_factor = crate::two_factor::enabled(db, account.id);
+        let authenticator = crate::authenticator_http::enrolled(db, account.id).unwrap_or(true);
+        if !pass && (two_factor || authenticator || !crate::auth::verify_password(password, &account.password_hash)) {
             return Err(LoginRefusal::Invalid);
         }
         // Checked after the password, so a banned account's existence is not told to someone who
@@ -263,6 +301,9 @@ impl OgState {
         Ok(Session {
             account_id: render_account_id(account.id),
             display,
+            player: true,
+            matchmaking_build: None,
+            match_initialization: None,
             vbucks: 0,
         })
     }
@@ -286,6 +327,32 @@ impl OgState {
     }
 
     /// The text to show a banned account, or `None` when it is not banned (or there are no accounts).
+    /// Whether the request comes from an admin (the owner or an account with the admin flag): maintenance lets them in.
+    /// The session a request was made with: its bearer token's. **Not `current`**, which is whoever signed in to this server last
+    /// (the owner, 2026-11-05: feedback from other players "says from hitboyxx23 instead of the users username"): on the shared
+    /// online server every account lookup, the account record and the profile's name answered with the last sign-in, and the game
+    /// put that name in its Send Feedback form. `current` is only the fallback for a request with no token (a local server with
+    /// one player).
+    fn session_for(&self, headers: &axum::http::HeaderMap) -> Session {
+        self.session_token(headers).unwrap_or_else(|| self.inner.current.lock().unwrap().clone())
+    }
+
+    /// The session of a request's bearer token, if it is one this server issued.
+    fn session_token(&self, headers: &axum::http::HeaderMap) -> Option<Session> {
+        let value = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?;
+        let token = value.split_whitespace().last()?;
+        self.inner.tokens.lock().unwrap().get(token).cloned()
+    }
+
+    fn caller_is_admin(&self, request: &Request) -> bool {
+        let Some(db) = self.inner.db.as_ref() else { return true };
+        let Some(token) = bearer(request) else { return false };
+        let Some(session) = self.inner.tokens.lock().unwrap().get(&token).cloned() else { return false };
+        parse_account_id(&session.account_id)
+            .and_then(|row| crate::db::account_by_id(db, row).ok().flatten())
+            .is_some_and(|a| a.is_admin || crate::db::is_owner(&a.username))
+    }
+
     fn ban_text(&self, account_id: &str) -> Option<String> {
         let db = self.inner.db.as_ref()?;
         let row = parse_account_id(account_id)?;
@@ -318,8 +385,16 @@ fn routes() -> Router<OgState> {
         .route("/account/api/accounts/{id}", get(account))
         // The same account, at the path the client really asks for. `/account/api/account/{id}` was
         // written from a guess; `public/account` is what arrives.
+        .route("/account/api/public/account", get(accounts_by_id))
         .route("/account/api/public/account/{id}", get(account))
+        .route("/account/api/public/account/displayName/{name}", get(account_by_display_name))
+        // The Add Friend box takes an email too ("Look up a Retrora name or email"): a Retrora address finds that account.
+        .route("/account/api/public/account/email/{email}", get(account_by_display_name))
+        .route("/api/public/account/email/{email}", get(account_by_display_name))
+        .route("/api/public/account/displayName/{name}", get(account_by_display_name))
         .route("/account/api/public/account/{id}/externalAuths", get(empty_array))
+        .route("/account/{*path}", get(account_portal_security))
+        .route("/id/{*path}", get(account_portal_security))
         .route("/account/api/epicdomains/ssodomains", get(sso_domains))
         // Signing out. A DELETE, not the POST this was first registered as, and with or without the
         // token in the path.
@@ -330,6 +405,8 @@ fn routes() -> Router<OgState> {
         // Whether the build is current. It always is: there is nothing newer to be told about.
         .route("/api/versioncheck", get(version_check))
         .route("/api/versioncheck/{platform}", get(version_check))
+        .route("/api/v2/versioncheck", get(version_check))
+        .route("/api/v2/versioncheck/{platform}", get(version_check))
         // Analytics, which the client sends constantly and nothing reads. Accepted without a token,
         // because it is sent before it has one.
         .route("/datarouter/api/v1/public/data", post(no_content))
@@ -344,13 +421,18 @@ fn routes() -> Router<OgState> {
         // The friends service, at the paths its client uses. Lists, not the single document the bare
         // origin answers with: that document is what produced `Field friends is of the wrong type`
         // and `Json Value of type 'Null' used as a 'Array'`.
-        .route("/api/public/friends/{id}", get(empty_array))
+        .route("/api/public/friends/{id}", get(friends_list))
+        .route("/api/public/friends/{id}/{friend}", post(friends_public_add).delete(friends_public_remove))
         .route("/api/public/blocklist/{id}", get(blocklist))
         .route("/api/public/list/fortnite/{id}/recentPlayers", get(empty_array))
         // Fortnite service: the profile that 404s against Epic today.
         .route("/fortnite/api/game/v2/profile/account/{id}/client/QueryProfile", post(query_profile))
         // The real MCP path, which has no `account/` in it. Every profile command arrives here.
         .route("/api/game/v2/profile/{id}/client/{command}", post(profile_command))
+        .route("/retrora/2801/vbucks/begin", post(begin_vbucks_pack))
+        .route("/payment/v1/purchaseToken", post(vbucks_purchase_token))
+        .route("/payment/v1/purchase", get(vbucks_payment_page))
+        .route("/payment/v1/confirm", post(vbucks_payment_confirm))
         .route(
             "/fortnite/api/game/v2/profile/account/{id}/client/PrepareMatchmakingSession",
             post(prepare_matchmaking),
@@ -397,21 +479,80 @@ fn routes() -> Router<OgState> {
         // The ticket flow the builds from about 1.8 use: ask for a ticket, open the WebSocket it names
         // and read the queue states from it, then fetch the session it ends with.
         .route("/api/game/v2/matchmakingservice/ticket/player/{id}", get(matchmaking_ticket))
+        .route("/api/game/v2/matchmaking/custom/keys", post(create_custom_match_key))
+        .route("/fortnite/api/game/v2/matchmaking/custom/keys", post(create_custom_match_key))
+        .route("/api/game/v2/matchmaking/custom/keys/{key}", delete(revoke_custom_match_key))
+        .route("/fortnite/api/game/v2/matchmaking/custom/keys/{key}", delete(revoke_custom_match_key))
+        .route("/api/game/v2/matchmaking/custom/keys/{key}/join", post(join_custom_match_key))
+        .route("/fortnite/api/game/v2/matchmaking/custom/keys/{key}/join", post(join_custom_match_key))
+        .route("/api/game/v2/matchmaking/bots", get(matchmaking_bots))
+        .route("/fortnite/api/game/v2/matchmaking/bots", get(matchmaking_bots))
+        .route("/api/game/v2/matchmaking/loadout", get(matchmaking_loadout))
+        .route("/fortnite/api/game/v2/matchmaking/loadout", get(matchmaking_loadout))
+        .route("/api/game/v2/match/complete", post(match_complete))
+        .route("/fortnite/api/game/v2/match/complete", post(match_complete))
         // The catalogue's offer documents, which the client asks for by id when a screen needs an
         // offer's title and price (`QueryOffersById`): the V-Bucks packs on the STORE tab.
-        .route("/catalog/api/shared/bulk/offers", get(bulk_offers))
+        .route("/catalog/api/shared/bulk/offers", get(bulk_offers).post(bulk_offers))
         // The price engine: the client sends the offers a screen shows and reads the prices back.
+        // Modern builds (28.01) hit `/api/shared/offers/price` directly on the priceengine host.
         .route("/priceengine/api/shared/offers/price", post(offer_prices))
+        .route("/api/shared/offers/price", post(offer_prices))
+        // Support-A-Creator code lookup in the Item Shop (`hitboyxx23`, etc.).
+        .route("/affiliate/api/public/affiliates/slug/{slug}", get(affiliate_by_slug))
+        .route("/api/public/affiliates/slug/{slug}", get(affiliate_by_slug))
         .route("/matchmaking", get(matchmaking_socket))
         .route("/api/matchmaking/session/{session_id}", get(session_by_id))
+        // The client's JoinSession step. Without it the join 404s after a successful
+        // `FindSessionById` and the queue ends without travelling, which reads in the client log as
+        // a matchmaking failure rather than a missing route. Joining returns the session it joined.
+        .route("/api/matchmaking/session/{session_id}/join", post(session_by_id).get(session_by_id))
         // The key the client asks for once it has the session (`QueryEncryptionKey`): its net connection to the match
         // server is encrypted with it.
         .route("/api/game/v2/matchmaking/account/{account}/session/{session_id}", get(session_encryption_key))
+        // The server-initialization token the client polls in `WaitBeforeTravel`. Without it the
+        // request answered 401 and the client failed with `FailedToAcquireServerInitializationState`
+        // after 30 s, then cancelled the match.
+        .route("/api/gamesession/v2/account/{account}/token/{session_id}", post(gamesession_token).get(gamesession_token))
         .route("/api/matchmaking/session/findPlayer/{id}", post(find_player).get(find_player_get))
         .route("/api/game/v2/world/info", get(world_info))
         .route("/api/game/v2/world/validate", get(world_validate))
         .route("/api/game/v2/enabled_features", get(enabled_features))
         .route("/api/version", get(version))
+        // Modern builds (Winterfest 2023, 28.01) ask where cloud content is served from before anything else, and ask again
+        // every few seconds until they are told.
+        .route("/launcher/api/public/distributionpoints", get(distribution_points))
+        // Epic Online Services, which a modern build signs in to beside the game's own account service (the helper sends its
+        // api.epicgames.dev requests here): its SDK settings, and its sign-in, which is the same grant as the account service's.
+        .route("/sdk/v1/default", get(eos_sdk_config))
+        .route("/sdk/v1/product/{product}", get(eos_sdk_config))
+        .route("/epic/oauth/v2/token", post(eos_oauth_token))
+        .route("/auth/v1/oauth/token", post(eos_auth_token))
+        .route("/epic/id/v2/sdk/accounts", get(eos_accounts))
+        // The login waiting room: no queue (204, as Epic answers when there is none). A body was read as an error and the
+        // login waited a minute and gave up.
+        .route("/waitingroom/api/waitingroom", get(waiting_room))
+        .route("/links/api/fn/mnemonic", post(links_bulk))
+        .route("/fortnite/api/discovery/accessToken/{branch}", get(discovery_token))
+        .route("/api/v2/discovery/surface/{surface}", post(discovery_surface))
+        .route("/api/v2/discovery/surface/{surface}/page", post(discovery_page))
+        .route("/api/v1/links/lock-status/{account}/check", post(links_lock_status))
+        .route("/api/v1/links/history/{account}/{mnemonic}", post(no_content).put(no_content).get(empty_object))
+        .route("/api/v1/assets/{app}/{branch}/{cl}", post(data_asset_directory))
+        .route("/links/api/fn/mnemonic/{mnemonic}", get(link_one))
+        .route("/links/api/fn/mnemonic/{mnemonic}/related", get(link_related))
+        // The content keys a modern build asks for at sign-in: none (a document that was not a list failed the login,
+        // "Failed to download asset keychain").
+        .route("/fortnite/api/storefront/v2/keychain", get(keychain))
+        .route("/fortnite/api/storefront/v2/gift/check_eligibility/recipient/{recipient}/offer/{offer}", get(gift_eligibility))
+        .route("/api/storefront/v2/gift/check_eligibility/recipient/{recipient}/offer/{offer}", get(gift_eligibility))
+        // Its "supervised settings" (KWS / parental): each setting asked for, in effect as the player prefers it.
+        .route("/v1/epic-settings/public/users/{account}/values", axum::routing::patch(epic_settings).get(epic_settings))
+        // The EULA check: a modern build is told there is nothing new to accept (204: a document opened its agreement screen and
+        // stopped the login there); older builds keep the agreement document they accept.
+        .route("/eulatracking/api/public/agreements/{key}/account/{account}", get(eula_check))
+        .route("/epic/oauth/v2/revoke", post(|| async { Json(json!({})) }))
+        .merge(native_content_build_routes())
         .route("/api/accesscontrol/status", get(access_control))
         .route("/api/epicdomains/ssodomains", get(sso_domains))
         .route("/api/public/agreements/{id}", get(agreements))
@@ -421,6 +562,7 @@ fn routes() -> Router<OgState> {
         // it in a browser pane.
         .route("/eula", get(eula_page))
         .route("/api/cloudstorage/system", get(cloud_storage_system))
+        .route("/api/cloudstorage/system/config", get(empty_object))
         .route("/api/cloudstorage/system/{id}", get(cloud_storage_system_file))
         .route("/api/cloudstorage/user/{id}", get(cloud_storage_user))
         .route("/api/cloudstorage/user/{id}/{file}", get(cloud_storage_user_file).put(cloud_storage_user_save).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)))
@@ -447,6 +589,68 @@ fn routes() -> Router<OgState> {
         .route("/api/public/light/status/{service}", get(light_status))
         .route("/api/public/light/bulk/status", get(light_status))
         .route("/api/status", get(light_status))
+        // The rest of what a modern build asks for, each taken from the server's own "no handler
+        // for" line rather than guessed. Every one of these was answering as the bare origin, which
+        // is a document where a different shape belongs - and that is exactly what the client
+        // reports as `cant_parse` and "not a JSON object literal".
+        .route("/api/v2/interactions/latest/Fortnite/{id}", get(interactions))
+        .route("/api/v2/interactions/aggregated/Fortnite/{id}", get(interactions))
+        .route("/socialban/api/public/v1/{id}", get(social_bans))
+        .route("/app_installation/status", get(count_zero))
+        .route("/v1/avatar/{namespace}/ids", get(avatar_ids))
+        .route("/party/api/v1/Fortnite/user/{id}/notifications/undelivered/count", get(undelivered_notifications))
+        .route("/statsproxy/api/statsv2/account/{id}", get(player_stats))
+        .route("/presence/api/v1/_/{id}/last-online", get(last_online))
+        .route("/party/api/v1/Fortnite/user/{id}", get(party_document))
+        .route("/party/api/v1/Fortnite/user/{id}/settings/privacy", get(party_privacy_settings))
+        .route("/party/api/v1/Fortnite/parties", post(party_v2_create))
+        .route("/party/api/v1/Fortnite/parties/{party_id}", get(party_v2_get).patch(party_v2_patch))
+        .route("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}/meta", patch(party_v2_member_meta).post(party_v2_member_meta))
+        .route("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}", delete(party_v2_leave))
+        .route("/party/api/v1/Fortnite/parties/{party_id}/invites/{account_id}", post(party_v2_invite))
+        .route("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}/conferences/connection", post(empty_object))
+        .route("/friends/api/v1/{id}/summary", get(friends_summary))
+        .route("/friends/api/v1/{id}/friends", get(friends_modern_list))
+        .route("/friends/api/v1/{id}/friends/{friend}", post(friends_public_add).delete(friends_public_remove))
+        .route("/v1/{id}/blocklist", get(empty_array))
+        .route("/region", get(region))
+        .route("/hotconfigs/v2/livefn.json", get(empty_object))
+        .route("/content-controls/{id}", get(content_controls))
+        .route("/content-controls/{id}/verify-pin", post(content_controls_pin).get(content_controls_pin))
+        .route("/api/content/v2/launch-data", get(empty_object))
+        .route(
+            "/api/v1/lfg/Fortnite/users/{id}/settings",
+            get(looking_for_group_settings).patch(update_looking_for_group_settings),
+        )
+        .route("/api/v1/lfg/Fortnite/tags", get(looking_for_group_players))
+        .route("/api/v1/games/fortnite/trackprogress/byAccountIds", get(ranked_progress_bulk).post(ranked_progress_bulk))
+        .route("/api/v1/games/fortnite/trackprogress/byAccountIds/{guid}", get(ranked_progress_bulk).post(ranked_progress_bulk))
+        .route("/api/v1/games/fortnite/trackprogress/{id}/byTrack/{guid}", get(ranked_progress_one).post(ranked_progress_one))
+        .route("/api/v1/games/fortnite/trackprogress/{id}", get(ranked_progress_account))
+        .route("/api/v1/games/fortnite/tracks/activeBy/{at}", get(active_ranked_tracks))
+        .route("/api/v1/games/fortnite/tracks/query", get(active_ranked_tracks).post(active_ranked_tracks))
+        .route("/api/v1/events/Fortnite/download/{id}", get(events_document))
+        .route("/api/v1/public/tags", get(social_tag_catalog))
+        .route("/api/v1/public/accounts", get(social_tags_for_accounts))
+        .route("/api/v1/public/accounts/{id}/tags", axum::routing::put(set_social_tags))
+        .route("/fortnite/api/game/v2/br-inventory/account/{id}", get(br_inventory))
+        .route("/fortnite/api/game/v2/subscriptions/{id}", get(subscriptions_status))
+        .route("/api/game/v2/subscriptions/{id}", get(subscriptions_status))
+        .route("/api/v1/fortnite-br/surfaces/{surface}/target", post(empty_object))
+        .route("/catalog/api/shared/namespace/fn/bulk/offers", get(bulk_offers).post(bulk_offers))
+        .route("/api/shared/namespace/fn/bulk/offers", get(bulk_offers).post(bulk_offers))
+        .route("/epic/oauth/v2/tokenInfo", post(eos_token_info))
+        .route("/telemetry/data/datarouter/api/v1/public/data", post(no_content))
+        .route("/api/v1/public/data/clients", post(empty_object))
+        .route("/profile/privacy_settings", axum::routing::put(no_content))
+        .route("/profile/play_region", axum::routing::put(no_content))
+        .route("/profile/languages", axum::routing::put(no_content))
+        .route("/content/api/pages/fortnite-game/spark-tracks", get(spark_tracks))
+        .route("/content/api/pages/fortnite-gamefortnite-game/spark-tracks", get(spark_tracks))
+        // The rating and sales-event badges the shop and the lobby draw. They are images, and the
+        // bare origin answered them with a news page, so the client had nothing to show.
+        .route("/gameRating/gameRating/{name}", get(badge_image))
+        .route("/salesEvent/salesEvent/{name}", get(badge_image))
         // DELETE on the origin is the party-leave call.
         .route("/", delete(leave_party))
 }
@@ -474,6 +678,13 @@ const SECRET_KEYS: &[&str] = &[
     "token",
     "access_token",
     "refresh_token",
+    "id_token",
+    "auth_token",
+    "auth_ticket",
+    "authticket",
+    "ticket",
+    "session_token",
+    "sessiontoken",
     "exchange_code",
     "authorization_code",
     "code",
@@ -498,7 +709,9 @@ fn redacted_preview(bytes: &[u8]) -> String {
         Err(_) => redact_form(&text),
     };
     let cleaned = cleaned.replace(['\r', '\n'], " ");
-    match cleaned.char_indices().nth(300) {
+    // `RETRORA_OG_BODY_CHARS` lengthens the preview, to read a new build's request bodies.
+    let limit = std::env::var("RETRORA_OG_BODY_CHARS").ok().and_then(|n| n.parse().ok()).unwrap_or(300);
+    match cleaned.char_indices().nth(limit) {
         Some((cut, _)) => format!("{}…", &cleaned[..cut]),
         None => cleaned,
     }
@@ -523,11 +736,28 @@ fn redact_json(value: &mut Value) {
 fn redact_form(text: &str) -> String {
     text.split('&')
         .map(|pair| match pair.split_once('=') {
-            Some((key, _)) if is_secret_key(key) => format!("{key}=<redacted>"),
+            Some((key, _)) if is_secret_key(&urldecode(key)) => format!("{key}=<redacted>"),
             _ => pair.to_string(),
         })
         .collect::<Vec<_>>()
         .join("&")
+}
+
+fn redacted_target(target: &str) -> String {
+    match target.split_once('?') {
+        Some((path, query)) => format!("{path}?{}", redact_form(query)),
+        None => target.to_owned(),
+    }
+}
+
+fn authorization_summary(value: &axum::http::HeaderValue) -> String {
+    let scheme = value.to_str().ok().and_then(|value| value.split_once(' ')).map(|(scheme, _)| scheme);
+    let label = match scheme {
+        Some(scheme) if scheme.eq_ignore_ascii_case("bearer") => "bearer",
+        Some(scheme) if scheme.eq_ignore_ascii_case("basic") => "basic",
+        _ => "unrecognized",
+    };
+    format!("{label}/{}", value.as_bytes().len())
 }
 
 async fn log_request(
@@ -536,7 +766,7 @@ async fn log_request(
     next: axum::middleware::Next,
 ) -> Response {
     let method = request.method().clone();
-    let uri = request.uri().to_string();
+    let uri = redacted_target(request.uri().path_and_query().map(|target| target.as_str()).unwrap_or("/"));
     note_client_version(request.headers().get(axum::http::header::USER_AGENT).and_then(|v| v.to_str().ok()));
     let content_type = request
         .headers()
@@ -549,11 +779,7 @@ async fn log_request(
     let auth = request
         .headers()
         .get("authorization")
-        .map(|v| {
-            let v = v.to_str().unwrap_or("");
-            let scheme = v.split(' ').next().unwrap_or("");
-            format!("{scheme}/{}", v.len())
-        })
+        .map(authorization_summary)
         .unwrap_or_else(|| "none".into());
     // Header names, with values for anything that is not a credential.
     //
@@ -659,18 +885,35 @@ async fn token(State(state): State<OgState>, request: Request) -> Response {
 
     match grant {
         "password" | "refresh_token" | "exchange_code" | "client_credentials" => {
+            // **A refresh or an exchange is for the account it was issued to** (2026-11-05). Both used to take `current`, whoever
+            // signed in to the server last: on the shared server a player whose game refreshed its token could be handed another
+            // player's account. The exchange code names its account; a refresh token is kept beside the access tokens.
+            let mut granted: Option<Session> = None;
             if grant == "exchange_code" {
                 let code = form.get("exchange_code").cloned().unwrap_or_default();
-                let mut codes = state.inner.codes.lock().unwrap();
-                if !codes.contains_key(&code) {
+                let owner = state.inner.codes.lock().unwrap().remove(&code);
+                // Single use (removed above), or a captured code could mint tokens forever.
+                let Some(owner) = owner else {
                     return problem(
                         StatusCode::BAD_REQUEST,
                         "errors.com.epicgames.common.authentication.token_request_failed",
                         "The exchange code is invalid or has expired.",
                     );
-                }
-                // Single use, or a captured code could mint tokens forever.
-                codes.remove(&code);
+                };
+                granted = state.inner.tokens.lock().unwrap().values().find(|s| s.player && s.account_id == owner).cloned();
+            }
+            if grant == "refresh_token" {
+                let refresh = form.get("refresh_token").cloned().unwrap_or_default();
+                granted = state.inner.refresh.lock().unwrap().get(&refresh).cloned();
+            }
+            // With real accounts, a refresh or exchange that names nobody this server knows is refused; a local server with no
+            // database has one player, who is `current`.
+            if granted.is_none() && matches!(grant, "refresh_token" | "exchange_code") && state.inner.db.is_some() {
+                return problem(
+                    StatusCode::BAD_REQUEST,
+                    "errors.com.epicgames.account.auth_token.invalid_refresh_token",
+                    "Sign in again.",
+                );
             }
 
             // A password grant is the start of a login cycle, and it is the only reliable
@@ -710,15 +953,21 @@ async fn token(State(state): State<OgState>, request: Request) -> Response {
                         );
                     }
                 }
+            } else if grant == "client_credentials" {
+                Session { player: false, ..Session::default() }
             } else {
-                state.inner.current.lock().unwrap().clone()
+                granted.unwrap_or_else(|| state.inner.current.lock().unwrap().clone())
             };
+            let mut session = session;
+            if grant == "refresh_token" && session.matchmaking_build.is_none() {
+                session.matchmaking_build = live_matchmaking_build(&state, &session.account_id);
+            }
 
             let access = new_token();
             let refresh = new_token();
             state.inner.tokens.lock().unwrap().insert(access.clone(), session.clone());
-            if let Ok(mut names) = who().lock() {
-                names.insert(access.clone(), session.display.clone());
+            if grant != "client_credentials" {
+                state.inner.refresh.lock().unwrap().insert(refresh.clone(), session.clone());
             }
             if grant == "client_credentials" {
                 // The game authenticating as itself, before any user exists.
@@ -783,12 +1032,56 @@ async fn verify(State(state): State<OgState>, request: Request) -> Response {
 }
 
 /// `GET /account/api/account/{id}`
+async fn account_by_display_name(State(state): State<OgState>, Path(name): Path<String>, request: Request) -> Response {
+    if let Err(response) = require_token(&state, &request) {
+        return response;
+    }
+    let Some(db) = state.inner.db.as_ref() else {
+        return problem(StatusCode::NOT_FOUND, "account", "That player could not be found.");
+    };
+    match crate::friends::target(db, &name) {
+        Ok(account) => {
+            let display = crate::db::game_name(db, account.id, "fortnite").ok().flatten().unwrap_or(account.username);
+            Json(json!({ "id": render_account_id(account.id), "displayName": display, "externalAuths": {} })).into_response()
+        }
+        Err(error) => problem(error.status, "account", &error.message),
+    }
+}
+
+/// `GET /account/api/public/account?accountId=..&accountId=..`: names for a list of accounts (up to 100). A modern build looks
+/// its own player up here, and its party member never finishes setting up without the answer ("does not have UserInfo").
+async fn accounts_by_id(State(state): State<OgState>, request: Request) -> Response {
+    if let Err(response) = require_token(&state, &request) {
+        return response;
+    }
+    let query = request.uri().query().unwrap_or("");
+    // Account ids are hex, so nothing in them is percent-encoded.
+    let ids: Vec<String> = query.split('&').filter_map(|pair| pair.strip_prefix("accountId=")).map(String::from).take(100).collect();
+    let caller = state.session_for(request.headers());
+    let own = caller.account_id.clone();
+    let found: Vec<Value> = ids
+        .iter()
+        .filter_map(|id| {
+            let display = if id.eq_ignore_ascii_case(&own) {
+                caller.display.clone()
+            } else {
+                let db = state.inner.db.as_ref()?;
+                let row = parse_account_id(id)?;
+                let account = crate::db::account_by_id(db, row).ok()??;
+                crate::db::game_name(db, row, "fortnite").ok().flatten().unwrap_or(account.username)
+            };
+            Some(json!({ "id": id, "displayName": display, "externalAuths": {} }))
+        })
+        .collect();
+    Json(found).into_response()
+}
+
 async fn account(State(state): State<OgState>, request: Request) -> Response {
     if let Err(response) = require_token(&state, &request) {
         return response;
     }
-    let display = display_name(&state);
-    let id = state.account_id();
+    let caller = state.session_for(request.headers());
+    let (display, id) = (caller.display.clone(), caller.account_id.clone());
     Json(json!({
         "id": id,
         "displayName": display,
@@ -798,12 +1091,15 @@ async fn account(State(state): State<OgState>, request: Request) -> Response {
         "lastName": "",
         "preferredLanguage": "en",
         "canUpdateDisplayName": false,
+        "tfaEnabled": true,
         "emailVerified": true,
         "minorExpected": false,
         "minorVerified": false,
         "headless": false,
         "country": "US",
-        "ageGroup": "UNKNOWN",
+        // A modern build treats an account of unknown age as a child's ("cabined": no chat, no voice, limited modes).
+        "ageGroup": "ADULT",
+        "cabinedMode": false,
         "telemetryAlpha": false,
         "telemetryBeta": false,
         "telemetryEnabled": false,
@@ -811,6 +1107,16 @@ async fn account(State(state): State<OgState>, request: Request) -> Response {
         "userId": id,
     }))
     .into_response()
+}
+
+async fn account_portal_security() -> Response {
+    let target = retrora_portal_security_url();
+    let escaped = target.replace('&', "&amp;");
+    let body = format!(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url={escaped}\"><title>Retrora account security</title><style>body{{margin:0;background:#000;color:#e9ebf5;font:16px Segoe UI,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center;padding:24px}}</style></head><body><div><h1>Retrora two-factor</h1><p>Link Discord and turn on two-factor in your Retrora account settings.</p><p><a href=\"{escaped}\" style=\"color:#5a7bff\">Open account security</a></p></div><script>location.replace({});</script></body></html>",
+        serde_json::to_string(&target).unwrap_or_else(|_| "\"https://retrora.org/portal/?settings=security\"".into())
+    );
+    ([(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
 }
 
 /// The profiles returned when a query names none.
@@ -828,20 +1134,102 @@ const DEFAULT_PROFILES: &[&str] = &["campaign", "common_core", "athena", "profil
 /// The one match Retrora offers: ids are fixed because there is one local server.
 const MATCH_ID: &str = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
 const SESSION_ID: &str = "9f8e7d6c5b4a39281706f5e4d3c2b1a0";
+const MATCH_SESSION_KEY: &str = "RETRORA0000000000000000000000000";
+const MATCH_INITIALIZATION_LIFETIME: i64 = 120;
 
 /// The AES-256 key (base64) handed to the client for its connection to the match server.
 pub(crate) const SESSION_ENCRYPTION_KEY: &str = "AOJEv8uuzXZRxL3AhJkWVSeoZ2U1hA6/g5MX5vyQrfs=";
 
 /// `GET /api/game/v2/matchmaking/account/{account}/session/{session}`: the connection key for a session.
 async fn session_encryption_key(State(state): State<OgState>, Path((account, session_id)): Path<(String, String)>, request: Request) -> Response {
-    if let Err(response) = require_token(&state, &request) {
+    if let Err(response) = require_match_account(&state, &request, &account) {
+        return response;
+    }
+    if windows_2801_shared_headers(request.headers()) {
+        return native_2801_shared_unavailable();
+    }
+    if let Err(response) = require_public_rac(&state, &request) {
         return response;
     }
     Json(json!({ "accountId": account, "sessionId": session_id, "key": SESSION_ENCRYPTION_KEY })).into_response()
 }
 
-/// The numeric build id the last matchmaking ticket named (`0` until one has).
-static BUCKET_BUILD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+/// `POST /api/gamesession/v2/account/{account}/token/{session_id}` — the server-initialization token
+/// the client polls while it waits before travel.
+///
+/// `MatchmakingV2Fork_ServerInit` sits in `WaitBeforeTravel` and polls this until it answers. With no
+/// handler the request fell through to the bare origin and answered `401`, and after 30 s the client
+/// gave up with `FailedToAcquireServerInitializationState` / `InitializationFailed`, cancelled the
+/// content beacon and never travelled. Measured on a real 28.01 run (2026-11-27): ticket `200`,
+/// `/matchmaking` `101`, session `200`, join `200`, beacon answering, then this route `401`.
+async fn gamesession_token(State(state): State<OgState>, Path((account, session_id)): Path<(String, String)>, request: Request) -> Response {
+    if let Err(response) = require_match_account(&state, &request, &account) {
+        return response;
+    }
+    if windows_2801_shared_headers(request.headers()) {
+        return native_2801_shared_unavailable();
+    }
+    if let Err(response) = require_public_rac(&state, &request) {
+        return response;
+    }
+    let session_key = request
+        .uri()
+        .query()
+        .unwrap_or_default()
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("sessionKey="))
+        .unwrap_or_default();
+    if session_id != SESSION_ID || (!session_key.is_empty() && session_key != MATCH_SESSION_KEY) {
+        return problem(StatusCode::NOT_FOUND, "errors.com.epicgames.fortnite.matchmaking.session_not_found", "The match session is no longer available.");
+    }
+    let token = {
+        let access = bearer(&request).unwrap_or_default();
+        let mut sessions = state.inner.tokens.lock().unwrap();
+        if state.inner.db.is_some() && sessions.get(&access).is_some_and(|session| session.matchmaking_build.is_none()) {
+            if let Some(build) = queued_matchmaking_build(&sessions, &access, true) {
+                if let Some(session) = sessions.get_mut(&access) {
+                    session.matchmaking_build = Some(build);
+                }
+            }
+        }
+        let Some(session) = sessions.get_mut(&access) else {
+            return problem(StatusCode::UNAUTHORIZED, "errors.com.epicgames.common.authentication.token_verification_failed", "The access token is invalid.");
+        };
+        if release_major_from_headers(request.headers()) == Some(28)
+            && session.matchmaking_build.as_ref().and_then(|build| build.release_major) != Some(28)
+        {
+            return problem(StatusCode::CONFLICT, "errors.com.epicgames.fortnite.matchmaking.not_queued", "Queue for a 28.01 match before starting the session.");
+        }
+        if state.inner.db.is_some()
+            && std::env::var("RETRORA_EMBEDDED_OFFLINE").as_deref() != Ok("1")
+            && windows_2801_store_request(request.headers())
+            && session.matchmaking_build.as_ref().and_then(|build| build.client_cl)
+                .is_some_and(|cl| cl != 30313795)
+        {
+            return problem(
+                StatusCode::CONFLICT,
+                "errors.com.epicgames.fortnite.matchmaking.build_mismatch",
+                "This matchmaking ticket belongs to a different game version. Queue again from the current lobby.",
+            );
+        }
+        let issued_at = now();
+        if session.match_initialization.as_ref().is_none_or(|ticket| ticket.expires_at <= issued_at) {
+            session.match_initialization = Some(MatchInitialization {
+                token: format!("match-init-{}", new_token()),
+                expires_at: issued_at + MATCH_INITIALIZATION_LIFETIME,
+            });
+        }
+        session.match_initialization.as_ref().unwrap().token.clone()
+    };
+    ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(json!({
+        "accountId": account,
+        "sessionId": session_id,
+        "sessionKey": session_key,
+        "token": token,
+        "state": "Ready",
+    })))
+    .into_response()
+}
 
 /// The port of the plain-HTTP early-build/WebSocket listener, which the matchmaking socket uses.
 fn early_http_port() -> u16 {
@@ -849,6 +1237,13 @@ fn early_http_port() -> u16 {
 }
 
 /// The region of a matchmaking bucket (`858118782:0:EU:2`, the third field).
+const WINTERFEST_NATIVE_BUCKET_BUILD: &str = "29883529";
+const TRAVIS_SCOTT_TEMPLATE: &str = "AthenaCharacter:CID_703_Athena_Commando_M_Cyclone";
+const WINDOWS_2801_DEV_STYLES: &[crate::mcp::DevStyle] = &[
+    crate::mcp::DevStyle { template: TRAVIS_SCOTT_TEMPLATE, channel: "Parts", options: &["Stage1", "Stage2"] },
+    crate::mcp::DevStyle { template: "AthenaCharacter:CID_028_Athena_Commando_F", channel: "Material", options: &["Mat1", "Mat2"] },
+];
+
 fn region_of_bucket(bucket: &str) -> Option<&str> {
     bucket.split(':').nth(2).filter(|r| !r.is_empty())
 }
@@ -856,8 +1251,545 @@ fn region_of_bucket(bucket: &str) -> Option<&str> {
 /// The regions that have a game server: `RETRORA_REGIONS` (comma separated), else Europe only. The client's "Auto" is steered to
 /// `EU` by the in-game helper, so a request for any other region is one the player picked by hand.
 fn region_served(region: &str) -> bool {
-    let served = std::env::var("RETRORA_REGIONS").unwrap_or_else(|_| "EU".to_string());
-    served.split(',').any(|r| r.trim().eq_ignore_ascii_case(region))
+    if std::env::var("RETRORA_EMBEDDED_OFFLINE").as_deref() == Ok("1") {
+        return true;
+    }
+    configured_regions().iter().any(|configured| configured.eq_ignore_ascii_case(region))
+}
+
+fn configured_regions() -> Vec<String> {
+    let configured = std::env::var("RETRORA_REGIONS").unwrap_or_else(|_| "EU".to_owned());
+    parse_regions(&configured)
+}
+
+fn parse_regions(configured: &str) -> Vec<String> {
+    let mut regions = Vec::new();
+    for region in configured.split(',').map(str::trim) {
+        if region.eq_ignore_ascii_case("auto") {
+            continue;
+        }
+        let region = if region.eq_ignore_ascii_case("europe") { "EU" } else { region };
+        if (1..64).contains(&region.len()) && region.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
+            let region = region.to_ascii_uppercase();
+            if !regions.contains(&region) {
+                regions.push(region);
+            }
+        }
+    }
+    if regions.is_empty() {
+        regions.push("EU".to_owned());
+    }
+    regions
+}
+
+fn single_online_region() -> Option<String> {
+    if std::env::var("RETRORA_EMBEDDED_OFFLINE").as_deref() == Ok("1") {
+        return None;
+    }
+    let mut regions = configured_regions();
+    (regions.len() == 1).then(|| regions.remove(0))
+}
+
+/// `GET /api/game/v2/matchmaking/bots` — returns the server-computed bot fill roster for a match.
+/// On an online VPS (`mixed_bot_tiers() == true`), always fills remaining slots to 100 using Mixed.
+/// On a local/offline/private server, honors the player's `bots.json` difficulty.
+async fn matchmaking_bots(request: Request) -> Response {
+    let query = request.uri().query().unwrap_or_default();
+    let humans = query
+        .split('&')
+        .find_map(|p| p.strip_prefix("humans="))
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(1);
+    let requested = query.split('&').find_map(|p| p.strip_prefix("mode="));
+    let online = if crate::gameplay::mixed_bot_tiers() {
+        true
+    } else {
+        requested.map(|v| v.eq_ignore_ascii_case("online")).unwrap_or(false)
+    };
+    let seed = query
+        .split('&')
+        .find_map(|p| p.strip_prefix("seed="))
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(1)
+        });
+    let local_settings = crate::gameplay::bots();
+    let boss_diff = query
+        .split('&')
+        .find_map(|p| p.strip_prefix("boss="))
+        .and_then(crate::gameplay::BossDifficulty::from_word)
+        .unwrap_or_else(crate::gameplay::boss_difficulty);
+    Json(crate::bots::build_bot_roster(humans, online, local_settings, boss_diff, seed)).into_response()
+}
+
+/// `GET /api/game/v2/matchmaking/loadout` — returns the signed-in player's equipped Chapter 5
+/// locker loadout (`character`, `backpack`, `pickaxe`, `glider`, `contrail`) plus dev-locker status,
+/// so the 28.01 in-game helper applies the exact skin, back bling, and pickaxe equipped in the Locker.
+async fn matchmaking_loadout(State(state): State<OgState>, request: Request) -> Response {
+    let session = state.session_for(request.headers());
+    let row = parse_account_id(&session.account_id);
+    let dev_locker = row
+        .zip(state.inner.db.as_ref())
+        .is_some_and(|(id, db)| crate::cosmetics::has_dev_locker(db, id))
+        || (state.inner.db.is_none() && session.display.eq_ignore_ascii_case("hitboyxx23"));
+    let loadout = state.inner.mcp.equipped_loadout(&session.account_id);
+    Json(json!({
+        "accountId": session.account_id,
+        "displayName": session.display,
+        "devLocker": dev_locker,
+        "itemCount": loadout.item_count,
+        "character": loadout.character,
+        "backpack": loadout.backpack,
+        "pickaxe": loadout.pickaxe,
+        "glider": loadout.glider,
+        "contrail": loadout.contrail,
+        "emotes": loadout.emotes,
+    }))
+    .into_response()
+}
+
+/// `POST /api/game/v2/match/complete` — records a completed 28.01/modern match for the signed-in player,
+/// crediting daily quest progress (`credit_web_daily_progress`) and earned-in-matches V-Bucks
+/// (`+50` per elimination, `+300` for a Victory Royale) idempotently per `matchId`.
+async fn match_complete(State(state): State<OgState>, request: Request) -> Response {
+    let session = match require_session(&state, &request) {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    if !session.player {
+        return problem(
+            StatusCode::FORBIDDEN,
+            "errors.com.epicgames.common.missing_permission",
+            "Only a signed-in player session can record match rewards.",
+        );
+    }
+    let body = match axum::body::to_bytes(request.into_body(), 16 * 1024).await {
+        Ok(bytes) => bytes,
+        Err(_) => return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.common.invalid_request", "Invalid body."),
+    };
+    let payload: Value = match serde_json::from_slice(&body) {
+        Ok(val) => val,
+        Err(_) => return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.common.invalid_request", "Expected JSON body."),
+    };
+    let match_id = payload["matchId"].as_str().unwrap_or("").trim();
+    if match_id.len() < 4
+        || match_id.len() > 64
+        || !match_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "errors.com.epicgames.common.invalid_request",
+            "A valid matchId (4..=64 ASCII alphanumeric/-/_) is required.",
+        );
+    }
+    let total_players = payload["totalPlayers"].as_u64().unwrap_or(100).clamp(1, 100) as u32;
+    let place = payload["place"].as_u64().unwrap_or(total_players as u64).clamp(1, total_players as u64) as u32;
+    let eliminations = payload["eliminations"].as_u64().unwrap_or(0).min(99) as u32;
+    let victory = place == 1 && total_players >= 2;
+    let outlived = total_players.saturating_sub(place) as i64;
+
+    let Some(db) = state.inner.db.as_ref() else {
+        return Json(json!({
+            "matchId": match_id,
+            "recorded": false,
+            "eliminations": eliminations,
+            "place": place,
+            "totalPlayers": total_players,
+            "victory": victory,
+            "vbucksAwarded": 0,
+            "dailiesCredited": false,
+        }))
+        .into_response();
+    };
+    let account_id_num = u64::from_str_radix(session.account_id.trim(), 16).ok().map(|n| n as i64);
+    let account = account_id_num
+        .and_then(|id| crate::db::account_by_id(db, id).ok().flatten())
+        .or_else(|| crate::db::account_by_name(db, &session.display).ok().flatten());
+    let Some(account) = account else {
+        return Json(json!({
+            "matchId": match_id,
+            "recorded": false,
+            "eliminations": eliminations,
+            "place": place,
+            "totalPlayers": total_players,
+            "victory": victory,
+            "vbucksAwarded": 0,
+            "dailiesCredited": false,
+        }))
+        .into_response();
+    };
+
+    let mut counts: Vec<(&'static str, i64)> = vec![
+        ("complete_athena", 1),
+        ("outlive_athena", outlived),
+        ("outlive_athena_solo", outlived),
+    ];
+    if place <= 25 {
+        counts.push(("complete_athena_solo_top", 1));
+    }
+    if eliminations > 0 {
+        counts.push(("killingblow_athena_player", eliminations as i64));
+    }
+    let timestamp = iso8601(now());
+    let dailies_credited = crate::mcp::credit_web_daily_progress(
+        db,
+        account.id,
+        &format!("match:{match_id}"),
+        &counts,
+        &timestamp,
+    )
+    .unwrap_or(false);
+
+    let rewards_sum = |db: &crate::db::Db, aid: i64| -> i64 {
+        db.lock()
+            .ok()
+            .and_then(|c| {
+                c.query_row(
+                    "SELECT COALESCE(SUM(amount), 0) FROM vbucks_rewards WHERE account_id = ?1",
+                    [aid],
+                    |row| row.get::<_, i64>(0),
+                )
+                .ok()
+            })
+            .unwrap_or(0)
+    };
+    let rewards_before = rewards_sum(db, account.id);
+    let mut last_balance: Option<i64> = None;
+    for i in 1..=eliminations {
+        if let Ok(Some(bal)) = crate::api::reward_vbucks(
+            db,
+            &account,
+            crate::gameplay::MatchReward::Elimination,
+            &format!("{match_id}:elim:{i}"),
+        ) {
+            last_balance = Some(bal);
+        }
+    }
+    if victory {
+        if let Ok(Some(bal)) = crate::api::reward_vbucks(
+            db,
+            &account,
+            crate::gameplay::MatchReward::Victory,
+            &format!("{match_id}:win"),
+        ) {
+            last_balance = Some(bal);
+        }
+    }
+    let awarded = (rewards_sum(db, account.id) - rewards_before).max(0);
+    println!(
+        "[match:28.01] {} finished match {} (#{} / {}, {} elims, victory={}, dailies={}, +{} vbucks)",
+        account.username, match_id, place, total_players, eliminations, victory, dailies_credited, awarded
+    );
+    Json(json!({
+        "matchId": match_id,
+        "recorded": true,
+        "eliminations": eliminations,
+        "place": place,
+        "totalPlayers": total_players,
+        "victory": victory,
+        "vbucksAwarded": awarded,
+        "balance": last_balance,
+        "dailiesCredited": dailies_credited,
+    }))
+    .into_response()
+}
+
+fn native_2801_helios_peers(peers: Vec<crate::native_2801_room::Peer>) -> Value {
+    json!(peers.into_iter().map(|peer| json!({
+        "id": peer.id,
+        "name": peer.name,
+        "x": peer.pos[0],
+        "y": peer.pos[1],
+        "z": peer.pos[2],
+        "yaw": peer.yaw,
+    })).collect::<Vec<_>>())
+}
+
+/// The VPS bot match as one player sees it. Bot entries use `bot`, not `id`: older helpers read every `id` after `others` as a
+/// human player.
+fn native_2801_helios_bot_feed(feed: crate::native_2801_room::BotFeed) -> Value {
+    let storm = feed.storm;
+    let mut body = json!({
+        "match": feed.match_id,
+        "alive": feed.others_alive,
+        "total": feed.total,
+        "damage": feed.damage,
+        "shots": feed.shots,
+        "kills": feed.kills,
+        "bossKills": feed.boss_kills,
+        "roster": {
+            "easy": feed.roster[0],
+            "normal": feed.roster[1],
+            "normal_pro": feed.roster[2],
+            "hard": feed.roster[3],
+            "fnc_pro": feed.roster[4],
+        },
+        "near": feed.near.into_iter().map(|bot| json!({
+            "bot": bot.id,
+            "name": bot.name,
+            "tier": bot.tier.word(),
+            "boss": bot.boss_poi,
+            "x": bot.pos[0],
+            "y": bot.pos[1],
+            "z": bot.pos[2],
+            "yaw": bot.yaw,
+            "health": bot.health,
+            "shield": bot.shield,
+            "air": bot.airborne,
+        })).collect::<Vec<_>>(),
+    });
+    if let Some(s) = storm {
+        body.as_object_mut().expect("bot feed body is an object").insert(
+            "storm".into(),
+            json!({
+                "stormX": s.center[0],
+                "stormY": s.center[1],
+                "stormRadius": s.radius,
+                "stormNextX": s.next_center[0],
+                "stormNextY": s.next_center[1],
+                "stormNextRadius": s.next_radius,
+                "stormPhase": s.phase,
+                "stormShrinking": s.shrinking,
+                "stormSecondsLeft": s.seconds_left,
+                "stormDps": s.damage,
+            }),
+        );
+    }
+    body
+}
+
+fn native_2801_helios_update(update: crate::native_2801_room::Update) -> serde_json::Map<String, Value> {
+    let mut body = serde_json::Map::new();
+    body.insert("others".into(), native_2801_helios_peers(update.others));
+    body.insert("botHost".into(), json!(if update.bots.is_some() { "vps" } else { "local" }));
+    body.insert("vpsBots".into(), update.bots.map(native_2801_helios_bot_feed).unwrap_or(Value::Null));
+    body
+}
+
+async fn native_2801_helios_join(State(state): State<OgState>, request: Request) -> Response {
+    let session = match require_session(&state, &request) {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    if let Err(response) = require_public_rac(&state, &request) {
+        return response;
+    }
+    let host_bots = !crate::gameplay::local_bot_host();
+    match crate::native_2801_room::join(&session.account_id, &session.display, host_bots) {
+        Ok((you, spawn, update)) => {
+            let mut body = native_2801_helios_update(update);
+            body.insert("you".into(), json!(you));
+            body.insert("spawn".into(), json!(spawn));
+            Json(Value::Object(body)).into_response()
+        }
+        Err(reason) => problem(StatusCode::SERVICE_UNAVAILABLE, "errors.com.retrora.matchmaking.helios_unavailable", &reason),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct HeliosPose {
+    x: f32,
+    y: f32,
+    z: f32,
+    yaw: f32,
+    #[serde(default = "helios_pose_alive")]
+    alive: bool,
+    #[serde(default)]
+    hits: Vec<HeliosHit>,
+}
+
+#[derive(serde::Deserialize)]
+struct HeliosHit {
+    bot: u32,
+    damage: f32,
+}
+
+fn helios_pose_alive() -> bool {
+    true
+}
+
+async fn native_2801_helios_pose(State(state): State<OgState>, request: Request) -> Response {
+    let session = match require_session(&state, &request) {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    if crate::rac::public_required(state.inner.db.is_some(), state.inner.rac_enforce)
+        && (!crate::rac::account_ready(&state.inner.rac_sessions, &session.account_id)
+            || state.inner.db.as_ref().is_some_and(|db| crate::rac::public_play_blocked(db, &session.account_id)))
+    {
+        if state.inner.db.as_ref().is_some_and(|db| crate::rac::public_play_blocked(db, &session.account_id)) {
+            return problem(
+                StatusCode::FORBIDDEN,
+                "errors.com.retrora.rac.restricted",
+                "RAC has restricted public online play for this account.",
+            );
+        }
+        return rac_required_response();
+    }
+    let body = match axum::body::to_bytes(request.into_body(), 4096).await {
+        Ok(body) => body,
+        Err(_) => return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.common.invalid_payload", "The pose body is missing."),
+    };
+    let pose: HeliosPose = match serde_json::from_slice(&body) {
+        Ok(pose) => pose,
+        Err(_) => return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.common.invalid_payload", "The pose body is invalid."),
+    };
+    let hits: Vec<(u32, f32)> = pose.hits.iter().map(|hit| (hit.bot, hit.damage)).collect();
+    match crate::native_2801_room::pose(&session.account_id, [pose.x, pose.y, pose.z], pose.yaw, pose.alive, &hits) {
+        Ok(update) => Json(Value::Object(native_2801_helios_update(update))).into_response(),
+        Err(reason) => problem(StatusCode::CONFLICT, "errors.com.retrora.matchmaking.helios_not_joined", &reason),
+    }
+}
+
+async fn native_2801_helios_leave(State(state): State<OgState>, request: Request) -> Response {
+    let session = match require_session(&state, &request) {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    crate::native_2801_room::leave(&session.account_id);
+    Json(json!({ "left": true })).into_response()
+}
+
+fn rac_required_response() -> Response {
+    problem(
+        StatusCode::FORBIDDEN,
+        "errors.com.retrora.rac.required",
+        "Public online play needs RAC (Retrora Anti-Cheat) running and verified for this account.",
+    )
+}
+
+fn require_public_rac(state: &OgState, request: &Request) -> Result<(), Response> {
+    if !crate::rac::public_required(state.inner.db.is_some(), state.inner.rac_enforce) {
+        return Ok(());
+    }
+    let session = require_session(state, request)?;
+    if crate::rac::account_ready(&state.inner.rac_sessions, &session.account_id)
+        && !state.inner.db.as_ref().is_some_and(|db| crate::rac::public_play_blocked(db, &session.account_id))
+    {
+        Ok(())
+    } else if state.inner.db.as_ref().is_some_and(|db| crate::rac::public_play_blocked(db, &session.account_id)) {
+        Err(problem(
+            StatusCode::FORBIDDEN,
+            "errors.com.retrora.rac.restricted",
+            "RAC has restricted public online play for this account.",
+        ))
+    } else {
+        Err(rac_required_response())
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct RacSessionBody {
+    ticket: String,
+}
+
+async fn rac_session(State(state): State<OgState>, request: Request) -> Response {
+    let session = match require_session(&state, &request) {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    let body = match axum::body::to_bytes(request.into_body(), 4096).await {
+        Ok(body) => body,
+        Err(_) => return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.common.invalid_payload", "The RAC ticket is missing."),
+    };
+    let parsed: RacSessionBody = match serde_json::from_slice(&body) {
+        Ok(parsed) => parsed,
+        Err(_) => return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.common.invalid_payload", "The RAC ticket is invalid."),
+    };
+    if state.inner.db.as_ref().is_some_and(|db| crate::rac::public_play_blocked(db, &session.account_id)) {
+        return problem(
+            StatusCode::FORBIDDEN,
+            "errors.com.retrora.rac.restricted",
+            "RAC has restricted public online play for this account.",
+        );
+    }
+    match crate::rac::bind(
+        &state.inner.rac_sessions,
+        &state.inner.rac_challenges,
+        state.inner.rac_key.as_deref(),
+        &session.account_id,
+        &parsed.ticket,
+    ) {
+        Ok(expiry) => Json(json!({ "ready": true, "expiresAt": expiry })).into_response(),
+        Err("outdated") => problem(StatusCode::CONFLICT, "errors.com.retrora.rac.update_required", "Update Retrora Anti-Cheat, then try online play again."),
+        Err("unconfigured") => rac_not_configured_response(),
+        Err(_) => rac_required_response(),
+    }
+}
+
+fn rac_not_configured_response() -> Response {
+    problem(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "errors.com.retrora.rac.not_configured",
+        "Retrora Anti-Cheat is not configured on this server yet.",
+    )
+}
+
+async fn rac_challenge(State(state): State<OgState>, request: Request) -> Response {
+    let session = match require_session(&state, &request) {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    if state.inner.rac_key.is_none() {
+        return rac_not_configured_response();
+    }
+    let nonce = crate::rac::issue_challenge(&state.inner.rac_challenges, &session.account_id);
+    Json(json!({ "nonce": nonce, "expiresIn": retrora_rac::TICKET_TTL_SECS })).into_response()
+}
+
+/// Read-only operator preflight. A configured address is not gameplay authority.
+async fn native_2801_shared_status(State(state): State<OgState>, headers: HeaderMap) -> Response {
+    if !windows_2801_store_request(&headers)
+        || std::env::var("RETRORA_EMBEDDED_OFFLINE").as_deref() == Ok("1")
+    {
+        return problem(StatusCode::NOT_FOUND, "errors.com.retrora.matchmaking.status_unavailable", "This status is for native Windows 28.01 EU.");
+    }
+    let endpoint_configured = state.inner.winterfest_endpoint.is_some();
+    (
+        [("cache-control", "no-store")],
+        Json(json!({
+            "version": "28.01",
+            "buildChangelist": 30313795,
+            "region": "EU",
+            "sharedMatchReady": false,
+            "endpointConfigured": endpoint_configured,
+            "reason": if endpoint_configured { "gameplay_authority_unverified" } else { "game_and_beacon_endpoint_missing" },
+        }))
+    ).into_response()
+}
+
+fn windows_2801_shared_required(agent: Option<&str>, mode: Option<&str>) -> bool {
+    if mode != Some("shared-required") {
+        return false;
+    }
+    let mut fields = agent.unwrap_or_default().split_whitespace();
+    fields.next() == Some("Fortnite/++Fortnite+Release-28.01-CL-30313795")
+        && fields.next().is_some_and(|platform| platform.starts_with("Windows/"))
+}
+
+fn windows_2801_shared_headers(headers: &HeaderMap) -> bool {
+    let agent = headers.get(axum::http::header::USER_AGENT).and_then(|value| value.to_str().ok());
+    let mode = headers.get("x-retrora-match-mode").and_then(|value| value.to_str().ok());
+    windows_2801_shared_required(agent, mode)
+}
+
+fn native_2801_shared_unavailable() -> Response {
+    // Configured ports cannot attest that a shared game admits and syncs its players.
+    // Until the provider can prove that, do not emit a ticket, address, or ready token.
+    let mut response = problem(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "errors.com.epicgames.fortnite.matchmaking.winterfest_shared_unavailable",
+        "Shared EU matches are not available for this build.",
+    );
+    response.headers_mut().insert(
+        axum::http::HeaderName::from_static("x-retrora-match-readiness"),
+        axum::http::HeaderValue::from_static("unavailable"),
+    );
+    response.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    response
 }
 
 /// `GET .../matchmakingservice/ticket/player/{id}` — the client asking to be queued.
@@ -869,9 +1801,27 @@ async fn matchmaking_ticket(State(state): State<OgState>, Path(id): Path<String>
     if let Err(response) = require_token(&state, &request) {
         return response;
     }
+    let agent = request.headers().get(axum::http::header::USER_AGENT).and_then(|value| value.to_str().ok());
+    if windows_2801_shared_headers(request.headers()) {
+        return native_2801_shared_unavailable();
+    }
+    if let Err(response) = require_public_rac(&state, &request) {
+        return response;
+    }
     // The region the player picked in Settings (saved with their settings). The game's own region code ignores that option and the helper
     // steers "Auto" to Europe, so the bucket alone would let a player who chose North America in.
-    if let Some(region) = stored_region_choice(&id).filter(|r| !region_served(r)) {
+    let saved_region = stored_region_choice(&id);
+    let single_region = single_online_region();
+    let unavailable_saved_region = saved_region.as_deref().filter(|region| !region_served(region));
+    let decoded = request.uri().query().unwrap_or_default().replace("%3A", ":").replace("%3a", ":");
+    let bucket = decoded.split('&').find_map(|part| part.strip_prefix("bucketId="));
+    let build_id = bucket.and_then(|bucket| bucket.split(':').next())
+        .filter(|id| !id.is_empty() && id.len() <= 20 && id.bytes().all(|byte| byte.is_ascii_digit()))
+        .unwrap_or("0");
+    let release_major = release_major_from_headers(request.headers())
+        .or_else(|| (build_id == WINTERFEST_NATIVE_BUCKET_BUILD).then_some(28));
+    let winterfest_single_region = release_major == Some(28) && single_region.is_some();
+    if let Some(region) = unavailable_saved_region.filter(|_| single_region.is_none()) {
         tracing::info!("[fortnite] matchmaking refused: the player's saved region {region} has no server");
         return problem(
             StatusCode::BAD_REQUEST,
@@ -879,26 +1829,108 @@ async fn matchmaking_ticket(State(state): State<OgState>, Path(id): Path<String>
             "Retrora only has a Europe server right now. Set your matchmaking region to Auto or Europe in Settings to play.",
         );
     }
-    // The request names the build's numeric id in its bucket (`bucketId=858118782:0:NA:2`); the session the client is
-    // later given must carry the same number as its `buildUniqueId`, or the client rejects it ("invalid build id").
-    if let Some(query) = request.uri().query() {
-        let decoded = query.replace("%3A", ":").replace("%3a", ":");
-        if let Some(bucket) = decoded.split('&').find_map(|kv| kv.strip_prefix("bucketId=")) {
-            if let Some(region) = region_of_bucket(bucket).filter(|r| !region_served(r)) {
-                tracing::info!("[fortnite] matchmaking refused: region {region} has no server (served: EU)");
-                return problem(
-                    StatusCode::BAD_REQUEST,
-                    "errors.com.epicgames.fortnite.matchmaking.region_unavailable",
-                    "Retrora only has a Europe server right now. Set your matchmaking region to Auto or Europe in Settings to play.",
-                );
+    if let Some(region) = bucket.and_then(region_of_bucket).filter(|region| !winterfest_single_region && !region_served(region)) {
+        tracing::info!("[fortnite] matchmaking refused: region {region} has no server (served: EU)");
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "errors.com.epicgames.fortnite.matchmaking.region_unavailable",
+            "Retrora only has a Europe server right now. Set your matchmaking region to Auto or Europe in Settings to play.",
+        );
+    }
+    let requested_playlist = bucket.and_then(|bucket| bucket.split(':').nth(3));
+    let custom_match = requested_playlist.and_then(open_custom_key);
+    if custom_match.is_some() {
+        let windows_2801 = release_major == Some(28) && agent.is_some_and(|agent| agent.contains("Windows"));
+        if !windows_2801 {
+            return problem(
+                StatusCode::BAD_REQUEST,
+                "errors.com.epicgames.fortnite.matchmaking.build_unavailable",
+                "This custom match is only open on Windows 28.01.",
+            );
+        }
+        if bucket.and_then(region_of_bucket).is_some_and(|region| !region.eq_ignore_ascii_case("EU")) {
+            return problem(
+                StatusCode::BAD_REQUEST,
+                "errors.com.epicgames.fortnite.matchmaking.region_unavailable",
+                "This custom match is only open in Europe.",
+            );
+        }
+    }
+    let playlist = if custom_match.is_some() {
+        Some(CUSTOM_MATCH_PLAYLIST)
+    } else {
+        requested_playlist.and_then(|requested| {
+        if requested.eq_ignore_ascii_case("playlist_trios") {
+            Some("Playlist_Trios")
+        } else {
+            EPIC_PLAYLIST_NAMES.iter().find_map(|(mnemonic, name)| {
+                (mnemonic.eq_ignore_ascii_case(requested) || name.eq_ignore_ascii_case(requested)).then_some(*name)
+            })
+        }
+    })
+    };
+    let party_accounts = decoded
+        .split('&')
+        .find_map(|part| part.strip_prefix("partyPlayerIds="))
+        .unwrap_or("")
+        .replace("%2C", ",")
+        .replace("%2c", ",")
+        .split(',')
+        .map(str::trim)
+        .filter(|id| (1..=64).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if state.inner.db.is_some()
+        && std::env::var("RETRORA_EMBEDDED_OFFLINE").as_deref() != Ok("1")
+        && windows_2801_store_request(request.headers())
+        && requested_playlist.is_some() && playlist.is_none()
+    {
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "errors.com.epicgames.fortnite.matchmaking.playlist_unavailable",
+            "This playlist is not available on the Windows 28.01 EU server. Choose a supported Build or Zero Build mode.",
+        );
+    }
+    if let Some(token) = bearer(&request) {
+        let hosted_native_2801 = state.inner.db.is_some()
+            && std::env::var("RETRORA_EMBEDDED_OFFLINE").as_deref() != Ok("1")
+            && windows_2801_store_request(request.headers());
+        let build = MatchmakingBuild { id: build_id.to_string(), release_major, client_cl: agent.and_then(cl_from_user_agent), hosted_native_2801, playlist };
+        let previous = {
+            let mut sessions = state.inner.tokens.lock().unwrap();
+            let previous = sessions.get_mut(&token).and_then(|session| {
+                let was_native = session.matchmaking_build.as_ref().is_some_and(|queued| queued.hosted_native_2801);
+                session.matchmaking_build = Some(build.clone());
+                session.match_initialization.take().map(|ticket| (session.account_id.clone(), ticket, was_native))
+            });
+            if let Some(account_id) = sessions.get(&token).map(|session| session.account_id.clone()) {
+                let queued = |account: &str| account.eq_ignore_ascii_case(&account_id) || party_accounts.iter().any(|member| member.eq_ignore_ascii_case(account));
+                if state.inner.db.is_some() || !party_accounts.is_empty() {
+                    for session in sessions.values_mut() {
+                        if session.player && queued(&session.account_id) {
+                            session.matchmaking_build = Some(build.clone());
+                        }
+                    }
+                }
+                if let Ok(mut refresh) = state.inner.refresh.lock() {
+                    for session in refresh.values_mut() {
+                        if session.player && queued(&session.account_id) {
+                            session.matchmaking_build = Some(build.clone());
+                        }
+                    }
+                }
             }
-            if let Some(id) = bucket.split(':').next().filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit())) {
-                *BUCKET_BUILD.lock().unwrap_or_else(|p| p.into_inner()) = id.to_string();
+            previous
+        };
+        if let Some((account, ticket, was_native)) = previous {
+            let slot = if was_native { &state.inner.winterfest_native_solo } else { &state.inner.winterfest_solo };
+            if let Ok(mut room) = slot.lock() {
+                WinterfestWarmup::release(&mut room, &account, &ticket);
             }
         }
     }
     Json(json!({
-        "serviceUrl": format!("ws://127.0.0.1:{}/matchmaking", early_http_port()),
+        "serviceUrl": format!("ws://{}:{}/matchmaking", match_server_host(), early_http_port()),
         "ticketPayload": "retrora-ticket",
         "payload": "retrora-payload",
         "signature": "retrora-signature",
@@ -936,6 +1968,17 @@ async fn matchmaking_socket(upgrade: WebSocketUpgrade) -> Response {
             let _ = socket
                 .send(Message::Close(Some(axum::extract::ws::CloseFrame { code: 1000, reason: "".into() })))
                 .await;
+            // Finish the closing handshake: wait (briefly) for the client's own close frame before the socket is dropped. Dropped
+            // straight after our frame, the client on this PC saw the close only 21 s later (Windows' TCP retry timeout), all of
+            // it shown as "Waiting for server..."; over the internet the same drop was seen in 0.4 s.
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                while let Some(Ok(message)) = socket.recv().await {
+                    if matches!(message, Message::Close(_)) {
+                        break;
+                    }
+                }
+            })
+            .await;
             return;
         }
         while let Some(Ok(message)) = socket.recv().await {
@@ -946,18 +1989,75 @@ async fn matchmaking_socket(upgrade: WebSocketUpgrade) -> Response {
     })
 }
 
-/// `GET /api/matchmaking/session/{id}` — the session the queue ended with: where the client should
-/// connect. The address is this machine, where no game server listens, so the connection that
-/// follows fails; that is the honest end of the road until a match server exists.
+fn winterfest_ticket_build_conflicts(request: Option<u32>, queued: Option<u32>) -> bool {
+    matches!((request, queued), (Some(28), Some(other)) | (Some(other), Some(28)) if other != 28)
+}
+
+/// `GET /api/matchmaking/session/{id}` — where the client should connect after matchmaking.
 async fn session_by_id(State(state): State<OgState>, Path(session_id): Path<String>, request: Request) -> Response {
     if let Err(response) = require_token(&state, &request) {
         return response;
     }
-    let build_id = {
-        let known = BUCKET_BUILD.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        if known.is_empty() { "0".to_string() } else { known }
-    };
+    if windows_2801_shared_headers(request.headers()) {
+        return native_2801_shared_unavailable();
+    }
+    if let Err(response) = require_public_rac(&state, &request) {
+        return response;
+    }
+    let queued_build = bearer(&request).and_then(|token| {
+        queued_matchmaking_build(&state.inner.tokens.lock().unwrap(), &token, state.inner.db.is_some())
+    });
+    let request_major = release_major_from_headers(request.headers());
+    let queued_major = queued_build.as_ref().and_then(|build| build.release_major);
+    let known_other_cl = queued_build.as_ref().and_then(|build| build.client_cl)
+        .is_some_and(|cl| cl != 30313795);
+    let hosted_native_2801 = state.inner.db.is_some()
+        && std::env::var("RETRORA_EMBEDDED_OFFLINE").as_deref() != Ok("1")
+        && windows_2801_store_request(request.headers());
+    if hosted_native_2801 && queued_build.is_none() {
+        return problem(
+            StatusCode::CONFLICT,
+            "errors.com.epicgames.fortnite.matchmaking.ticket_required",
+            "This sign-in does not have an active matchmaking ticket. Queue again from the lobby.",
+        );
+    }
+    if winterfest_ticket_build_conflicts(request_major, queued_major) || (hosted_native_2801 && known_other_cl) {
+        return problem(
+            StatusCode::CONFLICT,
+            "errors.com.epicgames.fortnite.matchmaking.build_mismatch",
+            "This matchmaking ticket belongs to a different game version. Queue again from the current lobby.",
+        );
+    }
+    if hosted_native_2801 && session_id != SESSION_ID {
+        return problem(
+            StatusCode::NOT_FOUND,
+            "errors.com.epicgames.fortnite.matchmaking.session_not_found",
+            "The match session is no longer available. Queue again from the lobby.",
+        );
+    }
+    let queued_build = queued_build
+        .as_ref()
+        .filter(|_| request_major.zip(queued_major).is_none_or(|(request, queued)| request == queued));
+    let build_id = queued_build.map_or("0", |build| build.id.as_str());
     let now = iso8601(now());
+    // Playlist follows the active / bucket build family (28.01 still names Playlist_DefaultSolo in its exe).
+    use crate::match_family::{MatchFamily, from_build_text, from_env_or_active_build};
+    let family = request_major.or(queued_major)
+        .map(|major| from_build_text(&format!("{major}.0")))
+        .unwrap_or_else(from_env_or_active_build);
+    let (server_address, game_port, beacon_port) = if family == MatchFamily::Winterfest28 {
+        match state.inner.winterfest_endpoint {
+            Some(endpoint) => (endpoint.game.ip().to_string(), endpoint.game.port(), endpoint.beacon_port),
+            None => ("127.0.0.1".to_string(), 7777, 15009),
+        }
+    } else {
+        (match_server_host(), 7777, 15009)
+    };
+    let playlist = if family == MatchFamily::Winterfest28 {
+        queued_build.and_then(|build| build.playlist).unwrap_or_else(|| family.playlist())
+    } else {
+        family.playlist()
+    };
     // The shape the client's session parser reads (a dedicated-server style session): players are arrays and the
     // match is described by `attributes`. `serverAddress`/`serverPort` is where the client connects: the match server.
     let session = json!({
@@ -965,10 +2065,10 @@ async fn session_by_id(State(state): State<OgState>, Path(session_id): Path<Stri
         "ownerId": SESSION_ID,
         "ownerName": "Retrora",
         "serverName": "Retrora",
-        "serverAddress": "127.0.0.1",
-        "serverPort": 7777,
+        "serverAddress": server_address,
+        "serverPort": game_port,
         "maxPublicPlayers": 100,
-        "openPublicPlayers": 99,
+        "openPublicPlayers": 100,
         "maxPrivatePlayers": 0,
         "openPrivatePlayers": 0,
         "attributes": {
@@ -980,17 +2080,29 @@ async fn session_by_id(State(state): State<OgState>, Path(session_id): Path<Stri
             "MATCHMAKINGPOOL_s": "Any",
             "STORMSHIELDDEFENSETYPE_i": 0,
             "HOTFIXVERSION_i": 0,
-            "PLAYLISTNAME_s": "Playlist_DefaultSolo",
-            "SESSIONKEY_s": "RETRORA0000000000000000000000000",
+            "PLAYLISTNAME_s": playlist,
+            "SESSIONKEY_s": MATCH_SESSION_KEY,
             "TENANT_s": "Fortnite",
-            "BEACONPORT_i": 15009
+            "BEACONPORT_i": beacon_port,
+            // The counts the session browser and the travel step read. Without them a UE5 client
+            // treats the session as full or as having no room and never travels to it.
+            "MAXPLAYERS_i": 100,
+            "MINPLAYERS_i": 1,
+            "RESERVEDSLOTS_i": 0,
         },
         "publicPlayers": [],
         "privatePlayers": [],
-        "totalPlayers": 1,
-        "allowJoinInProgress": false,
-        "shouldAdvertise": false,
-        "isDedicated": false,
+        // `totalPlayers` must agree with the two arrays above. The client's session parser rejects a
+        // session whose count disagrees with its player lists, and
+        // `UFortMatchmakingV2::OnFindSessionByIdComplete` reports that as `FindSessionFailure` -
+        // which is exactly what a 28.01 run logged after a 200 on this endpoint, and why Play fell
+        // back to mode select instead of travelling to the match server.
+        "totalPlayers": 0,
+        "allowJoinInProgress": true,
+        "shouldAdvertise": true,
+        // A matchmaking session is a dedicated server. With `isDedicated: false` the client treats it
+        // as somebody's listen server and looks for it through presence instead of travelling.
+        "isDedicated": true,
         "usesStats": false,
         "allowInvites": false,
         "usesPresence": false,
@@ -1001,6 +2113,10 @@ async fn session_by_id(State(state): State<OgState>, Path(session_id): Path<Stri
         "started": false
     });
     Json(session).into_response()
+}
+
+pub fn match_server_host() -> String {
+    std::env::var("RETRORA_OG_MATCH_HOST").ok().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| "127.0.0.1".into())
 }
 
 /// The display price of a V-Bucks pack, in cents, as the STORE tab shows it. Buying is free here.
@@ -1034,27 +2150,66 @@ fn pack_description(amount: i64) -> String {
     format!("{} V-Bucks. Spend them in the Item Shop on outfits, gliders, harvesting tools and emotes, and on Battle Pass tiers.", thousands(amount))
 }
 
-fn pack_cents(amount: i64) -> i64 {
-    match amount {
-        1000 => 999,
-        2800 => 2499,
-        4200 => 3499,
-        7500 => 5999,
+fn pack_cents(amount: i64, winterfest: bool) -> i64 {
+    match (amount, winterfest) {
+        (1000, true) => 899,
+        (2800, true) => 2299,
+        (13500, true) => 8999,
+        (5000, _) => 3699,
+        (1000, _) => 999,
+        (2800, _) => 2499,
+        (4200, _) => 3499,
+        (7500, _) => 5999,
         _ => 9999,
     }
 }
 
-/// One offer as the catalogue's offer document (`FOnlineCatalogOffer`: the field names are the ones
-/// the client's parser holds). `None` for an id this server did not list.
-fn offer_document(offer_id: &str) -> Option<Value> {
-    let (title, description, cents) = if let Some((_, amount)) = VBUCKS_PACKS.iter().find(|(id, _)| format!("offer-{id}") == offer_id) {
-        (pack_title(*amount), pack_description(*amount), pack_cents(*amount))
-    } else {
-        let (_, _, name, price, ..) = season_items().iter().chain(daily_items().iter()).find(|(id, ..)| format!("offer-{id}") == offer_id)?;
-        (name.to_string(), name.to_string(), *price)
-    };
+#[derive(Clone, Copy)]
+struct StoreCurrency {
+    code: &'static str,
+    decimals: u8,
+    symbol: &'static str,
+}
+
+const STORE_USD: StoreCurrency = StoreCurrency { code: "USD", decimals: 2, symbol: "$" };
+const STORE_VBUCKS: StoreCurrency = StoreCurrency { code: "MtxCurrency", decimals: 0, symbol: "" };
+
+fn store_offer(offer_id: &str, db: Option<&crate::db::Db>, winterfest: bool) -> Option<(String, String, i64, StoreCurrency)> {
+    if let Some(amount) = vbucks_offer_amount(offer_id) {
+        if winterfest && !crate::gameplay::WINTERFEST_PACKS.contains(&amount) {
+            return None;
+        }
+        return Some((pack_title(amount), pack_description(amount), pack_cents(amount, winterfest), STORE_USD));
+    }
+    if offer_id == crate::mcp::CREW_28_OFFER {
+        return winterfest.then(|| ("December 2023 Crew Pack".into(), "Skull Scout set, Battle Pass and 1,000 V-Bucks".into(), crate::mcp::CREW_28_PRICE, STORE_USD));
+    }
+    if pass_28_offer(offer_id) {
+        return winterfest.then(|| ("Battle Pass".into(), "Chapter 5 Season 1 Battle Pass".into(), 0, STORE_VBUCKS));
+    }
+    if battle_stars_28_offer(offer_id) {
+        return winterfest.then(|| ("Battle Stars".into(), "5 Battle Stars".into(), BATTLE_STARS_28_PACK_PRICE, STORE_VBUCKS));
+    }
+    if winterfest {
+        if let Some(offer) = winterfest_shop_doc()["offers"].as_array().into_iter().flatten().find(|offer| offer["offerId"].as_str() == Some(offer_id)) {
+            let name = offer["name"].as_str().unwrap_or(offer_id).to_string();
+            let price = offer["price"].as_i64().unwrap_or(0);
+            return Some((name.clone(), name, price, STORE_VBUCKS));
+        }
+    }
+    let (name, _, price) = cosmetic_offer_details(offer_id).or_else(|| {
+        let item = crate::cosmetics::shop_offer_item(db?, offer_id)?;
+        Some((item.name, item.base, item.price))
+    })?;
+    Some((name.clone(), name, price, STORE_VBUCKS))
+}
+
+fn offer_document(offer_id: &str, db: Option<&crate::db::Db>, winterfest: bool) -> Option<Value> {
+    let (title, description, amount, currency) = store_offer(offer_id, db, winterfest)?;
+    let currency_document = json!({
+        "code": currency.code, "symbol": currency.symbol, "decimals": currency.decimals,
+    });
     let when = iso8601(now() - 86_400);
-    let (p_price, p_current): (Value, Value) = (json!(cents), json!(cents));
     Some(json!({
         "id": offer_id,
         "title": title,
@@ -1064,21 +2219,22 @@ fn offer_document(offer_id: &str) -> Option<Value> {
         "namespace": "fn",
         "status": "ACTIVE",
         "developer": "Retrora",
-        "currencyCode": "USD",
-        "price": p_price,
-        "basePrice": p_price,
-        "currentPrice": p_current,
-        "regularPrice": p_current,
-        "currencyDecimals": 2,
-        "decimals": 2,
-        "currencyInfo": { "code": "USD", "symbol": "$", "decimals": 2 },
-        "currency": { "code": "USD", "symbol": "$", "decimals": 2 },
+        "currencyCode": currency.code,
+        "price": amount,
+        "basePrice": amount,
+        "currentPrice": amount,
+        "regularPrice": amount,
+        "currencyDecimals": currency.decimals,
+        "decimals": currency.decimals,
+        "currencyInfo": currency_document,
+        "currency": currency_document,
         "recurringPrice": 0,
         "freeDays": 0,
         "maxBillingCycles": 0,
         "vatIncluded": true,
         "viewableDate": when,
         "effectiveDate": when,
+        "expiryDate": "9999-12-31T23:59:59.999Z",
         "expirationDate": "9999-12-31T23:59:59.999Z",
         "lastModifiedDate": when,
         "keyImages": [],
@@ -1091,58 +2247,168 @@ fn offer_document(offer_id: &str) -> Option<Value> {
 /// `POST /priceengine/api/shared/offers/price` — prices for the offers a screen is about to show.
 ///
 /// The body names `lineOffers` (offer id and quantity). The client's own errors for a wrong answer are
+/// Support-A-Creator lookup (`GET /affiliate/api/public/affiliates/slug/{slug}`).
+async fn affiliate_by_slug(Path(slug): Path<String>) -> Response {
+    match crate::mcp::creator_code(&slug) {
+        Some(code) => Json(json!({
+            "id": code.id,
+            "slug": code.slug,
+            "displayName": code.display_name,
+            "status": "ACTIVE",
+            "verified": true,
+        }))
+        .into_response(),
+        None => problem(
+            StatusCode::NOT_FOUND,
+            "errors.com.epicgames.ecommerce.affiliate.not_found",
+            "Creator code not found.",
+        ),
+    }
+}
+
 /// `missing array of lineOffers` and `Invalid lineOffer payload`, so the reply is a `lineOffers`
 /// array of objects with the fields its parser names: `offerId`, `quantity`, `unitPrice`,
 /// `originalUnitPrice`, `discount`. An offer this server did not list gets price 0.
-async fn offer_prices(body: Bytes) -> Response {
+async fn offer_prices(State(state): State<OgState>, headers: HeaderMap, body: Bytes) -> Response {
+    let native_2801 = windows_2801_store_request(&headers);
     let ask: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let mut total = 0i64;
-    let lines: Vec<Value> = ask["lineOffers"]
-        .as_array()
-        .map(|a| a.as_slice())
-        .unwrap_or(&[])
-        .iter()
-        .map(|line| {
-            let id = line["offerId"].as_str().unwrap_or("");
-            let quantity = line["quantity"].as_i64().unwrap_or(1).max(1);
-            let unit = VBUCKS_PACKS.iter().find(|(pid, _)| format!("offer-{pid}") == id).map(|(_, a)| pack_cents(*a)).or_else(|| offer_document(id).and_then(|d| d["price"].as_i64())).unwrap_or(0);
-            total += unit * quantity;
-            json!({
-                "offerId": id,
-                "quantity": quantity,
+    let mut totals = std::collections::BTreeMap::<&str, i64>::new();
+    let winterfest = release_major_from_headers(&headers) == Some(28);
+    let mut lines = Vec::new();
+    let mut offer_prices = Vec::new();
+    for line in ask["lineOffers"].as_array().into_iter().flatten() {
+        let id = line["offerId"].as_str().unwrap_or("");
+        if native_2801 && id.starts_with("offer-vbucks-") && !is_winterfest_currency_pack(id) {
+            return problem(
+                StatusCode::NOT_FOUND,
+                "errors.com.retrora.store.pack_unavailable",
+                "This V-Bucks pack is not available in the Windows 28.01 catalog.",
+            );
+        }
+        let quantity = if native_2801 {
+            match line.get("quantity") {
+                None => 1,
+                Some(value) => match value.as_i64().filter(|quantity| (1..=100).contains(quantity)) {
+                    Some(quantity) => quantity,
+                    None => return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.priceengine.invalid_quantity", "Enter a valid quote quantity."),
+                },
+            }
+        } else {
+            line["quantity"].as_i64().unwrap_or(1).max(1)
+        };
+        let mut quote_currency = STORE_USD;
+        let mut unit = 0;
+        if let Some((_, _, amount, currency)) = store_offer(id, state.inner.db.as_ref(), winterfest) {
+            if native_2801 && currency.code == STORE_VBUCKS.code && quantity != 1 {
+                return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.priceengine.invalid_quantity", "Select one of this offer.");
+            }
+            let total = totals.entry(currency.code).or_default();
+            let Some(quoted) = amount.checked_mul(quantity).and_then(|line_total| total.checked_add(line_total)) else {
+                return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.priceengine.invalid_quantity", "The requested quantity is too large to quote.");
+            };
+            *total = quoted;
+            unit = amount;
+            quote_currency = currency;
+            if winterfest {
+                let formatted = if currency.decimals == 2 { price_text(amount) } else { amount.to_string() };
+                offer_prices.push(json!({
+                    "offerId": id,
+                    "namespace": "fn",
+                    "effectiveDate": "2018-01-01T00:00:00.000Z",
+                    "expiryDate": "9999-12-31T23:59:59.999Z",
+                    "currentPrice": {
+                        "currencyCode": currency.code,
+                        "discountPrice": amount,
+                        "originalPrice": amount,
+                        "voucherDiscount": 0,
+                        "discountPercentage": 0,
+                        "currencyInfo": { "decimals": currency.decimals },
+                        "fmtPrice": {
+                            "originalPrice": formatted,
+                            "discountPrice": formatted,
+                            "intermediatePrice": formatted,
+                        },
+                    },
+                }));
+            }
+        }
+        lines.push(json!({
+            "offerId": id,
+            "quantity": quantity,
+            "price": {
+                "currencyCode": quote_currency.code,
+                "currencyDecimals": quote_currency.decimals,
                 "unitPrice": unit,
                 "originalUnitPrice": unit,
                 "discount": 0,
                 "discountType": "",
                 "startDate": "2018-01-01T00:00:00.000Z",
                 "endDate": "9999-12-31T23:59:59.999Z",
-                "currencyCode": "USD",
-                "currencyDecimals": 2,
-                "appliedRules": [],
-            })
-        })
-        .collect();
-    Json(json!({
+            },
+            "unitPrice": unit,
+            "originalUnitPrice": unit,
+            "discount": 0,
+            "discountType": "",
+            "startDate": "2018-01-01T00:00:00.000Z",
+            "endDate": "9999-12-31T23:59:59.999Z",
+            "currencyCode": quote_currency.code,
+            "currencyDecimals": quote_currency.decimals,
+            "appliedRules": [],
+        }));
+    }
+    let (currency, total) = match totals.len() {
+        0 => (Some(STORE_USD), Some(0)),
+        1 if totals.contains_key(STORE_VBUCKS.code) => (Some(STORE_VBUCKS), totals.get(STORE_VBUCKS.code).copied()),
+        1 => (Some(STORE_USD), totals.get(STORE_USD.code).copied()),
+        _ => (None, None),
+    };
+    let mut quote = json!({
         "accountId": ask["accountId"].clone(),
-        "currencyCode": "USD",
-        "currencyDecimals": 2,
+        "currencyCode": currency.map(|currency| currency.code),
+        "currencyDecimals": currency.map(|currency| currency.decimals),
         "lineOffers": lines,
+        "currencyTotals": totals,
         "totalPrice": total,
         "discountedPrice": total,
         "originalPrice": total,
         "totalDiscount": 0,
         "taxPrice": 0,
-    }))
-    .into_response()
+    });
+    if winterfest {
+        quote["offers"] = Value::Array(offer_prices);
+    }
+    Json(quote).into_response()
 }
 
 /// `GET /catalog/api/shared/bulk/offers?id=...&id=...` — offer documents keyed by id.
-async fn bulk_offers(request: Request) -> Response {
+async fn bulk_offers(State(state): State<OgState>, request: Request) -> Response {
+    let winterfest = release_major_from_headers(request.headers()) == Some(28);
+    let mut ids: Vec<String> = request.uri().query().unwrap_or("").split('&')
+        .filter_map(|pair| pair.strip_prefix("id=")).take(100).map(urldecode).collect();
+    if request.method() == axum::http::Method::POST {
+        let form_encoded = request.headers().get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("application/x-www-form-urlencoded"));
+        let body = match axum::body::to_bytes(request.into_body(), 64 * 1024).await {
+            Ok(bytes) => bytes,
+            Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        };
+        let remaining = 100 - ids.len();
+        if form_encoded {
+            ids.extend(String::from_utf8_lossy(&body).split('&')
+                .filter_map(|pair| pair.strip_prefix("id=")).take(remaining).map(urldecode));
+        } else {
+            let body = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
+            let requested = body.as_array().or_else(|| body["offerIds"].as_array()).or_else(|| body["ids"].as_array());
+            ids.extend(requested.into_iter().flatten().filter_map(Value::as_str)
+                .take(remaining).map(str::to_owned));
+        }
+    }
     let mut out = serde_json::Map::new();
-    for pair in request.uri().query().unwrap_or("").split('&') {
-        let Some(id) = pair.strip_prefix("id=") else { continue };
-        if let Some(doc) = offer_document(id) {
-            out.insert(id.to_string(), doc);
+    for id in ids {
+        if let Some(doc) = offer_document(&id, state.inner.db.as_ref(), winterfest) {
+            out.insert(id, doc);
         }
     }
     Json(Value::Object(out)).into_response()
@@ -1197,6 +2463,295 @@ async fn find_player_get(State(state): State<OgState>, request: Request) -> Resp
     Json(json!([])).into_response()
 }
 
+struct PendingVbucks {
+    account: i64,
+    pack: i64,
+    purchase_id: String,
+    credited: bool,
+    balance: i64,
+    started: std::time::Instant,
+    crew: bool,
+}
+
+struct IssuedPurchaseToken {
+    token: String,
+    account: i64,
+    started: std::time::Instant,
+}
+
+static PENDING_VBUCKS: std::sync::Mutex<Vec<PendingVbucks>> = std::sync::Mutex::new(Vec::new());
+static PURCHASE_TOKENS: std::sync::Mutex<Vec<IssuedPurchaseToken>> = std::sync::Mutex::new(Vec::new());
+
+fn pending_vbucks() -> std::sync::MutexGuard<'static, Vec<PendingVbucks>> {
+    PENDING_VBUCKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn fresh_pending(pending: &PendingVbucks) -> bool {
+    pending.started.elapsed() < std::time::Duration::from_secs(180)
+}
+
+async fn begin_vbucks_pack(State(state): State<OgState>, request: Request) -> Response {
+    if let Err(response) = require_token(&state, &request) {
+        return response;
+    }
+    let Some(account) = state.row_for_headers(request.headers()) else {
+        return problem(StatusCode::UNAUTHORIZED, "errors.com.retrora.store.sign_in_required", "Sign in through Retrora to buy a pack.");
+    };
+    let (_, bytes) = body_of(request).await;
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let pack = body["pack"].as_i64().unwrap_or(0);
+    if !crate::gameplay::is_vbucks_pack(pack) {
+        return problem(StatusCode::BAD_REQUEST, "errors.com.retrora.store.pack_unavailable", "Choose a V-Bucks pack shown in the Store.");
+    }
+    if !vbucks_shop_mode(&state, account) {
+        return problem(StatusCode::FORBIDDEN, "errors.com.retrora.store.pack_unavailable", "V-Bucks packs are only added when V-Bucks shop (free) is selected.");
+    }
+    let purchase_id = format!("vbucks-{account}-{pack}-{}", now());
+    let mut pending = pending_vbucks();
+    pending.retain(|item| fresh_pending(item) && item.account != account);
+    pending.push(PendingVbucks { account, pack, purchase_id, credited: false, balance: 0, started: std::time::Instant::now(), crew: false });
+    Json(json!({ "pack": pack })).into_response()
+}
+
+fn sole_pending_account() -> Option<i64> {
+    let pending = pending_vbucks();
+    let mut accounts = pending.iter().filter(|item| fresh_pending(item)).map(|item| item.account);
+    let first = accounts.next()?;
+    accounts.next().is_none().then_some(first)
+}
+
+fn payment_account(state: &OgState, headers: &HeaderMap) -> Option<i64> {
+    state.row_for_headers(headers).or_else(sole_pending_account)
+}
+
+fn purchase_query<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query.split('&').find_map(|part| part.split_once('=')).filter(|(name, _)| *name == key).map(|(_, value)| value)
+}
+
+fn valid_purchase_token(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= 96
+        && token.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+fn remember_purchase_token(account: i64, token: &str) {
+    let mut tokens = PURCHASE_TOKENS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    tokens.retain(|item| item.started.elapsed() < std::time::Duration::from_secs(180) && item.token != token);
+    tokens.push(IssuedPurchaseToken { token: token.to_string(), account, started: std::time::Instant::now() });
+}
+
+fn account_for_purchase_token(token: &str) -> Option<i64> {
+    if !valid_purchase_token(token) {
+        return None;
+    }
+    let tokens = PURCHASE_TOKENS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    tokens.iter().find(|item| item.token == token && item.started.elapsed() < std::time::Duration::from_secs(180)).map(|item| item.account)
+}
+
+fn account_from_payment_request(state: &OgState, request: &Request) -> Option<i64> {
+    request
+        .uri()
+        .query()
+        .and_then(|query| purchase_query(query, "purchaseToken"))
+        .and_then(account_for_purchase_token)
+        .or_else(|| payment_account(state, request.headers()))
+}
+
+fn vbucks_shop_mode(state: &OgState, account: i64) -> bool {
+    state.inner.db.as_ref()
+        .and_then(|db| crate::player_settings::load(db, account).ok())
+        .map(|settings| settings.vbucks == "shop")
+        .unwrap_or_else(|| crate::gameplay::current().vbucks == crate::gameplay::VBucks::Shop)
+}
+
+fn pending_receipt_suffix_valid(purchase_id: &str) -> bool {
+    let Some(rest) = purchase_id.strip_prefix("vbucks-").or_else(|| purchase_id.strip_prefix("crew-")) else {
+        return false;
+    };
+    !rest.is_empty() && rest.len() <= 80 && rest.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-' || matches!(byte, b'a'..=b'f'))
+}
+
+fn redeem_pending_vbucks(db: &crate::db::Db, account: i64) -> Result<i64, String> {
+    let mut pending = pending_vbucks();
+    let Some(item) = pending.iter_mut().find(|item| item.account == account && fresh_pending(item)) else {
+        return Err("No V-Bucks pack is waiting.".into());
+    };
+    if item.credited {
+        if item.balance > 0 {
+            return Ok(item.balance);
+        }
+        return crate::api::shown_mtx_balance(db, account);
+    }
+    if !pending_receipt_suffix_valid(&item.purchase_id) {
+        return Err("The purchase confirmation is invalid.".into());
+    }
+    let row = crate::db::account_by_id(db, account)?.ok_or_else(|| "Account missing.".to_string())?;
+    if item.crew {
+        crate::mcp::grant_winterfest_crew_pack(db, account)?;
+        let balance = crate::api::shown_mtx_balance(db, account)?;
+        item.credited = true;
+        item.balance = balance;
+        return Ok(balance);
+    }
+    let balance = crate::api::credit_vbucks(db, &row, item.pack, &item.purchase_id)?;
+    item.credited = true;
+    item.balance = balance;
+    Ok(balance)
+}
+
+fn remember_pending_crew(account: i64) {
+    let mut pending = pending_vbucks();
+    pending.retain(|item| fresh_pending(item) && item.account != account);
+    pending.push(PendingVbucks {
+        account,
+        pack: 0,
+        purchase_id: format!("crew-{account}-{}", now()),
+        credited: false, balance: 0,
+        started: std::time::Instant::now(),
+        crew: true,
+    });
+}
+
+fn purchase_requests_crew(body: &Value) -> bool {
+    let offer = crate::mcp::CREW_28_OFFER;
+    let matches = |id: &str| id.eq_ignore_ascii_case(offer);
+    if body["subscriptionSlug"].as_str().is_some_and(matches) || body["offerId"].as_str().is_some_and(matches) {
+        return true;
+    }
+    body.get("offers").or_else(|| body.get("lineOffers")).and_then(Value::as_array).is_some_and(|offers| {
+        offers.iter().any(|offer_value| {
+            offer_value.as_str().is_some_and(matches)
+                || offer_value["offerId"].as_str().is_some_and(matches)
+                || offer_value["id"].as_str().is_some_and(matches)
+        })
+    })
+}
+
+fn html_page(body: String) -> Response {
+    (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
+}
+
+fn receipt_escape(value: &str) -> String {
+    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn purchase_flow_receipt_param(transaction_id: &str, offer_id: &str, item_id: &str) -> String {
+    serde_json::to_string(&json!({
+        "TransactionState": "Purchased",
+        "TransactionId": transaction_id,
+        "Offers": [{
+            "OfferNamespace": "fn",
+            "OfferId": offer_id,
+            "Items": [{ "EntitlementId": transaction_id, "ItemId": item_id, "ValidationInfo": "" }],
+        }],
+    }))
+    .unwrap_or_else(|_| "{}".into())
+}
+
+fn purchase_flow_failed_receipt_param() -> String {
+    serde_json::to_string(&json!({ "TransactionState": "Failed", "TransactionId": "", "Offers": [] })).unwrap_or_else(|_| "{}".into())
+}
+
+fn purchase_flow_deliver_script(receipt_json: &str) -> String {
+    let receipt = receipt_json.replace('<', "\\u003c");
+    format!(
+        "<script>function deliver(){{var receipt={receipt};var payload;try{{payload=JSON.stringify(receipt);}}catch(e){{payload='';}}function hit(bridge){{if(!bridge||typeof bridge!=='object')return;for(var method in bridge){{if(typeof bridge[method]!=='function')continue;var name=String(method).toLowerCase();if(name==='receipt'||name==='purchaseflowreceipt'){{try{{bridge[method](payload);}}catch(e1){{}}try{{bridge[method](receipt);}}catch(e2){{}}}}if(name==='requestclose'){{try{{bridge[method]('{{}}');}}catch(e3){{}}}}}}}}try{{var root=window.ue||{{}};hit(root.purchaseflow);hit(root.payment);hit(root.paymentweb);for(var key in root)hit(root[key]);}}catch(e){{}}}}deliver();setTimeout(deliver,200);</script>"
+    )
+}
+
+fn payment_receipt_shell(title: &str, detail: &str, footer: &str, receipt_json: &str) -> String {
+    let script = purchase_flow_deliver_script(receipt_json);
+    format!(
+        "<!doctype html><html><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><title>Retrora</title>\
+<style>html,body{{margin:0;height:100%;background:#000;color:#fff;font:400 20px Arial,sans-serif}}main{{position:absolute;left:50%;top:50%;width:560px;transform:translate(-50%,-50%);text-align:center}}\
+.brand{{letter-spacing:4px;font-size:12px}}h1{{font-weight:400;font-size:28px}}p{{color:#bbb}}</style></head><body><main>\
+<p class=brand>RETRORA</p><h1>{title}</h1><p>{detail}</p><p>{footer}</p></main>\
+{script}\
+</body></html>"
+    )
+}
+
+fn vbucks_payment_ready_receipt(state: &OgState, account: i64) -> Option<String> {
+    let pending = pending_vbucks()
+        .iter()
+        .find(|item| item.account == account && fresh_pending(item))
+        .map(|item| (item.pack, item.crew, item.purchase_id.clone()))?;
+    let (pack, crew, purchase_id) = pending;
+    if crew {
+        let Some(db) = state.inner.db.as_ref() else {
+            return Some(vbucks_receipt_html(false, 0, "The account wallet is unavailable."));
+        };
+        return Some(match redeem_pending_vbucks(db, account) {
+            Ok(_) => crew_receipt_html(),
+            Err(error) => vbucks_receipt_html(false, 0, &error),
+        });
+    }
+    if pack <= 0 || !pending_receipt_suffix_valid(&purchase_id) {
+        return Some(vbucks_receipt_html(false, 0, "Start the pack again from the V-Bucks store."));
+    }
+    if !vbucks_shop_mode(state, account) {
+        return Some(vbucks_receipt_html(false, pack, "V-Bucks packs are only added when V-Bucks shop (free) is selected."));
+    }
+    Some(vbucks_receipt_html(true, pack, ""))
+}
+
+fn vbucks_receipt_html(success: bool, pack: i64, message: &str) -> String {
+    let title = if success { format!("You received {pack} V-Bucks") } else { "Purchase not completed".into() };
+    let detail = if success { "No charge. Retrora receipt.".to_string() } else { receipt_escape(message) };
+    let receipt = if success {
+        purchase_flow_receipt_param(&format!("RTR-{pack}"), &format!("offer-vbucks-{pack}"), &format!("vbucks-{pack}"))
+    } else {
+        purchase_flow_failed_receipt_param()
+    };
+    payment_receipt_shell(&title, &detail, "Returning to the V-Bucks store", &receipt)
+}
+
+fn crew_receipt_html() -> String {
+    let offer = crate::mcp::CREW_28_OFFER;
+    let receipt = purchase_flow_receipt_param("RTR-CREW", offer, "fortnite-crew");
+    payment_receipt_shell("Fortnite Crew is active", "No charge. Retrora receipt.", "Returning to the lobby", &receipt)
+}
+
+async fn vbucks_payment_page(State(state): State<OgState>, request: Request) -> Response {
+    if let Some(account) = account_from_payment_request(&state, &request) {
+        if let Some(receipt) = vbucks_payment_ready_receipt(&state, account) {
+            return html_page(receipt);
+        }
+    }
+    let token = request
+        .uri()
+        .query()
+        .and_then(|query| purchase_query(query, "purchaseToken"))
+        .filter(|token| valid_purchase_token(token))
+        .map(str::to_string);
+    let confirm = token.as_deref().map(|token| format!("/payment/v1/confirm?purchaseToken={token}")).unwrap_or_else(|| "/payment/v1/confirm".to_string());
+    let pending = account_from_payment_request(&state, &request)
+        .and_then(|account| pending_vbucks().iter().find(|item| item.account == account && fresh_pending(item)).map(|item| (item.pack, item.crew)));
+    let amount = match pending {
+        Some((_, true)) => "Fortnite Crew".to_string(),
+        Some((pack, false)) if pack > 0 => format!("{pack} V-Bucks"),
+        _ => "V-Bucks".to_string(),
+    };
+    html_page(format!(
+        "<!doctype html><html><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><title>Retrora</title>\
+<style>html,body{{margin:0;height:100%;background:#000;color:#fff;font:400 20px Arial,sans-serif}}main{{position:absolute;left:50%;top:50%;width:560px;transform:translate(-50%,-50%);text-align:center}}\
+.bar{{height:6px;background:#222;margin-top:28px;overflow:hidden}}.bar i{{display:block;height:100%;width:30%;background:#fff;animation:s 1s linear infinite}}\
+@keyframes s{{from{{margin-left:-30%}}to{{margin-left:100%}}}}</style></head><body><main><p>RETRORA</p><h1>Processing your purchase</h1><p>{amount}</p><div class=bar><i></i></div></main>\
+<script>function confirmPack(left){{var request=new XMLHttpRequest();request.open('POST','{confirm}',true);request.onreadystatechange=function(){{if(request.readyState!==4)return;var text=request.responseText||'';if(left>0&&text.indexOf('Start the pack again')>=0){{setTimeout(function(){{confirmPack(left-1);}},200);return;}}document.open();document.write(text);document.close();}};request.send();}}setTimeout(function(){{confirmPack(25);}},300);</script>\
+</body></html>"
+    ))
+}
+
+async fn vbucks_payment_confirm(State(state): State<OgState>, request: Request) -> Response {
+    let Some(account) = account_from_payment_request(&state, &request) else {
+        return html_page(vbucks_receipt_html(false, 0, "Start the pack again from the V-Bucks store."));
+    };
+    if let Some(receipt) = vbucks_payment_ready_receipt(&state, account) {
+        return html_page(receipt);
+    }
+    html_page(vbucks_receipt_html(false, 0, "Start the pack again from the V-Bucks store."))
+}
+
 /// `POST /fortnite/api/game/v2/profile/{id}/client/{command}?profileId=..&rvn=..`
 ///
 /// The client's profile service. The profile is named by the `profileId` query parameter, the
@@ -1225,34 +2780,115 @@ async fn profile_command(
     let query = form_of_parts(&parts);
     let profile_id = query.get("profileId").cloned().unwrap_or_else(|| "athena".into());
     let client_rvn = query.get("rvn").and_then(|v| v.parse().ok()).unwrap_or(-1);
-    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let body: Value = {
+        let trimmed = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+        serde_json::from_slice(trimmed).unwrap_or(Value::Null)
+    };
 
-    let account = state.account_id();
-    let display = state.display();
-    let vbucks = state.inner.current.lock().unwrap().vbucks;
+    let caller = state.session_for(&parts.headers);
+    let (account, display, vbucks) = (caller.account_id.clone(), caller.display.clone(), caller.vbucks);
     let now = iso8601(now());
-    let gameplay = crate::gameplay::current();
-    let mut unlock = unlocked_templates(gameplay.cosmetics == crate::gameplay::Cosmetics::All);
-    if crate::gameplay::founder_pack() {
+    let personal = row.and_then(|account_id| state.inner.db.as_ref().and_then(|db| crate::player_settings::load_saved(db, account_id).ok().flatten()));
+    let gameplay = personal.as_ref().map(|settings| settings.gameplay()).unwrap_or_else(crate::gameplay::current);
+    let build_major = release_major_from_headers(&parts.headers);
+    let build_season = parts.headers.get(axum::http::header::USER_AGENT)
+        .and_then(|value| value.to_str().ok()).and_then(cl_from_user_agent)
+        .and_then(|cl| BUILD_BY_CL.iter().find(|(known, _)| *known as u64 == cl).map(|(_, version)| season_of_version(version)));
+    let dev_locker = profile_id == "athena"
+        && (row
+            .zip(state.inner.db.as_ref())
+            .is_some_and(|(id, db)| crate::cosmetics::has_dev_locker(db, id))
+            || crate::gameplay::dev_locker_enabled()
+            || (state.inner.db.is_none() && display.eq_ignore_ascii_case("hitboyxx23")));
+    let mut unlock = unlocked_templates(!dev_locker && gameplay.cosmetics == crate::gameplay::Cosmetics::All);
+    if dev_locker {
+        if build_major == Some(28) {
+            unlock.extend(winterfest_dev_locker().iter().cloned());
+        } else {
+            let season = build_season.or(build_major).unwrap_or_else(current_season);
+            unlock.extend(dev_classic_templates(season));
+        }
+        if modern_headers(&parts.headers) || build_major.is_some_and(|m| m >= 28) {
+            unlock.extend(dev_locker_through_2026().iter().cloned());
+            unlock.push(crate::cosmetics::HOPPIN_DIH_TEMPLATE.to_string());
+            unlock.push(crate::cosmetics::GALAXY_TRAVIS_TEMPLATE.to_string());
+        }
+        unlock.extend(free_locker_templates().into_iter().map(|(template, _)| template));
+        unlock.extend(banner_templates().0);
+        let mut seen = std::collections::HashSet::new();
+        unlock.retain(|template| seen.insert(template.to_ascii_lowercase()));
+    }
+    // The player's own choice, falling back to the global file for a server that has no
+    // per-player settings. Hoisted into a name because the answer is needed twice - once
+    // for the unlock list here and once for the MCP caller further down - and two places
+    // computing it independently is exactly how they came to disagree.
+    let founder_pack = personal
+        .as_ref()
+        .map(|settings| settings.founder_pack)
+        .unwrap_or_else(crate::gameplay::founder_pack);
+    if founder_pack {
         for t in founder_templates() {
             if !unlock.contains(&t) {
                 unlock.push(t);
             }
         }
     }
-    if crate::gameplay::all_banners() {
+    if personal.as_ref().map(|settings| settings.all_banners).unwrap_or_else(crate::gameplay::all_banners) {
         for t in banner_templates().0 {
             if !unlock.contains(&t) {
                 unlock.push(t);
             }
         }
     }
-    for t in winterfest_unlocked(crate::og::now() / 86_400) {
+    let winterfest_rule = winterfest_rule(personal.as_ref());
+    // 28.01 is Winterfest 2023 itself: its gifts are the build's own daily quests (`mcp::ensure_winterfest_2023`), not this list.
+    let winterfest = if modern_headers(&parts.headers) {
+        Vec::new()
+    } else {
+        let items = winterfest_items();
+        items[..crate::gameplay::event_gifts_open(&winterfest_rule, crate::og::now() / 86_400, items.len())].to_vec()
+    };
+    for t in winterfest {
         if !unlock.contains(&t) {
             unlock.push(t);
         }
     }
-    let caller = crate::mcp::Caller { account: &account, display: &display, vbucks, now: &now, gameplay, unlock: &unlock, family: state.family() };
+    if let (Some(db), Some(row)) = (&state.inner.db, parse_account_id(&account)) {
+        crate::cosmetics::grant_owner_customs(db, row);
+        let cl = parts.headers.get(axum::http::header::USER_AGENT).and_then(|v| v.to_str().ok()).and_then(cl_from_user_agent);
+        let version = cl.and_then(|cl| BUILD_BY_CL.iter().find(|(c, _)| *c as u64 == cl).map(|(_, v)| *v));
+        let with_pak = crate::cosmetic_packs::items_with_pak(db, "windows", version, cl);
+        let native_2801 = cl == Some(30313795) && parts.headers.get(axum::http::header::USER_AGENT)
+            .and_then(|agent| agent.to_str().ok()).is_some_and(|agent| agent.contains("Windows"));
+        for t in crate::cosmetics::granted_for_build(db, row, &|item| {
+            with_pak.contains(&item.id)
+                || (native_2801 && item.template.as_deref().is_some_and(|template| template.eq_ignore_ascii_case(TRAVIS_SCOTT_TEMPLATE)))
+                || (native_2801 && item.template.as_deref().is_some_and(|template| template.eq_ignore_ascii_case(crate::cosmetics::HOPPIN_DIH_TEMPLATE)))
+                || (native_2801 && dev_locker && item.template.as_deref().is_some_and(|template| template.eq_ignore_ascii_case(crate::cosmetics::GALAXY_TRAVIS_TEMPLATE)))
+        }) {
+            if !unlock.contains(&t) {
+                unlock.push(t);
+            }
+        }
+    }
+    let pass_start_level = personal.as_ref().map(|settings| settings.pass_start_level as i64).unwrap_or_else(crate::gameplay::pass_start_level);
+    // Chapter 4 and later keep their own profiles: their locker is a different shape (`mcp::ensure_modern_loadouts`).
+    let family = if modern_headers(&parts.headers) { "modern" } else { state.family() };
+    let caller = crate::mcp::Caller {
+        account: &account,
+        display: &display,
+        vbucks,
+        now: &now,
+        gameplay,
+        founder_pack,
+        pass_start_level,
+        unlock: &unlock,
+        family,
+        season: if build_major == Some(28) { 28 } else { calendar_season() },
+        build_season,
+        build_major,
+        winterfest: winterfest_rule,
+    };
     let seed = |id: &str| {
         let starting = profile(id, &state);
         (
@@ -1260,8 +2896,93 @@ async fn profile_command(
             starting.get("items").cloned().unwrap_or_else(|| json!({})),
         )
     };
+    if command == "RedeemRealMoneyPurchases" {
+        let credited = if let (Some(db), Some(account_id)) = (&state.inner.db, row) {
+            redeem_pending_vbucks(db, account_id).ok().filter(|balance| *balance > 0)
+        } else {
+            None
+        };
+        if let Some(balance) = credited {
+            let revision = client_rvn.max(0) + 1;
+            return Json(json!({
+                "profileRevision": revision,
+                "profileId": "common_core",
+                "profileChangesBaseRevision": revision - 1,
+                "profileChanges": [{
+                    "changeType": "itemQuantityChanged",
+                    "itemId": "Currency:MtxPurchased",
+                    "quantity": balance,
+                }],
+                "profileCommandRevision": revision,
+                "serverTime": now,
+                "responseVersion": 1,
+            })).into_response();
+        }
+        let reply = crate::mcp::run(&state.inner.mcp, &caller, "common_core", "QueryProfile", &json!({}), client_rvn, &seed);
+        return Json(reply).into_response();
+    }
     if command == "PurchaseCatalogEntry" {
-        return match crate::mcp::purchase(&state.inner.mcp, &caller, &body, &seed, &offer_for) {
+        let native_2801 = windows_2801_store_request(&parts.headers);
+        let is_real_currency_pack = body["offerId"].as_str().is_some_and(is_winterfest_currency_pack);
+        if state.inner.db.is_some() && native_2801 && is_real_currency_pack && gameplay.vbucks != crate::gameplay::VBucks::Shop {
+            return problem(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "errors.com.retrora.store.payment_unavailable",
+                "Real-money V-Bucks checkout is not available. Your balance was not changed.",
+            );
+        }
+        if native_2801 && is_real_currency_pack && gameplay.vbucks == crate::gameplay::VBucks::Shop {
+            if let (Some(account_id), Some(pack)) = (row, body["offerId"].as_str().and_then(vbucks_offer_amount)) {
+                let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_millis()).unwrap_or(0);
+                let purchase_id = format!("vbucks-{account_id}-{pack}-{stamp}");
+                let mut pending = pending_vbucks();
+                pending.retain(|item| fresh_pending(item) && item.account != account_id);
+                pending.push(PendingVbucks {
+                    account: account_id,
+                    pack,
+                    purchase_id,
+                    credited: false, balance: 0,
+                    started: std::time::Instant::now(),
+                    crew: false,
+                });
+                let revision = client_rvn.max(0);
+                return Json(json!({
+                    "profileRevision": revision,
+                    "profileId": "common_core",
+                    "profileChangesBaseRevision": revision,
+                    "profileChanges": [],
+                    "profileCommandRevision": revision,
+                    "serverTime": now,
+                    "responseVersion": 1,
+                })).into_response();
+            }
+        }
+        let custom_db = state.inner.db.clone();
+        let catalog = move |id: &str| {
+            if build_major == Some(28) {
+                if id == crate::mcp::CREW_28_OFFER {
+                    return Some(crate::mcp::Offer { price: crate::mcp::CREW_28_PRICE, template_id: id.into(), vbucks: 0, extra_grants: Vec::new() });
+                }
+                if pass_28_offer(id) {
+                    return Some(crate::mcp::Offer { price: 0, template_id: crate::mcp::PASS_28_TEMPLATE.into(), vbucks: 0, extra_grants: Vec::new() });
+                }
+                if battle_stars_28_offer(id) {
+                    return Some(crate::mcp::Offer { price: BATTLE_STARS_28_PACK_PRICE, template_id: "Token:AthenaBattleStar".into(), vbucks: 0, extra_grants: Vec::new() });
+                }
+                if let Some(offer) = winterfest_dated_offer(id) {
+                    return Some(offer);
+                }
+                if vbucks_offer_amount(id).is_some_and(|amount| !crate::gameplay::WINTERFEST_PACKS.contains(&amount)) {
+                    return None;
+                }
+            }
+            offer_for(id).or_else(|| custom_db.as_ref().and_then(|db| crate::cosmetics::shop_offer(db, id)))
+        };
+        let mut purchase_body = body.clone();
+        if build_major == Some(28) && purchase_body["offerId"].as_str().map(pass_28_offer).unwrap_or(false) {
+            purchase_body["expectedTotalPrice"] = json!(0);
+        }
+        return match crate::mcp::purchase(&state.inner.mcp, &caller, &purchase_body, &seed, &catalog) {
             Ok(reply) => Json(reply).into_response(),
             Err((code, message)) => {
                 if let (Some(ac), Some(row), Some(kind)) = (&state.inner.anticheat, row, crate::mcp::purchase_violation(code)) {
@@ -1271,12 +2992,39 @@ async fn profile_command(
             }
         };
     }
-    // The quests mode pays its daily reward on the day's first quest login.
-    if command == "ClientQuestLogin" {
-        let day = crate::og::now() / 86_400;
-        let _ = crate::mcp::daily_quest_reward(&state.inner.mcp, &caller, &seed, day);
+    if command == "GiftCatalogEntry" {
+        let custom_db = state.inner.db.clone();
+        let catalog = move |id: &str| offer_for(id).or_else(|| custom_db.as_ref().and_then(|db| crate::cosmetics::shop_offer(db, id)));
+        // A receiver has to be a real account on this server.
+        let accounts_db = state.inner.db.clone();
+        let exists = move |id: &str| match accounts_db.as_ref() {
+            Some(db) => parse_account_id(id).is_some_and(|row| crate::db::account_by_id(db, row).ok().flatten().is_some()),
+            None => false,
+        };
+        return match crate::mcp::gift(&state.inner.mcp, &caller, &body, &seed, &catalog, &exists) {
+            Ok(reply) => Json(reply).into_response(),
+            Err((code, message)) => problem(StatusCode::BAD_REQUEST, code, &message),
+        };
     }
-    let (reply, violations) = crate::mcp::run_checked(&state.inner.mcp, &caller, &profile_id, &command, &body, client_rvn, &seed);
+    if command == "SetAffiliateName" && profile_id == "common_core" {
+        let requested = body["affiliateName"].as_str().unwrap_or("").trim();
+        if !requested.is_empty() && crate::mcp::creator_code(requested).is_none() {
+            return problem(
+                StatusCode::BAD_REQUEST,
+                "errors.com.epicgames.fortnite.invalid_affiliate",
+                "Creator code not found.",
+            );
+        }
+    }
+    let dev_styles = if dev_locker && build_major == Some(28) && parts.headers.get(axum::http::header::USER_AGENT)
+        .and_then(|agent| agent.to_str().ok())
+        .is_some_and(|agent| agent.contains("Windows") && cl_from_user_agent(agent) == Some(30313795))
+    {
+        WINDOWS_2801_DEV_STYLES
+    } else {
+        &[]
+    };
+    let (reply, violations) = crate::mcp::run_checked_with_dev_styles(&state.inner.mcp, &caller, &profile_id, &command, &body, client_rvn, &seed, dev_styles);
     if let (Some(ac), Some(row)) = (&state.inner.anticheat, row) {
         for v in violations {
             ac.observe(row, v.kind, &v.detail);
@@ -1298,6 +3046,7 @@ async fn query_profile(State(state): State<OgState>, request: Request) -> Respon
     if let Err(response) = require_token(&state, &request) {
         return response;
     }
+    let caller = state.session_for(request.headers());
     // Position within the login, read before the request is consumed for its body. See the
     // rejoin branch below for why this is the only thing that tells the session search and
     // the profile query apart.
@@ -1359,7 +3108,7 @@ async fn query_profile(State(state): State<OgState>, request: Request) -> Respon
         // The client's own name for the account, so the display name is not blank. It logs
         // `DisplayName=[]` without this, which reads as an account that signed in with no
         // name rather than one that simply was not told.
-        "displayName": state.display(),
+        "displayName": caller.display.clone(),
         // `rvn` is what the client reads the revision from, not `profileRevision`. Sending
         // only the latter leaves every profile at the client's "no revision" sentinel, which
         // it reports as `Account profile data invalid! Profile Revision: -2` - and a profile
@@ -1580,6 +3329,15 @@ async fn query_profile(State(state): State<OgState>, request: Request) -> Respon
 /// match; a made-up one would be refused for a different reason and would look like progress.
 ///
 /// Returned without the `build=` prefix, because that is what the session field holds.
+/// The changelist in a client's `User-Agent` (`build=++Fortnite+Release-Cert-CL-3729133` -> 3729133).
+fn cl_from_user_agent(user_agent: &str) -> Option<u64> {
+    let build = build_from_user_agent(Some(user_agent)).or_else(|| {
+        user_agent.strip_prefix("Fortnite/")?.split_ascii_whitespace().next().map(str::to_owned)
+    })?;
+    let (_, rest) = build.split_once("CL-")?;
+    rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
+}
+
 fn build_from_user_agent(user_agent: Option<&str>) -> Option<String> {
     let agent = user_agent?;
     let (_, rest) = agent.split_once("build=")?;
@@ -1588,6 +3346,43 @@ fn build_from_user_agent(user_agent: Option<&str>) -> Option<String> {
         .map(str::trim)
         .find(|s| !s.is_empty())?;
     Some(build.to_string())
+}
+
+pub fn build_version_from_client(source: &str) -> Option<String> {
+    if let Some(release) = source.split("++Fortnite+Release-").nth(1) {
+        let token = release
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+            .next()
+            .unwrap_or("");
+        if !token.is_empty()
+            && token.len() <= 16
+            && token.chars().next().is_some_and(|c| c.is_ascii_digit())
+            && token.chars().all(|c| c.is_ascii_digit() || c == '.')
+        {
+            return Some(token.to_string());
+        }
+    }
+    let cl = cl_from_user_agent(source).or_else(|| {
+        let rest = source.split("CL-").nth(1)?;
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        digits.parse().ok()
+    })?;
+    version_for_cl(u32::try_from(cl).ok()?).map(str::to_string)
+}
+
+pub fn record_xmpp_presence(db: &crate::db::Db, account_id: &str, status: &str) {
+    let Some(row) = parse_account_id(account_id) else { return };
+    let Some(account) = crate::db::account_by_id(db, row).ok().flatten() else { return };
+    let _ = crate::db::touch_presence(db, &account.username, "In Fortnite on Windows");
+    if let Some(version) = build_version_from_client(status) {
+        let _ = crate::db::note_presence_build(db, &account.username, &version);
+    }
+}
+
+pub fn record_xmpp_offline(db: &crate::db::Db, account_id: &str) {
+    let Some(row) = parse_account_id(account_id) else { return };
+    let Some(account) = crate::db::account_by_id(db, row).ok().flatten() else { return };
+    let _ = crate::db::mark_presence_offline(db, &account.username);
 }
 
 /// The network driver a 2017-2018 client reports on its session.
@@ -1702,6 +3497,7 @@ fn session_document(state: &OgState, build_identity: Option<&str>) -> Value {
     // echoed payload shows the difference: the outer object carries `nummatches` and `local`,
     // the inner `session` carries none of the four.
     if let Some(map) = document.as_object_mut() {
+        map.insert("serverAddress".into(), json!(match_server_host()));
         map.insert("id".into(), json!(id));
         map.insert("status".into(), json!("OPEN"));
         map.insert("owner".into(), json!({}));
@@ -1902,7 +3698,7 @@ fn path_code(request: &Request) -> String {
 /// row number, so a redemption has to turn the id it is holding back into one. Both halves
 /// live here so they cannot drift apart — the alternative is a rendering that looks right and
 /// parses to a row that does not exist.
-fn render_account_id(row_id: i64) -> String {
+pub fn render_account_id(row_id: i64) -> String {
     format!("{row_id:032x}")
 }
 
@@ -2038,8 +3834,8 @@ async fn account_bare_origin(State(state): State<OgState>, request: Request) -> 
     if let Err(response) = require_token(&state, &request) {
         return response;
     }
-    let display = display_name(&state);
-    let id = state.account_id();
+    let caller = state.session_for(request.headers());
+    let (display, id) = (caller.display.clone(), caller.account_id.clone());
     Json(json!({
         // The account itself. `displayName` is the name the frontend shows, and the aliases
         // around it are the spellings different parts of the client read: the login uses one,
@@ -2066,12 +3862,14 @@ async fn account_bare_origin(State(state): State<OgState>, request: Request) -> 
         "lastName": "",
         "preferredLanguage": "en",
         "canUpdateDisplayName": false,
+        "tfaEnabled": true,
         "emailVerified": true,
         "minorExpected": false,
         "minorVerified": false,
         "headless": false,
         "country": "US",
-        "ageGroup": "UNKNOWN",
+        "ageGroup": "ADULT",
+        "cabinedMode": false,
         "appCountry": "US",
         // The listing shape, preserved so the client does not read these as absent.
         "files": [],
@@ -2161,7 +3959,9 @@ async fn world_info() -> Response {
 /// `GET /api/game/v2/world/validate?sessionId=` — no server to hand a session to, so the
 /// client is told there is nothing to connect to rather than being left waiting.
 async fn world_validate() -> Response {
-    Json(json!({ "state": "invalid", "message": "No game server is available." })).into_response()
+    let text = crate::remote_config::current().messages.no_game_server;
+    let text = if text.trim().is_empty() { "No game server is available.".to_string() } else { text };
+    Json(json!({ "state": "invalid", "message": text })).into_response()
 }
 
 /// `GET /api/game/v2/enabled_features`
@@ -2188,18 +3988,29 @@ async fn enabled_features() -> Response {
 ///
 /// The field names come from the client's own strings, which carry `status`,
 /// `maintenanceURI` and `allowableActions` next to one another.
-async fn light_status() -> Response {
-    availability_check().await
+async fn light_status(State(state): State<OgState>, request: Request) -> Response {
+    let down = maintenance_for(&state, &request);
+    availability_list(down.as_deref())
+}
+
+/// The maintenance message when the remote config has the servers down for this caller (`remote_config::Status`).
+fn maintenance_for(state: &OgState, request: &Request) -> Option<String> {
+    let config = crate::remote_config::current();
+    if !config.status.maintenance {
+        return None;
+    }
+    config.locked_out(state.caller_is_admin(request)).then(|| config.maintenance_message())
 }
 
 /// `GET /lightswitch/api/service/{name}/status`: one service's availability, as the object the
 /// earliest builds read (`serviceInstanceId`, `status`, ...). The path segment `bulk` is the later
 /// builds' list call and keeps its list.
-async fn single_service_status(Path(name): Path<String>) -> Response {
+async fn single_service_status(State(state): State<OgState>, Path(name): Path<String>, request: Request) -> Response {
+    let down = maintenance_for(&state, &request);
     if name.eq_ignore_ascii_case("bulk") {
-        return availability_check().await;
+        return availability_list(down.as_deref());
     }
-    Json(availability_entry(&name)).into_response()
+    Json(availability_entry_with(&name, down.as_deref())).into_response()
 }
 
 /// `GET /api/version`
@@ -2217,12 +4028,1539 @@ async fn access_control(State(state): State<OgState>, request: Request) -> Respo
     if let Err(response) = require_token(&state, &request) {
         return response;
     }
+    if let Some(text) = maintenance_for(&state, &request) {
+        let config = crate::remote_config::current();
+        let reason = if config.messages.matchmaking_closed.trim().is_empty() { text } else { config.messages.matchmaking_closed.clone() };
+        return Json(json!({ "status": "closed", "reason": reason, "requirePin": false })).into_response();
+    }
     Json(json!({
         "status": "open",
         "reason": Value::Null,
         "requirePin": false,
     }))
     .into_response()
+}
+
+/// `POST /epic/oauth/v2/token`: EOS's sign-in for the player (a refresh or exchange grant for the account the game signed in to):
+/// the account service's grant, in the v2 document EOS reads (without `scope`, `refresh_expires_in`, `application_id`,
+/// `selected_account_id` and an `id_token` it reported "failed to deserialize payload", EOS_UnrecognizedResponse).
+async fn eos_oauth_token(state: State<OgState>, request: Request) -> Response {
+    let scope = request.uri().query().unwrap_or("").to_string();
+    let answer = token(state, request).await;
+    let status = answer.status();
+    let bytes = axum::body::to_bytes(answer.into_body(), 1024 * 1024).await.unwrap_or_default();
+    let Ok(mut doc) = serde_json::from_slice::<Value>(&bytes) else { return (status, bytes).into_response() };
+    if status.is_success() {
+        eos_v2_fields(&mut doc, &scope);
+    }
+    (status, Json(doc)).into_response()
+}
+
+/// Adds the v2 token fields to an account-service token document.
+fn eos_v2_fields(doc: &mut Value, _query: &str) {
+    let account = doc["account_id"].as_str().unwrap_or_default().to_string();
+    let now_s = iso8601(now());
+    let b64 = |v: &Value| base64_url(v.to_string().as_bytes());
+    // An unsigned OpenID token naming the account (EOS reads who signed in from it; nothing here checks its signature).
+    let id_token = format!(
+        "{}.{}.",
+        b64(&json!({ "alg": "none", "typ": "JWT" })),
+        b64(&json!({ "sub": account, "iss": "https://api.epicgames.dev/epic/oauth/v1", "aud": "ec684b8c687f479fadea3cb2ad83f5c6", "exp": now() + 28_800, "iat": now(), "pfsid": "fn", "pfpid": "prod-fn", "pfdid": "62a9473a2dca46b29ccf17577fcf42d7" }))
+    );
+    let fields = json!({
+        "scope": "basic_profile friends_list openid presence",
+        "refresh_expires_in": 28_800,
+        "application_id": "fghi4567FNFBKFz3E4TROb0bmPS8h1GW",
+        "selected_account_id": account,
+        "merged_accounts": [],
+        "acr": "urn:epic:loa:aal1",
+        "auth_time": now_s,
+        "id_token": id_token,
+    });
+    if let (Some(target), Some(extra)) = (doc.as_object_mut(), fields.as_object()) {
+        for (k, v) in extra {
+            target.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+    }
+}
+
+/// Base64 without padding, URL alphabet (a JWT's encoding).
+fn base64_url(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = (chunk[0] as u32) << 16 | (*chunk.get(1).unwrap_or(&0) as u32) << 8 | *chunk.get(2).unwrap_or(&0) as u32;
+        for i in 0..chunk.len() + 1 {
+            out.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+/// `GET /epic/id/v2/sdk/accounts?accountId=...`: EOS's account lookup (`OAuth / FetchAccounts`), a list of the asked accounts.
+/// The signed-in player's name for their own id; any other id is given its id as a name (no lookup of other players yet).
+async fn eos_accounts(State(state): State<OgState>, request: Request) -> Response {
+    let caller = state.session_for(request.headers());
+    let (mine, display) = (caller.account_id.clone(), caller.display.clone());
+    let asked: Vec<String> = request
+        .uri()
+        .query()
+        .unwrap_or("")
+        .split('&')
+        .filter_map(|kv| kv.strip_prefix("accountId="))
+        .map(str::to_string)
+        .collect();
+    let list: Vec<Value> = asked
+        .iter()
+        .map(|id| {
+            let name = if *id == mine { display.clone() } else { id.clone() };
+            json!({ "accountId": id, "displayName": name, "preferredLanguage": "en", "linkedAccounts": [], "cabinedMode": false, "empty": false })
+        })
+        .collect();
+    Json(list).into_response()
+}
+
+/// `POST /auth/v1/oauth/token`: EOS's own tokens: the SDK's client token (`client_credentials`) and its Connect sign-in for a
+/// player (`external_auth` with an Epic token), which names a product user. One document serves both: the client reads the fields
+/// it needs (`access_token`, `expires_*`, and for a player `product_user_id`).
+async fn eos_auth_token(State(state): State<OgState>, request: Request) -> Response {
+    let bytes = axum::body::to_bytes(request.into_body(), 64 * 1024).await.unwrap_or_default();
+    let form = parse_form(&bytes);
+    let grant = form.get("grant_type").cloned().unwrap_or_default();
+    // A player's Connect sign-in names them by the Epic token they hold; the product user is their account id.
+    let player = form
+        .get("external_auth_token")
+        .and_then(|token| state.inner.tokens.lock().unwrap().get(token.trim()).map(|s| s.account_id.clone()));
+    let id = player.clone().unwrap_or_default();
+    tracing::info!("eos auth: {grant} for {}", if id.is_empty() { "the game" } else { id.as_str() });
+    Json(json!({
+        "access_token": format!("eos_{}", new_token()),
+        "token_type": "bearer",
+        "expires_at": iso8601(now() + 3_600),
+        "expires_in": 3_599,
+        "features": ["AntiCheat", "Connect", "ContentService", "Ecom", "Inventories", "LockerService", "Matchmaking Service"],
+        "organization_id": "o-retrora",
+        "product_id": "prod-fn",
+        "sandbox_id": "fn",
+        "deployment_id": "62a9473a2dca46b29ccf17577fcf42d7",
+        "nonce": form.get("nonce").cloned().unwrap_or_default(),
+        "organization_user_id": id,
+        "product_user_id": id,
+        "product_user_id_created": false,
+        "id_token": "",
+    }))
+    .into_response()
+}
+
+/// The links service (Chapter 4 on): what a mode is, by its "mnemonic". The Play screen looks its playlist up here
+/// (`playlist_defaultsquad`) and, without an entry, has no mode to show ("No valid preferred LinkId was found"). Every
+/// `playlist_*` is answered as Epic's own playlist link; island codes and anything else are left out (the client asks with
+/// `ignoreFailures=true`). Playlists come in "mode sets" (`MODE_SETS`, link type `ModeSet`): the Play screen shows a set and
+/// its `sub_link_codes` are the squad sizes; a playlist names its set as `parent_set`.
+fn set_mode_image(metadata: &mut Value, image: &str) {
+    let url = format!("{}/content/images/{image}", mode_image_origin());
+    metadata["image_url"] = json!(url);
+    metadata["image_urls"] = json!({
+        "url_s": url,
+        "url_m": url,
+        "url_l": url,
+        "url": url,
+    });
+}
+
+const CUSTOM_MATCH_PLAYLIST: &str = "Playlist_RetroraCustom";
+const CUSTOM_MATCH_TTL: i64 = 2 * 60 * 60;
+
+#[derive(Clone)]
+struct CustomMatchKey {
+    key: String,
+    host_account: String,
+    host_slug: String,
+    expires_at: i64,
+    revoked: bool,
+}
+
+fn custom_match_keys() -> &'static std::sync::Mutex<Vec<CustomMatchKey>> {
+    static KEYS: std::sync::OnceLock<std::sync::Mutex<Vec<CustomMatchKey>>> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+fn creator_for_account(db: Option<&crate::db::Db>, account_id: &str, display: &str) -> Option<crate::mcp::CreatorCode> {
+    if let Some(db) = db {
+        if let Some(row) = parse_account_id(account_id) {
+            if let Some(account) = crate::db::account_by_id(db, row).ok().flatten() {
+                let code = crate::mcp::creator_code(&account.username)?;
+                if code.id.eq_ignore_ascii_case(account_id) || code.slug.eq_ignore_ascii_case(&account.username) {
+                    return Some(code);
+                }
+                return None;
+            }
+        }
+        return None;
+    }
+    let code = crate::mcp::creator_code(display)?;
+    code.id.eq_ignore_ascii_case(account_id).then_some(code)
+}
+
+fn open_custom_key(raw: &str) -> Option<CustomMatchKey> {
+    let key = raw.trim().to_ascii_lowercase();
+    let keys = custom_match_keys().lock().ok()?;
+    let now = now();
+    let found = keys.iter().find(|row| row.key == key && !row.revoked && row.expires_at > now)?.clone();
+    crate::mcp::creator_code(&found.host_slug)?;
+    Some(found)
+}
+
+fn issue_custom_key(account_id: &str, display: &str, db: Option<&crate::db::Db>) -> Result<Value, &'static str> {
+    let creator = creator_for_account(db, account_id, display).ok_or("A creator code is required to host a custom match.")?;
+    let mut keys = custom_match_keys().lock().map_err(|_| "Custom matches are unavailable.")?;
+    let key = (0..16)
+        .find_map(|_| {
+            let token = new_token();
+            let candidate: String = token
+                .trim_start_matches("eg1_")
+                .chars()
+                .filter(|c| c.is_ascii_hexdigit())
+                .take(8)
+                .collect();
+            if candidate.len() < 8 {
+                return None;
+            }
+            let candidate = candidate.to_ascii_lowercase();
+            if candidate.starts_with("playlist") || crate::mcp::creator_code(&candidate).is_some() {
+                return None;
+            }
+            if keys.iter().any(|row| row.key == candidate && !row.revoked) {
+                return None;
+            }
+            Some(candidate)
+        })
+        .ok_or("A custom match key could not be created.")?;
+    let expires_at = now() + CUSTOM_MATCH_TTL;
+    keys.push(CustomMatchKey {
+        key: key.clone(),
+        host_account: account_id.to_string(),
+        host_slug: creator.slug.clone(),
+        expires_at,
+        revoked: false,
+    });
+    Ok(json!({
+        "key": key,
+        "host": creator.slug,
+        "expiresAt": expires_at,
+        "playlist": CUSTOM_MATCH_PLAYLIST,
+    }))
+}
+
+fn revoke_custom_key(account_id: &str, raw: &str) -> Result<(), &'static str> {
+    let key = raw.trim().to_ascii_lowercase();
+    let mut keys = custom_match_keys().lock().map_err(|_| "Custom matches are unavailable.")?;
+    let row = keys.iter_mut().find(|row| row.key == key).ok_or("That custom match key was not found.")?;
+    if !row.host_account.eq_ignore_ascii_case(account_id) {
+        return Err("Only the creator who made this key can revoke it.");
+    }
+    row.revoked = true;
+    Ok(())
+}
+
+fn expire_custom_key(raw: &str) {
+    let key = raw.trim().to_ascii_lowercase();
+    if let Ok(mut keys) = custom_match_keys().lock() {
+        if let Some(row) = keys.iter_mut().find(|row| row.key == key) {
+            row.expires_at = 0;
+        }
+    }
+}
+
+fn custom_match_link(mnemonic: &str) -> Option<Value> {
+    let row = open_custom_key(mnemonic)?;
+    let when = "2023-12-02T00:00:00.000Z";
+    Some(json!({
+        "namespace": "fn",
+        "accountId": row.host_account,
+        "creatorName": row.host_slug,
+        "mnemonic": row.key,
+        "linkType": "BR:Playlist",
+        "metadata": {
+            "title": "Custom Match",
+            "image_url": "",
+            "image_urls": {},
+            "matchmaking": { "override_playlist": row.key },
+            "matchmakingV2": { "isRanked": false },
+            "suggested": [],
+        },
+        "version": 1,
+        "active": true,
+        "disabled": false,
+        "created": when,
+        "published": when,
+        "lastActivatedDate": when,
+        "descriptionTags": [],
+        "moderationStatus": "Approved",
+        "discoveryIntent": "PRIVATE",
+        "suggested": [],
+    }))
+}
+
+fn custom_match_client(headers: &HeaderMap) -> bool {
+    windows_2801_store_request(headers)
+}
+
+async fn create_custom_match_key(State(state): State<OgState>, request: Request) -> Response {
+    let session = match require_session(&state, &request) {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    if !custom_match_client(request.headers()) {
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "errors.com.epicgames.fortnite.matchmaking.build_unavailable",
+            "Custom matches are only open on Windows 28.01.",
+        );
+    }
+    match issue_custom_key(&session.account_id, &session.display, state.inner.db.as_ref()) {
+        Ok(body) => Json(body).into_response(),
+        Err(message) => problem(StatusCode::FORBIDDEN, "errors.com.epicgames.fortnite.matchmaking.creator_required", message),
+    }
+}
+
+async fn revoke_custom_match_key(State(state): State<OgState>, Path(key): Path<String>, request: Request) -> Response {
+    let session = match require_session(&state, &request) {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    match revoke_custom_key(&session.account_id, &key) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(message) => problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.fortnite.matchmaking.key_not_found", message),
+    }
+}
+
+async fn join_custom_match_key(State(state): State<OgState>, Path(key): Path<String>, request: Request) -> Response {
+    if let Err(response) = require_token(&state, &request) {
+        return response;
+    }
+    if !custom_match_client(request.headers()) {
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "errors.com.epicgames.fortnite.matchmaking.build_unavailable",
+            "Custom matches are only open on Windows 28.01.",
+        );
+    }
+    let Some(row) = open_custom_key(&key) else {
+        return problem(
+            StatusCode::NOT_FOUND,
+            "errors.com.epicgames.fortnite.matchmaking.key_not_found",
+            "That custom match key is expired or revoked.",
+        );
+    };
+    if let Some(token) = bearer(&request) {
+        if let Ok(mut sessions) = state.inner.tokens.lock() {
+            if let Some(session) = sessions.get_mut(&token) {
+                session.matchmaking_build = Some(MatchmakingBuild {
+                    id: WINTERFEST_NATIVE_BUCKET_BUILD.to_string(),
+                    release_major: Some(28),
+                    client_cl: Some(30313795),
+                    hosted_native_2801: state.inner.db.is_some(),
+                    playlist: Some(CUSTOM_MATCH_PLAYLIST),
+                });
+            }
+        }
+    }
+    Json(json!({
+        "key": row.key,
+        "playlist": CUSTOM_MATCH_PLAYLIST,
+        "serviceUrl": format!("ws://{}:{}/matchmaking", match_server_host(), early_http_port()),
+        "ticketPayload": "retrora-ticket",
+        "payload": "retrora-payload",
+        "signature": "retrora-custom",
+    }))
+    .into_response()
+}
+
+fn ranked_mode_set_mnemonic(set: &str) -> Option<&'static str> {
+    match set {
+        "set_br_playlists" => Some("set_habanero_br_playlists"),
+        "set_nobuild_playlists" => Some("set_habanero_nobuild_playlists"),
+        _ => None,
+    }
+}
+
+fn unranked_mode_set_for_ranked_set(mnemonic: &str) -> Option<&'static str> {
+    match mnemonic {
+        "set_habanero_br_playlists" => Some("set_br_playlists"),
+        "set_habanero_nobuild_playlists" => Some("set_nobuild_playlists"),
+        _ => None,
+    }
+}
+
+fn link_entry(mnemonic: &str) -> Option<Value> {
+    let mnemonic = mnemonic.trim().to_ascii_lowercase();
+    if mnemonic.len() > 80 || !mnemonic.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    if let Some(link) = custom_match_link(&mnemonic) {
+        return Some(link);
+    }
+    let ranked_mode_set_base = unranked_mode_set_for_ranked_set(&mnemonic);
+    let ranked_entry = MODE_SET_RANKED.iter().find_map(|(set, subs)| {
+        subs.iter().enumerate().find(|(_, (sub, _))| *sub == mnemonic).map(|(index, (_, title))| (*set, *title, index + 1))
+    });
+    let mode_set = MODE_SETS.iter().find(|(set, subs)| {
+        *set == mnemonic
+            || ranked_mode_set_base == Some(*set)
+            || subs.contains(&mnemonic.as_str())
+            || ranked_entry.is_some_and(|(ranked_set, _, _)| ranked_set == *set)
+    });
+    let extra_set = EXTRA_MODE_SETS.iter().find(|(set, _, subs)| {
+        *set == mnemonic || subs.iter().any(|(sub, _)| *sub == mnemonic)
+    });
+    let standalone = STANDALONE_MODES.iter().find(|(code, _)| *code == mnemonic);
+    let (link_type, mut metadata) = if let Some(base_set) = ranked_mode_set_base {
+        let rating = if base_set == "set_br_playlists" { "ranked-br" } else { "ranked-zb" };
+        let ranked_links: Vec<&str> = MODE_SET_RANKED
+            .iter()
+            .find(|(ranked_set, _)| *ranked_set == base_set)
+            .map(|(_, subs)| subs.iter().map(|(code, _)| *code).collect())
+            .unwrap_or_default();
+        let default_ranked = ranked_links.first().copied().unwrap_or("");
+        let metadata = json!({
+            "image_url": "",
+            "image_urls": {},
+            "sub_link_codes": ranked_links,
+            "fallback_links": { "graceful": default_ranked },
+            "matchmakingV2": { "ratingType": rating, "isRanked": true },
+        });
+        ("ModeSet", metadata)
+    } else if let Some((_set, subs)) = mode_set.filter(|(set, _)| *set == mnemonic) {
+        let default_unranked = subs.first().copied().unwrap_or("");
+        let metadata = json!({
+            "image_url": "",
+            "image_urls": {},
+            "sub_link_codes": subs.to_vec(),
+            "fallback_links": { "graceful": default_unranked },
+            "matchmakingV2": { "isRanked": false },
+        });
+        ("ModeSet", metadata)
+    } else if let Some((_set, _, subs)) = extra_set.filter(|(set, _, _)| *set == mnemonic) {
+        let sub_codes: Vec<&str> = subs.iter().map(|(code, _)| *code).collect();
+        let metadata = json!({
+            "image_url": "",
+            "image_urls": {},
+            "sub_link_codes": sub_codes,
+        });
+        ("ModeSet", metadata)
+    } else if mnemonic.starts_with("playlist_") {
+        let override_playlist = if mnemonic == "playlist_defaulttrio" {
+            "playlist_trios"
+        } else {
+            mnemonic.as_str()
+        };
+        let mut metadata = json!({
+            "image_url": "",
+            "image_urls": {},
+            "matchmaking": { "override_playlist": override_playlist },
+        });
+        if let Some((set, _, team_size)) = ranked_entry {
+            let rating = if set == "set_br_playlists" { "ranked-br" } else { "ranked-zb" };
+            metadata["matchmaking"]["playersPerTeam"] = json!(team_size);
+            metadata["matchmakingV2"] = json!({
+                "ratingType": rating,
+                "isRanked": true,
+                "MaxTeamSize": team_size,
+                "MaxSocialPartySize": team_size,
+                "MaxPlayers": 100,
+                "MaxTeamCount": 100 / team_size,
+                "AllowSquadFillOption": team_size > 1,
+            });
+            if let Some(unranked) = unranked_counterpart(&mnemonic) {
+                metadata["alt_playlists"] = json!({ "default": unranked, "habanero": mnemonic });
+            }
+            metadata["parent_set"] = json!(ranked_mode_set_mnemonic(set).unwrap_or(set));
+        } else if let Some((set, playlists)) = mode_set {
+            if let Some(index) = playlists.iter().position(|playlist| *playlist == mnemonic) {
+                metadata["matchmaking"]["playersPerTeam"] = json!(index + 1);
+            }
+            if let Some(ranked) = ranked_counterpart(&mnemonic) {
+                metadata["alt_playlists"] = json!({ "default": mnemonic, "habanero": ranked });
+            }
+            metadata["parent_set"] = json!(set);
+        } else if let Some((set, _, subs)) = extra_set {
+            if mnemonic != "playlist_toss_squads" {
+                metadata["parent_set"] = json!(set);
+            }
+            if let Some(index) = subs.iter().position(|(code, _)| *code == mnemonic) {
+                metadata["matchmaking"]["playersPerTeam"] = json!(index + 1);
+            }
+        }
+        ("BR:Playlist", metadata)
+    } else {
+        return None;
+    };
+    if let Some((set, playlists)) = mode_set {
+        let (title, image) = if *set == "set_br_playlists" {
+            ("Battle Royale", "battle-royale-mode.jpg")
+        } else {
+            ("Zero Build", "zero-build-mode.jpg")
+        };
+        metadata["title"] = if let Some((_, ranked_title, _)) = ranked_entry {
+            json!(ranked_title)
+        } else if let Some(index) = playlists.iter().position(|playlist| *playlist == mnemonic) {
+            let size = ["Solo", "Duos", "Trios", "Squads"][index];
+            json!(format!("{title} {size}"))
+        } else {
+            json!(title)
+        };
+        set_mode_image(&mut metadata, image);
+    } else if let Some((_, set_title, subs)) = extra_set {
+        let title = subs
+            .iter()
+            .find(|(code, _)| *code == mnemonic)
+            .map(|(_, title)| *title)
+            .unwrap_or(*set_title);
+        metadata["title"] = json!(title);
+        set_mode_image(&mut metadata, "ship-it-mode.jpg");
+    } else if let Some((code, title)) = standalone {
+        metadata["title"] = json!(title);
+        let image = match *code {
+            "playlist_playgroundv2" => "creative-mode.jpg",
+            "playlist_retrora_boxfight" => "boxfight-mode.jpg",
+            _ => "battle-royale-mode.jpg",
+        };
+        set_mode_image(&mut metadata, image);
+        if *code == "playlist_retrora_boxfight" {
+            metadata["tagline"] = json!("Classic 1v1 build fight arena with opposing metal ramps and full materials.");
+            metadata["matchmaking"]["playersPerTeam"] = json!(1);
+            metadata["matchmakingV2"] = json!({
+                "isRanked": false,
+                "MaxTeamSize": 1,
+                "MaxSocialPartySize": 1,
+                "MaxPlayers": 2,
+                "MaxTeamCount": 2,
+                "AllowSquadFillOption": false,
+            });
+        }
+    } else if mnemonic.starts_with("playlist_") {
+        set_mode_image(&mut metadata, "battle-royale-mode.jpg");
+    }
+    metadata["suggested"] = json!([]);
+    let when = "2023-12-02T00:00:00.000Z";
+    Some(json!({
+        "namespace": "fn",
+        "accountId": "epic",
+        "creatorName": "Epic",
+        "mnemonic": mnemonic,
+        "linkType": link_type,
+        "metadata": metadata,
+        "version": 1,
+        "active": true,
+        "disabled": false,
+        "created": when,
+        "published": when,
+        "lastActivatedDate": when,
+        "descriptionTags": [],
+        "moderationStatus": "Approved",
+        "discoveryIntent": "PUBLIC",
+        "suggested": [],
+    }))
+}
+
+/// `GET /fortnite/api/discovery/accessToken/{branch}`: the discovery service's own token. Without one the client asks again
+/// at once, every frame ("could not parse json response to token refresh request").
+async fn discovery_token(Path(branch): Path<String>) -> Response {
+    Json(json!({ "branchName": branch, "appId": "Fortnite", "token": format!("retrora-discovery-{}", new_token()) })).into_response()
+}
+
+/// Chapter 5 Season 1's Battle Royale mode sets and their playlists (solo, duo, trio, squad).
+const MODE_SETS: [(&str, [&str; 4]); 2] = [
+    ("set_br_playlists", ["playlist_defaultsolo", "playlist_defaultduo", "playlist_defaulttrio", "playlist_defaultsquad"]),
+    ("set_nobuild_playlists", ["playlist_nobuildbr_solo", "playlist_nobuildbr_duo", "playlist_nobuildbr_trio", "playlist_nobuildbr_squad"]),
+];
+
+const MODE_SET_RANKED: [(&str, [(&str, &str); 4]); 2] = [
+    (
+        "set_br_playlists",
+        [
+            ("playlist_habanerosolo", "Solo"),
+            ("playlist_habaneroduo", "Duos"),
+            ("playlist_habanerotrio", "Trios"),
+            ("playlist_habanerosquad", "Squads"),
+        ],
+    ),
+    (
+        "set_nobuild_playlists",
+        [
+            ("playlist_nobuildbr_habanero_solo", "Solo"),
+            ("playlist_nobuildbr_habanero_duo", "Duos"),
+            ("playlist_nobuildbr_habanero_trio", "Trios"),
+            ("playlist_nobuildbr_habanero_squad", "Squads"),
+        ],
+    ),
+];
+
+const EXTRA_MODE_SETS: [(&str, &str, &[(&str, &str)]); 1] = [
+    (
+        "set_toss_playlists",
+        "Ship It! Express",
+        &[
+            ("playlist_toss_solo", "Ship It! Express Solo"),
+            ("playlist_toss_duos", "Ship It! Express Duos"),
+            ("playlist_toss_trios", "Ship It! Express Trios"),
+            ("playlist_toss_squads", "Ship It! Express"),
+        ],
+    ),
+];
+
+const STANDALONE_MODES: [(&str, &str); 3] = [
+    ("playlist_respawn_24", "Team Rumble"),
+    ("playlist_playgroundv2", "Creative"),
+    ("playlist_retrora_boxfight", "1v1 Build Fight"),
+];
+
+fn ranked_counterpart(mnemonic: &str) -> Option<&'static str> {
+    MODE_SETS.iter().zip(MODE_SET_RANKED.iter()).find_map(|((_, playlists), (_, ranked))| {
+        playlists.iter().position(|code| *code == mnemonic).map(|index| ranked[index].0)
+    })
+}
+
+fn unranked_counterpart(mnemonic: &str) -> Option<&'static str> {
+    MODE_SETS.iter().zip(MODE_SET_RANKED.iter()).find_map(|((_, playlists), (_, ranked))| {
+        ranked.iter().position(|(code, _)| *code == mnemonic).map(|index| playlists[index])
+    })
+}
+
+const DISCOVERY_MODES: [&str; 6] = [
+    "set_br_playlists",
+    "set_nobuild_playlists",
+    "playlist_toss_squads",
+    "playlist_respawn_24",
+    "playlist_playgroundv2",
+    "playlist_retrora_boxfight",
+];
+
+const DISCOVERY_BY_EPIC: [&str; 4] = [
+    "set_br_playlists",
+    "set_nobuild_playlists",
+    "playlist_respawn_24",
+    "playlist_toss_squads",
+];
+
+const DISCOVERY_CREATIVE: [&str; 2] = [
+    "playlist_playgroundv2",
+    "playlist_retrora_boxfight",
+];
+
+fn discovery_result(code: &str) -> Value {
+    json!({ "linkCode": code, "lastVisited": "", "isFavorite": false, "globalCCU": 0, "lockStatus": "UNLOCKED", "lockStatusReason": "NONE", "isVisible": true, "suggested": [] })
+}
+
+const EPIC_PLAYLIST_NAMES: [(&str, &str); 23] = [
+    ("playlist_defaultsolo", "Playlist_DefaultSolo"),
+    ("playlist_defaultduo", "Playlist_DefaultDuo"),
+    ("playlist_defaulttrio", "Playlist_Trios"),
+    ("playlist_defaultsquad", "Playlist_DefaultSquad"),
+    ("playlist_nobuildbr_solo", "Playlist_NoBuildBR_Solo"),
+    ("playlist_nobuildbr_duo", "Playlist_NoBuildBR_Duo"),
+    ("playlist_nobuildbr_trio", "Playlist_NoBuildBR_Trio"),
+    ("playlist_nobuildbr_squad", "Playlist_NoBuildBR_Squad"),
+    ("playlist_habanerosolo", "Playlist_HabaneroSolo"),
+    ("playlist_habaneroduo", "Playlist_HabaneroDuo"),
+    ("playlist_habanerotrio", "Playlist_HabaneroTrio"),
+    ("playlist_habanerosquad", "Playlist_HabaneroSquad"),
+    ("playlist_nobuildbr_habanero_solo", "Playlist_NoBuildBR_Habanero_Solo"),
+    ("playlist_nobuildbr_habanero_duo", "Playlist_NoBuildBR_Habanero_Duo"),
+    ("playlist_nobuildbr_habanero_trio", "Playlist_NoBuildBR_Habanero_Trio"),
+    ("playlist_nobuildbr_habanero_squad", "Playlist_NoBuildBR_Habanero_Squad"),
+    ("playlist_toss_solo", "Playlist_Toss_Solo"),
+    ("playlist_toss_duos", "Playlist_Toss_Duos"),
+    ("playlist_toss_trios", "Playlist_Toss_Trios"),
+    ("playlist_toss_squads", "Playlist_Toss_Squads"),
+    ("playlist_respawn_24", "Playlist_Respawn_24"),
+    ("playlist_playgroundv2", "Playlist_PlaygroundV2"),
+    ("playlist_retrora_boxfight", "Playlist_Retrora_BoxFight"),
+];
+
+/// The two CMS panels the Play screen draws its mode tiles from, filled from [`MODE_SETS`].
+///
+/// These are not the links service. The links service answers what a mnemonic *is*; the tiles
+/// themselves come from `playlistinformation` and `playlistimages`, and with both lists empty the
+/// screen has no mode to draw at all. The client says so in its own log:
+///
+/// ```text
+/// LogMatchmakingUtility: Warning: [UFortAthenaMatchmakingWidget::SetCurrentPlaylistData()] PlaylistData is null!
+/// LogActivityFillButton: Warning: UFortActivitySquadFillButton::CanModifyFillState - PlaylistData is null.
+/// ```
+///
+/// The image is the same file the links service advertises, served from the content port, so a tile
+/// and its link cannot disagree about the art. It is the build's own mode-select key art
+/// (`T_UI_SubModeSelect_Thumbnail`), not a stand-in drawn for the webport.
+fn playlist_panels() -> (Value, Value) {
+    let mut entries = Vec::new();
+    let mut images = Vec::new();
+    for (set, playlists) in MODE_SETS {
+        let (title, image) = if set == "set_br_playlists" {
+            ("Battle Royale", "battle-royale-mode.jpg")
+        } else {
+            ("Zero Build", "zero-build-mode.jpg")
+        };
+        let url = format!("{}/content/images/{image}", mode_image_origin());
+        for (index, playlist) in playlists.iter().enumerate() {
+            let size = ["Solo", "Duos", "Trios", "Squads"][index];
+            let team_size = index as i64 + 1;
+            let epic = EPIC_PLAYLIST_NAMES
+                .iter()
+                .find(|(mnemonic, _)| mnemonic == playlist)
+                .map(|(_, name)| *name)
+                .unwrap_or(playlist);
+            let display = format!("{title} {size}");
+            let ranked_alt = ranked_counterpart(playlist).unwrap_or(playlist);
+            let rating = if set == "set_br_playlists" { "ranked-br" } else { "ranked-zb" };
+            entries.push(json!({
+                "_type": "Playlist Information Entry",
+                "image": url,
+                "playlist_name": epic,
+                "display_name": display,
+                "description": format!("{display} - last one standing wins."),
+                "violator": "",
+                "hidden": false,
+                "sub_type": "BR",
+                "game_type": "BR",
+                "fill": team_size > 1,
+                "ranked": false,
+                "supports_ranked": true,
+                "alt_playlists": [ranked_alt],
+                "RatingType": rating,
+                "bIsRankedMode": false,
+                "max_players": team_size * 4,
+                "max_teams": 4,
+                "team_size": team_size,
+                "is_tournament": false,
+                "sort_priority": index as i64,
+                "playlist_visibility": "public",
+                "gameplay_tags": ["Unranked"],
+                "competitive": false,
+                "lobby_background_image": format!("{}/content/images/winterfest-lobby.jpg", content_origin()),
+                "link": format!("{}/content/api/pages/fortnite-game", content_origin()),
+            }));
+            images.push(json!({
+                "_type": "PlaylistImage",
+                "image": url,
+                "playlist_name": epic,
+                "display_name": display,
+            }));
+        }
+    }
+    let ship_it_url = format!("{}/content/images/ship-it-mode.jpg", mode_image_origin());
+    for (_, _, subs) in EXTRA_MODE_SETS {
+        for (index, (playlist, display)) in subs.iter().enumerate() {
+            let team_size = index as i64 + 1;
+            let epic = EPIC_PLAYLIST_NAMES
+                .iter()
+                .find(|(mnemonic, _)| mnemonic == playlist)
+                .map(|(_, name)| *name)
+                .unwrap_or(playlist);
+            entries.push(json!({
+                "_type": "Playlist Information Entry",
+                "image": ship_it_url,
+                "playlist_name": epic,
+                "display_name": display,
+                "description": format!("{display} - throwables-only Zero Build Winterfest LTM."),
+                "violator": "",
+                "hidden": false,
+                "sub_type": "BR",
+                "game_type": "BR",
+                "fill": team_size > 1,
+                "max_players": team_size * 4,
+                "max_teams": 4,
+                "team_size": team_size,
+                "is_tournament": false,
+                "sort_priority": 200 + index as i64,
+                "playlist_visibility": "public",
+                "gameplay_tags": ["Unranked"],
+                "competitive": false,
+                "lobby_background_image": format!("{}/content/images/winterfest-lobby.jpg", content_origin()),
+                "link": format!("{}/content/api/pages/fortnite-game", content_origin()),
+            }));
+            images.push(json!({
+                "_type": "PlaylistImage",
+                "image": ship_it_url,
+                "playlist_name": epic,
+                "display_name": display,
+            }));
+        }
+    }
+    for (index, (playlist, display)) in STANDALONE_MODES.iter().enumerate() {
+        let standalone_image = match *playlist {
+            "playlist_playgroundv2" => "creative-mode.jpg",
+            "playlist_retrora_boxfight" => "boxfight-mode.jpg",
+            _ => "battle-royale-mode.jpg",
+        };
+        let standalone_url = format!("{}/content/images/{standalone_image}", mode_image_origin());
+        let epic = EPIC_PLAYLIST_NAMES
+            .iter()
+            .find(|(mnemonic, _)| mnemonic == playlist)
+            .map(|(_, name)| *name)
+            .unwrap_or(playlist);
+        let (sub_type, game_type, fill, team_size, max_teams, description) = match *playlist {
+            "playlist_playgroundv2" => ("playground", "Creative", true, 4, 4, "Creative sandbox with building and unlimited practice."),
+            "playlist_retrora_boxfight" => ("playground", "Creative", false, 1, 2, "Classic 1v1 build fight arena with opposing metal ramps and full materials."),
+            _ => ("respawn", "Respawn", true, 4, 4, *display),
+        };
+        entries.push(json!({
+            "_type": "Playlist Information Entry",
+            "image": standalone_url,
+            "playlist_name": epic,
+            "display_name": display,
+            "description": description,
+            "violator": if *playlist == "playlist_retrora_boxfight" { "NEW" } else { "" },
+            "hidden": false,
+            "sub_type": sub_type,
+            "game_type": game_type,
+            "fill": fill,
+            "max_players": team_size * max_teams,
+            "max_teams": max_teams,
+            "team_size": team_size,
+            "is_tournament": false,
+            "sort_priority": 300 + index as i64,
+            "playlist_visibility": "public",
+            "gameplay_tags": ["Unranked"],
+            "competitive": false,
+            "lobby_background_image": format!("{}/content/images/winterfest-lobby.jpg", content_origin()),
+            "link": format!("{}/content/api/pages/fortnite-game", content_origin()),
+        }));
+        images.push(json!({
+            "_type": "PlaylistImage",
+            "image": standalone_url,
+            "playlist_name": epic,
+            "display_name": display,
+        }));
+    }
+    (
+        json!({ "playlist_info": { "_type": "Playlist Information", "playlists": entries } }),
+        json!({ "playlistimages": { "_type": "PlaylistImages", "images": images } }),
+    )
+}
+
+/// The `shopSections` panel: the shop screen's sections, each naming the offers it shows.
+///
+/// The catalogue is not enough on its own. `FortItemShopVM` builds `SectionsWithOffers` from this
+/// panel and from nothing else, so a shop whose catalogue is full but whose sections are absent
+/// reads as empty and the client logs it:
+///
+/// ```text
+/// LogScript: Warning: Script Msg: Attempted to access index 0 from array 'SectionsWithOffers' of length 0 in '/Script/FortniteUI.FortItemShopVM'!
+/// ```
+///
+/// The offer ids come from the same storefronts the catalogue is built from, so a section cannot
+/// name an offer the shop does not sell.
+fn shop_sections(fronts: &Value) -> Value {
+    let mut list = Vec::new();
+    let mut priority = 100usize;
+    if let Some(fronts) = fronts.as_array() {
+        for front in fronts {
+            let name = front["name"].as_str().unwrap_or_default();
+            if matches!(name, "BRSeason28" | "BRSubscription") {
+                continue;
+            }
+            if name == "CurrencyStorefront"
+                && !front["catalogEntries"].as_array().is_some_and(|entries| {
+                    entries.iter().any(|offer| offer["meta"]["SectionId"].as_str().is_some_and(|id| !id.is_empty()))
+                })
+            {
+                continue;
+            }
+            let full: Vec<Value> = front["catalogEntries"].as_array().cloned().unwrap_or_default();
+            if full.is_empty() {
+                continue;
+            }
+            let mut order: Vec<String> = Vec::new();
+            let mut grouped: std::collections::HashMap<String, Vec<Value>> = std::collections::HashMap::new();
+            for offer in full {
+                let section = offer["meta"]["SectionId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| name.to_ascii_lowercase());
+                if !grouped.contains_key(&section) {
+                    order.push(section.clone());
+                }
+                grouped.entry(section).or_default().push(offer);
+            }
+            for section in order {
+                let group_offers = grouped.remove(&section).unwrap_or_default();
+                let offer_ids: Vec<Value> = group_offers
+                    .iter()
+                    .filter_map(|entry| entry["offerId"].as_str())
+                    .map(|id| json!(id))
+                    .collect();
+                if offer_ids.is_empty() {
+                    continue;
+                }
+                list.push(json!({
+                    "sectionId": section,
+                    "sectionName": section,
+                    "bEnabled": true,
+                    "sectionPriority": priority,
+                    "landingPriority": priority,
+                    "bSortOffersByOwnership": false,
+                    "bShowIneligibleOffersIfGiftable": false,
+                    "bEnableUndoPurchase": false,
+                    "bShowIneligibleOffers": false,
+                    "shopOfferVisuals": [],
+                    "offerIds": offer_ids,
+                    "offers": group_offers,
+                }));
+                priority = priority.saturating_sub(1);
+            }
+        }
+    }
+    json!({
+        "_type": "ShopSections",
+        "sectionList": { "_type": "ShopSectionList", "sections": list },
+        "visualsList": {},
+        "visuals": {},
+        "suggested": [],
+    })
+}
+
+fn shop_section_display_name(section_id: &str, fallback: &Value) -> Value {
+    match section_id {
+        "Winterfest" => json!("Winterfest"),
+        "SurvivorsInArms" => json!("Survivors In Arms"),
+        "FortniteFlair" => json!("Fortnite Flair"),
+        "TeenageMutantNinjaTurtles" => json!("Teenage Mutant Ninja Turtles"),
+        "JujutsuKaisen" => json!("Jujutsu Kaisen"),
+        "NeonGlow" => json!("Neon Glow"),
+        "FutureWar" => json!("Future War"),
+        "Bundles" => json!("Bundles"),
+        "FortniteCrew" => json!("Fortnite Crew"),
+        "Featured" => json!("Featured"),
+        "FeaturedItems" => json!("Featured Items"),
+        "Daily" => json!("Daily"),
+        "VBucks" => json!("V-Bucks"),
+        _ => fallback.clone(),
+    }
+}
+
+fn retrora_portal_security_url() -> String {
+    std::env::var("RETRORA_PORTAL_SECURITY_URL")
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+        .or_else(|| {
+            std::env::var("RETRORA_SITE")
+                .ok()
+                .filter(|site| !site.trim().is_empty())
+                .map(|site| format!("{}/portal/?settings=security", site.trim_end_matches('/')))
+        })
+        .unwrap_or_else(|| "https://retrora.org/portal/?settings=security".into())
+}
+
+fn set_offer_shop_layout(offer: &mut Value, layout_id: &str, group_id: &str) {
+    offer["meta"]["LayoutId"] = json!(layout_id);
+    offer["meta"]["OfferGroupId"] = json!(group_id);
+    offer["meta"]["AnalyticOfferGroupId"] = json!(group_id);
+    let mut meta = offer["metaInfo"].as_array_mut().map(std::mem::take).unwrap_or_default();
+    meta.retain(|entry| {
+        !matches!(
+            entry["key"].as_str(),
+            Some("LayoutId" | "OfferGroupId" | "AnalyticOfferGroupId")
+        )
+    });
+    meta.push(json!({ "key": "LayoutId", "value": layout_id }));
+    meta.push(json!({ "key": "OfferGroupId", "value": group_id }));
+    meta.push(json!({ "key": "AnalyticOfferGroupId", "value": group_id }));
+    offer["metaInfo"] = Value::Array(meta);
+}
+
+const SHOP_GROUP_SIZE: usize = 5;
+
+fn shop_offer_group_id(section_id: &str, total: usize, page: usize) -> String {
+    if total <= SHOP_GROUP_SIZE {
+        section_id.to_string()
+    } else {
+        format!("{section_id}{page}")
+    }
+}
+
+fn patch_winterfest_shop_layout_ids(fronts: &mut Value) {
+    let Some(fronts) = fronts.as_array_mut() else { return };
+    for front in fronts {
+        let Some(entries) = front["catalogEntries"].as_array_mut() else { continue };
+        let mut by_section: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+        for (index, offer) in entries.iter().enumerate() {
+            let Some(section) = offer["meta"]["SectionId"].as_str().filter(|section| !section.is_empty()) else {
+                continue;
+            };
+            by_section.entry(section.to_string()).or_default().push(index);
+        }
+        for (section_id, indices) in by_section {
+            let total = indices.len();
+            for (position, index) in indices.into_iter().enumerate() {
+                let group_id = shop_offer_group_id(&section_id, total, position / SHOP_GROUP_SIZE);
+                let layout_id = format!("{section_id}.{group_id}");
+                if let Some(offer) = entries.get_mut(index) {
+                    set_offer_shop_layout(offer, &layout_id, &group_id);
+                }
+            }
+        }
+    }
+}
+
+fn wrap_winterfest_shop_navigator(panel: &mut Value) {
+    let Some(sections) = panel["sections"].as_array().cloned().filter(|sections| !sections.is_empty()) else {
+        return;
+    };
+    let mut subsections = Vec::with_capacity(sections.len());
+    for mut section in sections.clone() {
+        let section_id = section["sectionId"].clone();
+        section["subsectionId"] = section_id.clone();
+        section["sectionID"] = section_id.clone();
+        section["owningSectionId"] = json!("BattleRoyale");
+        section["subsections"] = json!([]);
+        subsections.push(section);
+    }
+    let stack_ranks = json!([{
+        "context": "BattleRoyale",
+        "startDate": "2023-12-03T00:00:00.000Z",
+        "stackRankValue": 100,
+    }]);
+    let subsection_meta: Vec<Value> = subsections
+        .iter()
+        .map(|section| json!({
+            "subsectionId": section["subsectionId"],
+            "offerGroups": section["offerGroups"],
+            "stackRanks": section["metadata"]["stackRanks"],
+        }))
+        .collect();
+    let parent = json!({
+        "sectionId": "BattleRoyale",
+        "sectionID": "BattleRoyale",
+        "sectionName": "BattleRoyale",
+        "displayName": "Battle Royale",
+        "sectionDisplayName": "Battle Royale",
+        "category": "BattleRoyale",
+        "context": "BattleRoyale",
+        "bEnabled": true,
+        "sectionPriority": 0,
+        "landingPriority": 0,
+        "bShowTimer": true,
+        "bShowIneligibleOffers": true,
+        "showIneligibleOffers": "Always",
+        "subsections": subsections,
+        "offerGroups": [],
+        "offerIds": [],
+        "offers": [],
+        "shopOfferVisuals": [],
+        "metadata": {
+            "showIneligibleOffers": "Always",
+            "bShowTimer": true,
+            "subsections": subsection_meta,
+            "offerGroups": [],
+            "background": {
+                "customTexture": "",
+                "cookedAssetKey": "",
+            },
+            "stackRanks": stack_ranks,
+        },
+    });
+    let mut visible = Vec::with_capacity(sections.len() + 1);
+    visible.push(parent);
+    visible.extend(sections);
+    panel["sections"] = Value::Array(visible);
+}
+
+fn multi_product_shop(shop: &Value, winterfest: bool) -> Value {
+    let mut panel = shop.clone();
+    panel["_type"] = json!("FortMPItemShopContent");
+    panel["_templateName"] = json!("FortMPItemShopContent");
+    panel["_noIndex"] = json!(false);
+    panel["sections"] = shop["sectionList"]["sections"].clone();
+
+    if winterfest {
+        for (index, section) in panel["sections"].as_array_mut().into_iter().flatten().enumerate() {
+            let section_id = section["sectionId"].clone();
+            let display_name = section_id
+                .as_str()
+                .map(|id| shop_section_display_name(id, &section["sectionName"]))
+                .unwrap_or_else(|| section["sectionName"].clone());
+            let offer_ids = section["offerIds"].as_array().cloned().unwrap_or_default();
+            let stack_ranks = json!([{
+                "context": "BattleRoyale",
+                "startDate": "2023-12-03T00:00:00.000Z",
+                "stackRankValue": (100usize.saturating_sub(index)) as i64,
+            }]);
+            let section_key = section_id.as_str().unwrap_or("section");
+            let mut groups = Vec::new();
+            for (page, chunk) in offer_ids.chunks(SHOP_GROUP_SIZE).enumerate() {
+                let group_id = shop_offer_group_id(section_key, offer_ids.len(), page);
+                groups.push(json!({
+                    "offerGroupId": group_id,
+                    "bUseWidePreview": false,
+                    "offerIds": chunk,
+                    "stackRanks": stack_ranks,
+                }));
+            }
+            let offer_groups = Value::Array(groups);
+            section["displayName"] = display_name.clone();
+            section["sectionDisplayName"] = display_name;
+            section["sectionID"] = section_id;
+            section["category"] = json!("BattleRoyale");
+            section["context"] = json!("BattleRoyale");
+            section["bShowTimer"] = json!(true);
+            section["bShowIneligibleOffers"] = json!(true);
+            section["showIneligibleOffers"] = json!("Always");
+            section["offerGroups"] = offer_groups.clone();
+            section["subsections"] = json!([]);
+            section["metadata"] = json!({
+                "showIneligibleOffers": "Always",
+                "bShowTimer": true,
+                "subsections": [],
+                "offerGroups": offer_groups,
+                "background": {
+                    "customTexture": "",
+                    "cookedAssetKey": "",
+                },
+                "stackRanks": stack_ranks,
+            });
+        }
+        wrap_winterfest_shop_navigator(&mut panel);
+        panel["sectionList"]["sections"] = panel["sections"].clone();
+        panel["shopData"] = json!({
+            "sections": panel["sections"],
+            "offerVisuals": [],
+        });
+    }
+    panel
+}
+
+/// `POST /api/v2/discovery/surface/{surface}`: organized Chapter 5 Discover rows ("By Epic" and "Creative & 1v1").
+async fn discovery_surface(Path(surface): Path<String>) -> Response {
+    let hide_lego = crate::gameplay::disable_lego();
+    let by_epic: Vec<Value> = DISCOVERY_BY_EPIC
+        .iter()
+        .filter(|code| !hide_lego || !code.to_ascii_lowercase().contains("juno") && !code.to_ascii_lowercase().contains("lego"))
+        .map(|code| discovery_result(code))
+        .collect();
+    let creative: Vec<Value> = DISCOVERY_CREATIVE
+        .iter()
+        .filter(|code| !hide_lego || !code.to_ascii_lowercase().contains("juno") && !code.to_ascii_lowercase().contains("lego"))
+        .map(|code| discovery_result(code))
+        .collect();
+    Json(json!({
+        "panels": [
+            {
+                "panelName": "Retrora_ByEpic",
+                "panelDisplayName": "By Epic",
+                "panelSubtitle": "Battle Royale, Zero Build, and LTMs",
+                "featureTags": ["col:4"],
+                "firstPage": { "results": by_epic, "hasMore": false, "panelTargetName": "", "suggested": [] },
+                "panelType": "AnalyticsList",
+                "playHistoryType": "",
+                "suggested": [],
+            },
+            {
+                "panelName": "Retrora_Creative",
+                "panelDisplayName": "Creative & 1v1",
+                "panelSubtitle": "Sandbox and 1v1 Build Fight arena",
+                "featureTags": ["col:4"],
+                "firstPage": { "results": creative, "hasMore": false, "panelTargetName": "", "suggested": [] },
+                "panelType": "AnalyticsList",
+                "playHistoryType": "",
+                "suggested": [],
+            },
+        ],
+        "testCohorts": ["retrora"],
+        "testName": surface,
+        "testVariantName": "Default",
+        "testAnalyticsId": "retrora",
+    }))
+    .into_response()
+}
+
+/// `POST /api/v2/discovery/surface/{surface}/page`: a further page of one row. Every row fits on its first page.
+async fn discovery_page() -> Response {
+    Json(json!({ "results": [], "hasMore": false })).into_response()
+}
+
+/// `POST /api/v1/links/lock-status/{account}/check` with `{"linkCodes": [...]}`: every mode is open to everyone.
+async fn links_lock_status(Path(account): Path<String>, Json(body): Json<Value>) -> Response {
+    let results: Vec<Value> = body["linkCodes"]
+        .as_array()
+        .map(|codes| codes.iter().take(200).filter_map(Value::as_str).map(|code| json!({ "playerId": account, "linkCode": code, "lockStatus": "UNLOCKED", "lockStatusReason": "NONE", "isVisible": true })).collect())
+        .unwrap_or_default();
+    Json(json!({ "results": results, "hasMore": false })).into_response()
+}
+
+/// `POST /api/v1/assets/{app}/{branch}/{cl}` (the data-asset directory): the body names each asset type and the revision the
+/// client holds (`{"FortPlaylistAthena": 0, ...}`). Retrora overrides none of them, so every type is answered with no newer
+/// assets and the client keeps what its paks hold. A reply it cannot read fails the check and the discovery surface with it.
+async fn data_asset_directory(Json(held): Json<serde_json::Map<String, Value>>) -> Response {
+    let answer: serde_json::Map<String, Value> = held.keys().take(200).map(|kind| (kind.clone(), json!({ "meta": { "promotion": 0 }, "assets": {} }))).collect();
+    Json(Value::Object(answer)).into_response()
+}
+
+/// `POST /links/api/fn/mnemonic?ignoreFailures=true` with `[{"mnemonic": .., "type": .., "filter": ..}]`.
+async fn links_bulk(Json(asked): Json<Vec<Value>>) -> Response {
+    let found: Vec<Value> = asked.iter().take(200).filter_map(|a| a["mnemonic"].as_str().and_then(link_entry)).collect();
+    Json(found).into_response()
+}
+
+async fn link_one(Path(mnemonic): Path<String>) -> Response {
+    match link_entry(&mnemonic) {
+        Some(entry) => Json(entry).into_response(),
+        None => problem(StatusCode::NOT_FOUND, "errors.com.epicgames.links.no_active_version", "No such link."),
+    }
+}
+
+async fn link_related(Path(mnemonic): Path<String>) -> Response {
+    let mnemonic = mnemonic.trim().to_ascii_lowercase();
+    let ranked_mode_set_base = unranked_mode_set_for_ranked_set(&mnemonic);
+    let ranked_set = MODE_SET_RANKED.iter().find_map(|(set, subs)| {
+        subs.iter().any(|(code, _)| *code == mnemonic).then_some(*set)
+    });
+    let mode_set = MODE_SETS.iter().find(|(set, playlists)| {
+        *set == mnemonic
+            || ranked_mode_set_base == Some(*set)
+            || playlists.contains(&mnemonic.as_str())
+            || ranked_set == Some(*set)
+    });
+    let extra_set = EXTRA_MODE_SETS.iter().find(|(set, _, playlists)| {
+        *set == mnemonic || playlists.iter().any(|(code, _)| *code == mnemonic)
+    });
+    let mut codes = vec![mnemonic.as_str()];
+    let mut parent_links = Vec::new();
+    if let Some((set, playlists)) = mode_set {
+        let mut all: Vec<&str> = std::iter::once(*set).chain(playlists.iter().copied()).collect();
+        if let Some(ranked_set_code) = ranked_mode_set_mnemonic(set) {
+            all.push(ranked_set_code);
+            if let Some(entry) = link_entry(set) {
+                parent_links.push(entry);
+            }
+            if let Some(entry) = link_entry(ranked_set_code) {
+                parent_links.push(entry);
+            }
+        } else if *set != mnemonic {
+            if let Some(entry) = link_entry(set) {
+                parent_links.push(entry);
+            }
+        }
+        if let Some((_, ranked)) = MODE_SET_RANKED.iter().find(|(ranked_set, _)| *ranked_set == *set) {
+            for (code, _) in ranked {
+                if !all.contains(code) {
+                    all.push(*code);
+                }
+            }
+        }
+        if ranked_set == Some(*set) && !all.contains(&mnemonic.as_str()) {
+            all.push(mnemonic.as_str());
+        }
+        codes = all;
+    } else if let Some((set, _, playlists)) = extra_set {
+        codes = std::iter::once(*set).chain(playlists.iter().map(|(code, _)| *code)).collect();
+        if *set != mnemonic {
+            if let Some(entry) = link_entry(set) {
+                parent_links.push(entry);
+            }
+        }
+    }
+    let links: serde_json::Map<String, Value> = codes.into_iter().filter_map(|code| {
+        link_entry(code).map(|entry| (code.to_string(), entry))
+    }).collect();
+    Json(json!({ "parentLinks": parent_links, "links": links })).into_response()
+}
+
+async fn waiting_room(State(state): State<OgState>, request: Request) -> Response {
+    if modern_client(&request) {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    light_status(State(state), request).await
+}
+
+async fn gift_eligibility(
+    State(state): State<OgState>,
+    Path((recipient, offer_id)): Path<(String, String)>,
+    request: Request,
+) -> Response {
+    if let Err(response) = require_token(&state, &request) {
+        return response;
+    }
+    let headers = request.headers();
+    if state.session_for(headers).account_id.eq_ignore_ascii_case(&recipient) {
+        return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.modules.gamesubcatalog.gift_recipient_is_self", "You cannot gift yourself.");
+    }
+    let known = state.inner.db.as_ref().zip(parse_account_id(&recipient))
+        .is_some_and(|(db, row)| crate::db::account_by_id(db, row).ok().flatten().is_some());
+    if !known {
+        return problem(StatusCode::NOT_FOUND, "errors.com.epicgames.account.account_not_found", "There is no such player.");
+    }
+    let gameplay = state.row_for_headers(headers).zip(state.inner.db.as_ref())
+        .and_then(|(row, db)| crate::player_settings::load_saved(db, row).ok().flatten())
+        .map(|settings| settings.gameplay());
+    let fronts = account_storefronts(&state, gameplay.as_ref(), release_major_from_headers(headers) == Some(28));
+    let entry = fronts.as_array().into_iter().flatten()
+        .flat_map(|front| front["catalogEntries"].as_array().into_iter().flatten())
+        .find(|entry| entry["offerId"].as_str() == Some(offer_id.as_str()));
+    let Some(entry) = entry else {
+        return problem(StatusCode::NOT_FOUND, "errors.com.epicgames.modules.catalog.offer_not_found", "That offer is not in the shop.");
+    };
+    if entry["giftInfo"]["bIsEnabled"] != json!(true) {
+        return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.modules.gamesubcatalog.gift_not_allowed", "That offer cannot be gifted.");
+    }
+    let family = if modern_headers(headers) { "modern" } else { state.family() };
+    let template = entry["itemGrants"][0]["templateId"].as_str().unwrap_or("");
+    if let Some((code, message)) = crate::mcp::gift_receiver_refusal(&state.inner.mcp, &recipient, family, template) {
+        return problem(StatusCode::BAD_REQUEST, code, &message);
+    }
+    Json(json!({ "price": entry["prices"][0], "items": entry["itemGrants"] })).into_response()
+}
+
+async fn keychain(State(state): State<OgState>, request: Request) -> Response {
+    if modern_client(&request) {
+        // `<pak guid>:<base64 AES key>:<item>`. One placeholder for a pak no build has: an empty list also failed
+        // ("UnableToParseJson"); real keys are only for runtime-downloaded cosmetics, which are not served.
+        return Json(json!(["00000000000000000000000000000000:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:Retrora"])).into_response();
+    }
+    // Older builds keep the answer they always had: the Fortnite service's bare origin.
+    profile_document(State(state), request).await
+}
+
+const ADULT_SUPERVISED: &[(&str, &str, &str)] = &[
+    ("chat", "voice", "everyone"),
+    ("chat", "text", "everyone"),
+    ("chat", "filter-out-mature-language", "false"),
+    ("chat", "enhanced-voice-reporting", "false"),
+    ("profile", "player-surveys", "true"),
+    ("profile", "allow-non-squad-users-to-see-my-username", "true"),
+    ("profile", "show-season-level", "true"),
+    ("profile", "can-see-player-usernames-from-other-squads", "true"),
+    ("prm", "experience", "true"),
+    ("prm", "marketing", "true"),
+    ("discovery-browser", "experience-browser", "true"),
+    ("purchases", "mtx", "true"),
+    ("purchases", "real-money", "true"),
+];
+
+fn adult_supervised_value(namespace: &str, name: &str) -> Option<&'static str> {
+    ADULT_SUPERVISED.iter().find(|(ns, setting, _)| *ns == namespace && *setting == name).map(|(_, _, value)| *value)
+}
+
+fn supervised_setting(namespace: &str, name: &str, value: &str) -> Value {
+    let (typed, value_type, restrictive_order, options) = match value {
+        "true" => (json!(true), "boolean", "firstPermissive", Value::Null),
+        "false" => (json!(false), "boolean", "falsePermissive", Value::Null),
+        other => (
+            json!(other),
+            "option",
+            "firstPermissive",
+            json!([
+                { "value": "everyone", "label": "Everyone" },
+                { "value": "friends", "label": "Friends" },
+                { "value": "nobody", "label": "Nobody" },
+            ]),
+        ),
+    };
+    let mut definition = json!({
+        "namespace": namespace,
+        "settingName": name,
+        "valueType": value_type,
+        "restrictiveOrder": restrictive_order,
+        "defaultValue": typed.clone(),
+        "ageBracket": 0,
+    });
+    if !options.is_null() {
+        definition["options"] = options;
+    }
+    json!({
+        "namespace": namespace,
+        "settingName": name,
+        "preferredValue": typed.clone(),
+        "preferredValueFromOrgLevel": typed.clone(),
+        "effectiveValue": typed.clone(),
+        "maxAllowedValue": typed,
+        "parentLimit": Value::Null,
+        "enforcedLimit": Value::Null,
+        "definition": definition,
+    })
+}
+
+fn adult_supervised_settings() -> Vec<Value> {
+    ADULT_SUPERVISED.iter().map(|(namespace, name, value)| supervised_setting(namespace, name, value)).collect()
+}
+
+async fn epic_settings(request: Request) -> Response {
+    let bytes = axum::body::to_bytes(request.into_body(), 256 * 1024).await.unwrap_or_default();
+    let asked: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let pc_disabled = crate::gameplay::disable_parental_controls();
+    let settings = match asked["settings"].as_array() {
+        Some(list) if !list.is_empty() => list.iter().map(|setting| {
+            let namespace = setting["namespace"].as_str().unwrap_or("");
+            let name = setting["settingName"].as_str().unwrap_or("");
+            if !pc_disabled && namespace.eq_ignore_ascii_case("parental") {
+                supervised_setting(namespace, name, "true")
+            } else if let Some(value) = adult_supervised_value(namespace, name) {
+                supervised_setting(namespace, name, value)
+            } else if let Some(value) = setting["preferredValue"].as_bool() {
+                supervised_setting(namespace, name, if value { "true" } else { "false" })
+            } else {
+                let value = setting["preferredValue"].as_str().unwrap_or("true");
+                supervised_setting(namespace, name, value)
+            }
+        }).collect(),
+        _ => adult_supervised_settings(),
+    };
+    Json(json!({
+        "meta": {
+            "requestId": "retrora-kws",
+            "timestamp": "2023-12-03T00:00:00.000Z",
+        },
+        "game": "fn",
+        "parentPIN": "",
+        "response": {
+            "game": "fn",
+            "parentPIN": "",
+            "initialSync": false,
+            "controlsEnabled": !pc_disabled,
+            "settings": settings,
+        },
+        "controlsEnabled": !pc_disabled,
+        "settings": settings,
+    })).into_response()
+}
+
+async fn content_controls(Path(id): Path<String>) -> Json<Value> {
+    let disabled = crate::gameplay::disable_parental_controls();
+    Json(json!({
+        "principalId": id,
+        "maxEpicProfilePrivacy": "public",
+        "playtimeReportingFrequency": "no_report",
+        "purchaseReportingEnabled": false,
+        "lastUpdated": "2023-12-03T00:00:00.000Z",
+        "controlsEnabled": !disabled,
+        "contentControlsEnabled": !disabled,
+        "pinGatedPurchasingEnabled": false,
+        "ageGate": 0,
+        "hasPin": false,
+        "pinExists": false,
+        "canUseVoiceChat": true,
+        "voiceChat": "EVERYONE",
+        "canUseTextChat": true,
+        "canAcceptFriendRequest": true,
+        "canRecieveInGameItems": true,
+        "allowedToMakePurchases": true,
+        "allowedToAcquire": true,
+        "canSeeMatureLanguage": true,
+        "canSeeOtherPlayersNames": true,
+        "canSeeThirdPartyNames": true,
+        "canDisplayMyUserName": true,
+        "requirePinToAddFriend": false,
+        "canUseHouseparty": true,
+        "canUseHousepartyCasting": true,
+        "ugcSharing": "EVERYONE",
+        "ugcViewing": "EVERYONE",
+        "canUseFortniteMedia": true,
+    }))
+}
+
+async fn content_controls_pin() -> Json<Value> {
+    Json(json!({ "valid": true, "controlsEnabled": false, "contentControlsEnabled": false, "pinGatedPurchasingEnabled": false, "hasPin": false, "pinExists": false }))
+}
+
+async fn eula_check(request: Request) -> Response {
+    if modern_client(&request) {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    agreements().await.into_response()
+}
+
+/// Whether the request comes from a build from Season 19 on (its User-Agent names its release, `++Fortnite+Release-28.01-...`).
+fn modern_client(request: &Request) -> bool {
+    modern_headers(request.headers())
+}
+
+/// Major version from `++Fortnite+Release-N.M-...` in a User-Agent, when present.
+fn release_major_from_agent(agent: &str) -> Option<u32> {
+    agent
+        .split("++Fortnite+Release-")
+        .nth(1)
+        .and_then(|rest| rest.split(['.', '-']).next())
+        .and_then(|major| major.parse::<u32>().ok())
+}
+
+fn release_major_from_headers(headers: &axum::http::HeaderMap) -> Option<u32> {
+    headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .and_then(release_major_from_agent)
+}
+
+fn modern_headers(headers: &axum::http::HeaderMap) -> bool {
+    release_major_from_headers(headers).is_some_and(|major| major >= 19)
+}
+
+/// `GET /sdk/v1/default`: the EOS SDK's settings: only retry limits, so the SDK keeps its built-in services (whose requests the
+/// helper sends here). Without an answer it retried every few seconds and refused every sign-in (`EOS_InvalidCredentials`).
+async fn eos_sdk_config() -> Response {
+    // No `services`: an empty list there replaced the SDK's built-in service addresses with nothing (its next request had no
+    // host, "URL malformed"). Left out, the built-in ones stay, and the helper sends them here.
+    Json(json!({
+        "client": { "BaseService": { "HttpRetryLimit": 4, "HttpRetryResponseCodes": [429, 503, 504] } },
+        "watermark": 0,
+    }))
+    .into_response()
+}
+
+/// `GET /launcher/api/public/distributionpoints`: the hosts cloud content is downloaded from (Epic's own; a modern client's
+/// requests to them come to these services through the helper's redirect).
+async fn distribution_points() -> Response {
+    Json(json!({ "distributions": ["https://download.epicgames.com/", "https://download2.epicgames.com/", "https://fastly-download.epicgames.com/"] })).into_response()
+}
+
+fn native_content_build_routes() -> Router<OgState> {
+    let router = Router::new();
+    #[cfg(not(feature = "account-service-only"))]
+    let router = router
+        .route("/Builds/Fortnite/Content/CloudDir/{file}", get(content_build_file))
+        .route("/Builds/Fortnite/Content/CloudDir/{build}/{*file}", get(content_build_part));
+    router
+}
+
+/// Epic's own content-build manifest for 28.01 (`FortniteContentBuilds`, 445 bytes; SHA-1 1c9d108e8d4a55f745c9f862e76c908e5420d9f7,
+/// the `ManifestHash` in the build's own `Cloud/cloudcontent.json`), which the client fetches through the distribution points.
+#[cfg(not(feature = "account-service-only"))]
+const CONTENT_BUILDS_28_01: &[u8] = include_bytes!("../../data/content-builds-28.01.manifest.bin");
+#[cfg(not(feature = "account-service-only"))]
+const CONTENT_BUILDS_28_01_NAME: &str = "lLzST7Uz3Ypb5lkAjkqVuurrnD_YnA.manifest";
+
+/// The one chunk of 28.01's content build (`ChunksV4/<group>/<rolling hash>_<guid>.chunk`): Epic's own file (6,348 bytes,
+/// zlib-stored; its data's SHA-1 9302a2519f78dbb34d75b37079c7caca1397b450 is the manifest's), downloaded once from Epic's CDN with
+/// the owner's leave. It holds `BuildIdentity.txt`, which the early-startup patcher installs as the `Startup` bundle (without it the
+/// client stops at `FortniteEarlyStartupPatcher: Error during bundle installs`), and the small `GFP_Hermes` feature pak.
+#[cfg(not(feature = "account-service-only"))]
+const STARTUP_CHUNK_28_01: &str = "42/D83F450BDCE6D3D5_CD4203D7484233E452C3F0BB9D8BD917.chunk";
+#[cfg(not(feature = "account-service-only"))]
+const STARTUP_CHUNK_28_01_BYTES: &[u8] = include_bytes!("../../data/content-builds-28.01-startup.chunk.bin");
+
+/// `GET /Builds/Fortnite/Content/CloudDir/{build}/{file}`: the build's settings (`Full.ini`, empty: no optional install tags) and,
+/// if one is asked for, a chunk (none is here; logged, to see what a build wants).
+#[cfg(not(feature = "account-service-only"))]
+async fn content_build_part(Path((build, file)): Path<(String, String)>) -> Response {
+    if file.ends_with(".ini") {
+        return ([(axum::http::header::CONTENT_TYPE, "text/plain")], "").into_response();
+    }
+    if build == "ChunksV4" && file == STARTUP_CHUNK_28_01 {
+        return ([(axum::http::header::CONTENT_TYPE, "application/octet-stream")], STARTUP_CHUNK_28_01_BYTES).into_response();
+    }
+    tracing::info!("content build: no {build}/{file}");
+    StatusCode::NOT_FOUND.into_response()
+}
+
+/// `GET /Builds/Fortnite/Content/CloudDir/{file}`: the content-build manifest a modern build names; anything else is not here.
+#[cfg(not(feature = "account-service-only"))]
+async fn content_build_file(Path(file): Path<String>) -> Response {
+    if file == CONTENT_BUILDS_28_01_NAME {
+        return ([(axum::http::header::CONTENT_TYPE, "application/octet-stream")], CONTENT_BUILDS_28_01).into_response();
+    }
+    tracing::info!("content build: no {file}");
+    StatusCode::NOT_FOUND.into_response()
 }
 
 /// `GET /api/epicdomains/ssodomains`
@@ -2261,16 +5599,235 @@ async fn sso_domains() -> Response {
 ///
 /// No message frames are ever sent. There is nothing to notify anyone about: no party is
 /// formed, no match is running, and no other player is online.
-async fn notifications_socket(State(state): State<OgState>, upgrade: WebSocketUpgrade) -> Response {
+async fn notifications_socket(
+    State(state): State<OgState>,
+    headers: axum::http::HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
     let account = state.account_id();
+    let display = state.display();
+    let wants_xmpp = headers
+        .get("sec-websocket-protocol")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|raw| raw.split(',').any(|p| p.trim().eq_ignore_ascii_case("xmpp")));
+    if wants_xmpp {
+        let presence_account = state.session_token(&headers).map(|session| session.account_id).unwrap_or_else(|| account.clone());
+        let presence_db = state.inner.db.clone();
+        let agent = headers
+            .get(axum::http::header::USER_AGENT)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        return upgrade
+            .protocols(["xmpp"])
+            .on_upgrade(move |socket| serve_xmpp_ws(socket, presence_account, presence_db, agent));
+    }
     // The client offers `v10.stomp,v11.stomp,v12.stomp` and expects one back. Echoing the
     // highest version it lists is what a STOMP-over-WebSocket server does, and picking none
     // makes some clients treat the connection as unusable rather than as a failed version
     // negotiation.
-    let display = state.display();
     upgrade
         .protocols(["v12.stomp", "v11.stomp", "v10.stomp"])
         .on_upgrade(move |socket| serve_stomp(state.clone(), socket, account, display))
+}
+
+#[derive(Default)]
+struct XmppWsSession {
+    account: String,
+    authed: bool,
+    stream_seq: u32,
+    full_jid: Option<String>,
+}
+
+fn xml_attr<'a>(frame: &'a str, name: &str) -> Option<&'a str> {
+    for quote in ['"', '\''] {
+        let needle = format!("{name}={quote}");
+        if let Some(start) = frame.find(&needle) {
+            let rest = &frame[start + needle.len()..];
+            if let Some(end) = rest.find(quote) {
+                return Some(&rest[..end]);
+            }
+        }
+    }
+    None
+}
+
+fn xml_inner<'a>(frame: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}");
+    let start = frame.find(&open)?;
+    let after_open = &frame[start + open.len()..];
+    let gt = after_open.find('>')?;
+    let body = &after_open[gt + 1..];
+    let close = format!("</{tag}>");
+    let end = body.find(&close)?;
+    Some(body[..end].trim())
+}
+
+fn xmpp_ws_reply(session: &mut XmppWsSession, frame: &str) -> (Vec<String>, bool) {
+    let trimmed = frame.trim();
+    if trimmed.is_empty() {
+        return (Vec::new(), false);
+    }
+    if trimmed.starts_with("<open") {
+        session.stream_seq += 1;
+        let open = format!(
+            "<open xmlns=\"urn:ietf:params:xml:ns:xmpp-framing\" from=\"prod.ol.epicgames.com\" id=\"retrora-xmpp-{}\" version=\"1.0\"/>",
+            session.stream_seq
+        );
+        let features = if session.authed {
+            "<stream:features xmlns:stream=\"http://etherx.jabber.org/streams\"><bind xmlns=\"urn:ietf:params:xml:ns:xmpp-bind\"/><session xmlns=\"urn:ietf:params:xml:ns:xmpp-session\"/></stream:features>"
+        } else {
+            "<stream:features xmlns:stream=\"http://etherx.jabber.org/streams\"><mechanisms xmlns=\"urn:ietf:params:xml:ns:xmpp-sasl\"><mechanism>PLAIN</mechanism></mechanisms></stream:features>"
+        };
+        return (vec![open, features.to_string()], false);
+    }
+    if trimmed.starts_with("<auth") {
+        // Never log SASL auth payload (carries the player's access token).
+        session.authed = true;
+        return (vec!["<success xmlns=\"urn:ietf:params:xml:ns:xmpp-sasl\"/>".into()], false);
+    }
+    if trimmed.starts_with("<close") {
+        return (vec!["<close xmlns=\"urn:ietf:params:xml:ns:xmpp-framing\"/>".into()], true);
+    }
+    if trimmed.starts_with("<iq") {
+        let id = xml_attr(trimmed, "id").unwrap_or("1");
+        if trimmed.contains("<bind") {
+            let resource = xml_inner(trimmed, "resource")
+                .filter(|r| !r.is_empty())
+                .unwrap_or("V2:Fortnite:WIN::retrora");
+            let account = if session.account.is_empty() { "retrora" } else { session.account.as_str() };
+            let jid = format!("{account}@prod.ol.epicgames.com/{resource}");
+            session.full_jid = Some(jid.clone());
+            return (
+                vec![format!(
+                    "<iq type=\"result\" id=\"{id}\"><bind xmlns=\"urn:ietf:params:xml:ns:xmpp-bind\"><jid>{jid}</jid></bind></iq>"
+                )],
+                false,
+            );
+        }
+        let me = session.full_jid.clone().unwrap_or_else(|| {
+            let account = if session.account.is_empty() { "retrora" } else { session.account.as_str() };
+            format!("{account}@prod.ol.epicgames.com/V2:Fortnite:WIN::retrora")
+        });
+        return (
+            vec![format!(
+                "<iq type=\"result\" id=\"{id}\" from=\"prod.ol.epicgames.com\" to=\"{me}\"/>"
+            )],
+            false,
+        );
+    }
+    if trimmed.starts_with("<presence") {
+        let me = session.full_jid.clone().unwrap_or_else(|| {
+            let account = if session.account.is_empty() { "retrora" } else { session.account.as_str() };
+            format!("{account}@prod.ol.epicgames.com/V2:Fortnite:WIN::retrora")
+        });
+        if let Some(to) = xml_attr(trimmed, "to") {
+            if to.contains("@muc.") {
+                return (
+                    vec![format!(
+                        "<presence from=\"{to}\" to=\"{me}\"><x xmlns=\"http://jabber.org/protocol/muc#user\"><item affiliation=\"owner\" role=\"moderator\"/><status code=\"110\"/></x></presence>"
+                    )],
+                    false,
+                );
+            }
+        }
+        return (vec![format!("<presence from=\"{me}\" to=\"{me}\"/>")], false);
+    }
+    (Vec::new(), false)
+}
+
+fn xmpp_ws_bus() -> &'static tokio::sync::broadcast::Sender<(String, String)> {
+    static BUS: std::sync::OnceLock<tokio::sync::broadcast::Sender<(String, String)>> = std::sync::OnceLock::new();
+    BUS.get_or_init(|| tokio::sync::broadcast::channel(128).0)
+}
+
+fn xml_escape_body(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+fn push_xmpp_party_event(account_id: &str, payload: &Value) {
+    let body = xml_escape_body(&payload.to_string());
+    let stanza = format!(
+        "<message from=\"xmpp-admin@prod.ol.epicgames.com\" to=\"{account_id}@prod.ol.epicgames.com\" type=\"normal\"><body>{body}</body></message>"
+    );
+    let _ = xmpp_ws_bus().send((account_id.to_string(), stanza));
+}
+
+struct XmppPresenceWatch {
+    db: Option<crate::db::Db>,
+    account: String,
+}
+
+impl Drop for XmppPresenceWatch {
+    fn drop(&mut self) {
+        if let Some(db) = &self.db {
+            record_xmpp_offline(db, &self.account);
+        }
+    }
+}
+
+/// Answers RFC 7395 XMPP-over-WebSocket (`wss://xmpp-service-prod.ol.epicgames.com`) for modern
+/// clients (Winterfest 2023 / 28.01), keeping party presence and chat connected without timeouts.
+async fn serve_xmpp_ws(mut socket: WebSocket, account_id: String, db: Option<crate::db::Db>, user_agent: String) {
+    let _watch = XmppPresenceWatch { db: db.clone(), account: account_id.clone() };
+    if let Some(db) = &db {
+        record_xmpp_presence(db, &account_id, &user_agent);
+    }
+    let mut session = XmppWsSession { account: account_id.clone(), ..Default::default() };
+    let mut rx = xmpp_ws_bus().subscribe();
+    let mut beat = tokio::time::interval(std::time::Duration::from_secs(25));
+    beat.tick().await;
+    loop {
+        let received = tokio::select! {
+            incoming = socket.next() => incoming,
+            pushed = rx.recv() => {
+                if let Ok((target, stanza)) = pushed {
+                    if target == session.account || session.account.is_empty() {
+                        if socket.send(Message::Text(stanza.into())).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+                continue;
+            }
+            _ = beat.tick() => {
+                if let Some(db) = &db {
+                    record_xmpp_presence(db, &session.account, "");
+                }
+                if socket.send(Message::Ping(Bytes::new())).await.is_err() {
+                    return;
+                }
+                continue;
+            }
+        };
+        let Some(Ok(message)) = received else {
+            return;
+        };
+        let text = match message {
+            Message::Text(t) => t.to_string(),
+            Message::Binary(b) => String::from_utf8_lossy(&b).to_string(),
+            Message::Ping(p) => {
+                let _ = socket.send(Message::Pong(p)).await;
+                continue;
+            }
+            Message::Pong(_) => continue,
+            Message::Close(_) => return,
+        };
+        if text.trim_start().starts_with("<presence") {
+            if let Some(db) = &db {
+                record_xmpp_presence(db, &session.account, &text);
+            }
+        }
+        let (replies, close) = xmpp_ws_reply(&mut session, &text);
+        for reply in replies {
+            if socket.send(Message::Text(reply.into())).await.is_err() {
+                return;
+            }
+        }
+        if close {
+            return;
+        }
+    }
 }
 
 /// Answers the STOMP conversation for as long as the socket is open.
@@ -2536,6 +6093,11 @@ fn publish_chat_sent(
     if text.trim().is_empty() {
         return None;
     }
+    if let Some(db) = &state.inner.db {
+        if crate::rac::chat_blocked_account(db, from) {
+            return Some(0);
+        }
+    }
     // The room comes from the document when it is there, because the destination is the topic
     // the profile is subscribed to rather than the room itself.
     let room = document
@@ -2663,21 +6225,19 @@ fn short_session(account_id: &str) -> String {
     format!("{hash:016x}")
 }
 
-/// `PUT /` — the client saving its settings, accepted and acknowledged.
-///
-/// The body is a serialised `ClientSettings.Sav`: the player's key bindings and console
-/// variables, about 23 KB, uploaded with no filename and no content type. It is drained and
-/// dropped rather than stored, because nothing reads it back and a settings file that is
-/// rejected is worse than one that is accepted and ignored.
-///
-/// A 204 is the honest answer. `200` with a body would be read as the file coming back, and
-/// the client would then try to parse settings that are not there.
-async fn save_settings(body: Bytes) -> Response {
-    tracing::info!(
-        bytes = body.len(),
-        "client settings upload accepted and discarded"
-    );
-    StatusCode::NO_CONTENT.into_response()
+async fn save_settings(State(state): State<OgState>, request: Request) -> Response {
+    if request.headers().get(axum::http::header::AUTHORIZATION).is_none() {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    if let Err(response) = require_token(&state, &request) {
+        return response;
+    }
+    let id = state.session_for(request.headers()).account_id;
+    let body = match axum::body::to_bytes(request.into_body(), 8 * 1024 * 1024).await {
+        Ok(body) => body,
+        Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+    };
+    store_cloud_settings(&id, "ClientSettings.Sav", &body)
 }
 
 /// The friends summary, at the bare origin of the friends service.
@@ -2689,7 +6249,70 @@ async fn save_settings(body: Bytes) -> Response {
 ///
 /// The list keys are all present. The client reads four of them and logs a type error for each
 /// one that is missing, so an absent key is not the same as an empty one.
-async fn friends_read(State(state): State<OgState>) -> Response {
+fn account_friends(state: &OgState, request: &Request, change: Option<(&str, &str)>, list_only: bool) -> Option<Response> {
+    let db = state.inner.db.as_ref()?;
+    let result = (|| -> Result<Value, Response> {
+        require_token(state, request)?;
+        let session = bearer(request).and_then(|token| state.inner.tokens.lock().ok()?.get(&token).cloned())
+            .ok_or_else(|| problem(StatusCode::UNAUTHORIZED, "friends", "Sign in to use friends."))?;
+        let account = account_row(db, &session.account_id)
+            .ok_or_else(|| problem(StatusCode::UNAUTHORIZED, "friends", "The signed-in account is unavailable."))?;
+        if list_only && request.uri().path().rsplit('/').next().and_then(parse_account_id) != Some(account) {
+            return Err(problem(StatusCode::FORBIDDEN, "friends", "You can only read your own friends list."));
+        }
+        let map_error = |error: crate::friends::FriendError| problem(error.status, "friends", &error.message);
+        if let Some((action, name)) = change {
+            let action = match action.to_ascii_lowercase().as_str() {
+                "" | "add" | "invite" | "request" => crate::friends::Action::Request,
+                "accept" => crate::friends::Action::Accept,
+                "reject" | "decline" => crate::friends::Action::Reject,
+                "remove" | "delete" => crate::friends::Action::Remove,
+                _ => return Err(problem(StatusCode::BAD_REQUEST, "friends", "Unknown friend action.")),
+            };
+            let target = crate::friends::target(db, name).map_err(map_error)?;
+            crate::friends::change(db, account, target.id, action).map_err(map_error)?;
+        }
+        let rows = crate::friends::list(db, account).map_err(map_error)?;
+        if list_only {
+            // Epic's public list, as 1.8.1 reads it: ACCEPTED friends, and with `includePending=true` the requests either way
+            // (PENDING, INBOUND or OUTBOUND). This is how a request sent from Retrora for Xbox or the website reaches the client.
+            let pending = request.uri().query().unwrap_or("").split('&').any(|kv| kv.eq_ignore_ascii_case("includePending=true"));
+            let list: Vec<Value> = rows
+                .iter()
+                .filter(|row| pending || row.status == "accepted")
+                .map(|row| json!({
+                    "accountId": row.account_id,
+                    "status": if row.status == "accepted" { "ACCEPTED" } else { "PENDING" },
+                    "direction": if row.status == "incoming" { "INBOUND" } else { "OUTBOUND" },
+                    "created": iso8601(row.created_at),
+                    "favorite": false,
+                }))
+                .collect();
+            return Ok(json!(list));
+        }
+        let friends: Vec<Value> = rows.iter().filter(|row| row.status == "accepted").map(|row| json!({
+            "accountId": row.account_id, "displayName": row.display_name,
+            "status": if row.online { "Online" } else { "Offline" },
+            "favorite": false, "note": "", "created": iso8601(row.created_at),
+        })).collect();
+        let invites: Vec<Value> = rows.iter().filter(|row| row.status != "accepted").map(|row| json!({
+            "accountId": row.account_id, "displayName": row.display_name, "status": "PENDING",
+            "direction": if row.status == "incoming" { "INBOUND" } else { "OUTBOUND" },
+            "created": iso8601(row.created_at),
+        })).collect();
+        Ok(json!({ "friends": friends, "blockedUsers": [], "blockedKeywords": [], "recentPlayers": [], "pendingInvites": invites, "invites": invites, "suggested": [] }))
+    })();
+    Some(match result { Ok(document) => Json(document).into_response(), Err(response) => response })
+}
+
+async fn friends_list(State(state): State<OgState>, request: Request) -> Response {
+    account_friends(&state, &request, None, true).unwrap_or_else(|| Json(json!([])).into_response())
+}
+
+async fn friends_read(State(state): State<OgState>, request: Request) -> Response {
+    if let Some(response) = account_friends(&state, &request, None, false) {
+        return response;
+    }
     Json(json!({
         "friends": state.inner.friends.lock().unwrap().clone(),
         "blockedUsers": [],
@@ -2697,8 +6320,54 @@ async fn friends_read(State(state): State<OgState>) -> Response {
         "recentPlayers": [],
         "pendingInvites": [],
         "invites": [],
+        "suggested": [],
     }))
     .into_response()
+}
+
+/// `POST` / `DELETE /friends/api/public/friends/{me}/{friend}`: the public paths 1.8.1 uses to send or accept a request (POST) and
+/// to decline it or remove a friend (DELETE). Which of the two a POST is depends on whether the other player already asked. 204 on
+/// success, as Epic answers.
+async fn friends_public_change(state: &OgState, request: Request, me: &str, friend: &str, delete: bool) -> Response {
+    let Some(db) = state.inner.db.as_ref() else { return StatusCode::NO_CONTENT.into_response() };
+    if let Err(response) = require_token(state, &request) {
+        return response;
+    }
+    let Some(session) = bearer(&request).and_then(|token| state.inner.tokens.lock().ok()?.get(&token).cloned()) else {
+        return problem(StatusCode::UNAUTHORIZED, "friends", "Sign in to use friends.");
+    };
+    let Some(account) = account_row(db, &session.account_id) else {
+        return problem(StatusCode::UNAUTHORIZED, "friends", "The signed-in account is unavailable.");
+    };
+    if parse_account_id(me) != Some(account) {
+        return problem(StatusCode::FORBIDDEN, "friends", "You can only change your own friends list.");
+    }
+    let map_error = |error: crate::friends::FriendError| problem(error.status, "friends", &error.message);
+    let target = match crate::friends::target(db, friend) {
+        Ok(target) => target,
+        Err(error) => return map_error(error),
+    };
+    let incoming = crate::friends::list(db, account)
+        .map(|rows| rows.iter().any(|row| parse_account_id(&row.account_id) == Some(target.id) && row.status == "incoming"))
+        .unwrap_or(false);
+    let action = match (delete, incoming) {
+        (false, true) => crate::friends::Action::Accept,
+        (false, false) => crate::friends::Action::Request,
+        (true, true) => crate::friends::Action::Reject,
+        (true, false) => crate::friends::Action::Remove,
+    };
+    match crate::friends::change(db, account, target.id, action) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => map_error(error),
+    }
+}
+
+async fn friends_public_add(State(state): State<OgState>, Path((me, friend)): Path<(String, String)>, request: Request) -> Response {
+    friends_public_change(&state, request, &me, &friend, false).await
+}
+
+async fn friends_public_remove(State(state): State<OgState>, Path((me, friend)): Path<(String, String)>, request: Request) -> Response {
+    friends_public_change(&state, request, &me, &friend, true).await
 }
 
 /// `POST /api/v1/Friends/{account_id}/{action}` — the write path Epic uses.
@@ -2709,7 +6378,11 @@ async fn friends_read(State(state): State<OgState>) -> Response {
 async fn friends_write_by_path(
     State(state): State<OgState>,
     Path((account_id, action)): Path<(String, String)>,
+    request: Request,
 ) -> Response {
+    if let Some(response) = account_friends(&state, &request, Some((&action, &account_id)), false) {
+        return response;
+    }
     add_friend(&state, &action, &account_id)
 }
 
@@ -2717,7 +6390,11 @@ async fn friends_write_by_path(
 async fn friends_add_by_path(
     State(state): State<OgState>,
     Path(account_id): Path<String>,
+    request: Request,
 ) -> Response {
+    if let Some(response) = account_friends(&state, &request, Some(("add", &account_id)), false) {
+        return response;
+    }
     add_friend(&state, "add", &account_id)
 }
 
@@ -2747,7 +6424,7 @@ async fn friends_add_by_path(
 /// What the client can actually render is a separate question from what it can be told about.
 /// [`season_items()`] carries the ids this build ships; an id the build does not contain is
 /// listed and owned but renders as the default, because the mesh is not in the pak.
-fn storefront(state: &OgState) -> Response {
+fn storefront(state: &OgState, account_id: Option<i64>, winterfest: bool) -> Response {
     let now = now();
     let day = 86_400;
     let ongoing = iso8601(now + 365 * day);
@@ -2812,11 +6489,22 @@ fn storefront(state: &OgState) -> Response {
         }));
     }
 
+    let personal = account_id.and_then(|account_id| state.inner.db.as_ref().and_then(|db| crate::player_settings::load_saved(db, account_id).ok().flatten()));
+    let gameplay = personal.as_ref().map(crate::player_settings::PlayerSettings::gameplay);
+    let fronts = account_storefronts(state, gameplay.as_ref(), winterfest);
+    let read_balance = |custom_amount| account_id.filter(|_| winterfest).and_then(|id| {
+        state.inner.mcp.wallet_balance(&format!("{}@modern", render_account_id(id)), custom_amount)
+    });
+    let balance = match personal.as_ref().map(|settings| settings.gameplay()) {
+        Some(gameplay) if gameplay.vbucks == crate::gameplay::VBucks::Infinite => crate::gameplay::INFINITE_VBUCKS,
+        Some(gameplay) if gameplay.vbucks == crate::gameplay::VBucks::Custom => read_balance(Some(gameplay.custom_vbucks)).unwrap_or(gameplay.custom_vbucks),
+        _ => read_balance(None).unwrap_or_else(|| vbucks(state)),
+    };
     Json(json!({
         "refreshIntervalHrs": 1,
         "dailyPurchaseHrs": 24,
         "expiration": ongoing,
-        "storefronts": storefronts(),
+        "storefronts": fronts,
         "storefront": {
             "name": "SeasonStore",
             "owner": "",
@@ -2828,7 +6516,7 @@ fn storefront(state: &OgState) -> Response {
                 // What the account is holding. An item priced above this reads as too
                 // expensive rather than as broken, which is the difference between a shop
                 // that works and one that looks broken.
-                "granted": vbucks(state),
+                "granted": balance,
             }],
             "catalogEntries": catalog_entries,
             "catalogEntryIdToOfferId": {},
@@ -2881,30 +6569,252 @@ fn owned_items() -> Value {
     Value::Object(items)
 }
 
-/// V-Bucks packs: id and how many V-Bucks. Free here, since there is no payment to take.
-const VBUCKS_PACKS: &[(&str, i64)] = &[
-    ("vbucks-1000", 1000),
-    ("vbucks-2800", 2800),
-    ("vbucks-4200", 4200),
-    ("vbucks-7500", 7500),
-    ("vbucks-13500", 13500),
-];
+fn vbucks_offer_amount(offer: &str) -> Option<i64> {
+    let amount: i64 = offer.strip_prefix("offer-vbucks-")?.parse().ok()?;
+    (crate::gameplay::is_vbucks_pack(amount) && offer == format!("offer-vbucks-{amount}")).then_some(amount)
+}
+
+fn windows_2801_store_request(headers: &HeaderMap) -> bool {
+    headers.get(axum::http::header::USER_AGENT)
+        .and_then(|agent| agent.to_str().ok())
+        .is_some_and(|agent| {
+            let mut fields = agent.split_whitespace();
+            fields.next() == Some("Fortnite/++Fortnite+Release-28.01-CL-30313795")
+                && fields.next().is_some_and(|platform| platform.starts_with("Windows/"))
+        })
+}
+
+fn is_winterfest_currency_pack(id: &str) -> bool {
+    vbucks_offer_amount(id).is_some_and(|amount| crate::gameplay::WINTERFEST_PACKS.contains(&amount))
+}
+
+const FREE_2801_OFFER: &str = "retrora-free-winterfest-1000";
+const FREE_2801_RECEIPT: &str = "retrora-free-winterfest-1000-v1";
+const FREE_2801_AMOUNT: i64 = 1_000;
+
+fn free_pack_routes(enabled: bool) -> Router<OgState> {
+    Router::new()
+        .route("/retrora/2801/free-pack/{offer}/quote", get(
+            move |State(state): State<OgState>, Path(offer): Path<String>, headers: HeaderMap| async move {
+                free_pack_response(&state, &headers, &offer, enabled, false)
+            }
+        ))
+        .route("/retrora/2801/free-pack/{offer}/confirm", post(
+            move |State(state): State<OgState>, Path(offer): Path<String>, headers: HeaderMap| async move {
+                free_pack_response(&state, &headers, &offer, enabled, true)
+            }
+        ))
+}
+
+fn free_pack_response(state: &OgState, headers: &HeaderMap, offer: &str, enabled: bool, confirm: bool) -> Response {
+    let handle = || -> Response {
+        if !enabled || !windows_2801_store_request(headers) || offer != FREE_2801_OFFER {
+            return problem(StatusCode::NOT_FOUND, "errors.com.retrora.store.pack_unavailable", "This free V-Bucks pack is unavailable.");
+        }
+        let Some(account_id) = headers.get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .filter(|value| value.split_once(' ').is_some_and(|(scheme, token)| scheme.eq_ignore_ascii_case("bearer") && !token.trim().is_empty()))
+            .and_then(|_| state.row_for_headers(headers)) else {
+            return problem(StatusCode::UNAUTHORIZED, "errors.com.retrora.store.sign_in_required", "Sign in through Retrora to claim this pack.");
+        };
+        let Some(db) = state.inner.db.as_ref() else {
+            return problem(StatusCode::SERVICE_UNAVAILABLE, "errors.com.retrora.store.pack_unavailable", "Account checkout is unavailable.");
+        };
+        let Some(account) = crate::db::account_by_id(db, account_id).ok().flatten() else {
+            return problem(StatusCode::UNAUTHORIZED, "errors.com.retrora.store.sign_in_required", "Sign in through Retrora to claim this pack.");
+        };
+        match crate::moderation::active_ban(db, account.id) {
+            Ok(None) => {}
+            Ok(Some(_)) => return problem(StatusCode::FORBIDDEN, "errors.com.retrora.store.pack_unavailable", "This account cannot claim this pack."),
+            Err(_) => return problem(StatusCode::SERVICE_UNAVAILABLE, "errors.com.retrora.store.pack_unavailable", "Account checkout is unavailable."),
+        }
+        match crate::player_settings::load(db, account.id) {
+            Ok(settings) if settings.vbucks == "shop" => {}
+            Ok(_) => return problem(StatusCode::CONFLICT, "errors.com.retrora.store.mode_unavailable", "Select V-Bucks shop in Settings to use this offer."),
+            Err(_) => return problem(StatusCode::SERVICE_UNAVAILABLE, "errors.com.retrora.store.pack_unavailable", "Account checkout is unavailable."),
+        }
+        if !confirm {
+            match crate::api::vbucks_receipt_exists(db, account.id, FREE_2801_RECEIPT) {
+                Ok(false) => {}
+                Ok(true) => return problem(StatusCode::CONFLICT, "errors.com.retrora.store.pack_already_claimed", "You already claimed this free pack."),
+                Err(_) => return problem(StatusCode::SERVICE_UNAVAILABLE, "errors.com.retrora.store.pack_unavailable", "Account checkout is unavailable."),
+            }
+            return Json(json!({
+                "offerId": FREE_2801_OFFER, "amount": FREE_2801_AMOUNT,
+                "price": 0, "currency": "USD", "kind": "retrora_free_pack",
+            })).into_response();
+        }
+        // Price, quantity and the durable once-per-account receipt are server-owned.
+        match crate::api::credit_vbucks(db, &account, FREE_2801_AMOUNT, FREE_2801_RECEIPT) {
+            Ok(balance) => Json(json!({ "balance": balance })).into_response(),
+            Err(_) => problem(StatusCode::SERVICE_UNAVAILABLE, "errors.com.retrora.store.pack_unavailable", "The pack could not be confirmed. Try again from the Store."),
+        }
+    };
+    let mut response = handle();
+    response.headers_mut().insert("cache-control", axum::http::HeaderValue::from_static("private, no-store"));
+    response
+}
+
+const PASS_28_OFFER: &str = "16ACAE924FF43C5B164AB1856A4F649E";
+const PASS_28_BUNDLE_OFFER: &str = "1BA21A8F4F9FD6DDDC5942B70C5462BA";
+const BATTLE_STARS_28_OFFER: &str = "707B55C54095583938A86FB385DCE951";
+const PASS_28_PRICE: i64 = 950;
+const BATTLE_STARS_28_PACK_PRICE: i64 = 150;
+const BATTLE_STARS_28_REFERENCE_PRICE: i64 = 1000;
+
+fn battle_stars_28_offer(id: &str) -> bool {
+    id == BATTLE_STARS_28_OFFER || id == "offer-season-28-battle-stars"
+}
+
+fn pass_28_offer(id: &str) -> bool {
+    id == PASS_28_OFFER || id == PASS_28_BUNDLE_OFFER || id == "offer-season-28-battle-pass"
+}
+
+fn pass_28_catalog_entry(offer_id: &str, title: &str) -> Value {
+    let cents = if offer_id == PASS_28_BUNDLE_OFFER { 2800 } else { PASS_28_PRICE };
+    let level_bundle = offer_id == PASS_28_BUNDLE_OFFER;
+    json!({
+        "offerId": offer_id,
+        "offerType": "StaticPrice",
+        "devName": "Chapter 5 Season 1 Battle Pass",
+        "title": title,
+        "prices": [{
+            "currencyType": "RealMoney",
+            "currencySubType": "",
+            "priceTextOverride": price_text(cents),
+            "dynamicRegularPrice": cents,
+            "regularPrice": cents,
+            "finalPrice": cents,
+            "basePrice": cents,
+            "saleExpiration": "9999-12-31T23:59:59.999Z",
+        }],
+        "fulfillmentIds": [],
+        "dailyLimit": -1,
+        "weeklyLimit": -1,
+        "monthlyLimit": -1,
+        "categories": ["BattlePass"],
+        "requirements": [{
+            "requirementType": "DenyOnItemOwnership",
+            "requiredId": crate::mcp::PASS_28_TEMPLATE,
+            "minQuantity": 1,
+        }],
+        "itemGrants": [{ "templateId": crate::mcp::PASS_28_TEMPLATE, "quantity": 1 }],
+        "giftInfo": {
+            "bIsEnabled": false,
+            "forcedGiftBoxTemplateId": "",
+            "purchaseRequirements": [],
+            "giftRecordIds": [],
+        },
+        "refundable": false,
+        "appStoreId": [offer_id, offer_id, offer_id, offer_id, offer_id, offer_id, offer_id],
+        "meta": {
+            "SectionId": "BattlePass",
+            "TileSize": "Normal",
+            "bShouldShowBattlePassPurchase": true,
+            "bIsLevelBundle": level_bundle,
+            "inDate": "2023-12-03T00:00:00.000Z",
+            "outDate": "2027-12-31T23:59:59.999Z",
+        },
+        "metaInfo": [
+            { "key": "SectionId", "value": "BattlePass" },
+            { "key": "TileSize", "value": "Normal" },
+            { "key": "bShouldShowBattlePassPurchase", "value": "true" },
+            { "key": "bIsLevelBundle", "value": if level_bundle { "true" } else { "false" } },
+            { "key": "inDate", "value": "2023-12-03T00:00:00.000Z" },
+            { "key": "outDate", "value": "2027-12-31T23:59:59.999Z" },
+        ],
+    })
+}
+
+fn pass_28_stars_catalog_entry() -> Value {
+    json!({
+        "offerId": BATTLE_STARS_28_OFFER,
+        "offerType": "StaticPrice",
+        "devName": "Chapter 5 Season 1 Battle Stars",
+        "title": "Battle Stars",
+        "prices": [{
+            "currencyType": "MtxCurrency",
+            "currencySubType": "",
+            "dynamicRegularPrice": BATTLE_STARS_28_REFERENCE_PRICE,
+            "regularPrice": BATTLE_STARS_28_REFERENCE_PRICE,
+            "finalPrice": BATTLE_STARS_28_PACK_PRICE,
+            "basePrice": BATTLE_STARS_28_PACK_PRICE,
+            "salePrice": BATTLE_STARS_28_PACK_PRICE,
+            "saleType": "Strikethrough",
+            "saleExpiration": "9999-12-31T23:59:59.999Z",
+        }],
+        "fulfillmentIds": [],
+        "dailyLimit": -1,
+        "weeklyLimit": -1,
+        "monthlyLimit": -1,
+        "categories": ["BattlePass"],
+        "requirements": [],
+        "itemGrants": [{ "templateId": "Token:AthenaBattleStar", "quantity": 5 }],
+        "giftInfo": { "bIsEnabled": false },
+        "refundable": false,
+        "meta": {
+            "SectionId": "BattlePass",
+            "TileSize": "Small",
+            "inDate": "2023-12-03T00:00:00.000Z",
+            "outDate": "2027-12-31T23:59:59.999Z",
+        },
+        "metaInfo": [
+            { "key": "SectionId", "value": "BattlePass" },
+            { "key": "TileSize", "value": "Small" },
+            { "key": "inDate", "value": "2023-12-03T00:00:00.000Z" },
+            { "key": "outDate", "value": "2027-12-31T23:59:59.999Z" },
+        ],
+    })
+}
+
+fn battle_pass_28_storefront() -> Value {
+    json!({
+        "name": "BRSeason28",
+        "catalogEntries": [
+            pass_28_catalog_entry(PASS_28_OFFER, "Battle Pass"),
+            pass_28_catalog_entry(PASS_28_BUNDLE_OFFER, "Battle Pass Bundle"),
+            pass_28_stars_catalog_entry(),
+        ],
+    })
+}
+
+fn subscription_28_storefront() -> Value {
+    json!({
+        "name": "BRSubscription",
+        "catalogEntries": [crew_28_entry()],
+    })
+}
+
+fn mtx_pack_display_asset(amount: i64) -> String {
+    let drawn = match amount {
+        5000 => 4200,
+        other => other,
+    };
+    format!("/Game/Catalog/DisplayAssets/DA_MtxPack{drawn}.DA_MtxPack{drawn}")
+}
 
 /// The V-Bucks packs as the client's "real money offers": priced in a real currency, granting the
 /// `Currency:MtxPurchased` item. Without any, the client logs `Unable to find any real money
 /// offers` and the V-Bucks screen has nothing on it.
-fn currency_storefront() -> Value {
-    let entries: Vec<Value> = VBUCKS_PACKS
+fn currency_storefront(winterfest: bool) -> Value {
+    let packs: &[i64] = if winterfest { &crate::gameplay::WINTERFEST_PACKS } else { &crate::gameplay::PACKS };
+    let entries: Vec<Value> = packs
         .iter()
         .enumerate()
-        .map(|(slot, (id, amount))| {
+        .map(|(slot, amount)| {
             // A price the screen can show. A price of 0 was read as "not a real-money offer"
             // (`No RealMoney offers found (12 total offers)`), so the packs carry the usual prices in
             // cents; buying one is still free here because nothing charges.
-            let cents: i64 = pack_cents(*amount);
-            let store_id = format!("offer-{id}");
-            json!({
-                "offerId": format!("offer-{id}"),
+            let cents = pack_cents(*amount, winterfest);
+            let store_id = format!("offer-vbucks-{amount}");
+            let icon_size = match amount {
+                1000 => "Small",
+                2800 | 4200 => "Medium",
+                5000 | 7500 => "Large",
+                _ => "Jumbo",
+            };
+            let mut entry = json!({
+                "offerId": store_id,
                 "devName": format!("RETRORA {amount} V-Bucks"),
                 "offerType": "StaticPrice",
                 "prices": [{
@@ -2923,31 +6833,99 @@ fn currency_storefront() -> Value {
                 "weeklyLimit": -1,
                 "monthlyLimit": -1,
                 "refundable": false,
+                "fulfillmentIds": [],
+                "giftInfo": { "bIsEnabled": false, "forcedGiftBoxTemplateId": "", "purchaseRequirements": [], "giftRecordIds": [] },
                 "appStoreId": [store_id.clone(), store_id.clone(), store_id.clone(), store_id.clone(), store_id.clone(), store_id.clone(), store_id],
                 "requirements": [],
-                "metaInfo": [],
+                "metaInfo": [
+                    { "key": "MtxQuantity", "value": amount.to_string() },
+                    { "key": "MtxBonus", "value": "0" },
+                    { "key": "IconSize", "value": icon_size },
+                    { "key": "CurrencyAnalyticsName", "value": format!("MtxPack{amount}") },
+                ],
                 "catalogGroup": "",
                 "catalogGroupPriority": 0,
-                "sortPriority": (VBUCKS_PACKS.len() - slot) as i64,
+                "sortPriority": (packs.len() - slot) as i64,
                 "title": pack_title(*amount),
                 "shortDescription": format!("{} V-Bucks", thousands(*amount)),
                 "description": pack_description(*amount),
-                "displayAssetPath": format!("/Game/Catalog/DisplayAssets/DA_MtxPack{amount}.DA_MtxPack{amount}"),
+                "displayAssetPath": mtx_pack_display_asset(*amount),
                 "itemGrants": [{ "templateId": "Currency:MtxPurchased", "quantity": amount }],
-            })
+            });
+            if winterfest {
+                entry["prices"][0]["dynamicRegularPrice"] = json!(cents);
+                let asset = mtx_pack_display_asset(*amount);
+                entry["displayAssetPath"] = json!(asset);
+                entry["categories"] = json!(["VBucks"]);
+                entry["meta"] = json!({
+                    "SectionId": "VBucks",
+                    "LayoutId": "VBucks.VBucks",
+                    "OfferGroupId": "VBucks",
+                    "AnalyticOfferGroupId": "VBucks",
+                    "NewDisplayAssetPath": asset,
+                    "TileSize": icon_size,
+                    "inDate": "2023-12-19T00:00:00.000Z",
+                    "outDate": "2027-12-31T23:59:59.999Z",
+                });
+                if let Some(meta) = entry["metaInfo"].as_array_mut() {
+                    meta.push(json!({ "key": "SectionId", "value": "VBucks" }));
+                    meta.push(json!({ "key": "LayoutId", "value": "VBucks.VBucks" }));
+                    meta.push(json!({ "key": "OfferGroupId", "value": "VBucks" }));
+                    meta.push(json!({ "key": "AnalyticOfferGroupId", "value": "VBucks" }));
+                    meta.push(json!({ "key": "NewDisplayAssetPath", "value": asset }));
+                }
+            }
+            entry
         })
         .collect();
     json!({ "name": "CurrencyStorefront", "catalogEntries": entries })
 }
 
+/// The calendar's live events for a season. Season 28 (Winterfest 2023, 28.01) gets `EventFlag.Event_S28_Winterfest`: the build's
+/// own Winterfest gift schedule (`S28_Winterfest_DailyGift_Schedule`) names it as its `CalendarEventTag`, read from the 28.01 paks
+/// (`qa/winterfest-event-properties-ue54.json`), so without it the lodge and its presents have no event to belong to. No other
+/// season announces events yet.
+fn calendar_active_events(season: u32, from: &str, end: &str) -> Vec<Value> {
+    let flags: &[&str] = match season {
+        28 => &["EventFlag.Event_S28_Winterfest"],
+        _ => &[],
+    };
+    flags.iter().map(|flag| json!({ "eventType": flag, "activeSince": from, "activeUntil": end })).collect()
+}
+
+/// The player's Winterfest rule (launcher -> Settings -> Events), or the global file's for a server with no per-player settings.
+pub(crate) fn winterfest_rule(personal: Option<&crate::player_settings::PlayerSettings>) -> crate::gameplay::EventRule {
+    personal
+        .map(|settings| crate::gameplay::EventRule { enabled: settings.winterfest, all_at_once: settings.winterfest_unlock == "all", per_day: settings.winterfest_per_day as usize, start: settings.winterfest_start.clone() })
+        .unwrap_or_else(|| crate::gameplay::event_rule("winterfest"))
+}
+
+/// When Winterfest 2023 began for the caller, in seconds: midnight of `mcp::winterfest_2023_start_day`, so the 28.01 client's
+/// `DaysFromEventStart` unlocks the same gifts the caller's profile holds.
+fn winterfest_2023_calendar_start(state: &OgState, headers: &axum::http::HeaderMap, t: i64) -> i64 {
+    let account = state.session_for(headers).account_id;
+    let personal = parse_account_id(&account).and_then(|row| state.inner.db.as_ref().and_then(|db| crate::player_settings::load_saved(db, row).ok().flatten()));
+    let rule = winterfest_rule(personal.as_ref());
+    crate::mcp::winterfest_2023_start_day(&state.inner.mcp, &account, &rule, t / 86_400) * 86_400
+}
+
 /// `GET /fortnite/api/calendar/v1/timeline`: what is on, and until when.
 ///
 /// The shop's reset times, the season, and the events, in the client's own channel layout.
-/// Everything is open-ended: nothing expires, so nothing reads as ended.
-async fn calendar_timeline() -> Response {
+async fn calendar_timeline(State(state): State<OgState>, headers: axum::http::HeaderMap) -> Response {
     let t = now();
     let from = iso8601(t - 86_400);
     let end = iso8601(t + 365 * 86_400);
+    // Prefer the client's User-Agent major (`++Fortnite+Release-28.01-...`): `calendar_season()` stops at 10, and
+    // `active-build.txt` can still name the previous launch. Fall back to active build, then the calendar season.
+    let event_season = release_major_from_headers(&headers)
+        .filter(|major| *major > 10)
+        .or_else(|| active_version().and_then(|v| v.split('.').next()?.parse().ok()).filter(|major: &u32| *major > 10))
+        .unwrap_or_else(calendar_season);
+    let calendar_season = if event_season == 28 { 28 } else { calendar_season() };
+    let winterfest_start = (event_season == 28).then(|| winterfest_2023_calendar_start(&state, &headers, t));
+    let events_from = winterfest_start.map(iso8601).unwrap_or_else(|| from.clone());
+    let events_end = winterfest_start.map(|start| iso8601(start + 19 * 86_400)).unwrap_or_else(|| end.clone());
     // The shop turns over at 00:00 UTC (the day's items) and every seventh such midnight (the
     // week's), the same boundaries `storefronts()` uses (`now() / 86_400`), so the end times the
     // client counts down to are the moments the items really change.
@@ -2961,12 +6939,12 @@ async fn calendar_timeline() -> Response {
             "client-events": {
                 "states": [{
                     "validFrom": from,
-                    "activeEvents": [],
+                    "activeEvents": calendar_active_events(event_season, &events_from, &events_end),
                     "state": {
-                        "activeStorefronts": [],
+                        "activeStorefronts": if calendar_season == 28 { json!(["BRSeason28", "BRSubscription"]) } else { json!([]) },
                         "eventNamedWeights": {},
-                        "seasonNumber": calendar_season(),
-                        "seasonTemplateId": format!("AthenaSeason:athenaseason{}", calendar_season()),
+                        "seasonNumber": calendar_season,
+                        "seasonTemplateId": format!("AthenaSeason:athenaseason{calendar_season}"),
                         "matchXpBonusPoints": 0,
                         "seasonBegin": from,
                         "seasonEnd": end,
@@ -3008,6 +6986,30 @@ pub fn season_of_version(version: &str) -> u32 {
         .and_then(|major| major.parse::<u32>().ok())
         .map(|major| major.clamp(1, 10))
         .unwrap_or(1)
+}
+
+/// The era or season label for player-facing text and news:
+/// "Online Test" for 0.6.5 (do not call it a season), "Season 1" for 1.x builds,
+/// "Season 2" for 2.x builds, etc.
+pub fn season_label(version: Option<&str>) -> &'static str {
+    match version.map(|v| v.trim()) {
+        Some(v) if v.starts_with("0.") || v.contains("0.6.5") => "Online Test",
+        Some(v) if v.starts_with("1.") => "Season 1",
+        Some(v) if v.starts_with("2.") => "Season 2",
+        Some(v) if v.starts_with("3.") => "Season 3",
+        Some(v) if v.starts_with("4.") => "Season 4",
+        Some(v) if v.starts_with("5.") => "Season 5",
+        Some(v) if v.starts_with("6.") => "Season 6",
+        _ => "Season 1",
+    }
+}
+
+/// The welcome news card body for a given build version.
+pub fn welcome_news_body(version: Option<&str>) -> String {
+    format!(
+        "{} is running on your own server. Your account, V-Bucks and cosmetics are saved on this PC.",
+        season_label(version)
+    )
 }
 
 /// The season of the build the launcher last started. Tests always see Season 1.
@@ -3256,6 +7258,11 @@ fn founder_templates() -> Vec<String> {
 fn unlocked_templates(everything: bool) -> Vec<String> {
     let mut out = base_banners();
     if everything {
+        for (t, _) in free_locker_templates() {
+            if !out.contains(&t) {
+                out.push(t);
+            }
+        }
         for t in all_cosmetics() {
             if !out.contains(&t) {
                 out.push(t);
@@ -3268,6 +7275,76 @@ fn unlocked_templates(everything: bool) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(feature = "account-service-only")]
+pub(crate) fn winterfest_dev_locker() -> &'static [String] {
+    crate::account_only_catalog::ids()
+}
+#[cfg(not(feature = "account-service-only"))]
+pub(crate) fn winterfest_dev_locker() -> &'static [String] {
+    #[derive(serde::Deserialize)]
+    struct Manifest {
+        cosmetics: Vec<String>,
+    }
+
+    static MANIFEST: std::sync::OnceLock<Manifest> = std::sync::OnceLock::new();
+    &MANIFEST.get_or_init(|| serde_json::from_str(include_str!("../data/dev-locker-28.01.json"))
+        .expect("valid packaged Windows 28.01 cosmetic definitions")).cosmetics
+}
+
+pub(crate) fn dev_locker_catalog() -> &'static [String] {
+    static CATALOG: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let mut templates = winterfest_dev_locker().to_vec();
+        templates.extend(dev_classic_templates(10));
+        let (icons, colors) = banner_templates();
+        templates.extend(icons);
+        templates.extend(colors);
+        templates.extend(free_locker_templates().into_iter().map(|(template, _)| template));
+        let mut seen = std::collections::HashSet::new();
+        templates.retain(|template| seen.insert(template.to_ascii_lowercase()));
+        templates
+    })
+}
+
+pub(crate) fn dev_locker_through_2026() -> &'static [String] {
+    #[derive(serde::Deserialize)]
+    struct Manifest {
+        extra: Vec<String>,
+    }
+    static MANIFEST: std::sync::OnceLock<Manifest> = std::sync::OnceLock::new();
+    &MANIFEST.get_or_init(|| serde_json::from_str(include_str!("../data/dev-locker-through-2026.json"))
+        .expect("valid packaged cosmetics through 2026")).extra
+}
+
+pub(crate) fn owner_locker_catalog() -> Vec<String> {
+    let mut templates = dev_locker_catalog().to_vec();
+    templates.extend(dev_locker_through_2026().iter().cloned());
+    templates.push(crate::cosmetics::HOPPIN_DIH_TEMPLATE.to_string());
+    templates.push(crate::cosmetics::GALAXY_TRAVIS_TEMPLATE.to_string());
+    let mut seen = std::collections::HashSet::new();
+    templates.retain(|template| seen.insert(template.to_ascii_lowercase()));
+    templates
+}
+
+fn dev_classic_templates(season: u32) -> Vec<String> {
+    static SEASONS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    let seasons = SEASONS.get_or_init(|| serde_json::from_str(BY_SEASON)
+        .expect("valid packaged classic cosmetic definitions"));
+    let mut templates = cosmetics_up_to(season);
+    for number in 1..=season.min(10) {
+        let key = if number == 10 { "X".to_string() } else { number.to_string() };
+        for item in seasons["seasons"][key].as_array().into_iter().flatten() {
+            if let Some(template) = item["template"].as_str() {
+                templates.push(match template.strip_prefix("ItemWrap:") {
+                    Some(id) => format!("AthenaItemWrap:{id}"),
+                    None => template.to_owned(),
+                });
+            }
+        }
+    }
+    templates
 }
 
 /// The 14 gifts of Winterfest, picked from the cosmetics Retrora knows by their winter names (snow, frost,
@@ -3306,15 +7383,33 @@ pub fn winterfest_item_ids() -> &'static Vec<String> {
     winterfest_items()
 }
 
-fn winterfest_unlocked(today: i64) -> Vec<String> {
-    let rule = crate::gameplay::event_rule("winterfest");
-    let items = winterfest_items();
-    let open = crate::gameplay::event_gifts_open(&rule, today, items.len());
-    items[..open].to_vec()
+pub(crate) fn all_cosmetics() -> Vec<String> {
+    cosmetics_up_to(current_season())
 }
 
-fn all_cosmetics() -> Vec<String> {
-    cosmetics_up_to(current_season())
+pub fn free_locker_templates() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut add = |template: String, name: &str| {
+        if !out.iter().any(|(t, _)| *t == template) {
+            out.push((template, name.to_string()));
+        }
+    };
+    for (id, kind, name, price, ..) in S1_SEASON_ITEMS.iter().chain(S1_DAILY_ITEMS.iter()) {
+        if *price == 0 && (*kind != "HeroSkin" || *id == "CID_005_Athena_Commando_M_Default") {
+            add(template_for(kind, id), name);
+        }
+    }
+    for t in base_banners() {
+        add(t, "");
+    }
+    out
+}
+
+pub fn is_known_template(template: &str) -> bool {
+    // Retrora's own lobby music (`cosmetics.rs`) is every player's, so a music pack can fall back to it.
+    template == "AthenaMusicPack:Retrora_Default"
+        || free_locker_templates().iter().any(|(t, _)| t == template)
+        || cosmetics_up_to(10).iter().any(|t| t == template)
 }
 
 /// Chat is chat. Retrora adds no `/commands`: the original game had none, and the client's own
@@ -3351,7 +7446,12 @@ pub fn chat_command(store: &crate::mcp::Store, account: &str, text: &str) -> Opt
 
 /// An offer by its id, for a purchase. The same lists the storefront is built from, so the shop
 /// cannot show a price the purchase then disagrees with.
-fn offer_for(offer_id: &str) -> Option<crate::mcp::Offer> {
+fn cosmetic_offer_details(offer_id: &str) -> Option<(String, String, i64)> {
+    // An admin's card first: its price may differ from the item's own.
+    let remote = crate::remote_config::current().shop;
+    if let Some((_, template, name, price)) = remote.weekly.iter().chain(remote.daily.iter()).filter_map(remote_shop_item).find(|(id, ..)| format!("offer-{id}") == offer_id) {
+        return Some((name, template, price));
+    }
     // Any season's item can be bought, not only the running build's: the price is the same list the
     // shop used, and a mismatch between the shop's season and the purchase's (the launcher starts the
     // server before it knows the build) answered `offer_not_found` for items the shop had just shown.
@@ -3362,18 +7462,158 @@ fn offer_for(offer_id: &str) -> Option<crate::mcp::Offer> {
         .chain(S1_DAILY_ITEMS.iter())
         .chain(candidate_seasons().values().flat_map(|(w, d)| w.iter().chain(d.iter())))
         .find(|(id, ..)| format!("offer-{id}") == offer_id)
-        .map(|(id, kind, _, price, ..)| crate::mcp::Offer {
-            price: *price,
-            template_id: template_for(kind, id),
-            vbucks: 0,
-        })
+        .map(|(id, kind, name, price, ..)| (name.to_string(), template_for(kind, id), *price))
+}
+
+fn offer_for(offer_id: &str) -> Option<crate::mcp::Offer> {
+    winterfest_dated_offer(offer_id)
+        .or_else(|| cosmetic_offer_details(offer_id)
+        .map(|(_, template_id, price)| crate::mcp::Offer { price, template_id, vbucks: 0, extra_grants: Vec::new() }))
         .or_else(|| {
-            VBUCKS_PACKS.iter().find(|(id, _)| format!("offer-{id}") == offer_id).map(|(_, amount)| crate::mcp::Offer {
+            vbucks_offer_amount(offer_id).map(|amount| crate::mcp::Offer {
                 price: 0,
                 template_id: "Currency:MtxPurchased".into(),
-                vbucks: *amount,
+                vbucks: amount,
+                extra_grants: Vec::new(),
             })
         })
+}
+
+fn winterfest_shop_doc() -> &'static Value {
+    static DOC: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    DOC.get_or_init(|| serde_json::from_str(include_str!("../data/winterfest-shop-2023-12-19.json")).expect("valid 19 December 2023 shop"))
+}
+
+fn winterfest_dated_offer(offer_id: &str) -> Option<crate::mcp::Offer> {
+    let offer = winterfest_shop_doc()["offers"].as_array()?.iter().find(|offer| offer["offerId"].as_str() == Some(offer_id))?;
+    let grants: Vec<String> = offer["grants"].as_array()?.iter().filter_map(|grant| grant.as_str().map(str::to_owned)).collect();
+    let template_id = grants.first()?.clone();
+    let price = offer["price"].as_i64()?;
+    Some(crate::mcp::Offer { price, template_id, vbucks: 0, extra_grants: grants.into_iter().skip(1).collect() })
+}
+
+fn winterfest_display_asset(offer_id: &str) -> Option<&'static str> {
+    let name = match offer_id {
+        "offer-Glider_ID_263_FancyCandyMale" => "DAv2_Glider_ID_263_FancyCandyMale",
+        "offer-Pickaxe_ID_520_FancyCandyMale1H" => "DAv2_Pickaxe_ID_520_FancyCandyMale1H",
+        "offer-CID_977_Athena_Commando_M_Wombat_R7Q8K" => "DAv2_CID_977_M_Wombat_r7q8k",
+        "offer-CID_976_Athena_Commando_F_Wombat_0GRTQ" => "DAv2_CID_976_F_Wombat_0grtq",
+        "offer-CID_A_212_Athena_Commando_M_Tomcat_M1Z6G" => "DAv2_CID_A_212_M_Tomcat_M1Z6G",
+        "offer-Glider_ID_318_Wombat_1MQMN" => "DAv2_Glider_ID_318_Wombat_1MQMN",
+        "offer-Pickaxe_ID_680_TomcatMale_LOSMX" => "DAv2_Pickaxe_ID_680_TomcatMale_LOSMX",
+        "offer-CID_362_Athena_Commando_F_BandageNinja" => "DAv2_CID_362_F_BandageNinja",
+        "offer-Character_TalonHime" => "DAv2_Character_TalonHime",
+        "offer-EID_BreakYou" => "DAv2_EID_BreakYou",
+        "offer-CID_725_Athena_Commando_F_AgentX" => "DAv2_CID_725_F_AgentX",
+        "offer-EID_TemperTantrum" => "DAv2_EIDTemperTantrum",
+        "offer-Character_PalmTree" => "DAv2_Character_PalmTree",
+        "offer-Character_QualityCreek" => "DAv2_Character_QualityCreek",
+        "offer-Character_QuietPeanuts" => "DAv2_Character_QuietPeanuts",
+        "offer-Character_JoyfulGrin" => "DAv2_Character_JoyfulGrin",
+        "offer-Character_PowerfulDozen" => "DAv2_Character_PowerfulDozen",
+        "offer-Pickaxe_PalmTree" => "DAv2_Pickaxe_PalmTree",
+        "offer-Backpack_QuietPeanutsStaple" => "DAv2_Backpack_QuietPeanutsStaple",
+        "offer-Character_VectorSpark" => "DAv2_Character_VectorSpark",
+        "offer-Character_RoosterMelt" => "DAv2_Character_RoosterMelt",
+        "offer-Character_FloodPlain" => "DAv2_Character_FloodPlain",
+        "offer-Pickaxe_RoosterMeltMouse" => "DAv2_Pickaxe_RoosterMeltMouse",
+        "offer-Pickaxe_VectorSpark" => "DAv2_Pickaxe_VectorSpark",
+        "offer-EID_VectorSparkv3" => "DAv2_EID_VectorSparkv3",
+        "offer-EID_VectorSparkv2" => "DAv2_EID_VectorSpark",
+        "offer-Pickaxe_ID_051_NeonGlow" => "DAv2_Pickaxe_ID_051_NeonGlow",
+        "offer-Glider_ID_036_AuroraGlow" => "DAv2_Glider_ID_036_AuroraGlow",
+        "offer-CID_126_Athena_Commando_M_AuroraGlow" => "DAv2_CID_126_M_AuroraGlow",
+        "offer-CID_124_Athena_Commando_F_AuroraGlow" => "DAv2_CID_124_F_AuroraGlow",
+        "offer-Character_PowerFarmer" => "DAv2_Character_PowerFarmer",
+        "offer-Glider_PowerFarmer" => "DAv2_Glider_PowerFarmer",
+        "offer-EID_PowerFarmer" => "DAv2_EID_PowerFarmer",
+        "offer-Pickaxe_PowerFarmer" => "DAv2_Pickaxe_PowerFarmer",
+        "offer-bundle-rick-grimes-bundle" => "DAv2_Featured_TomcatBundle",
+        "offer-bundle-survivors-in-arms-bundle" => "DAv2_Bundle_Featured_Wombat",
+        "offer-bundle-falcon-clan-bundle" => "DAv2_Bundle_Featured_BandageNinja",
+        "offer-bundle-cyclone-bundle" => "DAv2_Bundle_Cyclone",
+        _ => return None,
+    };
+    Some(match name {
+        "DAv2_Glider_ID_263_FancyCandyMale" => "/Game/Catalog/NewDisplayAssets/DAv2_Glider_ID_263_FancyCandyMale.DAv2_Glider_ID_263_FancyCandyMale",
+        "DAv2_Pickaxe_ID_520_FancyCandyMale1H" => "/Game/Catalog/NewDisplayAssets/DAv2_Pickaxe_ID_520_FancyCandyMale1H.DAv2_Pickaxe_ID_520_FancyCandyMale1H",
+        "DAv2_CID_977_M_Wombat_r7q8k" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_977_M_Wombat_r7q8k.DAv2_CID_977_M_Wombat_r7q8k",
+        "DAv2_CID_976_F_Wombat_0grtq" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_976_F_Wombat_0grtq.DAv2_CID_976_F_Wombat_0grtq",
+        "DAv2_CID_A_212_M_Tomcat_M1Z6G" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_A_212_M_Tomcat_M1Z6G.DAv2_CID_A_212_M_Tomcat_M1Z6G",
+        "DAv2_Glider_ID_318_Wombat_1MQMN" => "/Game/Catalog/NewDisplayAssets/DAv2_Glider_ID_318_Wombat_1MQMN.DAv2_Glider_ID_318_Wombat_1MQMN",
+        "DAv2_Pickaxe_ID_680_TomcatMale_LOSMX" => "/Game/Catalog/NewDisplayAssets/DAv2_Pickaxe_ID_680_TomcatMale_LOSMX.DAv2_Pickaxe_ID_680_TomcatMale_LOSMX",
+        "DAv2_CID_362_F_BandageNinja" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_362_F_BandageNinja.DAv2_CID_362_F_BandageNinja",
+        "DAv2_Character_TalonHime" => "/Game/Catalog/NewDisplayAssets/S26/DAv2_Character_TalonHime.DAv2_Character_TalonHime",
+        "DAv2_EID_BreakYou" => "/Game/Catalog/NewDisplayAssets/DAv2_EID_BreakYou.DAv2_EID_BreakYou",
+        "DAv2_CID_725_F_AgentX" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_725_F_AgentX.DAv2_CID_725_F_AgentX",
+        "DAv2_EIDTemperTantrum" => "/Game/Catalog/NewDisplayAssets/DAv2_EIDTemperTantrum.DAv2_EIDTemperTantrum",
+        "DAv2_Character_PalmTree" => "/Game/Catalog/NewDisplayAssets/S28/DAv2_Character_PalmTree.DAv2_Character_PalmTree",
+        "DAv2_Character_QualityCreek" => "/Game/Catalog/NewDisplayAssets/S28/DAv2_Character_QualityCreek.DAv2_Character_QualityCreek",
+        "DAv2_Character_QuietPeanuts" => "/Game/Catalog/NewDisplayAssets/S28/DAv2_Character_QuietPeanuts.DAv2_Character_QuietPeanuts",
+        "DAv2_Character_JoyfulGrin" => "/Game/Catalog/NewDisplayAssets/S28/DAv2_Character_JoyfulGrin.DAv2_Character_JoyfulGrin",
+        "DAv2_Character_PowerfulDozen" => "/Game/Catalog/NewDisplayAssets/S28/DAv2_Character_PowerfulDozen.DAv2_Character_PowerfulDozen",
+        "DAv2_Pickaxe_PalmTree" => "/Game/Catalog/NewDisplayAssets/S28/DAv2_Pickaxe_PalmTree.DAv2_Pickaxe_PalmTree",
+        "DAv2_Backpack_QuietPeanutsStaple" => "/Game/Catalog/NewDisplayAssets/S28/DAv2_Backpack_QuietPeanutsStaple.DAv2_Backpack_QuietPeanutsStaple",
+        "DAv2_Character_VectorSpark" => "/Game/Catalog/NewDisplayAssets/S25/DAv2_Character_VectorSpark.DAv2_Character_VectorSpark",
+        "DAv2_Character_RoosterMelt" => "/Game/Catalog/NewDisplayAssets/S25/DAv2_Character_RoosterMelt.DAv2_Character_RoosterMelt",
+        "DAv2_Character_FloodPlain" => "/Game/Catalog/NewDisplayAssets/S25/DAv2_Character_FloodPlain.DAv2_Character_FloodPlain",
+        "DAv2_Pickaxe_RoosterMeltMouse" => "/Game/Catalog/NewDisplayAssets/S25/DAv2_Pickaxe_RoosterMeltMouse.DAv2_Pickaxe_RoosterMeltMouse",
+        "DAv2_Pickaxe_VectorSpark" => "/Game/Catalog/NewDisplayAssets/S25/DAv2_Pickaxe_VectorSpark.DAv2_Pickaxe_VectorSpark",
+        "DAv2_EID_VectorSparkv3" => "/Game/Catalog/NewDisplayAssets/S25/DAv2_EID_VectorSparkv3.DAv2_EID_VectorSparkv3",
+        "DAv2_EID_VectorSpark" => "/Game/Catalog/NewDisplayAssets/S25/DAv2_EID_VectorSpark.DAv2_EID_VectorSpark",
+        "DAv2_Pickaxe_ID_051_NeonGlow" => "/Game/Catalog/NewDisplayAssets/DAv2_Pickaxe_ID_051_NeonGlow.DAv2_Pickaxe_ID_051_NeonGlow",
+        "DAv2_Glider_ID_036_AuroraGlow" => "/Game/Catalog/NewDisplayAssets/DAv2_Glider_ID_036_AuroraGlow.DAv2_Glider_ID_036_AuroraGlow",
+        "DAv2_CID_126_M_AuroraGlow" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_126_M_AuroraGlow.DAv2_CID_126_M_AuroraGlow",
+        "DAv2_CID_124_F_AuroraGlow" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_124_F_AuroraGlow.DAv2_CID_124_F_AuroraGlow",
+        "DAv2_Character_PowerFarmer" => "/Game/Catalog/NewDisplayAssets/S25/DAv2_Character_PowerFarmer.DAv2_Character_PowerFarmer",
+        "DAv2_Glider_PowerFarmer" => "/Game/Catalog/NewDisplayAssets/S25/DAv2_Glider_PowerFarmer.DAv2_Glider_PowerFarmer",
+        "DAv2_EID_PowerFarmer" => "/Game/Catalog/NewDisplayAssets/S25/DAv2_EID_PowerFarmer.DAv2_EID_PowerFarmer",
+        "DAv2_Pickaxe_PowerFarmer" => "/Game/Catalog/NewDisplayAssets/S25/DAv2_Pickaxe_PowerFarmer.DAv2_Pickaxe_PowerFarmer",
+        "DAv2_Featured_TomcatBundle" => "/Game/Catalog/NewDisplayAssets/DAv2_Featured_TomcatBundle.DAv2_Featured_TomcatBundle",
+        "DAv2_Bundle_Featured_Wombat" => "/Game/Catalog/NewDisplayAssets/DAv2_Bundle_Featured_Wombat.DAv2_Bundle_Featured_Wombat",
+        "DAv2_Bundle_Featured_BandageNinja" => "/Game/Catalog/NewDisplayAssets/DAv2_Bundle_Featured_BandageNinja.DAv2_Bundle_Featured_BandageNinja",
+        "DAv2_Bundle_Cyclone" => "/Game/Catalog/NewDisplayAssets/DAv2_Bundle_Cyclone.DAv2_Bundle_Cyclone",
+        _ => return None,
+    })
+}
+
+fn winterfest_shop_entries(section: &str) -> Value {
+    let entries: Vec<Value> = winterfest_shop_doc()["offers"].as_array().into_iter().flatten().filter(|offer| offer["section"].as_str() == Some(section)).map(|offer| {
+        let grants: Vec<&str> = offer["grants"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let id = offer["offerId"].as_str().unwrap_or("offer").trim_start_matches("offer-");
+        let template = grants.first().copied().unwrap_or("");
+        let display_name = offer["name"].as_str().unwrap_or(id);
+        let price = offer["price"].as_i64().unwrap_or(0);
+        let mut entry = catalog_entry(id, template, display_name, price);
+        entry["prices"] = json!([{
+            "currencyType": "MtxCurrency",
+            "currencySubType": "",
+            "regularPrice": price,
+            "dynamicRegularPrice": price,
+            "finalPrice": price,
+            "basePrice": price,
+            "saleExpiration": "9999-12-31T23:59:59.999Z",
+        }]);
+        entry["offerId"] = offer["offerId"].clone();
+        entry["devName"] = json!(display_name);
+        entry["title"] = json!(display_name);
+        entry["displayName"] = json!(display_name);
+        entry["shortDescription"] = json!(display_name);
+        entry["description"] = json!(display_name);
+        entry["itemGrants"] = Value::Array(grants.iter().map(|template| json!({ "templateId": template, "quantity": 1 })).collect());
+        entry["meta"]["DisplayName"] = json!(display_name);
+        if let Some(group) = offer["group"].as_str().filter(|group| !group.is_empty()) {
+            entry["meta"]["SectionId"] = json!(group);
+        }
+        if let Some(asset) = offer["offerId"].as_str().and_then(winterfest_display_asset) {
+            entry["meta"]["NewDisplayAssetPath"] = json!(asset);
+        }
+        if let Some(meta) = entry["metaInfo"].as_array_mut() {
+            meta.push(json!({ "key": "DisplayName", "value": display_name }));
+        }
+        entry
+    }).collect();
+    Value::Array(entries)
 }
 
 /// The shop in the shape the client's storefront parser reads: named storefronts, each a list of
@@ -3433,14 +7673,144 @@ fn storefronts() -> Value {
     storefronts_for(&crate::gameplay::current(), now() / 86_400)
 }
 
+fn crew_28_entry() -> Value {
+    use crate::mcp::{CREW_28_OFFER, CREW_28_PRICE, WINTERFEST_CREW_COSMETICS, WINTERFEST_CREW_VBUCKS};
+    let outfit = WINTERFEST_CREW_COSMETICS[0].0;
+    let mut entry = catalog_entry("Character_SkeleProbe", outfit, "December 2023 Crew Pack", CREW_28_PRICE);
+    let mut grants: Vec<_> = crate::mcp::crew_pack_templates().map(|id| json!({ "templateId": id, "quantity": 1 })).collect();
+    grants.push(json!({ "templateId": "Currency:MtxPurchased", "quantity": WINTERFEST_CREW_VBUCKS }));
+    entry["itemGrants"] = Value::Array(grants);
+    entry["offerId"] = json!(CREW_28_OFFER);
+    entry["prices"] = json!([{
+        "currencyType": "RealMoney",
+        "currencySubType": "",
+        "priceTextOverride": price_text(CREW_28_PRICE),
+        "dynamicRegularPrice": CREW_28_PRICE,
+        "regularPrice": CREW_28_PRICE,
+        "finalPrice": CREW_28_PRICE,
+        "basePrice": CREW_28_PRICE,
+        "salePrice": CREW_28_PRICE,
+        "saleType": "NotOnSale",
+        "saleExpiration": "9999-12-31T23:59:59.999Z",
+    }]);
+    entry["appStoreId"] = json!([
+        CREW_28_OFFER, CREW_28_OFFER, CREW_28_OFFER, CREW_28_OFFER, CREW_28_OFFER, CREW_28_OFFER, CREW_28_OFFER,
+    ]);
+    entry["giftInfo"]["bIsEnabled"] = json!(false);
+    entry["refundable"] = json!(false);
+    entry["meta"]["SectionId"] = json!("FortniteCrew");
+    entry["meta"]["bIsSubscriptionOffer"] = json!(true);
+    entry["metaInfo"].as_array_mut().unwrap().push(json!({ "key": "bIsSubscriptionOffer", "value": "true" }));
+    entry
+}
+
+fn account_storefronts(state: &OgState, gameplay: Option<&crate::gameplay::Gameplay>, winterfest: bool) -> Value {
+    let mut fronts = gameplay.map(|settings| storefronts_for(settings, now() / 86_400)).unwrap_or_else(storefronts);
+    if winterfest {
+        for front in fronts.as_array_mut().into_iter().flatten() {
+            match front["name"].as_str() {
+                Some("BRDailyStorefront") => front["catalogEntries"] = winterfest_shop_entries("Daily"),
+                Some("BRWeeklyStorefront") => front["catalogEntries"] = winterfest_shop_entries("Featured"),
+                _ => {}
+            }
+        }
+    }
+    if let Some(db) = &state.inner.db {
+        crate::cosmetics::add_shop_offers(db, &mut fronts);
+    }
+    if winterfest {
+        for front in fronts.as_array_mut().into_iter().flatten() {
+            let section = match front["name"].as_str() {
+                Some("BRDailyStorefront") => "Daily",
+                Some("BRWeeklyStorefront") => {
+                    if let Some(entries) = front["catalogEntries"].as_array_mut().filter(|entries| !entries.is_empty()) {
+                        entries.push(crew_28_entry());
+                    }
+                    "Featured"
+                },
+                Some("CurrencyStorefront") => {
+                    *front = currency_storefront(true);
+                    let shop = gameplay.map(|settings| settings.vbucks).unwrap_or_else(|| crate::gameplay::current().vbucks) == crate::gameplay::VBucks::Shop;
+                    if !shop {
+                        front["catalogEntries"] = json!([]);
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            for offer in front["catalogEntries"].as_array_mut().into_iter().flatten() {
+                let group = offer["meta"]["SectionId"].as_str().filter(|s| !s.is_empty()).unwrap_or(section).to_string();
+                let layout_id = format!("{group}.{group}");
+                let display_asset = offer["meta"]["NewDisplayAssetPath"]
+                    .as_str()
+                    .filter(|path| path.contains("DAv2"))
+                    .or_else(|| offer["displayAssetPath"].as_str().filter(|path| path.contains("DAv2")))
+                    .unwrap_or_default()
+                    .to_string();
+                let mut meta = offer["metaInfo"].as_array_mut().map(std::mem::take).unwrap_or_default();
+                meta.retain(|entry| !matches!(
+                    entry["key"].as_str(),
+                    Some("SectionId" | "LayoutId" | "OfferGroupId" | "AnalyticOfferGroupId" | "TileSize" | "NewDisplayAssetPath" | "inDate" | "outDate")
+                ));
+                meta.push(json!({ "key": "SectionId", "value": group }));
+                meta.push(json!({ "key": "LayoutId", "value": layout_id }));
+                meta.push(json!({ "key": "OfferGroupId", "value": group }));
+                meta.push(json!({ "key": "AnalyticOfferGroupId", "value": group }));
+                meta.push(json!({ "key": "TileSize", "value": "Normal" }));
+                meta.push(json!({ "key": "inDate", "value": "2023-12-19T00:00:00.000Z" }));
+                meta.push(json!({ "key": "outDate", "value": "2027-12-31T23:59:59.999Z" }));
+                if display_asset.contains("DAv2") {
+                    meta.push(json!({ "key": "NewDisplayAssetPath", "value": display_asset }));
+                }
+                offer["metaInfo"] = Value::Array(meta);
+                offer["categories"] = json!([group]);
+                offer["requirements"] = json!([]);
+                offer["meta"]["SectionId"] = json!(group);
+                offer["meta"]["LayoutId"] = json!(layout_id);
+                offer["meta"]["OfferGroupId"] = json!(group);
+                offer["meta"]["AnalyticOfferGroupId"] = json!(group);
+                offer["meta"]["TileSize"] = json!("Normal");
+                offer["meta"]["inDate"] = json!("2023-12-19T00:00:00.000Z");
+                offer["meta"]["outDate"] = json!("2027-12-31T23:59:59.999Z");
+                if display_asset.contains("DAv2") {
+                    offer["meta"]["NewDisplayAssetPath"] = json!(display_asset);
+                }
+            }
+        }
+        patch_winterfest_shop_layout_ids(&mut fronts);
+        if let Some(fronts) = fronts.as_array_mut() {
+            fronts.push(battle_pass_28_storefront());
+            fronts.push(subscription_28_storefront());
+        }
+    }
+    fronts
+}
+
+pub fn browser_shop_catalog(db: &crate::db::Db, gameplay: &crate::gameplay::Gameplay) -> Value {
+    let mut fronts = storefronts_for(gameplay, now() / 86_400);
+    crate::cosmetics::add_shop_offers(db, &mut fronts);
+    fronts
+}
+
+pub fn browser_shop_offer(db: &crate::db::Db, gameplay: &crate::gameplay::Gameplay, offer_id: &str) -> Option<crate::mcp::Offer> {
+    let fronts = browser_shop_catalog(db, gameplay);
+    fronts.as_array()?.iter().filter(|front| matches!(front["name"].as_str(), Some("BRDailyStorefront" | "BRWeeklyStorefront")))
+        .flat_map(|front| front["catalogEntries"].as_array().into_iter().flatten())
+        .find(|entry| entry["offerId"].as_str() == Some(offer_id))
+        .and_then(|entry| {
+            let template_id = entry["itemGrants"][0]["templateId"].as_str()?.to_string();
+            let price = entry["prices"][0]["finalPrice"].as_i64()?;
+            (price > 0 && !template_id.is_empty()).then_some(crate::mcp::Offer { price, template_id, vbucks: 0, extra_grants: Vec::new() })
+        })
+}
+
 /// The shop for a given choice on a given day (days since the epoch).
 ///
 /// Rotating: the daily shelf is two items and the weekly shelf six, picked from everything that
 /// costs something by a fixed walk through the list that starts somewhere different each day (or
 /// week), so the same day always shows the same items and tomorrow shows others. All: everything.
-fn storefronts_for(g: &crate::gameplay::Gameplay, day: i64) -> Value {
-    let entry = |(id, kind, name, price, _grant, _, _): &(&str, &str, &str, i64, &str, &str, &str)| {
-        let template = template_for(kind, id);
+/// One shop card for an item: its offer id is `offer-<id>`, which is how a purchase finds it again (`offer_for`).
+fn catalog_entry(id: &str, template: &str, name: &str, price: i64) -> Value {
         json!({
             "offerId": format!("offer-{id}"),
             "devName": format!("RETRORA {name}"),
@@ -3479,7 +7849,43 @@ fn storefronts_for(g: &crate::gameplay::Gameplay, day: i64) -> Value {
             "displayAssetPath": display_asset(id),
             "itemGrants": [{ "templateId": template, "quantity": 1 }],
         })
+}
+
+/// Every item the shop knows, from every season's lists.
+fn known_items() -> impl Iterator<Item = &'static Item> {
+    season_items()
+        .iter()
+        .chain(daily_items().iter())
+        .chain(S1_SEASON_ITEMS.iter())
+        .chain(S1_DAILY_ITEMS.iter())
+        .chain(candidate_seasons().values().flat_map(|(w, d)| w.iter().chain(d.iter())))
+}
+
+/// A remote-config shop entry as (id, template id, name, price): by a known item's id, or by a full template id
+/// (`AthenaCharacter:CID_x`) for anything else. `None` for an id nothing knows, which the shop leaves out.
+fn remote_shop_item(entry: &crate::remote_config::ShopEntry) -> Option<(String, String, String, i64)> {
+    let asked = entry.item.trim();
+    let (template, id) = match asked.split_once(':') {
+        Some((_, id)) => (asked.to_string(), id.to_string()),
+        None => {
+            let (id, kind, ..) = known_items().find(|i| i.0.eq_ignore_ascii_case(asked))?;
+            (template_for(kind, id), id.to_string())
+        }
     };
+    let known = known_items().find(|i| i.0.eq_ignore_ascii_case(&id));
+    let name = entry.name.clone().filter(|n| !n.trim().is_empty()).or_else(|| known.map(|i| i.2.to_string())).unwrap_or_else(|| id.clone());
+    let price = entry.price.or_else(|| known.map(|i| i.3)).unwrap_or(800);
+    Some((id, template, name, price))
+}
+
+/// The remote config's cards for one shop section, and whether they replace the rotation's.
+fn remote_shop_section(shop: &crate::remote_config::Shop, weekly: bool) -> Vec<Value> {
+    let entries = if weekly { &shop.weekly } else { &shop.daily };
+    entries.iter().filter_map(remote_shop_item).map(|(id, template, name, price)| catalog_entry(&id, &template, &name, price)).collect()
+}
+
+fn storefronts_for(g: &crate::gameplay::Gameplay, day: i64) -> Value {
+    let entry = |(id, kind, name, price, _grant, _, _): &(&str, &str, &str, i64, &str, &str, &str)| catalog_entry(id, &template_for(kind, id), name, *price);
     let all: Vec<&Item> = season_items().iter().chain(daily_items().iter()).collect();
     let (daily, weekly): (Vec<&Item>, Vec<&Item>) = match g.shop {
         crate::gameplay::Shop::All => (sort_everything_shelf(daily_items().iter().collect()), sort_everything_shelf(season_items().iter().collect())),
@@ -3525,7 +7931,14 @@ fn storefronts_for(g: &crate::gameplay::Gameplay, day: i64) -> Value {
             // The 1.8-era screen draws two sections side by side: WEEKLY ITEMS (two big cards) and
             // DAILY ITEMS (four, two by two). The weekly pair is chosen first and the day's four from
             // what is left, so the six are always distinct.
-            let weekly = rotation(&paid, day.div_euclid(7), 2);
+            let mut weekly = rotation(&paid, day.div_euclid(7), 2);
+            if current_season() == 1 {
+                if let Some(raider) = S1_SEASON_ITEMS.iter().find(|item| item.0 == "CID_028_Athena_Commando_F") {
+                    weekly.retain(|item| item.0 != raider.0);
+                    weekly.insert(0, raider);
+                    weekly.truncate(2);
+                }
+            }
             let rest: Vec<&Item> = paid.iter().copied().filter(|i| !weekly.iter().any(|w| w.0 == i.0)).collect();
             (rotation(&rest, day, 4), weekly)
         }
@@ -3550,13 +7963,27 @@ fn storefronts_for(g: &crate::gameplay::Gameplay, day: i64) -> Value {
         daily.iter().map(|i| i.0).collect::<Vec<_>>(),
         weekly.iter().map(|i| i.0).collect::<Vec<_>>()
     );
+    // The admin's own cards (`remote_config::Shop`): beside the rotation's, or instead of them.
+    let remote = crate::remote_config::current().shop;
+    let section = |rotation: Vec<Value>, weekly_section: bool| {
+        let own = remote_shop_section(&remote, weekly_section);
+        let mut cards = if remote.mode == crate::remote_config::ShopMode::Replace && !own.is_empty() { Vec::new() } else { rotation };
+        for card in own {
+            if !cards.iter().any(|c| c["offerId"] == card["offerId"]) {
+                cards.push(card);
+            }
+        }
+        cards
+    };
     let mut fronts = vec![
-        json!({ "name": "BRDailyStorefront", "catalogEntries": daily.iter().map(|i| entry(i)).collect::<Vec<_>>() }),
-        json!({ "name": "BRWeeklyStorefront", "catalogEntries": weekly.iter().map(|i| entry(i)).collect::<Vec<_>>() }),
+        json!({ "name": "BRDailyStorefront", "catalogEntries": section(daily.iter().map(|i| entry(i)).collect::<Vec<_>>(), false) }),
+        json!({ "name": "BRWeeklyStorefront", "catalogEntries": section(weekly.iter().map(|i| entry(i)).collect::<Vec<_>>(), true) }),
     ];
-    // The V-Bucks packs are always listed: with none, the STORE tab fails with "Unknown error" (`No RealMoney
-    // offers found`). Buying one only adds V-Bucks in the V-Bucks shop mode; the launcher says so otherwise.
-    fronts.insert(0, currency_storefront());
+    if g.vbucks == crate::gameplay::VBucks::Shop {
+        fronts.insert(0, currency_storefront(false));
+    } else {
+        fronts.insert(0, json!({ "name": "CurrencyStorefront", "catalogEntries": [] }));
+    }
     Value::Array(fronts)
 }
 
@@ -3668,8 +8095,9 @@ const S1_DAILY_ITEMS: &[(&str, &str, &str, i64, &str, &str, &str)] = &[
 ///
 /// A thin wrapper, so [`storefront`] stays a plain function a test can call without a router
 /// and without a token.
-async fn season_store(State(state): State<OgState>) -> Response {
-    storefront(&state)
+async fn season_store(State(state): State<OgState>, headers: axum::http::HeaderMap) -> Response {
+    let account_id = state.row_for_headers(&headers);
+    storefront(&state, account_id, release_major_from_headers(&headers) == Some(28))
 }
 
 /// The news board, which is what the client shows on the front end's news panel.
@@ -3678,7 +8106,7 @@ async fn season_store(State(state): State<OgState>) -> Response {
 /// config* the login already fetches, under `GameData` / `News`, so this is served on the
 /// fortnite service's own paths rather than invented at a guessed URL. Epic's shape is a list of
 /// entries with a `Title`, a `Body`, an `Image`, and the dates it is shown between.
-fn news() -> Response {
+pub(crate) fn news() -> Response {
     let entries = news_entries();
     Json(json!({
         "News": entries.clone(),
@@ -3706,25 +8134,8 @@ fn news() -> Response {
 /// The purchase page shown in the in-game web view: a short "processing" screen, then the receipt, laid out like a store website
 /// (header, receipt card, button, footer). Written for the old IE engine of the system web control (no grid, `IE=edge`).
 /// `Back to the game` is a link to `about:blank#close`, which the helper watches for.
-fn purchase_receipt_html(pack: i64, total: i64) -> String {
-    const TEMPLATE: &str = r##"<!doctype html><html><head><meta charset=utf-8><meta http-equiv="X-UA-Compatible" content="IE=edge"><title>Retrora</title>
-<style>
-html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font-family:"Segoe UI",Arial,sans-serif;text-align:center}
-#c{position:absolute;left:0;right:0;top:50%;margin-top:-120px}
-h1{margin:0 0 22px;font-size:54px;font-weight:600;letter-spacing:1px}
-p{margin:10px 0;font-size:26px}
-.s{font-size:17px;color:#bbb;margin-top:30px}
-</style></head><body><div id=c>
-<h1>Purchase complete</h1>
-<p>__AMOUNT__ V-Bucks added to your account</p>
-<p class=s>Price __PRICE__ &middot; not charged, Retrora is free<br>Order __ORDER__ &middot; total added: __TOTAL__ V-Bucks</p>
-</div></body></html>"##;
-    let order = format!("RT-{}", now() % 1_000_000_000);
-    TEMPLATE
-        .replace("__AMOUNT__", &thousands(pack))
-        .replace("__PRICE__", &price_text(pack_cents(pack)))
-        .replace("__ORDER__", &order)
-        .replace("__TOTAL__", &thousands(total))
+fn purchase_receipt_html(pack: i64, _total: i64) -> String {
+    crate::purchase_confirmation::page(true, pack, "")
 }
 
 /// `GET /retrora/purchase?pack=4200`: the confirmation page for a V-Bucks pack. The game hands a sale to the Epic launcher's web
@@ -3732,7 +8143,7 @@ p{margin:10px 0;font-size:26px}
 /// running total the launcher's Buy button feeds, `vbucks-bought.json`) and says what was added, in the store's own words.
 fn purchase_page_html(query: &str) -> String {
     let pack = pack_from_query(query);
-    let known = VBUCKS_PACKS.iter().any(|(_, amount)| *amount == pack);
+    let known = crate::gameplay::is_vbucks_pack(pack);
     let flag = |name: &str| query.split('&').any(|kv| kv == name);
     // `api=1`: the game credits the pack itself, before it asks the client to refresh its profile (the answer is not shown).
     // `credited=1`: the pack is already in, so this window only says so (it closes itself).
@@ -3758,23 +8169,24 @@ fn purchase_flow_page_html(query: &str) -> String {
     let offer = query.split('&').find_map(|kv| kv.strip_prefix("offers=")).unwrap_or("");
     let offer = offer.split("%2C").next().unwrap_or(offer).split(',').next().unwrap_or(offer);
     let pack: i64 = offer.rsplit("vbucks-").next().and_then(|d| d.parse().ok()).unwrap_or(0);
-    let known = VBUCKS_PACKS.iter().any(|(_, amount)| *amount == pack);
+    let known = crate::gameplay::is_vbucks_pack(pack);
     let title = if known { format!("{} V-Bucks", thousands(pack)) } else { "Nothing to buy".to_string() };
-    let price = if known { price_text(pack_cents(pack)) } else { String::new() };
+    let pack = if known { pack } else { 0 };
+    let confirmation = serde_json::to_string(&purchase_receipt_html(pack, 0)).unwrap_or_else(|_| "\"\"".into()).replace('<', "\\u003c");
     format!(
         r##"<!doctype html><html><head><meta charset=utf-8><title>Retrora - Purchase</title>
 <style>
-html,body{{margin:0;height:100%;background:#0b1230;color:#fff;font-family:"Segoe UI",Arial,sans-serif;overflow:hidden}}
-body{{display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#1c2a5a,#0b1230)}}
-main{{width:620px;text-align:center;background:#ffffff14;border:3px solid #ffe45c;padding:44px 40px}}
-h1{{margin:0 0 14px;font-size:44px;letter-spacing:.04em;color:#ffe45c}}
+html,body{{margin:0;height:100%;background:#000;color:#fff;font-family:"Segoe UI",Arial,sans-serif;overflow:hidden}}
+body{{display:flex;align-items:center;justify-content:center;background:#000}}
+main{{width:620px;text-align:center;background:#000;padding:44px 40px}}
+h1{{margin:0 0 14px;font-size:44px;letter-spacing:.04em;color:#fff}}
 .big{{font-size:28px;font-weight:700;margin:6px 0}}
 .small{{opacity:.7;font-size:15px;margin-top:22px}}
 .bar{{height:6px;background:#ffffff22;margin:26px 0 0;overflow:hidden}}
-.bar i{{display:block;height:100%;width:30%;background:#ffe45c;animation:s 1s linear infinite}}
+.bar i{{display:block;height:100%;width:30%;background:#fff;animation:s 1s linear infinite}}
 @keyframes s{{from{{margin-left:-30%}}to{{margin-left:100%}}}}
 </style></head><body><main id=m>
-<h1 id=h>PROCESSING</h1><p class=big id=b>{title} &middot; {price}</p><div class=bar><i></i></div><p class=small id=s>Retrora never charges you.</p>
+<h1 id=h>PROCESSING</h1><p class=big id=b>{title}</p><div class=bar><i></i></div><p class=small id=s>Retrora never charges you.</p>
 </main>
 <script>
 var PACK={pack};
@@ -3787,18 +8199,11 @@ try{{if(window.ue)for(var k in window.ue){{var o=window.ue[k];if(o&&typeof o==='
 function bridges(){{var out=[];try{{if(window.ue)for(var k in window.ue){{var o=window.ue[k];if(o&&typeof o==='object')out.push([k,o]);}}}}catch(e){{}}return out;}}
 function call(o,name,arg){{for(var f in o){{if(f.toLowerCase()===name&&typeof o[f]==='function'){{try{{o[f](arg);log('called '+f);}}catch(e){{log('call '+f+' failed '+e);}}return true;}}}}return false;}}
 function done(){{
-  document.getElementById('h').textContent='PURCHASE COMPLETE';
-  document.getElementById('b').textContent='{title} added to your account';
-  document.getElementById('s').textContent='Your balance is updated.';
-  document.querySelector('.bar').style.display='none';
-  var receipt={{Offers:[{{OfferId:'{offer}',OfferNamespace:'fn',Quantity:1,Items:[]}}],TransactionId:'retrora-'+(new Date().getTime())}};
-  var bs=bridges();log('bridges '+bs.length);
-  setTimeout(function(){{for(var i=0;i<bs.length;i++){{call(bs[i][1],'receipt',JSON.stringify(receipt))||call(bs[i][1],'receipt',receipt);}}}},400);
-  setTimeout(function(){{for(var i=0;i<bs.length;i++){{call(bs[i][1],'requestclose','{{}}')||call(bs[i][1],'requestclose',{{}});}}}},2600);
+  document.open();document.write({confirmation});document.close();
 }}
 if(PACK>0){{
   var x=new XMLHttpRequest();x.open('GET','/retrora/purchase?pack='+PACK+'&api=1',true);
-  x.onreadystatechange=function(){{if(x.readyState===4){{log('credit '+x.status+' '+x.responseText);setTimeout(done,900);}}}};x.send();
+  x.onreadystatechange=function(){{if(x.readyState===4){{if(x.status===200&&x.responseText==='ok'){{done();}}else{{document.getElementById('h').textContent='PURCHASE NOT COMPLETED';document.getElementById('s').textContent='Please try again from the Store.';document.querySelector('.bar').style.display='none';}}}}}};x.send();
 }}else{{document.getElementById('h').textContent='NOTHING TO BUY';}}
 </script></body></html>"##
     )
@@ -3888,7 +8293,7 @@ async fn post_feedback_json(host_port: &str, secret: &str, json_body: &str) -> R
 /// category (`feedbacktype`), the player (`displayname`, `accountid`, `email`), the build (`engineversion`, `platform`, `gamebackend`,
 /// `gamename`, `subgamename`), the subject and body text, a screenshot and a log tail. The text is saved under the data folder
 /// (`feedback/`) and, when `FEEDBACK_SECRET` is set, forwarded as JSON to the feedback bot at `FEEDBACK_URL` (default `127.0.0.1:8470`).
-async fn game_feedback(Path(kind): Path<String>, headers: axum::http::HeaderMap, body: Bytes) -> Response {
+async fn game_feedback(State(state): State<OgState>, Path(kind): Path<String>, headers: axum::http::HeaderMap, body: Bytes) -> Response {
     let content_type = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
     let fields = multipart_text_fields(content_type, &body);
     let get = |names: &[&str]| -> String {
@@ -3901,7 +8306,9 @@ async fn game_feedback(Path(kind): Path<String>, headers: axum::http::HeaderMap,
     let subject = get(&["subject", "title"]);
     let text = get(&["feedbackbody", "body", "message", "description", "feedback", "text"]);
     let message = if text.is_empty() { subject.clone() } else { format!("{subject}\n\n{text}") };
-    let player = get(&["displayname"]);
+    // Who sent it: the account their sign-in is for, when the request carries it; the form's own name only otherwise (a name the
+    // client was told, and on the shared server it was told the last sign-in's name before `with_caller`).
+    let player = state.session_token(&headers).map(|s| s.display).filter(|n| !n.is_empty()).unwrap_or_else(|| get(&["displayname"]));
     // The full build id (`++Fortnite+Release-Cert-CL-3729133`) is in the game's User-Agent; the form only has the changelist number.
     let build = headers
         .get(axum::http::header::USER_AGENT)
@@ -3942,6 +8349,24 @@ async fn news_page() -> Response {
         .into_response()
 }
 
+/// The one panel a content path names, or `None` when the path is the page itself.
+///
+/// `/content/api/pages/fortnite-game/mpItemShop` is a request for that document, not for the page:
+/// the client parses whatever comes back as the document it asked for, so the whole page fails its
+/// type check. Only a last segment that is a key of the page is treated as a document, so an
+/// unknown subpath still gets the page and nothing 404s that used to work.
+fn content_document<'a>(path: &str, page: &'a Value) -> Option<&'a Value> {
+    let rest = path
+        .strip_prefix("/content/api/pages/fortnite-game/")
+        .or_else(|| path.strip_prefix("/content/api/pages/fortnite-gamefortnite-game/"))?;
+    let name = rest.trim_end_matches('/');
+    if name.is_empty() || name.contains('/') {
+        return None;
+    }
+    page.get(name).or_else(|| page.as_object()?.iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value))
+}
+
 /// The content API's page for the game: `GET /content/api/pages/fortnite-game`.
 ///
 /// This is what the client builds its login message, news and playlist panels from. The
@@ -3950,15 +8375,29 @@ async fn news_page() -> Response {
 /// the dialog opens with nothing in it. The layout is the content API's own, as it is documented
 /// for builds of this era: each panel is an object of its own with `_title`, `_activeDate`,
 /// `lastModified` and `_locale`, and the messages inside carry `_type`, `title` and `body`.
-fn content_pages_json() -> Value {
+fn content_pages_json(winterfest: bool, storefronts: &Value) -> Value {
+    let remote = crate::remote_config::current();
     let when = iso8601(now() - 86_400);
     let modified = iso8601(now());
+    let mut shop = shop_sections(storefronts);
+    let multi_product = multi_product_shop(&shop, winterfest);
+    if winterfest {
+        shop["sectionList"] = multi_product["sectionList"].clone();
+    }
     let panel = |title: &str, extra: Value| {
         let mut base = json!({
             "_title": title,
             "_activeDate": when,
             "lastModified": modified,
             "_locale": "en-US",
+            // The CMS reader looks these three up on whichever panel it happens to be parsing, and
+            // logs `Field visualsList was not found`, `Field visuals was not found` and
+            // `Field suggested was not found` for each one it does not get. They are empty here
+            // because this server has no visual overrides to publish; a reader that does not want
+            // them ignores them.
+            "visualsList": {},
+            "visuals": {},
+            "suggested": [],
         });
         if let (Some(b), Some(e)) = (base.as_object_mut(), extra.as_object()) {
             for (k, v) in e {
@@ -3979,22 +8418,29 @@ fn content_pages_json() -> Value {
     // Each news card has a picture, which the client loads from its URL; a card without one is
     // dropped, and the News panel opens empty.
     let board_now = board();
+    let version = active_version();
+    let welcome = welcome_news_body(version.as_deref());
     // A card with its own uploaded picture (`u-<file>`) points at that; the rest use the built-in four.
     let image_url = |n: usize| match board_now.get(n).map(|e| e.3.as_str()) {
-        Some(own) if own.starts_with("u-") => format!("https://127.0.0.1:8454/content/images/{own}"),
-        _ => format!("https://127.0.0.1:8454/content/images/news-{n}.png"),
+        Some(own) if own.starts_with("u-") => format!("{}/content/images/{own}", content_origin()),
+        _ => format!("{}/content/images/news-{n}.png", content_origin()),
     };
     let cards: Vec<Value> = board_now
         .iter()
         .enumerate()
         .map(|(n, (_, title, body, _, _))| {
-            let mut card = message(title, body);
+            let body_str = if n == 0 { welcome.as_str() } else { body.as_str() };
+            let mut card = message(title, body_str);
             card["image"] = json!(image_url(n));
             card["spotlight"] = json!(n == 0);
             card
         })
         .collect();
-    let images: Vec<Value> = (0..cards.len()).map(|n| json!(image_url(n))).collect();
+    let mut images: Vec<Value> = (0..cards.len()).map(|n| json!(image_url(n))).collect();
+    let backdrop = winterfest.then(winterfest_backgrounds);
+    if let Some(panel) = &backdrop {
+        images.push(panel["backgrounds"]["backgrounds"][0]["backgroundimage"].clone());
+    }
     // One message for the News panel: the cards' titles and bodies, one after another.
     // The first card is the custom-server notice, whose "press Confirm" belongs on the dialog, not in
     // the News panel, so the panel says something of its own for it.
@@ -4002,7 +8448,7 @@ fn content_pages_json() -> Value {
         .iter()
         .enumerate()
         .map(|(i, (_, title, body, _, _))| {
-            let body = if i == 0 { "Welcome. Your progress is saved on this PC." } else { body.as_str() };
+            let body = if i == 0 { welcome.as_str() } else { body.as_str() };
             format!("{title}
 {body}")
         })
@@ -4021,6 +8467,9 @@ fn content_pages_json() -> Value {
             "spotlight": false,
         },
     });
+    // The Play screen's tiles and the shop's sections, both built from the same tables the links
+    // service and the catalogue use, so a tile, its link and its offer cannot disagree.
+    let (playlist_info, playlist_images) = playlist_panels();
     // The client's field names for the platform and region news, read from the executable
     // (`platform_messages` with `platform`, `region_messages` with `region`, each holding a `message`).
     let platform_messages: Vec<Value> = ["windows", "win64"]
@@ -4046,6 +8495,13 @@ fn content_pages_json() -> Value {
         // the response and logs `Field _images_ was not found` and `Json Value of type 'Null' used as a
         // 'Array'` without it. Empty: the cards carry no pictures.
         "_images_": images,
+        // The visual overrides the shop and the lobby read off the page root. Absent, each one logs
+        // `Field <name> was not found`; the wrong type logs `Json Value of type 'Array' used as a
+        // 'Object'`, which is what `visuals` as a list produced.
+        "shopOfferVisuals": { "visualsList": { "visuals": [] } },
+        "visualsList": { "visuals": [] },
+        "visuals": {},
+        "suggested": [],
         // The dialog with the title, the body and `Confirm`.
         "loginmessage": panel("LoginMessage", json!({
             "loginmessage": {
@@ -4053,12 +8509,18 @@ fn content_pages_json() -> Value {
                 "message": {
                     "_type": "CommonUI Simple Message Base",
                     // `RETRORA_NO_LOGIN_MESSAGE=1` leaves it empty, for test runs that cannot press Confirm.
-                    "title": if login_message_off() { "" } else { "Retrora" },
-                    "body": if login_message_off() { "" } else { CUSTOM_SERVER_NOTICE },
+                    "title": if login_message_off() { String::new() } else { remote_text(&remote.messages.login_title, "Retrora") },
+                    "body": if login_message_off() { String::new() } else { remote_text(&remote.messages.login_body, CUSTOM_SERVER_NOTICE) },
                 },
             },
         })),
-        "emergencynotice": panel("emergencynotice", news(vec![])),
+        "emergencynotice": panel("emergencynotice", {
+            let mut v = news(vec![]);
+            if !remote.messages.emergency_body.trim().is_empty() {
+                v["news"]["messages"] = json!([message(&remote_text(&remote.messages.emergency_title, "Notice"), &remote.messages.emergency_body)]);
+            }
+            v
+        }),
         "battleroyalenews": panel("battleroyalenews", {
             let mut v = news(cards.clone());
             v["header"] = json!("");
@@ -4079,11 +8541,55 @@ fn content_pages_json() -> Value {
             v["overrideablemessage"] = news_message.clone();
             v
         }),
-        "playlistimages": panel("playlistimages", json!({ "playlistimages": { "_type": "PlaylistImages", "images": [] } })),
-        "playlistinformation": panel("playlistinformation", json!({
-            "frontend_matchmaking_header_style": "None",
-            "frontend_matchmaking_header_text": "",
-            "playlist_info": { "_type": "Playlist Information", "playlists": [] },
+        "playlistimages": panel("playlistimages", {
+            let mut v = playlist_images;
+            // A CMS panel names its own type, and the client's reader keys off it: without `_type`
+            // the panel parses to nothing, `SetCurrentPlaylistData` is handed null and logs
+            // `PlaylistData is null!`, and the lobby draws no Play button at all.
+            v["_type"] = json!("PlaylistImages");
+            v
+        }),
+        "playlistinformation": panel("playlistinformation", {
+            let mut v = playlist_info;
+            v["_type"] = json!("Playlist Information");
+            v["frontend_matchmaking_header_style"] = json!("None");
+            v["frontend_matchmaking_header_text"] = json!("");
+            v
+        }),
+        "shopSections": panel("shopSections", shop),
+        "mpItemShop": panel("MPItemShop", multi_product.clone()),
+        "shopData": panel("ShopData", multi_product),
+        // The crew screen and the battle-pass purchase panel. Both were absent, and the client logs
+        // `Field crewscreendata was not found` and `Field battlepasspurchase was not found` for each
+        // panel it looks up and does not get.
+        "crewscreendata": panel("CrewScreenData", json!({
+            "crewInfo": {
+                "_type": "CrewInfo",
+                "crewName": if winterfest { "December 2023 Crew Pack" } else { "" },
+                "crewDescription": if winterfest { "Skull Scout, Expert's Bonebag, Reconner's Reckoning, the Big Bang Battle Pass and 1,000 V-Bucks." } else { "" },
+                "crewItems": if winterfest {
+                    crate::mcp::WINTERFEST_CREW_COSMETICS.iter().map(|(template, name)| json!({
+                        "templateId": template, "name": name,
+                    })).collect::<Vec<_>>()
+                } else { Vec::new() },
+                "crewColors": [],
+                "offerId": winterfest.then_some(crate::mcp::CREW_28_OFFER),
+                "price": winterfest.then_some(crate::mcp::CREW_28_PRICE),
+                "currencyType": winterfest.then_some("RealMoney"),
+                "purchaseAllowed": winterfest,
+                "packClaimed": false,
+            },
+            "crewSections": [],
+        })),
+        "battlepasspurchase": panel("BattlePassPurchase", json!({
+            "purchaseInfo": {
+                "_type": "BattlePassPurchaseInfo",
+                "price": if winterfest { PASS_28_PRICE } else { 0 },
+                "offerId": winterfest.then_some(PASS_28_OFFER),
+                "currencyType": winterfest.then_some("RealMoney"),
+                "owned": false,
+                "purchaseAllowed": winterfest,
+            },
         })),
         "tournamentinformation": panel("tournamentinformation", json!({
             "tournament_info": { "_type": "Tournament Information", "tournaments": [] },
@@ -4101,7 +8607,15 @@ fn content_pages_json() -> Value {
             map.remove("loginmessage");
         }
     }
+    if let Some(panel) = backdrop {
+        page["dynamicbackgrounds"] = panel;
+    }
     page
+}
+
+/// An admin's text from the remote config, or `fallback` when it is empty.
+fn remote_text(text: &str, fallback: &str) -> String {
+    if text.trim().is_empty() { fallback.to_string() } else { text.to_string() }
 }
 
 /// A PNG, drawn by `pixel(x, y)`. Written out here (a CRC and a zlib stream around raw rows) because
@@ -4148,17 +8662,39 @@ fn png(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> 
 
 /// The picture for news card `n`: one of four pictures drawn for Retrora (`data/news/`), by card.
 fn news_image(n: usize) -> Vec<u8> {
-    const PICTURES: [&[u8]; 4] = [
-        include_bytes!("../../data/news/news-0.png"),
-        include_bytes!("../../data/news/news-1.png"),
-        include_bytes!("../../data/news/news-2.png"),
-        include_bytes!("../../data/news/news-3.png"),
+    let pictures: [&[u8]; 4] = [
+        account_bin_asset!("../../data/news/news-0.png", "data/news/news-0.png"),
+        account_bin_asset!("../../data/news/news-1.png", "data/news/news-1.png"),
+        account_bin_asset!("../../data/news/news-2.png", "data/news/news-2.png"),
+        account_bin_asset!("../../data/news/news-3.png", "data/news/news-3.png"),
     ];
-    PICTURES[n % PICTURES.len()].to_vec()
+    pictures[n % pictures.len()].to_vec()
 }
 
 /// `GET /content/images/news-N.png`.
-async fn content_image(Path(name): Path<String>) -> Response {
+pub(crate) async fn content_image(Path(name): Path<String>) -> Response {
+    let embedded_jpeg: Option<&'static [u8]> = match name.as_str() {
+        "battle-royale-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/battle-royale-mode.jpg", "webport/winterfest/ui/battle-royale-mode.jpg")),
+        "zero-build-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/zero-build-mode.jpg", "webport/winterfest/ui/zero-build-mode.jpg")),
+        "ship-it-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/ship-it-mode.jpg", "webport/winterfest/ui/ship-it-mode.jpg")),
+        "creative-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/creative-mode.jpg", "webport/winterfest/ui/creative-mode.jpg")),
+        "boxfight-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/boxfight-mode.jpg", "webport/winterfest/ui/boxfight-mode.jpg")),
+        "winterfest-lobby.jpg" => Some(account_bin_asset!("../../webport/winterfest/assets/lobby-background-458502502aad.jpg", "webport/winterfest/assets/lobby-background-458502502aad.jpg")),
+        _ => None,
+    };
+    if let Some(bytes) = embedded_jpeg {
+        return ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], bytes).into_response();
+    }
+    // The mode-select key art, extracted from the build's own UI textures
+    // (`T_UI_SubModeSelect_Thumbnail`). The two `.jpg` files above are stand-ins drawn for the
+    // webport; this is the picture the real screen shows.
+    if name == "mode-thumbnail.png" {
+        return (
+            [(axum::http::header::CONTENT_TYPE, "image/png")],
+            account_bin_asset!("../../webport/winterfest/ui/mode-thumbnail.png", "webport/winterfest/ui/mode-thumbnail.png"),
+        )
+            .into_response();
+    }
     // An admin's own picture: `u-<file>` from the news-images folder.
     if let Some(file) = name.strip_prefix("u-") {
         if !safe_news_image(file) {
@@ -4180,9 +8716,129 @@ async fn content_image(Path(name): Path<String>) -> Response {
     }
 }
 
-/// The route for [`content_pages_json`], on the content service.
-async fn content_pages() -> Response {
-    Json(content_pages_json()).into_response()
+fn winterfest_content_client(agent: &str) -> bool {
+    agent.split_once("++Fortnite+Release-").is_some_and(|(_, release)| release.starts_with("28.01-"))
+}
+
+fn winterfest_backgrounds() -> Value {
+    let t = now();
+    json!({
+        "_title": "dynamicbackgrounds",
+        "_templateName": "FortniteGameDynamicBackgrounds",
+        "_activeDate": iso8601(t - 86_400),
+        "lastModified": iso8601(t),
+        "_locale": "en-US",
+        "suggested": [],
+        "visuals": {},
+        "visualsList": { "visuals": [] },
+        "backgrounds": {
+            "_type": "DynamicBackgroundList",
+            "backgrounds": [
+                {
+                    "_type": "DynamicBackground",
+                    "key": "lobby",
+                    "stage": "default",
+                    "backgroundimage": format!("{}/content/images/winterfest-lobby.jpg", content_origin()),
+                },
+                {
+                    "_type": "DynamicBackground",
+                    "key": "vault",
+                    "stage": "default",
+                    "backgroundimage": format!("{}/content/images/winterfest-lobby.jpg", content_origin()),
+                },
+            ],
+        },
+    })
+}
+
+fn cms_page(state: &OgState, headers: &axum::http::HeaderMap, winterfest: bool) -> Value {
+    let account = state.row_for_headers(headers).filter(|_| winterfest);
+    let gameplay = account.and_then(|account_id| {
+        crate::player_settings::load_saved(state.inner.db.as_ref()?, account_id).ok().flatten()
+    }).map(|settings| settings.gameplay());
+    let mut page = content_pages_json(winterfest, &account_storefronts(state, gameplay.as_ref(), winterfest));
+    if let Some(account) = account.map(render_account_id) {
+        let unlocked = gameplay.unwrap_or_else(crate::gameplay::current).pass == crate::gameplay::Pass::Unlocked;
+        if unlocked || state.inner.mcp.owns_season_28_pass(&account) {
+            let purchase = &mut page["battlepasspurchase"]["purchaseInfo"];
+            purchase["owned"] = json!(true);
+            purchase["purchaseAllowed"] = json!(false);
+        }
+        if state.inner.mcp.has_winterfest_crew_pack(&account) {
+            page["crewscreendata"]["crewInfo"]["purchaseAllowed"] = json!(false);
+            page["crewscreendata"]["crewInfo"]["packClaimed"] = json!(true);
+        }
+    }
+    page
+}
+
+fn plain_cms_document(state: &OgState, request: &str, path: &str, local: bool) -> (StatusCode, String) {
+    let mut headers = axum::http::HeaderMap::new();
+    for (name, value) in request.lines().skip(1).take_while(|line| !line.is_empty()).filter_map(|line| line.split_once(':')) {
+        if let Ok(value) = axum::http::HeaderValue::from_str(value.trim()) {
+            if name.eq_ignore_ascii_case("user-agent") {
+                headers.entry(axum::http::header::USER_AGENT).or_insert(value);
+            } else if local && name.eq_ignore_ascii_case("authorization") {
+                headers.entry(axum::http::header::AUTHORIZATION).or_insert(value);
+            }
+        }
+    }
+    let winterfest = headers.get(axum::http::header::USER_AGENT).and_then(|value| value.to_str().ok())
+        .is_some_and(winterfest_content_client);
+    let path = path.split('?').next().unwrap_or_default();
+    if matches!(path, "/content/api/pages/fortnite-game/dynamicbackgrounds" | "/content/api/pages/fortnite-gamefortnite-game/dynamicbackgrounds") {
+        return if winterfest {
+            (StatusCode::OK, winterfest_backgrounds().to_string())
+        } else {
+            (StatusCode::NOT_FOUND, String::new())
+        };
+    }
+    if matches!(path, "/content/api/pages/fortnite-game/spark-tracks" | "/content/api/pages/fortnite-gamefortnite-game/spark-tracks") {
+        return (StatusCode::OK, spark_tracks_json().to_string());
+    }
+    let page = cms_page(state, &headers, winterfest);
+    (StatusCode::OK, content_document(path, &page).unwrap_or(&page).to_string())
+}
+
+async fn content_pages(State(state): State<OgState>, headers: axum::http::HeaderMap) -> Response {
+    let agent = headers.get(axum::http::header::USER_AGENT).and_then(|value| value.to_str().ok()).unwrap_or_default();
+    if std::env::var("RETRORA_CMS_LOG").as_deref() == Ok("1") {
+        println!("[cms] page (ua {agent})");
+    }
+    let winterfest = winterfest_content_client(agent);
+    ([(axum::http::header::CACHE_CONTROL, "private, no-store")], Json(cms_page(&state, &headers, winterfest))).into_response()
+}
+
+/// `GET /content/api/pages/fortnite-game/{document}`: the one panel the path names.
+///
+/// The client asks for the shop by its own path and parses the answer as that document, so the
+/// whole page fails its type check (`MP Item Shop Data could not be found or failed to parse`).
+/// An unknown name still gets the page, so nothing that used to work starts 404ing.
+async fn content_page_document(
+    State(state): State<OgState>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let agent = headers.get(axum::http::header::USER_AGENT).and_then(|value| value.to_str().ok()).unwrap_or_default();
+    let winterfest = winterfest_content_client(agent);
+    if std::env::var("RETRORA_CMS_LOG").as_deref() == Ok("1") {
+        println!("[cms] document {name}");
+    }
+    if name.eq_ignore_ascii_case("spark-tracks") {
+        return spark_tracks().await;
+    }
+    let page = cms_page(&state, &headers, winterfest);
+    let document = content_document(&format!("/content/api/pages/fortnite-game/{name}"), &page).unwrap_or(&page);
+    ([(axum::http::header::CACHE_CONTROL, "private, no-store")], Json(document)).into_response()
+}
+
+async fn content_backgrounds(headers: axum::http::HeaderMap) -> Response {
+    let agent = headers.get(axum::http::header::USER_AGENT).and_then(|value| value.to_str().ok()).unwrap_or_default();
+    if winterfest_content_client(agent) {
+        Json(winterfest_backgrounds()).into_response()
+    } else {
+        StatusCode::NOT_FOUND.into_response()
+    }
 }
 
 /// Escapes text going into the page.
@@ -4215,7 +8871,7 @@ fn news_entries() -> Vec<Value> {
     board()
         .iter()
         .map(|(id, title, body, image, days)| {
-            let image = if image.starts_with("u-") { format!("https://127.0.0.1:8454/content/images/{image}") } else { image.clone() };
+            let image = if image.starts_with("u-") { format!("{}/content/images/{image}", content_origin()) } else { image.clone() };
             json!({
                 "Id": id,
                 "Title": title,
@@ -4728,9 +9384,18 @@ async fn wallet(State(state): State<OgState>, request: Request) -> Response {
                 .map(|v| v.to_string())
         })
         .unwrap_or_else(|| "Common_Currency".to_string());
-    let balance = vbucks(&state);
+    let account_id = state.account_id();
+    let personal = parse_account_id(&account_id).and_then(|id| {
+        state.inner.db.as_ref().and_then(|db| crate::player_settings::load_saved(db, id).ok().flatten())
+    });
+    let balance = match personal.as_ref().map(|settings| settings.gameplay()) {
+        Some(gameplay) if gameplay.vbucks == crate::gameplay::VBucks::Infinite => crate::gameplay::INFINITE_VBUCKS,
+        Some(gameplay) if gameplay.vbucks == crate::gameplay::VBucks::Custom => state.inner.mcp
+            .wallet_balance(&account_id, Some(gameplay.custom_vbucks)).unwrap_or(gameplay.custom_vbucks),
+        _ => state.inner.mcp.wallet_balance(&account_id, None).unwrap_or_else(|| vbucks(&state)),
+    };
     Json(json!({
-        "accountId": state.account_id(),
+        "accountId": account_id,
         "currencyCode": currency,
         "balance": balance,
         "active": true,
@@ -4745,7 +9410,7 @@ async fn wallet(State(state): State<OgState>, request: Request) -> Response {
 /// Read off the account record rather than fixed, so the balance a player sees in the wallet and
 /// the one the shop compares against are the same number by construction.
 fn vbucks(state: &OgState) -> i64 {
-    state.inner.current.lock().unwrap().vbucks
+    CALLER.try_with(|s| s.vbucks).unwrap_or_else(|_| state.inner.current.lock().unwrap().vbucks)
 }
 
 /// The general chat rooms, at `/api/game/v2/chat/{id}/recommendGeneralChatRooms/{subgame}/{platform}`.
@@ -4761,8 +9426,9 @@ fn vbucks(state: &OgState) -> i64 {
 /// set. Two rooms is the honest minimum: the global room and the party room, which are the
 /// two the client names itself in `Missing: LoggedInUser, ChatRoomID, or ChatInterface when
 /// asked to join global room %s`.
-async fn chat_rooms(State(state): State<OgState>) -> Response {
-    let id = state.account_id();
+async fn chat_rooms(State(state): State<OgState>, headers: axum::http::HeaderMap) -> Response {
+    let caller = state.session_for(&headers);
+    let id = caller.account_id.clone();
     let rooms = |room_id: &str, name: &str| {
         json!({
             "RoomId": room_id,
@@ -4780,7 +9446,7 @@ async fn chat_rooms(State(state): State<OgState>) -> Response {
             "NumMembers": 1,
             "Member": {
                 "AccountId": id,
-                "DisplayName": display_name(&state),
+                "DisplayName": caller.display.clone(),
                 "bIsOnline": true,
             },
         })
@@ -4794,6 +9460,10 @@ async fn chat_rooms(State(state): State<OgState>) -> Response {
     }
     Json(json!({
         "globalChatRooms": [rooms(GLOBAL_CHAT_ROOM, "retrora-global")],
+        "founderChatRooms": [],
+        "bNeedsPaidAccessForGlobalChat": false,
+        "GlobalChatRooms": [{ "RoomName": "retrora-global", "CurrentMembersCount": 1 }],
+        "FounderChatRooms": [],
     }))
     .into_response()
 }
@@ -4979,7 +9649,10 @@ fn chat_message(body: &str, from: &str, display: &str) -> Value {
 /// is told about and carries audio over RTP, and that part is a separate piece of work: until it
 /// exists the connection gets as far as sign-in and no further. Every request is logged, with
 /// credentials removed, so the next step is what the SDK actually asks for.
-pub fn serve_voice_http(port: u16) -> std::io::Result<()> {
+static VOICE_DB: std::sync::OnceLock<Option<crate::db::Db>> = std::sync::OnceLock::new();
+
+pub fn serve_voice_http(port: u16, db: Option<crate::db::Db>) -> std::io::Result<()> {
+    let _ = VOICE_DB.set(db);
     let listener = std::net::TcpListener::bind((crate::listen_ip().as_str(), port))?;
     tracing::info!(%port, "voice service listening over plain HTTP");
     std::thread::spawn(move || {
@@ -5049,6 +9722,9 @@ fn voice_response(path: &str, request: &str) -> String {
                 .map(urldecode)
                 .unwrap_or_else(|| "player".into());
             let safe: String = who.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.').collect();
+            if VOICE_DB.get().and_then(|db| db.as_ref()).is_some_and(|db| crate::rac::name_voice_blocked(db, &who) || crate::rac::name_voice_blocked(db, &safe)) {
+                return "<?xml version=\"1.0\"?><response><level0><status>Failed</status><code>403</code><msg>Retrora Anti-Cheat blocked voice chat for this account.</msg><body></body></level0></response>".into();
+            }
             // Where the SDK is told to send its SIP: this server's own voice SIP port (see `voice.rs`).
             let sip_host = std::env::var("RETRORA_VOICE_PUBLIC_IP").unwrap_or_else(|_| "127.0.0.1".into());
             let sip_port = std::env::var("RETRORA_OG_VOICE_SIP").unwrap_or_else(|_| "5060".into());
@@ -5064,7 +9740,7 @@ fn voice_response(path: &str, request: &str) -> String {
 }
 
 
-pub fn serve_content_http(port: u16) -> std::io::Result<()> {
+pub fn serve_content_http(port: u16, state: OgState) -> std::io::Result<()> {
     let listener = std::net::TcpListener::bind((crate::listen_ip().as_str(), port))?;
     tracing::info!(%port, "content website listening over plain HTTP");
     // The accept loop goes on its own thread and this returns at once.
@@ -5082,6 +9758,7 @@ pub fn serve_content_http(port: u16) -> std::io::Result<()> {
     std::thread::spawn(move || {
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
+        let state = state.clone();
         std::thread::spawn(move || {
             use std::io::{Read, Write};
             let mut buf = [0u8; 2048];
@@ -5104,18 +9781,21 @@ pub fn serve_content_http(port: u16) -> std::io::Result<()> {
                 .next()
                 .map(|l| l.split_whitespace().nth(1).unwrap_or("").to_string())
                 .unwrap_or_default();
-            tracing::info!(target: "og", "plain-http {asked}");
+            let logged_target = redacted_target(&asked);
+            tracing::info!(target: "og", "plain-http {logged_target}");
 
             // The match server asking which account a token is (loopback only; the token in an Authorization header).
-            if asked.starts_with("/retrora/whois") {
+            if matches!(asked.as_str(), "/retrora/whois" | "/retrora/whois/28.01") {
                 let local = stream.peer_addr().map(|a| a.ip().is_loopback()).unwrap_or(false);
                 let token = request
                     .lines()
-                    .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("authorization")).map(|(_, v)| v.trim().to_string()))
-                    .map(|v| v.trim_start_matches("bearer ").trim_start_matches("Bearer ").to_string())
+                    .filter_map(|line| line.split_once(':'))
+                    .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+                    .and_then(|(_, value)| value.trim().split_once(' '))
+                    .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+                    .map(|(_, token)| token.trim())
                     .unwrap_or_default();
-                let name = if local { account_for_token(&token) } else { None };
-                tracing::info!(target: "og", "whois {}... local {local} -> {:?} ({} tokens known)", token.chars().take(10).collect::<String>(), name, who().lock().map(|m| m.len()).unwrap_or(0));
+                let name = if local { player_for_match_ticket(&state, token, asked.ends_with("/28.01")) } else { None };
                 let response = match name {
                     Some(n) => format!("HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{n}", n.len()),
                     None => "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string(),
@@ -5128,8 +9808,10 @@ pub fn serve_content_http(port: u16) -> std::io::Result<()> {
             // Roblox first: it has more paths than the news page, and a client asking for
             // one of them needs an answer shaped like itself rather than an empty page.
             if std::env::var_os("RETRORA_ROBLOX_SPLIT").is_none() && let Some(body) = roblox_response(&request) {
+                record_roblox_capture("roblox-legacy", &request);
+                let ctype = roblox_content_type(&body);
                 let response = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\n\
+                    "HTTP/1.1 200 OK\r\ncontent-type: {ctype}\r\n\
                      content-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
@@ -5142,10 +9824,17 @@ pub fn serve_content_http(port: u16) -> std::io::Result<()> {
             // The content API is JSON: the game builds its login message and news from it, so it is
             // answered as JSON and not as the HTML a web view would want.
             if request.starts_with("GET /content/api/pages/fortnite-game") {
-                let body = content_pages_json().to_string();
+                if std::env::var("RETRORA_CMS_LOG").as_deref() == Ok("1") {
+                    // `println!`, not `tracing::info!`: the server's stdout is what lands in
+                    // `logs/og-server.log`, and an `info!` line did not appear there at all, which
+                    // made an earlier reading of this diagnostic wrong.
+                    println!("[cms] {logged_target}");
+                }
+                let local = stream.peer_addr().is_ok_and(|address| address.ip().is_loopback());
+                let (status, body) = plain_cms_document(&state, &request, &asked, local);
                 let response = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: application/json; charset=utf-8\r\n\
-                     content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json; charset=utf-8\r\n\
+                     cache-control: private, no-store\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = stream.write_all(response.as_bytes());
@@ -5238,10 +9927,16 @@ fn news_page_body() -> String {
 /// speaks TLS, a plain-HTTP request to it is refused, and the client simply waits. This is the
 /// same reason the in-game web views are served without TLS.
 pub(crate) fn roblox_response(request: &str) -> Option<String> {
-    let path = request.lines().next()?.split_whitespace().nth(1)?.to_string();
+    let raw = request.lines().next()?.split_whitespace().nth(1)?;
+    let path = raw.split('?').next().unwrap_or(raw);
     let lower = path.to_ascii_lowercase();
 
-    // The place the client opens on startup.
+    // Same body `src/roblox.rs::endpoint_answers` looks for when `RETRORA_ROBLOX_SPLIT` is set.
+    if lower == "/health" {
+        return Some(ROBLOX_HEALTH.to_string());
+    }
+
+    // The place the client opens on startup (`/IDE/Landing.aspx` was the first real hit).
     if lower.starts_with("/ide/landing") || lower == "/" || lower.starts_with("/ide/clienttoolbox") {
         return Some(ROBLOX_LANDING_PAGE.to_string());
     }
@@ -5254,12 +9949,26 @@ pub(crate) fn roblox_response(request: &str) -> Option<String> {
     if lower.starts_with("/game/join") {
         return Some(ROBLOX_JOIN.to_string());
     }
-    // A heartbeat. Answering it is what keeps a client from deciding it has lost the server.
+    // A heartbeat. Body must be exactly `1` — `src/roblox.rs::endpoint_answers` pins that for
+    // the unsplit content-port probe.
     if lower.starts_with("/game/keepalivepinger") {
         return Some("1".to_string());
     }
     if lower.starts_with("/game/machineconfiguration") || lower.starts_with("/game/gameserver") {
         return Some(ROBLOX_MACHINE.to_string());
+    }
+    if lower.starts_with("/info/about") {
+        return Some(ROBLOX_ABOUT.to_string());
+    }
+    // 2016-shaped stubs also used when Host is not rbx2016 (split/legacy path).
+    if lower.starts_with("/universes/validate-place-join") {
+        return Some("true".to_string());
+    }
+    if lower.starts_with("/game/luawebservice/handlesocialrequest.ashx") {
+        return Some(roblox_social_value(raw));
+    }
+    if lower.starts_with("/marketplace/productinfo") {
+        return Some(roblox_product_info(raw));
     }
     // Everything else is acknowledged and carries nothing. Saying so honestly beats a 404,
     // which the client reads as the service being gone.
@@ -5267,6 +9976,8 @@ pub(crate) fn roblox_response(request: &str) -> Option<String> {
         || lower.starts_with("/ui/")
         || lower.starts_with("/info/")
         || lower.starts_with("/abusereport/")
+        || lower.starts_with("/universes/")
+        || lower.starts_with("/marketplace/")
     {
         return Some(ROBLOX_OK.to_string());
     }
@@ -5286,6 +9997,138 @@ const ROBLOX_MACHINE: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Machine
 
 /// The acknowledgement for everything else. `<Success>` is the element the client reads.
 const ROBLOX_OK: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ServiceSoapPacket version=\"1\"><Body><Success>true</Success></Body></ServiceSoapPacket>";
+
+/// Split-server health body. Must contain `"service":"roblox"` — pinned by `src/roblox.rs`.
+const ROBLOX_HEALTH: &str = "{\"service\":\"roblox\",\"status\":\"UP\"}";
+
+/// `/Info/About` content stub: identifies Retrora rather than echoing a bare Success packet.
+const ROBLOX_ABOUT: &str = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>About Retrora</title></head><body style=\"background:#0b1020;color:#e8ecff;font-family:Segoe UI,sans-serif;padding:24px\"><h1 style=\"color:#4f6bff\">Retrora</h1><p>Legacy Roblox clients talk to this process over plain HTTP. No affiliation with Roblox Corporation.</p></body></html>";
+
+/// HandleSocialRequest XML Value for ContentProvider (local player is in no groups).
+fn roblox_social_value(target: &str) -> String {
+    let method = target
+        .split('?')
+        .nth(1)
+        .unwrap_or("")
+        .split('&')
+        .find_map(|kv| {
+            let (k, v) = kv.split_once('=')?;
+            k.eq_ignore_ascii_case("method").then_some(v)
+        })
+        .unwrap_or("");
+    match method.to_ascii_lowercase().as_str() {
+        "getgrouprank" => r#"<Value Type="integer">0</Value>"#.to_string(),
+        "getgrouprole" => r#"<Value Type="string">Guest</Value>"#.to_string(),
+        _ => r#"<Value Type="boolean">false</Value>"#.to_string(),
+    }
+}
+
+/// Marketplace productinfo JSON for a local place asset (AssetTypeId 9).
+fn roblox_product_info(target: &str) -> String {
+    let id = target
+        .split('?')
+        .nth(1)
+        .unwrap_or("")
+        .split('&')
+        .find_map(|kv| {
+            let (k, v) = kv.split_once('=')?;
+            k.eq_ignore_ascii_case("assetId").then_some(v)
+        })
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(1);
+    serde_json::json!({
+        "TargetId": id,
+        "AssetId": id,
+        "ProductId": id,
+        "Name": format!("Retrora Place {id}"),
+        "Description": "Local Retrora place stub",
+        "AssetTypeId": 9,
+        "ProductType": "Place",
+        "Creator": { "Id": 1, "Name": "Retrora", "CreatorType": "User" },
+        "IconImageAssetId": 0,
+        "Created": "2016-12-01T00:00:00Z",
+        "Updated": "2016-12-01T00:00:00Z",
+        "PriceInRobux": serde_json::Value::Null,
+        "PriceInTickets": serde_json::Value::Null,
+        "Sales": 0,
+        "IsNew": false,
+        "IsForSale": false,
+        "IsPublicDomain": true,
+        "IsLimited": false,
+        "IsLimitedUnique": false,
+        "Remaining": serde_json::Value::Null,
+        "MinimumMembershipLevel": 0,
+    })
+    .to_string()
+}
+
+/// Content-Type for a Roblox stub body. Landing/About are HTML, join/machine are XML, health is JSON,
+/// keepalive is plain `1`. Serving every path as `application/json` was wrong for the HTML/XML ones.
+pub(crate) fn roblox_content_type(body: &str) -> &'static str {
+    let t = body.trim_start();
+    if t.starts_with("<!DOCTYPE") || t.starts_with("<!doctype") || t.starts_with("<html") || t.starts_with("<HTML") {
+        "text/html; charset=utf-8"
+    } else if t.starts_with("<?xml") || t.starts_with('<') {
+        "text/xml; charset=utf-8"
+    } else if t.starts_with('{') {
+        "application/json; charset=utf-8"
+    } else {
+        "text/plain; charset=utf-8"
+    }
+}
+
+/// Phase 0 capture: append one request to `$RETRORA_DATA/<subdir>/requests.jsonl`.
+///
+/// Skips the launcher probe paths (`/health`, `/game/keepalivepinger`) so a Settings poll does not
+/// drown a real client session. 2016 uses subdir `roblox2016`; 2007-2010 uses `roblox-legacy`.
+pub(crate) fn record_roblox_capture(subdir: &str, request: &str) {
+    if cfg!(test) {
+        return;
+    }
+    let path = request
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .unwrap_or("/");
+    let path_only = path.split('?').next().unwrap_or(path).to_ascii_lowercase();
+    if path_only == "/health" || path_only.starts_with("/game/keepalivepinger") {
+        return;
+    }
+    let (head, body) = request.split_once("\r\n\r\n").unwrap_or((request, ""));
+    let mut lines = head.lines();
+    let request_line = lines.next().unwrap_or("");
+    let headers: Vec<&str> = lines.collect();
+    let entry = serde_json::json!({
+        "t_ms": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+        "request": request_line,
+        "headers": headers,
+        "body_len": body.len(),
+        "body": &body[..floor_roblox_capture(body, 64 * 1024)],
+    });
+    let file = std::env::var_os("RETRORA_DATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("./data"))
+        .join(subdir)
+        .join("requests.jsonl");
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
+        use std::io::Write;
+        let _ = writeln!(f, "{entry}");
+    }
+}
+
+fn floor_roblox_capture(s: &str, max: usize) -> usize {
+    let mut i = max.min(s.len());
+    while !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
 
 /// `POST /` on the friends service — adding or removing a friend from a body.
 ///
@@ -5361,6 +10204,7 @@ fn add_friend(state: &OgState, action: &str, who: &str) -> Response {
         "recentPlayers": [],
         "pendingInvites": [],
         "invites": [],
+        "suggested": [],
     }))
     .into_response()
 }
@@ -5558,9 +10402,15 @@ fn html_escape(text: &str) -> String {
 /// client accepts can be tried without a rebuild; see the notes on `Unknown CMS URL protocol`.
 /// The files delivered as hotfixes: name and contents.
 fn hotfix_files() -> Vec<(&'static str, String)> {
+    // An admin's own lines (`remote_config::Hotfix`) go after the built-in ones, so a later line of theirs wins.
+    let remote = crate::remote_config::current().hotfix;
+    let disable_oodle = std::env::var("RETRORA_OODLE_OFF").is_ok();
+    let with = |base: String, extra: &str| if extra.trim().is_empty() { base } else { format!("{}
+{}
+", base.trim_end(), extra.trim_end()) };
     vec![
-        ("DefaultGame.ini", hotfix_default_game_ini()),
-        ("DefaultEngine.ini", hotfix_default_engine_ini()),
+        ("DefaultGame.ini", with(hotfix_default_game_ini(), &remote.game_ini)),
+        ("DefaultEngine.ini", with(hotfix_default_engine_ini(disable_oodle), &remote.engine_ini)),
     ]
 }
 
@@ -5569,7 +10419,7 @@ fn hotfix_files() -> Vec<(&'static str, String)> {
 /// The chat settings live in the *Engine* config, in `OnlineSubsystemMcp` and
 /// `OnlineSubsystemMcp.Xmpp` (the game's own cached config names them), and the chat server is on
 /// port 5222.
-fn hotfix_default_engine_ini() -> String {
+fn hotfix_default_engine_ini(disable_oodle: bool) -> String {
     let mut out = String::from("[OnlineSubsystemMcp]\r\n");
     for key in [
         "bEnableXmpp",
@@ -5582,15 +10432,57 @@ fn hotfix_default_engine_ini() -> String {
     }
     // SSL stays on: the client's XMPP library will not send its login over an unencrypted
     // connection (`XMPP log-in credentials not valid (6)`), so the chat server answers TLS 1.0.
-    out.push_str("\r\n[OnlineSubsystemMcp.Xmpp]\r\nbUseSSL=true\r\nServerPort=5222\r\nbPrivateChatFriendsOnly=false\r\n");
-    // Netcode experiments (see `docs/gameserver-plan.md`): the client's `PacketHandler` reads this list when a
+    // ServerAddr must be set: early builds (1.8.1) otherwise keep flapping Create/Remove and the
+    // lobby stays on "Unable to connect to the chat server" / "Waiting for players to ready up",
+    // so Play never reaches ObtainTicket or gameserver `[match]`. Local default is loopback;
+    // hosted sets RETRORA_XMPP_ADDR (or RETRORA_PUBLIC_HOST) to the name clients dial.
+    let xmpp_addr = std::env::var("RETRORA_XMPP_ADDR")
+        .or_else(|_| std::env::var("RETRORA_PUBLIC_HOST"))
+        .unwrap_or_else(|_| "127.0.0.1".to_string());
+    out.push_str(&format!(
+        "\r\n[OnlineSubsystemMcp.Xmpp]\r\nbUseSSL=true\r\nServerAddr={xmpp_addr}\r\nServerPort=5222\r\nbPrivateChatFriendsOnly=false\r\n"
+    ));
+    // Certificate *checking* stays on (`bVerifyPeer` is left at its default of true); only Epic's public-key **pin** is cleared.
+    // A domain-pinned build (Chapter 2 on, UE 4.25) ships a `[SSL] PinnedPublicKeys` list that only accepts Epic's own keys for
+    // `*.ol.epicgames.com`, so Retrora's certificate - which the in-game helper has already added to the trusted roots, and which
+    // names `*.ol.epicgames.com` - is refused with "certificate not trusted" even though its chain is trusted. `ClearArray`
+    // empties that pin list in the hotfix layer (applied before the first sign-in request), so the chain check alone decides, and
+    // it passes. `bUsePlatformProvidedCertificates=true` keeps the OS root store (with Retrora's root) loaded. 1.8.1 (UE 4.16, no
+    // pinning) and the UE5 builds (redirected in libcurl) ignore this section, so it is safe to send to every build.
+    out.push_str("\r\n[SSL]\r\n!PinnedPublicKeys=ClearArray\r\nbUsePlatformProvidedCertificates=true\r\n");
+    // Lock QoS region selection when only one matchmaking region is configured (default EU on Retrora)
+    // so 28.01 doesn't auto-pick NAW/NAE from Epic's hardcoded datacenter ping list and fail matchmaking.
+    let regions = configured_regions();
+    out.push_str("\r\n[/Script/Qos.QosRegionManager]\r\n!RegionDefinitions=ClearArray\r\n");
+    for region in &regions {
+        let display = match region.as_str() {
+            "EU" => "Europe",
+            "NAE" => "NA-East",
+            "NAW" => "NA-West",
+            "NAC" => "NA-Central",
+            "BR" => "Brazil",
+            "ASIA" => "Asia",
+            "OCE" => "Oceania",
+            "ME" => "Middle East",
+            _ => region.as_str(),
+        };
+        out.push_str(&format!(
+            "+RegionDefinitions=(DisplayName=\"{display}\",RegionId=\"{region}\",bEnabled=true,bVisible=true,bAutoAssignable=true)\r\n"
+        ));
+    }
+    if let [region] = regions.as_slice() {
+        out.push_str(&format!("ForceRegionId={region}\r\n"));
+    }
+    // Netcode experiments (see `docs/research-servers-and-voice.md`): the client's `PacketHandler` reads this list when a
     // connection is created. Removing Oodle and AES alone leaves the client silent after the handshake.
-    if std::env::var("RETRORA_OODLE_OFF").is_ok() {
-        for section in ["OodleHandlerComponent", "/Script/OodleHandlerComponent.OodleHandlerComponent", "/Script/OodleHandlerComponent.OodleHandlerComponentOptions"] {
-            out.push_str(&format!("
-[{section}]
-bEnableOodle=false
-"));
+    if disable_oodle {
+        for section in [
+            "OodleNetworkHandlerComponent",
+            "OodleHandlerComponent",
+            "/Script/OodleHandlerComponent.OodleHandlerComponent",
+            "/Script/OodleHandlerComponent.OodleHandlerComponentOptions",
+        ] {
+            out.push_str(&format!("\r\n[{section}]\r\nbEnableOodle=false\r\n"));
         }
     }
     // `RETRORA_PACKET_COMPONENTS` lists the components to load, for the netcode experiments (default: all three, as shipped).
@@ -5603,25 +10495,65 @@ bEnableOodle=false
             }
         }
     }
+    out.push_str(&payment_service_ini(&std::env::var("RETRORA_OG_HOST").unwrap_or_default()));
     out
+}
+
+fn payment_service_ini(host: &str) -> String {
+    let host = host.trim();
+    if host.is_empty()
+        || host == "127.0.0.1"
+        || host.eq_ignore_ascii_case("localhost")
+        || !host.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
+    {
+        return String::new();
+    }
+    format!(
+        "\r\n[OnlineSubsystemMcp.OnlinePaymentServiceMcp]\r\nProtocol=https\r\nDomain={host}:8444\r\n\r\n[OnlineSubsystemMcp.OnlinePaymentServiceMcp Prod]\r\nProtocol=https\r\nDomain={host}:8444\r\n\r\n[OnlineSubsystemMcp.OnlineAccountSocialTagsServiceMcp]\r\nProtocol=https\r\nDomain={host}:8444\r\nQuerySystemSocialTagsUrl=\"/api/v1/public/tags\"\r\nSetSocialTagsForAccountUrl=\"/api/v1/public/accounts/`accountId/tags\"\r\nQuerySocialTagsForAccountsUrl=\"/api/v1/public/accounts\"\r\nSocialTagsUrl=\"/api/v1/public/tags\"\r\nSocialTagsForAccountUrl=\"/api/v1/public/accounts/`accountId/tags\"\r\nSocialTagsForAccountsUrl=\"/api/v1/public/accounts\"\r\n"
+    )
+}
+
+pub fn content_origin() -> String {
+    let host = std::env::var("RETRORA_OG_HOST").ok().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| "127.0.0.1".into());
+    format!("https://{}:8454", host.trim())
+}
+
+fn mode_image_origin() -> String {
+    std::env::var("RETRORA_MODE_IMAGE_ORIGIN")
+        .ok()
+        .as_deref()
+        .and_then(https_content_origin)
+        .unwrap_or_else(content_origin)
+}
+
+fn https_content_origin(input: &str) -> Option<String> {
+    let input = input.trim();
+    if input.contains(['@', '#', '?']) {
+        return None;
+    }
+    let uri = input.parse::<Uri>().ok()?;
+    if uri.scheme_str() != Some("https") || !matches!(uri.path(), "" | "/") {
+        return None;
+    }
+    Some(format!("https://{}", uri.authority()?))
 }
 
 fn hotfix_default_game_ini() -> String {
     let content = std::env::var("RETRORA_CMS_URL")
-        .unwrap_or_else(|_| "\"https://127.0.0.1:8454/content/api/pages/fortnite-game\"".into());
+        .unwrap_or_else(|_| format!("{}/content/api/pages/fortnite-game", content_origin()));
+    let content = format!("\"{}\"", content.trim_matches('"'));
     let mut out = String::from("[EpicContentService]
 ");
     for key in ["CI", "GameDev", "Stage", "Prod"] {
         out.push_str(&format!("{key}={content}
 "));
     }
-    out.push_str("
-[EpicPurchaseFlow]
-");
+    out.push_str("\r\n[EpicPurchaseFlow]\r\nbUsePaymentWeb=False\r\n");
     for key in ["CI", "GameDev", "Stage", "Prod"] {
-        out.push_str(&format!("{key}=http://127.0.0.1:8455/purchase
-"));
+        out.push_str(&format!("{key}=\"http://127.0.0.1:8457/checkout\"\r\n"));
     }
+    out.push_str("\r\n[/Script/FortniteGame.FortRuntimeOptions]\r\nbEnableGlobalChat=true\r\nbEnableAllTabInChat=true\r\n");
+    out.push_str("\r\n[/Script/FortniteGame.FortChatManager]\r\nbShouldJoinGlobalChat=true\r\nbIsAthenaGlobalChatEnabled=true\r\nbShouldRequestGeneralChatRooms=true\r\nbShouldJoinFounderChat=true\r\n");
     out
 }
 
@@ -5706,7 +10638,7 @@ async fn cloud_storage_system_file(Path(name): Path<String>) -> Response {
 /// Where `SelectedRegionId` sits in a `ClientSettings.Sav`: the offsets of its size field, its string value and the end of that value, and the
 /// text. It is a top-level `StrProperty` tag (name, type, size, index, guid flag, value), so only its own size and string ever change.
 fn saved_region_slot(body: &[u8]) -> Option<(usize, usize, usize, String)> {
-    let needle = b"SelectedRegionId ";
+    let needle = b"SelectedRegionId\0";
     let at = body.windows(needle.len()).position(|w| w == needle)?;
     let int = |from: usize| body.get(from..from + 4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     let type_at = at + needle.len();
@@ -5732,20 +10664,50 @@ fn saved_region_choice(body: &[u8]) -> Option<String> {
     (!text.is_empty() && !text.eq_ignore_ascii_case("none") && !text.eq_ignore_ascii_case("auto")).then_some(text)
 }
 
-/// `ClientSettings.Sav` with a saved region of "none" (Auto) written as `EU`, so the settings screen shows Europe - the region Auto
-/// resolves to - and not North America, the first of the list. A region the player chose is left exactly as saved: the server refuses it
-/// when they queue (`matchmaking_ticket`). Any other file, or one without the setting, is returned as it was.
-fn with_region_eu(body: &[u8]) -> Vec<u8> {
-    let Some((size_at, value_at, end, _)) = saved_region_slot(body) else { return body.to_vec() };
-    if saved_region_choice(body).is_some() {
+fn with_available_region(body: &[u8]) -> Vec<u8> {
+    if std::env::var("RETRORA_EMBEDDED_OFFLINE").as_deref() == Ok("1") {
+        return if saved_region_choice(body).is_some() { body.to_vec() } else { with_saved_region(body, "EU") };
+    }
+    let Some(region) = single_online_region() else { return body.to_vec() };
+    with_saved_region(body, &region)
+}
+
+fn with_saved_region(body: &[u8], region: &str) -> Vec<u8> {
+    let Some((size_at, value_at, end, saved)) = saved_region_slot(body) else { return with_region_added(body, region) };
+    if saved == region {
         return body.to_vec();
     }
+    let length = (region.len() + 1) as i32;
     let mut out = body[..size_at].to_vec();
-    out.extend_from_slice(&7i32.to_le_bytes());
+    out.extend_from_slice(&(4 + length).to_le_bytes());
     out.extend_from_slice(&body[size_at + 4..value_at]);
-    out.extend_from_slice(&3i32.to_le_bytes());
-    out.extend_from_slice(b"EU ");
+    out.extend_from_slice(&length.to_le_bytes());
+    out.extend_from_slice(region.as_bytes());
+    out.push(0);
     out.extend_from_slice(&body[end..]);
+    out
+}
+
+fn with_region_added(body: &[u8], region: &str) -> Vec<u8> {
+    let end_marker: &[u8] = b"\x05\0\0\0None\0\0\0\0\0";
+    if !body.ends_with(end_marker) || body.windows(b"SelectedRegionId".len()).any(|w| w == b"SelectedRegionId") {
+        return body.to_vec();
+    }
+    let fstring = |text: &str| {
+        let mut v = ((text.len() + 1) as i32).to_le_bytes().to_vec();
+        v.extend_from_slice(text.as_bytes());
+        v.push(0);
+        v
+    };
+    let at = body.len() - end_marker.len();
+    let mut out = body[..at].to_vec();
+    out.extend(fstring("SelectedRegionId"));
+    out.extend(fstring("StrProperty"));
+    out.extend(((5 + region.len()) as i32).to_le_bytes());
+    out.extend(0i32.to_le_bytes()); // array index
+    out.push(0); // no property guid
+    out.extend(fstring(region));
+    out.extend_from_slice(&body[at..]);
     out
 }
 
@@ -5778,8 +10740,12 @@ async fn cloud_storage_user(Path(id): Path<String>) -> Response {
     if let Some(dir) = cloud_user_path(&id, None) {
         if let Ok(read) = std::fs::read_dir(dir) {
             for item in read.flatten() {
-                let (Ok(name), Ok(body)) = (item.file_name().into_string(), std::fs::read(item.path())) else { continue };
-                let body = if name == "ClientSettings.Sav" { with_region_eu(&body) } else { body };
+                let Ok(name) = item.file_name().into_string() else { continue };
+                if name.starts_with('.') {
+                    continue;
+                }
+                let Ok(body) = std::fs::read(item.path()) else { continue };
+                let body = if name == "ClientSettings.Sav" { with_available_region(&body) } else { body };
                 let hash256: String = Sha256::digest(&body).iter().map(|b| format!("{b:02x}")).collect();
                 let uploaded = item.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or_else(now);
                 entries.push(json!({
@@ -5804,7 +10770,7 @@ async fn cloud_storage_user(Path(id): Path<String>) -> Response {
 async fn cloud_storage_user_file(Path((id, file)): Path<(String, String)>) -> Response {
     match cloud_user_path(&id, Some(&file)).and_then(|p| std::fs::read(p).ok()) {
         Some(body) => {
-            let body = if file == "ClientSettings.Sav" { with_region_eu(&body) } else { body };
+            let body = if file == "ClientSettings.Sav" { with_available_region(&body) } else { body };
             (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "application/octet-stream")], body).into_response()
         }
         None => problem(StatusCode::NOT_FOUND, "errors.com.epicgames.cloudstorage.file_not_found", "No such file."),
@@ -5813,18 +10779,26 @@ async fn cloud_storage_user_file(Path((id, file)): Path<(String, String)>) -> Re
 
 /// `PUT /api/cloudstorage/user/{id}/{file}` - the client saving its settings. Kept, so they come back at the next login.
 async fn cloud_storage_user_save(Path((id, file)): Path<(String, String)>, body: Bytes) -> Response {
-    let Some(path) = cloud_user_path(&id, Some(&file)) else {
+    store_cloud_settings(&id, &file, &body)
+}
+
+fn store_cloud_settings(id: &str, file: &str, body: &[u8]) -> Response {
+    let Some(path) = cloud_user_path(id, Some(file)) else {
         return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.cloudstorage.bad_name", "Bad file name.");
     };
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    match std::fs::write(&path, &body) {
+    let temporary = path.with_file_name(format!(".upload-{:016x}", rand::random::<u64>()));
+    let result = std::fs::create_dir_all(path.parent().expect("cloud settings have an account directory"))
+        .and_then(|_| std::fs::write(&temporary, body))
+        .and_then(|_| std::fs::rename(&temporary, &path));
+    match result {
         Ok(()) => {
             tracing::info!(bytes = body.len(), file = %file, "client settings saved");
             StatusCode::NO_CONTENT.into_response()
         }
-        Err(e) => problem(StatusCode::INTERNAL_SERVER_ERROR, "errors.com.epicgames.cloudstorage.write_failed", &format!("Could not save: {e}")),
+        Err(e) => {
+            let _ = std::fs::remove_file(temporary);
+            problem(StatusCode::INTERNAL_SERVER_ERROR, "errors.com.epicgames.cloudstorage.write_failed", &format!("Could not save: {e}"))
+        }
     }
 }
 
@@ -5836,7 +10810,30 @@ async fn cloud_storage_user_save(Path((id, file)): Path<(String, String)>, body:
 // list is the shape it reads.
 
 /// `POST /api/oauth/sessions/kill` — the client tearing its own session down on logout.
-async fn kill_session() -> Response {
+async fn kill_session(State(state): State<OgState>, request: Request) -> Response {
+    if state.inner.db.is_some()
+        && std::env::var("RETRORA_EMBEDDED_OFFLINE").as_deref() != Ok("1")
+        && windows_2801_store_request(request.headers())
+    {
+        let requested = request.headers().get("x-retrora-match-initialization").and_then(|value| value.to_str().ok());
+        let retired = bearer(&request).and_then(|token| {
+            let mut sessions = state.inner.tokens.lock().unwrap();
+            let session = sessions.get_mut(&token)?;
+            if !session.matchmaking_build.as_ref().is_some_and(|build| build.hosted_native_2801) {
+                return None;
+            }
+            if !session.match_initialization.as_ref().is_some_and(|ticket| Some(ticket.token.as_str()) == requested) {
+                return None;
+            }
+            session.matchmaking_build = None;
+            session.match_initialization.take().map(|ticket| (session.account_id.clone(), ticket))
+        });
+        if let Some((account, ticket)) = retired {
+            if let Ok(mut room) = state.inner.winterfest_native_solo.lock() {
+                WinterfestWarmup::release(&mut room, &account, &ticket);
+            }
+        }
+    }
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -5849,12 +10846,847 @@ async fn leave_party() -> Response {
 /// A catch-all that answers like Epic rather than like a web server.
 /// `GET /friends/api/public/blocklist/{id}`: the accounts this player has blocked.
 async fn blocklist() -> Response {
-    Json(json!({ "blockedUsers": [] })).into_response()
+    Json(json!({ "blockedUsers": [], "suggested": [] })).into_response()
 }
 
 /// A bare `[]`.
 async fn empty_array() -> Response {
     Json(json!([])).into_response()
+}
+
+/// A bare `{}`, for the endpoints that ask for a document and read nothing out of it.
+async fn empty_object() -> Response {
+    Json(json!({})).into_response()
+}
+
+async fn vbucks_purchase_token(State(state): State<OgState>, request: Request) -> Json<Value> {
+    let headers = request.headers().clone();
+    let (_, bytes) = body_of(request).await;
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let token = if let Some(account) = state.row_for_headers(&headers) {
+        if purchase_requests_crew(&body) {
+            remember_pending_crew(account);
+        }
+        let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_millis()).unwrap_or(0);
+        let token = format!("rtr-{account}-{millis}");
+        remember_purchase_token(account, &token);
+        token
+    } else {
+        format!("rtr-{}", now())
+    };
+    Json(json!({ "purchaseToken": token }))
+}
+
+async fn looking_for_group_settings(State(state): State<OgState>, Path(id): Path<String>) -> Json<Value> {
+    let enabled = state
+        .inner
+        .db
+        .as_ref()
+        .zip(parse_account_id(&id))
+        .and_then(|(db, row)| crate::api::social::tags::native_lfg_enabled(db, row).ok())
+        .unwrap_or(false);
+    Json(json!({ "isLookingForGroup": enabled }))
+}
+
+async fn update_looking_for_group_settings(
+    State(state): State<OgState>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let session = match require_session(&state, &request) {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    if !session.account_id.eq_ignore_ascii_case(&id) {
+        return problem(
+            StatusCode::FORBIDDEN,
+            "errors.com.epicgames.common.missing_permission",
+            "You can only change your own Looking For Party settings.",
+        );
+    }
+    let body = axum::body::to_bytes(request.into_body(), 16 * 1024).await.unwrap_or_default();
+    let enabled = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|value| value.get("isLookingForGroup").and_then(Value::as_bool))
+        .unwrap_or(false);
+    if let Some(db) = state.inner.db.as_ref() {
+        if let Some(row) = account_row(db, &session.account_id).or_else(|| parse_account_id(&session.account_id)) {
+            if let Err(message) = crate::api::social::tags::set_native_lfg(db, row, enabled) {
+                return problem(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "errors.com.epicgames.oss.lfg.unavailable",
+                    &message,
+                );
+            }
+        }
+    }
+    Json(json!({ "isLookingForGroup": enabled })).into_response()
+}
+
+async fn looking_for_group_players() -> Json<Value> {
+    Json(json!({ "users": [] }))
+}
+
+async fn subscriptions_status(State(state): State<OgState>, Path(id): Path<String>) -> Json<Value> {
+    let active = state.inner.mcp.has_winterfest_crew_pack(&id);
+    if active {
+        Json(json!([{
+            "subscriptionId": "retrora-crew-2023-12",
+            "status": "ACTIVE",
+            "nextRenewalDate": "2027-12-31T23:59:59.999Z",
+            "entitlements": ["AthenaSeason:athenaseason28"],
+        }]))
+    } else {
+        Json(json!([]))
+    }
+}
+
+async fn social_tag_catalog() -> Json<Value> {
+    Json(json!({ "tags": crate::api::social::tags::native_catalog(), "cursor": Value::Null }))
+}
+
+async fn social_tags_for_accounts(State(state): State<OgState>, uri: Uri) -> Response {
+    let mut accounts = Vec::new();
+    let requested = uri.query().unwrap_or_default().split('&').filter_map(|pair| pair.strip_prefix("accountId="));
+    for id in requested.take(100) {
+        let tags = match state.inner.db.as_ref().zip(parse_account_id(id)) {
+            Some((db, row)) => match crate::api::social::tags::native_account_tags(db, row) {
+                Ok(tags) => tags,
+                Err(message) => return problem(StatusCode::INTERNAL_SERVER_ERROR, "errors.com.epicgames.oss.socialtags.unavailable", &message),
+            },
+            None => Vec::new(),
+        };
+        accounts.push(json!({ "accountId": id, "tags": tags }));
+    }
+    Json(json!({ "accounts": accounts })).into_response()
+}
+
+async fn set_social_tags(State(state): State<OgState>, Path(id): Path<String>, request: Request) -> Response {
+    let session = match require_session(&state, &request) {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    if !session.account_id.eq_ignore_ascii_case(&id) {
+        return problem(StatusCode::FORBIDDEN, "errors.com.epicgames.common.missing_permission", "You can only change your own Social Tags.");
+    }
+    let Some(db) = state.inner.db.as_ref() else {
+        return problem(StatusCode::SERVICE_UNAVAILABLE, "errors.com.epicgames.oss.socialtags.unavailable", "Social Tags are unavailable on this server.");
+    };
+    let Some(account) = account_row(db, &session.account_id) else {
+        return problem(StatusCode::UNAUTHORIZED, "errors.com.epicgames.common.authentication.token_verification_failed", "The signed-in account is unavailable.");
+    };
+    let body = axum::body::to_bytes(request.into_body(), 16 * 1024).await.unwrap_or_default();
+    let requested: Option<Vec<String>> = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|body| serde_json::from_value(body.get("tagsToAdd")?.clone()).ok());
+    let Some(requested) = requested else {
+        return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.oss.socialtags.invalid_request", "The request must list tagsToAdd.");
+    };
+    let names = match crate::api::social::tags::native_tag_names(&requested) {
+        Ok(names) => names,
+        Err(message) => return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.oss.socialtags.invalid_tags", message),
+    };
+    tracing::info!("social tags: {} equipped {names:?}", session.account_id);
+    match crate::api::social::tags::equip_native_tags(db, account, names) {
+        Ok(tags) => Json(json!({ "accountId": session.account_id, "tags": tags })).into_response(),
+        Err(message) => problem(StatusCode::INTERNAL_SERVER_ERROR, "errors.com.epicgames.oss.socialtags.unavailable", &message),
+    }
+}
+
+/// `GET /party/api/v1/Fortnite/user/{id}/notifications/undelivered/count`: `GetNumMissedPings`
+/// requires `invites` and `pings`; `count` is kept for older callers.
+async fn undelivered_notifications() -> Json<Value> {
+    Json(json!({ "count": 0, "invites": 0, "pings": 0 }))
+}
+
+/// `GET /party/api/v1/Fortnite/user/{id}/settings/privacy`: `FPrivacySettingsResponse` requires
+/// `receiveIntentions` and `receiveInvites`.
+async fn party_privacy_settings() -> Json<Value> {
+    Json(json!({ "receiveIntentions": "ALL", "receiveInvites": "ALL" }))
+}
+
+const RANKED_BR_TRACK: &str = "EYpme7";
+const RANKED_ZB_TRACK: &str = "d0zEcd";
+
+fn ranked_track(guid: &str, ranking: &str) -> Value {
+    json!({
+        "gameId": "fortnite",
+        "trackguid": guid,
+        "rankingType": ranking,
+        "beginTime": "2023-12-02T00:00:00.000Z",
+        "endTime": "2027-06-01T00:00:00.000Z",
+        "divisionCount": 18,
+        "firstWeekRolloverTime": "2023-12-09T00:00:00.000Z",
+        "leaderboardTrackingEventId": guid,
+    })
+}
+
+fn ranked_progress_row(account: &str, guid: &str, ranking: &str) -> Value {
+    json!({
+        "gameId": "fortnite",
+        "accountId": account,
+        "trackguid": guid,
+        "rankingType": ranking,
+        "lastUpdated": "2023-12-19T00:00:00.000Z",
+        "currentDivision": 0,
+        "highestDivision": 0,
+        "promotionProgress": 0.0,
+        "currentPlayerRanking": 0,
+    })
+}
+
+/// `GET /api/v1/games/fortnite/tracks/activeBy/{at}` and `tracks/query`: 28.01 reads a JSON array
+/// of track objects. An object with a `tracks` field is logged as `body did not contain 'tracks'`
+/// and the Ranked switch never receives a track guid.
+async fn active_ranked_tracks() -> Json<Value> {
+    Json(json!([
+        ranked_track(RANKED_BR_TRACK, "ranked-br"),
+        ranked_track(RANKED_ZB_TRACK, "ranked-zb"),
+    ]))
+}
+
+async fn ranked_progress_account(Path(id): Path<String>) -> Json<Value> {
+    Json(json!([
+        ranked_progress_row(&id, RANKED_BR_TRACK, "ranked-br"),
+        ranked_progress_row(&id, RANKED_ZB_TRACK, "ranked-zb"),
+    ]))
+}
+
+async fn ranked_progress_one(Path((id, guid)): Path<(String, String)>) -> Json<Value> {
+    let (guid, ranking) = if guid.eq_ignore_ascii_case(RANKED_ZB_TRACK) {
+        (RANKED_ZB_TRACK, "ranked-zb")
+    } else {
+        (RANKED_BR_TRACK, "ranked-br")
+    };
+    Json(ranked_progress_row(&id, guid, ranking))
+}
+
+async fn ranked_progress_bulk(request: Request) -> Response {
+    let track = request
+        .uri()
+        .path()
+        .split("/byAccountIds/")
+        .nth(1)
+        .map(|segment| segment.trim_matches('/'))
+        .filter(|segment| !segment.is_empty())
+        .map(|guid| {
+            if guid.eq_ignore_ascii_case(RANKED_ZB_TRACK) {
+                (RANKED_ZB_TRACK, "ranked-zb")
+            } else {
+                (RANKED_BR_TRACK, "ranked-br")
+            }
+        });
+    let bytes = axum::body::to_bytes(request.into_body(), 64 * 1024).await.unwrap_or_default();
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let mut ids: Vec<String> = body.get("accountIds").and_then(Value::as_array).map(|items| {
+        items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect()
+    }).unwrap_or_default();
+    if ids.is_empty() {
+        if let Some(items) = body.get("items").and_then(Value::as_array) {
+            for item in items {
+                if let Some(id) = item.as_str() {
+                    ids.push(id.to_string());
+                } else if let Some(id) = item.get("accountId").and_then(Value::as_str) {
+                    ids.push(id.to_string());
+                }
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    for id in ids {
+        if let Some((guid, ranking)) = track {
+            rows.push(ranked_progress_row(&id, guid, ranking));
+        } else {
+            rows.push(ranked_progress_row(&id, RANKED_BR_TRACK, "ranked-br"));
+            rows.push(ranked_progress_row(&id, RANKED_ZB_TRACK, "ranked-zb"));
+        }
+    }
+    Json(Value::Array(rows)).into_response()
+}
+
+/// `GET /api/v2/interactions/latest/Fortnite/{id}` and its `aggregated` twin.
+///
+/// The bare origin answered with the profile document and the client reported
+/// `errors.com.epicgames.oss.interactions.cant_parse`: a list where an object belongs.
+async fn interactions() -> Response {
+    Json(json!({ "interactions": [] })).into_response()
+}
+
+/// `GET /socialban/api/public/v1/{id}`: nothing banned, nothing warned.
+async fn social_bans() -> Response {
+    Json(json!({ "bans": [], "warnings": [] })).into_response()
+}
+
+/// A count of nothing, for the two endpoints that ask how many.
+#[derive(serde::Deserialize)]
+struct AvatarQuery {
+    #[serde(default, rename = "accountIds")]
+    account_ids: String,
+}
+
+fn avatar_entry(namespace: &str, account: &str, character: &str) -> Value {
+    let character = if character.is_empty() { "CID_005_Athena_Commando_M_Default" } else { character };
+    json!({ "accountId": account, "namespace": namespace, "avatarId": format!("ATHENACHARACTER:{character}") })
+}
+
+async fn avatar_ids(State(state): State<OgState>, Path(namespace): Path<String>, axum::extract::Query(query): axum::extract::Query<AvatarQuery>) -> Response {
+    let is_account = |id: &&str| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let avatars: Vec<Value> = query
+        .account_ids
+        .split(',')
+        .map(str::trim)
+        .filter(is_account)
+        .take(100)
+        .map(|account| avatar_entry(&namespace, account, &state.inner.mcp.equipped_loadout(account).character))
+        .collect();
+    Json(avatars).into_response()
+}
+
+async fn count_zero() -> Response {
+    Json(json!({ "count": 0 })).into_response()
+}
+
+/// `GET /statsproxy/api/statsv2/account/{id}`: no matches played, so no statistics; includes
+/// `accountId` so `StatsV2` caches the response without logging `Invalid Net ID`.
+async fn player_stats(Path(id): Path<String>) -> Response {
+    Json(json!({ "accountId": id, "startTime": 0, "endTime": 0, "stats": {} })).into_response()
+}
+
+/// `GET /presence/api/v1/_/{id}/last-online`.
+async fn last_online() -> Response {
+    Json(json!({ "lastOnline": "1970-01-01T00:00:00.000Z" })).into_response()
+}
+
+fn party_v2_cl(headers: &HeaderMap) -> Option<u64> {
+    let cl = cl_from_user_agent(headers.get("user-agent")?.to_str().ok()?)?;
+    version_for_cl(u32::try_from(cl).ok()?)?;
+    Some(cl)
+}
+
+fn party_v2_store() -> &'static std::sync::Mutex<std::collections::HashMap<(u64, String), Value>> {
+    static STORE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(u64, String), Value>>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// `GET /party/api/v1/Fortnite/user/{id}`: returns the player's current Party V2 session(s) if any.
+async fn party_document(Path(id): Path<String>, headers: HeaderMap) -> Response {
+    let (current, invites) = party_v2_store()
+        .lock()
+        .map(|map| {
+            let mut current = Vec::new();
+            let mut invites = Vec::new();
+            for ((cl, _), party) in map.iter() {
+                if party_v2_cl(&headers) != Some(*cl) {
+                    continue;
+                }
+                if party.get("members").and_then(Value::as_array).is_some_and(|ms| {
+                    ms.iter().any(|m| m.get("account_id").and_then(Value::as_str) == Some(id.as_str()))
+                }) {
+                    current.push(party.clone());
+                }
+                if let Some(rows) = party.get("invites").and_then(Value::as_array) {
+                    for invite in rows {
+                        if invite.get("sent_to").and_then(Value::as_str) == Some(id.as_str()) {
+                            invites.push(invite.clone());
+                        }
+                    }
+                }
+            }
+            (current, invites)
+        })
+        .unwrap_or_default();
+    Json(json!({ "current": current, "pending": [], "invites": invites, "pings": [] })).into_response()
+}
+
+/// `POST /party/api/v1/Fortnite/parties`: creates a Party V2 session (`FPartyInfo` with valid `config`
+/// object) so 28.01 transitions its persistent party to `Connected` and unlocks the lobby PLAY button.
+async fn party_v2_create(headers: HeaderMap, body: Bytes) -> Response {
+    let Some(cl) = party_v2_cl(&headers) else { return StatusCode::BAD_REQUEST.into_response(); };
+    let req: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let now = iso8601(now());
+    let party_id = format!("{:032x}", rand::random::<u128>());
+    let conn = req.pointer("/join_info/connection").cloned().unwrap_or_else(|| json!({}));
+    let conn_id = conn.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let account_id = conn_id
+        .split('@')
+        .next()
+        .filter(|s| !s.is_empty())
+        .or_else(|| conn_id.split(':').next().filter(|s| !s.is_empty()))
+        .map(str::to_string)
+        .or_else(|| {
+            headers
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.split(':').next())
+                .map(|_| "00000000000000000000000000000001".to_string())
+        })
+        .unwrap_or_else(|| "00000000000000000000000000000001".to_string());
+    let conn_meta = conn.get("meta").and_then(Value::as_object).cloned().map(Value::Object).unwrap_or_else(|| json!({}));
+    let member_meta = req.pointer("/join_info/meta").and_then(Value::as_object).cloned().map(Value::Object).unwrap_or_else(|| json!({}));
+    let party_meta = req.get("meta").and_then(Value::as_object).cloned().map(Value::Object).unwrap_or_else(|| json!({}));
+    let req_cfg = req.get("config").and_then(Value::as_object);
+    let config = json!({
+        "type": req_cfg.and_then(|c| c.get("type")).and_then(Value::as_str).unwrap_or("DEFAULT"),
+        "joinability": req_cfg.and_then(|c| c.get("joinability")).and_then(Value::as_str).unwrap_or("OPEN"),
+        "discoverability": req_cfg.and_then(|c| c.get("discoverability")).and_then(Value::as_str).unwrap_or("ALL"),
+        "sub_type": req_cfg.and_then(|c| c.get("sub_type")).and_then(Value::as_str).unwrap_or("default"),
+        "max_size": req_cfg.and_then(|c| c.get("max_size")).and_then(Value::as_u64).unwrap_or(16),
+        "invite_ttl": req_cfg.and_then(|c| c.get("invite_ttl")).and_then(Value::as_u64).unwrap_or(14400),
+        "join_confirmation": req_cfg.and_then(|c| c.get("join_confirmation")).and_then(Value::as_bool).unwrap_or(true),
+        "intention_ttl": req_cfg.and_then(|c| c.get("intention_ttl")).and_then(Value::as_u64).unwrap_or(60),
+    });
+    let party = json!({
+        "id": party_id,
+        "created_at": now,
+        "updated_at": now,
+        "config": config,
+        "members": [{
+            "account_id": account_id,
+            "meta": member_meta,
+            "connections": [{
+                "id": if conn_id.is_empty() { format!("{account_id}@prod.ol.epicgames.com") } else { conn_id },
+                "connected_at": now,
+                "updated_at": now,
+                "yield_leadership": false,
+                "meta": conn_meta,
+            }],
+            "revision": 0,
+            "updated_at": now,
+            "joined_at": now,
+            "role": "CAPTAIN",
+        }],
+        "applicants": [],
+        "meta": party_meta,
+        "invites": [],
+        "revision": 0,
+        "intentions": [],
+    });
+    if let Ok(mut map) = party_v2_store().lock() {
+        // Keep store bounded and drop stale parties for this account.
+        map.retain(|_, existing| {
+            !existing
+                .get("members")
+                .and_then(Value::as_array)
+                .is_some_and(|ms| ms.iter().any(|m| m.get("account_id").and_then(Value::as_str) == Some(account_id.as_str())))
+        });
+        if map.len() > 256 {
+            map.clear();
+        }
+        map.insert((cl, party_id.clone()), party.clone());
+    }
+    Json(party).into_response()
+}
+
+async fn party_v2_get(Path(party_id): Path<String>, headers: HeaderMap) -> Response {
+    if let Ok(map) = party_v2_store().lock() {
+        if let Some(party) = party_v2_cl(&headers).and_then(|cl| map.get(&(cl, party_id.clone()))) {
+            return Json(party.clone()).into_response();
+        }
+    }
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "errorCode": "errors.com.epicgames.social.party.party_not_found", "errorMessage": "Party not found" })),
+    )
+        .into_response()
+}
+
+async fn party_v2_patch(Path(party_id): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
+    let patch: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let now = iso8601(now());
+    let mut notify: Option<(Vec<String>, Value)> = None;
+    if let Ok(mut map) = party_v2_store().lock() {
+        if let Some(party) = party_v2_cl(&headers).and_then(|cl| map.get_mut(&(cl, party_id.clone()))) {
+            if let Some(cfg) = patch.get("config").and_then(Value::as_object) {
+                if let Some(dst) = party.get_mut("config").and_then(Value::as_object_mut) {
+                    for (k, v) in cfg {
+                        dst.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            let updated_meta = patch.pointer("/meta/update").cloned().unwrap_or_else(|| json!({}));
+            let deleted_meta = patch.pointer("/meta/delete").cloned().unwrap_or_else(|| json!([]));
+            if let Some(meta) = party.get_mut("meta").and_then(Value::as_object_mut) {
+                if let Some(del) = deleted_meta.as_array() {
+                    for key in del.iter().filter_map(Value::as_str) {
+                        meta.remove(key);
+                    }
+                }
+                if let Some(upd) = updated_meta.as_object() {
+                    for (k, v) in upd {
+                        meta.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            let next_rev = party.get("revision").and_then(Value::as_u64).unwrap_or(0) + 1;
+            party["revision"] = json!(next_rev);
+            party["updated_at"] = json!(now);
+            let members: Vec<String> = party
+                .get("members")
+                .and_then(Value::as_array)
+                .map(|ms| ms.iter().filter_map(|m| m.get("account_id").and_then(Value::as_str).map(str::to_string)).collect())
+                .unwrap_or_default();
+            let captain = members.first().cloned().unwrap_or_default();
+            let cfg = party.get("config").cloned().unwrap_or_else(|| json!({}));
+            let event = json!({
+                "type": "com.epicgames.social.party.notification.v0.PARTY_UPDATED",
+                "party_id": party_id,
+                "captain_id": captain,
+                "party_state_updated": updated_meta,
+                "party_state_removed": deleted_meta,
+                "party_state_overridden": {},
+                "party_privacy_type": cfg.get("joinability").and_then(Value::as_str).unwrap_or("OPEN"),
+                "party_type": cfg.get("type").and_then(Value::as_str).unwrap_or("DEFAULT"),
+                "party_sub_type": cfg.get("sub_type").and_then(Value::as_str).unwrap_or("default"),
+                "max_number_of_members": cfg.get("max_size").and_then(Value::as_u64).unwrap_or(16),
+                "invite_ttl_seconds": cfg.get("invite_ttl").and_then(Value::as_u64).unwrap_or(14400),
+                "revision": next_rev,
+                "sent": now,
+                "updated_at": now,
+                "created_at": party.get("created_at").and_then(Value::as_str).unwrap_or(&now),
+                "ns": "Fortnite",
+            });
+            notify = Some((members, event));
+        }
+    }
+    if let Some((members, event)) = notify {
+        for acct in members {
+            push_xmpp_party_event(&acct, &event);
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn party_v2_member_meta(Path((party_id, account_id)): Path<(String, String)>, headers: HeaderMap, body: Bytes) -> Response {
+    let patch: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let now = iso8601(now());
+    let mut notify: Option<(Vec<String>, Value)> = None;
+    if let Ok(mut map) = party_v2_store().lock() {
+        if let Some(party) = party_v2_cl(&headers).and_then(|cl| map.get_mut(&(cl, party_id.clone()))) {
+            let updated_meta = patch.get("update").cloned().unwrap_or_else(|| json!({}));
+            let deleted_meta = patch.get("delete").cloned().unwrap_or_else(|| json!([]));
+            let mut next_rev = 1u64;
+            let mut joined_at = now.clone();
+            let mut member_ids = Vec::new();
+            if let Some(members) = party.get_mut("members").and_then(Value::as_array_mut) {
+                for m in members.iter() {
+                    if let Some(id) = m.get("account_id").and_then(Value::as_str) {
+                        member_ids.push(id.to_string());
+                    }
+                }
+                if let Some(member) = members.iter_mut().find(|m| m.get("account_id").and_then(Value::as_str) == Some(account_id.as_str())) {
+                    if let Some(meta) = member.get_mut("meta").and_then(Value::as_object_mut) {
+                        if let Some(del) = deleted_meta.as_array() {
+                            for key in del.iter().filter_map(Value::as_str) {
+                                meta.remove(key);
+                            }
+                        }
+                        if let Some(upd) = updated_meta.as_object() {
+                            for (k, v) in upd {
+                                meta.insert(k.clone(), v.clone());
+                            }
+                        }
+                    }
+                    next_rev = member.get("revision").and_then(Value::as_u64).unwrap_or(0) + 1;
+                    member["revision"] = json!(next_rev);
+                    member["updated_at"] = json!(now);
+                    if let Some(j) = member.get("joined_at").and_then(Value::as_str) {
+                        joined_at = j.to_string();
+                    }
+                }
+            }
+            let event = json!({
+                "type": "com.epicgames.social.party.notification.v0.MEMBER_STATE_UPDATED",
+                "party_id": party_id,
+                "account_id": account_id,
+                "account_dn": account_id,
+                "member_state_updated": updated_meta,
+                "member_state_removed": deleted_meta,
+                "member_state_overridden": {},
+                "revision": next_rev,
+                "sent": now,
+                "updated_at": now,
+                "joined_at": joined_at,
+                "ns": "Fortnite",
+            });
+            notify = Some((member_ids, event));
+        }
+    }
+    if let Some((members, event)) = notify {
+        for acct in members {
+            push_xmpp_party_event(&acct, &event);
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn party_v2_leave(Path((party_id, account_id)): Path<(String, String)>, headers: HeaderMap) -> Response {
+    if let Ok(mut map) = party_v2_store().lock() {
+        if let Some(party) = party_v2_cl(&headers).and_then(|cl| map.get_mut(&(cl, party_id.clone()))) {
+            if let Some(members) = party.get_mut("members").and_then(Value::as_array_mut) {
+                members.retain(|m| m.get("account_id").and_then(Value::as_str) != Some(account_id.as_str()));
+                if members.is_empty() {
+                    if let Some(cl) = party_v2_cl(&headers) { map.remove(&(cl, party_id)); }
+                }
+            }
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+const NATIVE_2801_BUILD_ID: &str = "++Fortnite+Release-28.01-CL-30313795";
+
+fn native_2801_build(build: &str) -> bool {
+    build == "28.01" || build.contains(NATIVE_2801_BUILD_ID)
+}
+
+fn named_client_version(build: &str) -> String {
+    if let Some(version) = build_version_from_client(build) {
+        return version;
+    }
+    let trimmed = build.trim();
+    if !trimmed.is_empty()
+        && trimmed.len() <= 16
+        && trimmed.chars().all(|c| c.is_ascii_digit() || c == '.')
+    {
+        return trimmed.to_string();
+    }
+    String::new()
+}
+
+fn version_rank(version: &str) -> (u32, u32, u32) {
+    let mut parts = version.split('.');
+    let major = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+    let minor = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+    (major, minor, patch)
+}
+
+fn party_member_version_message(inviter: &str, invitee: &str) -> &'static str {
+    if version_rank(invitee) > version_rank(inviter) {
+        "Unable to join <Username>{0}'s</> party, their version of Fortnite is newer than yours."
+    } else {
+        "Unable to join <Username>{0}'s</> party, their version of Fortnite is older than yours."
+    }
+}
+
+pub fn party_invite_rejection(inviter_build: &str, invitee_build: &str) -> Option<&'static str> {
+    if !native_2801_build(inviter_build) {
+        return None;
+    }
+    let invitee = invitee_build.trim();
+    if invitee.is_empty() || native_2801_build(invitee) {
+        return None;
+    }
+    let inviter_version = named_client_version(inviter_build);
+    let invitee_version = named_client_version(invitee);
+    if invitee_version.is_empty() || invitee_version == inviter_version {
+        return None;
+    }
+    Some(party_member_version_message(
+        if inviter_version.is_empty() { "28.01" } else { inviter_version.as_str() },
+        &invitee_version,
+    ))
+}
+
+fn live_party_version(state: &OgState, account_id: &str) -> String {
+    let Some(db) = state.inner.db.as_ref() else { return String::new() };
+    let Some(row) = parse_account_id(account_id) else { return String::new() };
+    let Ok(Some(player)) = crate::db::presence_for_account(db, row) else { return String::new() };
+    crate::db::current_build_version(&player).to_string()
+}
+
+pub fn block_cross_build_party_invite(db: &crate::db::Db, inviter_id: &str, invitee_id: &str) -> Option<&'static str> {
+    let inviter = parse_account_id(inviter_id)
+        .and_then(|row| crate::db::presence_for_account(db, row).ok().flatten())
+        .map(|player| crate::db::current_build_version(&player).to_string())
+        .unwrap_or_default();
+    let invitee = parse_account_id(invitee_id)
+        .and_then(|row| crate::db::presence_for_account(db, row).ok().flatten())
+        .map(|player| crate::db::current_build_version(&player).to_string())
+        .unwrap_or_default();
+    party_invite_rejection(&inviter, &invitee)
+}
+
+async fn party_v2_invite(
+    State(state): State<OgState>,
+    Path((party_id, account_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some(cl) = party_v2_cl(&headers) else { return StatusCode::BAD_REQUEST.into_response(); };
+    let agent = headers.get("user-agent").and_then(|value| value.to_str().ok()).unwrap_or("");
+    let invitee_version = live_party_version(&state, &account_id);
+    if let Some(message) = party_invite_rejection(agent, &invitee_version) {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "errorCode": "errors.com.epicgames.social.party.incompatible_version",
+                "errorMessage": message,
+            })),
+        )
+            .into_response();
+    }
+    let sent = iso8601(now());
+    let meta = serde_json::from_slice::<Value>(&body).unwrap_or_else(|_| json!({})).get("meta").cloned().unwrap_or_else(|| json!({}));
+    let mut event = None;
+    if let Ok(mut map) = party_v2_store().lock() {
+        let Some(party) = map.get_mut(&(cl, party_id.clone())) else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "errorCode": "errors.com.epicgames.social.party.party_not_found", "errorMessage": "Party not found" })),
+            )
+                .into_response();
+        };
+        let captain = party
+            .get("members")
+            .and_then(Value::as_array)
+            .and_then(|members| members.iter().find(|member| member.get("role").and_then(Value::as_str) == Some("CAPTAIN")))
+            .and_then(|member| member.get("account_id").and_then(Value::as_str))
+            .unwrap_or("")
+            .to_string();
+        let inviter = CALLER.try_with(|session| session.account_id.clone()).unwrap_or(captain);
+        let display = CALLER.try_with(|session| session.display.clone()).unwrap_or_else(|_| inviter.clone());
+        let already = party.get("invites").and_then(Value::as_array).is_some_and(|rows| {
+            rows.iter().any(|invite| invite.get("sent_to").and_then(Value::as_str) == Some(account_id.as_str()))
+        });
+        if !already {
+            if let Some(invites) = party.get_mut("invites").and_then(Value::as_array_mut) {
+                invites.push(json!({
+                    "party_id": party_id,
+                    "sent_by": inviter,
+                    "sent_to": account_id,
+                    "sent_at": sent,
+                    "status": "SENT",
+                    "meta": meta.clone(),
+                }));
+            }
+        }
+        event = Some(json!({
+            "type": "com.epicgames.social.party.notification.v0.INITIAL_INVITE",
+            "party_id": party_id,
+            "inviter_id": inviter,
+            "inviter_dn": display,
+            "invitee_id": account_id,
+            "sent_at": sent,
+            "updated_at": sent,
+            "meta": meta,
+            "ns": "Fortnite",
+        }));
+    }
+    if let Some(event) = event {
+        push_xmpp_party_event(&account_id, &event);
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "errorCode": "errors.com.epicgames.social.party.party_not_found", "errorMessage": "Party not found" })),
+    )
+        .into_response()
+}
+
+fn modern_friend_rows(state: &OgState, id: &str, request: &Request) -> Result<Vec<crate::friends::Friend>, Response> {
+    let Some(db) = state.inner.db.as_ref() else { return Ok(Vec::new()) };
+    require_token(state, request)?;
+    let session = state.session_token(request.headers())
+        .ok_or_else(|| problem(StatusCode::UNAUTHORIZED, "friends", "Sign in to use friends."))?;
+    let account = account_row(db, &session.account_id)
+        .ok_or_else(|| problem(StatusCode::UNAUTHORIZED, "friends", "The signed-in account is unavailable."))?;
+    if parse_account_id(id) != Some(account) {
+        return Err(problem(StatusCode::FORBIDDEN, "friends", "You can only read your own friends list."));
+    }
+    crate::friends::list(db, account).map_err(|error| problem(error.status, "friends", &error.message))
+}
+
+fn modern_friend_entry(row: &crate::friends::Friend) -> Value {
+    json!({
+        "accountId": row.account_id,
+        "displayName": row.display_name,
+        "groups": [],
+        "alias": "",
+        "note": "",
+        "favorite": false,
+        "created": iso8601(row.created_at),
+    })
+}
+
+async fn friends_modern_list(State(state): State<OgState>, Path(id): Path<String>, request: Request) -> Response {
+    let rows = match modern_friend_rows(&state, &id, &request) {
+        Ok(rows) => rows,
+        Err(response) => return response,
+    };
+    Json(rows.iter().filter(|row| row.status == "accepted").map(modern_friend_entry).collect::<Vec<_>>()).into_response()
+}
+
+async fn friends_summary(State(state): State<OgState>, Path(id): Path<String>, request: Request) -> Response {
+    let rows = match modern_friend_rows(&state, &id, &request) {
+        Ok(rows) => rows,
+        Err(response) => return response,
+    };
+    let entries = |status| rows.iter().filter(|row| row.status == status).map(modern_friend_entry).collect::<Vec<_>>();
+    let incoming = entries("incoming");
+    let outgoing = entries("outgoing");
+    Json(json!({
+        "friends": entries("accepted"),
+        "incoming": incoming,
+        "outgoing": outgoing,
+        "incomingRequests": incoming,
+        "outgoingRequests": outgoing,
+        "suggested": [],
+        "suggestedFriends": [],
+        "blocklist": [],
+    }))
+    .into_response()
+}
+
+fn spark_tracks_json() -> Value {
+    json!({
+        "_title": "spark-tracks",
+        "_templateName": "blank",
+        "_noIndex": false,
+        "_locale": "en-US",
+        "lastModified": iso8601(now()),
+        "_activeDate": iso8601(now() - 86_400),
+    })
+}
+
+/// `GET /content/api/pages/fortnite-game/spark-tracks`: no Jam tracks.
+///
+/// The 28.01 Sparks reader walks every non-metadata key as a song entry and reads `track` as an
+/// object, then `track.in` as an object. Root `track`, `tracks`, and the visual-override keys were
+/// each walked as a song, so the client logged `Field track was not found`, then null-as-object and
+/// array-as-object. An empty catalog is only the CMS envelope. A song entry, when one is published,
+/// carries `track` as an object whose `in` field is an object, never null.
+async fn spark_tracks() -> Response {
+    Json(spark_tracks_json()).into_response()
+}
+
+/// `GET /region`: the region the client pings for, which is the one the services are on.
+async fn region() -> Response {
+    Json(json!({ "region": "EU", "eventId": "" })).into_response()
+}
+
+/// `GET /api/v1/events/Fortnite/download/{id}`: no live events.
+async fn events_document() -> Response {
+    Json(json!({ "events": [] })).into_response()
+}
+
+/// `GET /fortnite/api/game/v2/br-inventory/account/{id}`: an empty stash.
+async fn br_inventory() -> Response {
+    Json(json!({ "stash": {}, "loadouts": [] })).into_response()
+}
+
+/// `POST /epic/oauth/v2/tokenInfo`: the EOS token the client already holds is still good.
+async fn eos_token_info() -> Response {
+    Json(json!({ "active": true, "scope": "basic_profile" })).into_response()
+}
+
+/// `GET /gameRating/gameRating/{name}` and `GET /salesEvent/salesEvent/{name}`.
+///
+/// These are the rating and sales-event badges the shop and the lobby draw. They are images, and
+/// the bare origin answered them with a news page, so the client had nothing to show. Any name is
+/// served the same placeholder: the badge is decoration, and a 404 leaves a hole in the layout.
+async fn badge_image() -> Response {
+    (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "image/png")], news_image(0)).into_response()
 }
 
 /// Nothing to say, successfully.
@@ -5984,6 +11816,7 @@ fn profile(service: &str, state: &OgState) -> Value {
                     "crown": "CrownID_Default",
                     "contestToken": { "wins": 0 },
                     "language": "en",
+                    "season_num": calendar_season(),
                 },
                 "stats": {
                     "attributes": {
@@ -5995,6 +11828,7 @@ fn profile(service: &str, state: &OgState) -> Value {
                         "battlePassLevel": 1,
                         "battleStars": 0,
                         "battleStarPoints": 0,
+                        "season_num": calendar_season(),
                     }
                 }
             },
@@ -6157,6 +11991,216 @@ fn profile(service: &str, state: &OgState) -> Value {
 
 /// Rejects a request without a token this server issued.
 fn require_token(state: &OgState, request: &Request) -> Result<(), Response> {
+    require_session(state, request).map(|_| ())
+}
+
+fn require_match_account(state: &OgState, request: &Request, account: &str) -> Result<(), Response> {
+    let session = require_session(state, request)?;
+    if session.player && session.account_id.eq_ignore_ascii_case(account) {
+        Ok(())
+    } else {
+        Err(problem(StatusCode::FORBIDDEN, "errors.com.epicgames.common.missing_permission", "The match request belongs to a different account."))
+    }
+}
+
+struct WinterfestSeat {
+    player: u32,
+    until: i64,
+    ticket_hash: [u8; 32],
+}
+
+struct WinterfestWarmup {
+    game: crate::webmatch::SharedMatch,
+    seats: HashMap<String, WinterfestSeat>,
+}
+
+impl WinterfestWarmup {
+    fn release(slot: &mut Option<Self>, account: &str, ticket: &MatchInitialization) {
+        use sha2::{Digest, Sha256};
+
+        let Some(room) = slot else { return };
+        let hash: [u8; 32] = Sha256::digest(ticket.token.as_bytes()).into();
+        if !room.seats.get(account).is_some_and(|seat| seat.ticket_hash == hash) {
+            return;
+        }
+        if let Some(seat) = room.seats.remove(account) {
+            room.game.leave(seat.player);
+            if room.seats.is_empty() {
+                *slot = None;
+            }
+        }
+    }
+
+    fn reserve(slot: &mut Option<Self>, session: &Session, time: i64) -> Result<(usize, usize), String> {
+        use sha2::{Digest, Sha256};
+
+        let ticket = session.match_initialization.as_ref().ok_or("No match initialization")?;
+        let expires = ticket.expires_at;
+        if expires <= time {
+            return Err("Match initialization expired".into());
+        }
+        if let Some(room) = slot {
+            room.seats.retain(|_, seat| {
+                if seat.until > time {
+                    return true;
+                }
+                room.game.leave(seat.player);
+                false
+            });
+            if room.seats.is_empty() {
+                *slot = None;
+            }
+        }
+        if slot.is_none() {
+            let game = crate::webmatch::SharedMatch::for_release("28.01", false, rand::random(), 0.0)?;
+            *slot = Some(Self { game, seats: HashMap::new() });
+        }
+        let room = slot.as_mut().ok_or("No Solo room")?;
+        let until = expires.min(time + 30);
+        let ticket_hash = Sha256::digest(ticket.token.as_bytes()).into();
+        if let Some(seat) = room.seats.get_mut(&session.account_id) {
+            seat.until = until;
+            seat.ticket_hash = ticket_hash;
+        } else {
+            let (player, _) = room.game.join(&session.display, false)?;
+            room.seats.insert(session.account_id.clone(), WinterfestSeat { player, until, ticket_hash });
+        }
+        Ok((room.game.players(), room.game.bot_slots()))
+    }
+}
+
+/// Internal bridge for a future transport that has independently verified the
+/// exact native game peer and selected its authoritative match. Not HTTP/RPC.
+/// Do not use beacon acknowledgment or an advertised address as that proof.
+#[allow(dead_code)]
+pub(crate) fn admit_verified_helios_peer(
+    state: &OgState,
+    authority: &mut crate::native_2801_authority::HeliosAuthority,
+    ticket: &str,
+    observed_release: &str,
+    observed_cl: u32,
+) -> Result<(crate::native_2801_authority::Connection, u32, [f32; 3]), String> {
+    use sha2::{Digest, Sha256};
+    let denied = || "invalid or expired Helios reservation".to_string();
+    let db = state.inner.db.as_ref().ok_or_else(denied)?;
+    if (observed_release, observed_cl) != ("28.01", 30313795)
+        || std::env::var("RETRORA_EMBEDDED_OFFLINE").as_deref() == Ok("1")
+        || !ticket.starts_with("match-init-")
+        || !crate::gameserver::valid_match_ticket(ticket)
+    {
+        return Err(denied());
+    }
+    fn claimable<'a>(sessions: &'a HashMap<String, Session>, ticket: &str, time: i64) -> Option<(&'a str, i64)> {
+        let mut candidates = sessions.values().filter_map(|session| {
+            let build = session.matchmaking_build.as_ref()?;
+            let init = session.match_initialization.as_ref()?;
+            (session.player && build.hosted_native_2801 && build.release_major == Some(28)
+                && build.client_cl == Some(30313795)
+                && build.playlist.unwrap_or(crate::match_family::PLAYLIST_DEFAULT_SOLO)
+                    == crate::match_family::PLAYLIST_DEFAULT_SOLO
+                && init.expires_at > time && init.token == ticket)
+                .then_some((session.account_id.as_str(), init.expires_at))
+        });
+        let candidate = candidates.next()?;
+        candidates.next().is_none().then_some(candidate)
+    }
+    let (account_id, expiry) = {
+        let sessions = state.inner.tokens.lock().map_err(|_| denied())?;
+        let (account, expiry) = claimable(&sessions, ticket, now()).ok_or_else(denied)?;
+        (account.to_owned(), expiry)
+    };
+    let row = parse_account_id(&account_id).filter(|id| *id > 0).ok_or_else(denied)?;
+    let account = crate::db::account_by_id(db, row).ok().flatten().ok_or_else(denied)?;
+    if state.ban_text(&account_id).is_some() { return Err(denied()); }
+    let account_number = std::num::NonZeroU64::new(u64::try_from(row).map_err(|_| denied())?)
+        .ok_or_else(denied)?;
+    let digest: [u8; 32] = Sha256::digest(ticket.as_bytes()).into();
+
+    // Re-check under the session lock: a requeue or sign-out between validation
+    // and admission invalidates the old reservation. Lock order: tokens, claims.
+    let sessions = state.inner.tokens.lock().map_err(|_| denied())?;
+    let time = now();
+    if claimable(&sessions, ticket, time) != Some((account_id.as_str(), expiry)) {
+        return Err(denied());
+    }
+    let mut claims = state.inner.helios_claims.lock().map_err(|_| denied())?;
+    claims.retain(|_, deadline| *deadline > time);
+    if claims.contains_key(&digest) { return Err(denied()); }
+    let rac_verified = crate::rac::account_ready(&state.inner.rac_sessions, &account_id)
+        && !state.inner.db.as_ref().is_some_and(|db| crate::rac::public_play_blocked(db, &account_id));
+    let assigned = authority.admit_reserved_verified(account_number, observed_release, observed_cl, &account.username, rac_verified)?;
+    claims.insert(digest, expiry);
+    Ok(assigned)
+}
+
+fn player_for_match_ticket(state: &OgState, ticket: &str, winterfest: bool) -> Option<String> {
+    if !crate::gameserver::valid_match_ticket(ticket) {
+        return None;
+    }
+    let session = {
+        let sessions = state.inner.tokens.lock().ok()?;
+        if winterfest && ticket.starts_with("match-init-") {
+            let time = now();
+            sessions.values().find(|session| session.match_initialization.as_ref().is_some_and(|initialization| {
+                initialization.expires_at > time && initialization.token == ticket
+            })).cloned()
+        } else {
+            sessions.get(ticket).cloned()
+        }
+    }?;
+    if winterfest && session.matchmaking_build.as_ref().and_then(|build| build.release_major) != Some(28) {
+        return None;
+    }
+    if !session.player || state.ban_text(&session.account_id).is_some() {
+        return None;
+    }
+    // The session response advertises Solo when the bucket has no recognized playlist.
+    // Reserve the same effective playlist here so those players are counted in EU warmup.
+    if winterfest && ticket.starts_with("match-init-")
+        && session.matchmaking_build.as_ref()?.playlist
+            .unwrap_or(crate::match_family::PLAYLIST_DEFAULT_SOLO)
+            == crate::match_family::PLAYLIST_DEFAULT_SOLO
+        && std::env::var("RETRORA_EMBEDDED_OFFLINE").as_deref() != Ok("1")
+    {
+        let scope = session.matchmaking_build.as_ref()?.hosted_native_2801;
+        let slot = if scope { &state.inner.winterfest_native_solo } else { &state.inner.winterfest_solo };
+        let mut room = slot.lock().ok()?;
+        let still_queued = state.inner.tokens.lock().ok()?.values().any(|current| {
+            current.account_id == session.account_id
+                && current.match_initialization.as_ref().is_some_and(|init| init.token == ticket)
+        });
+        if !still_queued {
+            return None;
+        }
+        match WinterfestWarmup::reserve(&mut room, &session, now()) {
+            Ok((players, bots)) => println!("[match:28.01] EU Solo warmup reservations: {players} players, {bots} bots"),
+            Err(error) => {
+                println!("[match:28.01] EU Solo reservation failed: {error}");
+                return None;
+            }
+        }
+    }
+    Some(session.display)
+}
+
+fn remember_client_build(state: &OgState, request: &Request, session: &Session) {
+    let Some(db) = state.inner.db.as_ref() else { return };
+    let agent = request.headers().get(axum::http::header::USER_AGENT).and_then(|value| value.to_str().ok()).unwrap_or("");
+    let Some(version) = build_version_from_client(agent) else { return };
+    let Some(row) = parse_account_id(&session.account_id) else { return };
+    let Some(account) = crate::db::account_by_id(db, row).ok().flatten() else { return };
+    let current = crate::db::presence_for(db, &account.username).ok().flatten();
+    let fresh = current.as_ref().is_some_and(|player| {
+        player.build_version == version && crate::db::now().saturating_sub(player.last_seen) < 20
+    });
+    if fresh {
+        return;
+    }
+    let _ = crate::db::touch_presence(db, &account.username, "In Fortnite on Windows");
+    let _ = crate::db::note_presence_build(db, &account.username, &version);
+}
+
+fn require_session(state: &OgState, request: &Request) -> Result<Session, Response> {
     let Some(token) = bearer(request) else {
         return Err(problem(
             StatusCode::UNAUTHORIZED,
@@ -6170,7 +12214,8 @@ fn require_token(state: &OgState, request: &Request) -> Result<(), Response> {
         if let Some(text) = state.ban_text(&session.account_id) {
             return Err(problem(StatusCode::FORBIDDEN, "errors.com.epicgames.fortnite.player_banned_from_sub_game", &text));
         }
-        Ok(())
+        remember_client_build(state, request, &session);
+        Ok(session)
     } else {
         Err(problem(
             StatusCode::UNAUTHORIZED,
@@ -6200,6 +12245,26 @@ fn bearer(request: &Request) -> Option<String> {
         _ => raw,
     };
     (!token.is_empty()).then(|| token.to_string())
+}
+
+fn queued_matchmaking_build(sessions: &HashMap<String, Session>, token: &str, share_account: bool) -> Option<MatchmakingBuild> {
+    let session = sessions.get(token)?;
+    if let Some(build) = session.matchmaking_build.clone() {
+        return Some(build);
+    }
+    if !share_account {
+        return None;
+    }
+    sessions.values().find(|other| {
+        other.player && other.account_id == session.account_id && other.matchmaking_build.is_some()
+    }).and_then(|other| other.matchmaking_build.clone())
+}
+
+fn live_matchmaking_build(state: &OgState, account_id: &str) -> Option<MatchmakingBuild> {
+    let sessions = state.inner.tokens.lock().unwrap();
+    sessions.values().find(|session| {
+        session.player && session.account_id == account_id && session.matchmaking_build.is_some()
+    }).and_then(|session| session.matchmaking_build.clone())
 }
 
 /// A request body as a form map.
@@ -6354,6 +12419,23 @@ pub fn parse_iso_day(text: &str) -> Option<i64> {
     Some(era * 146_097 + doe - 719_468)
 }
 
+tokio::task_local! {
+    /// The session of the request being answered, from its bearer token (`with_caller`). Before it, `account_id`, `display` and the
+    /// V-Bucks were `current`, whoever signed in to the server last: on the shared online server another player's account lookups,
+    /// account record, profile name and chat answered with that player (the owner, 2026-11-05: their feedback came "from
+    /// hitboyxx23 instead of the users username").
+    static CALLER: Session;
+}
+
+/// Runs each request with its caller's session in `CALLER`. A request without a known token runs as before.
+async fn with_caller(State(state): State<OgState>, request: Request, next: axum::middleware::Next) -> Response {
+    let session = state.session_token(request.headers());
+    match session {
+        Some(session) => CALLER.scope(session, next.run(request)).await,
+        None => next.run(request).await,
+    }
+}
+
 /// The display name the client shows for the local account.
 pub fn display_name(state: &OgState) -> String {
     state.display()
@@ -6407,11 +12489,13 @@ pub fn router_for_with(state: OgState, service: Service, strict: bool) -> Router
             .route("/fortnite/api/game/v2/news", get(news_board))
             // The shop as well, because a client that resolved the catalogue to this port
             // asked for the catalogue, and answering it is better than refusing it.
-            .route("/api/storefront/v2/catalog", get(season_store)),
+            .route("/api/storefront/v2/catalog", get(season_store))
+            .route("/retrora/rac/session", post(rac_session))
+            .route("/retrora/rac/challenge", get(rac_challenge)),
         // The lightswitch service is the availability check, answered as a JSON array of
         // per-service entries. See `availability_entry` for why the entry has to grant
         // `PLAY` and not merely report `UP`.
-        Service::Lightswitch => router.route("/", get(availability_check)),
+        Service::Lightswitch => router.route("/", get(light_status)),
         // The Fortnite service is reached by the bare origin as well as by path, and a `POST`
         // there means two different things depending on the body.
         //
@@ -6431,11 +12515,15 @@ pub fn router_for_with(state: OgState, service: Service, strict: bool) -> Router
         // reported `LogFort:Warning: Failed to write settings file ClientSettings.Sav to cloud`,
         // which is the "problem with the server being busy" the settings screen shows.
         //
-        // The upload is accepted and acknowledged. Nothing reads it back, and nothing should:
-        // these are the player's own local settings, and a save that is refused is worse than a
-        // save that is accepted and ignored.
         Service::Fortnite => router
             .route("/", get(profile_document).put(save_settings))
+            .route("/content/api/pages/fortnite-game", get(content_pages))
+            .route("/content/api/pages/fortnite-game/", get(content_pages))
+            .route("/content/api/pages/fortnite-game/{document}", get(content_page_document))
+            .route("/content/api/pages/fortnite-gamefortnite-game/", get(content_pages))
+            .route("/content/api/pages/fortnite-gamefortnite-game/{document}", get(content_page_document))
+            .route("/content/api/pages/fortnite-game/dynamicbackgrounds", get(content_backgrounds))
+            .route("/content/api/pages/fortnite-gamefortnite-game/dynamicbackgrounds", get(content_backgrounds))
             // The news board on the game service as well, because that is the service whose
             // config the client reads the news out of.
             .route("/api/game/v2/news", get(news_board))
@@ -6453,6 +12541,8 @@ pub fn router_for_with(state: OgState, service: Service, strict: bool) -> Router
             // asking, and the platform is the launcher's rather than the caller's.
             .route("/api/game/v2/chat/{id}/recommendGeneralChatRooms/{subgame}/{platform}", get(chat_rooms).post(chat_rooms))
             .route("/fortnite/api/game/v2/chat/{id}/recommendGeneralChatRooms/{subgame}/{platform}", get(chat_rooms).post(chat_rooms))
+            .route("/api/game/v2/chat/{id}/reserveGeneralChatRooms/{subgame}/{platform}", get(chat_rooms).post(chat_rooms))
+            .route("/fortnite/api/game/v2/chat/{id}/reserveGeneralChatRooms/{subgame}/{platform}", get(chat_rooms).post(chat_rooms))
             .route("/fortnite/api/feedback/{kind}", post(game_feedback).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)))
             .route("/api/feedback/{kind}", post(game_feedback).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)))
             .route("/fortnite/api/game/v2/leaderboards/cohort/{id}", get(leaderboard_cohort))
@@ -6493,6 +12583,12 @@ pub fn router_for_with(state: OgState, service: Service, strict: bool) -> Router
         // error the player can see.
         Service::Content => router
             .route("/content/api/pages/fortnite-game", get(content_pages))
+            .route("/content/api/pages/fortnite-game/", get(content_pages))
+            .route("/content/api/pages/fortnite-game/{document}", get(content_page_document))
+            .route("/content/api/pages/fortnite-gamefortnite-game/", get(content_pages))
+            .route("/content/api/pages/fortnite-gamefortnite-game/{document}", get(content_page_document))
+            .route("/content/api/pages/fortnite-game/dynamicbackgrounds", get(content_backgrounds))
+            .route("/content/api/pages/fortnite-gamefortnite-game/dynamicbackgrounds", get(content_backgrounds))
             .route("/content/images/{name}", get(content_image))
             .route("/retrora/purchase", get(purchase_page))
             .route("/retrora/jslog", get(purchase_js_log))
@@ -6555,7 +12651,18 @@ pub fn router_for_with(state: OgState, service: Service, strict: bool) -> Router
     // Every route, real and bare-origin together, with a marker for "nothing matched". It has no
     // fallback of its own because the caller decides what an unmatched path means, and that takes
     // more than one attempt: see `dispatch`.
-    let core: Router = router.fallback(no_route).with_state(state);
+    if service == Service::Fortnite {
+        // Off by default. This is an operator-owned promotion setting, not a client price.
+        let enabled = std::env::var("RETRORA_2801_FREE_PACK_CAMPAIGN").as_deref() == Ok(FREE_2801_OFFER);
+        router = router.merge(free_pack_routes(enabled))
+            .route("/retrora/2801/matchmaking/status", get(native_2801_shared_status))
+            .route("/retrora/2801/helios/join", post(native_2801_helios_join))
+            .route("/retrora/2801/helios/pose", post(native_2801_helios_pose))
+            .route("/retrora/2801/helios/leave", post(native_2801_helios_leave))
+            .route("/retrora/rac/session", post(rac_session))
+            .route("/retrora/rac/challenge", get(rac_challenge));
+    }
+    let core: Router = router.fallback(no_route).layer(axum::middleware::from_fn_with_state(state.clone(), with_caller)).with_state(state);
 
     Router::new()
         .fallback(move |request: Request| {
@@ -6662,6 +12769,16 @@ fn with_path(uri: &Uri, path: &str) -> Option<Uri> {
     Uri::from_parts(parts).ok()
 }
 
+fn without_port_segment(uri: &Uri) -> Option<Uri> {
+    let rest = uri.path().strip_prefix("/:")?;
+    let end = rest.find('/').unwrap_or(rest.len());
+    if end == 0 || !rest[..end].bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let tail = &rest[end..];
+    with_path(uri, if tail.is_empty() { "/" } else { tail })
+}
+
 /// A fresh request for another attempt at the same call.
 ///
 /// The body has been read once and is held as bytes, so it can be sent again. Everything else
@@ -6706,6 +12823,7 @@ async fn dispatch(service: Service, strict: bool, core: Router, request: Request
     let body = axum::body::to_bytes(body, 8 << 20).await.unwrap_or_default();
 
     let uri = collapse_slashes(&parts.uri).unwrap_or_else(|| parts.uri.clone());
+    let uri = without_port_segment(&uri).unwrap_or(uri);
 
     let first = send_to(&core, &parts, &body, &uri).await;
     if !is_no_route(&first) {
@@ -6897,7 +13015,14 @@ fn entitlement(namespace: &str, id: &str) -> Value {
 /// A JSON array of per-service entries. An earlier attempt answered the bare word `UP`,
 /// which the client rejected as `Invalid response payload=UP`; the array shape is what
 /// made it parse the reply instead.
-async fn availability_check() -> Response {
+fn availability_list(down: Option<&str>) -> Response {
+    match down {
+        None => availability_list_up(),
+        Some(text) => Json(json!([availability_entry_with("Fortnite", Some(text)), availability_entry_with("Game", Some(text))])).into_response(),
+    }
+}
+
+fn availability_list_up() -> Response {
     // A list, not a document.
     //
     // The two shapes are told apart by the client's own two errors. Sending an object
@@ -6962,6 +13087,16 @@ async fn availability_check() -> Response {
 ///
 /// Nothing is null: the client rejects a null where a string or list is expected, and
 /// reported it as `Json Value of type 'Null' used as a 'Array'`.
+/// [`availability_entry`], DOWN with `message` during maintenance.
+fn availability_entry_with(service: &str, down: Option<&str>) -> Value {
+    let mut entry = availability_entry(service);
+    if let Some(text) = down {
+        entry["status"] = json!("DOWN");
+        entry["message"] = json!(text);
+    }
+    entry
+}
+
 fn availability_entry(service: &str) -> Value {
     // Exactly the fields the client's own parser reads, in its name table, for the
     // availability response: `serviceInstanceId`, `message`, `banned`, `status` and
@@ -7021,8 +13156,202 @@ pub fn hosts_entries() -> Vec<&'static str> {
 }
 
 #[cfg(test)]
+mod calendar_event_tests {
+    use super::*;
+    use axum::body::Body;
+    use tower::ServiceExt;
+
+    /// 28.01's gift schedule names this flag as its `CalendarEventTag`; no other season announces one.
+    #[test]
+    fn winterfest_2023_is_on_the_calendar_only_for_season_28() {
+        let events = calendar_active_events(28, "2026-12-19T00:00:00.000Z", "2027-12-20T00:00:00.000Z");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["eventType"], "EventFlag.Event_S28_Winterfest");
+        assert_eq!(events[0]["activeSince"], "2026-12-19T00:00:00.000Z");
+        assert_eq!(events[0]["activeUntil"], "2027-12-20T00:00:00.000Z");
+        assert!(calendar_active_events(1, "a", "b").is_empty(), "1.8.1 gets no events");
+        assert!(calendar_active_events(12, "a", "b").is_empty(), "nor does Chapter 2");
+    }
+
+    #[tokio::test]
+    async fn a_free_shop_pack_shows_the_retrora_receipt_and_credits_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = std::sync::Arc::new(std::sync::Mutex::new(crate::db::open(&directory.path().join("vbucks.db")).unwrap()));
+        let player = crate::db::create_account(&db, "PackBuyer", "test-hash", false).unwrap();
+        let state = OgState::with_accounts(db.clone());
+        let token = "pack-buyer-token";
+        let account_id = render_account_id(player.id);
+        state.inner.tokens.lock().unwrap().insert(
+            token.into(),
+            Session { account_id: account_id.clone(), display: "PackBuyer".into(), vbucks: 1_000, ..Session::default() },
+        );
+        let mut settings = crate::player_settings::PlayerSettings::default();
+        settings.vbucks = "shop".into();
+        crate::player_settings::save(&db, player.id, &settings).unwrap();
+        let app = router_for(state.clone(), Service::Fortnite);
+        let ua = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26300.1.256.64bit";
+        let authed = |method: &str, uri: &str, body: Body| {
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("user-agent", ua)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(body)
+                .unwrap()
+        };
+        let core_uri = format!("/fortnite/api/game/v2/profile/{account_id}/client/QueryProfile?profileId=common_core&rvn=-1");
+        let before = app.clone().oneshot(authed("POST", &core_uri, Body::from("{}"))).await.unwrap();
+        let before: Value = serde_json::from_slice(&axum::body::to_bytes(before.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let start = before["profileChanges"][0]["profile"]["items"]["Currency:MtxPurchased"]["quantity"].as_i64().unwrap_or(0);
+        let begin = app.clone().oneshot(authed("POST", "/retrora/2801/vbucks/begin", Body::from(r#"{"pack":2800}"#))).await.unwrap();
+        assert_eq!(begin.status(), StatusCode::OK);
+        let issued = app.clone().oneshot(authed("POST", "/payment/v1/purchaseToken", Body::empty())).await.unwrap();
+        assert_eq!(issued.status(), StatusCode::OK);
+        let issued: Value = serde_json::from_slice(&axum::body::to_bytes(issued.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let token = issued["purchaseToken"].as_str().unwrap();
+        assert!(token.starts_with("rtr-"));
+        let page = app.clone().oneshot(Request::builder().uri(format!("/payment/v1/purchase?purchaseToken={token}")).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(page.status(), StatusCode::OK);
+        let loading = String::from_utf8(axum::body::to_bytes(page.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
+        assert!(loading.contains("background:#000"));
+        assert!(loading.contains("You received 2800 V-Bucks"));
+        assert!(loading.contains("No charge. Retrora receipt."));
+        assert!(loading.contains("\"TransactionState\":\"Purchased\""));
+        assert!(loading.contains("deliver();setTimeout(deliver,200)"));
+        let confirm = app.clone().oneshot(Request::builder().method("POST").uri(format!("/payment/v1/confirm?purchaseToken={token}")).body(Body::empty()).unwrap()).await.unwrap();
+        let receipt = String::from_utf8(axum::body::to_bytes(confirm.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
+        assert!(receipt.contains("background:#000"));
+        assert!(receipt.contains("You received 2800 V-Bucks"));
+        assert!(receipt.contains("No charge. Retrora receipt."));
+        let held = app.clone().oneshot(authed("POST", &core_uri, Body::from("{}"))).await.unwrap();
+        let held: Value = serde_json::from_slice(&axum::body::to_bytes(held.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(held["profileChanges"][0]["profile"]["items"]["Currency:MtxPurchased"]["quantity"].as_i64().unwrap_or(0), start);
+        let redeem_uri = format!("/fortnite/api/game/v2/profile/{account_id}/client/RedeemRealMoneyPurchases?profileId=common_core&rvn=-1");
+        let redeem = app.clone().oneshot(authed("POST", &redeem_uri, Body::from("{}"))).await.unwrap();
+        assert_eq!(redeem.status(), StatusCode::OK);
+        let redeem: Value = serde_json::from_slice(&axum::body::to_bytes(redeem.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(redeem["profileChanges"][0]["changeType"], "itemQuantityChanged");
+        assert_eq!(redeem["profileChanges"][0]["itemId"], "Currency:MtxPurchased");
+        let credited = redeem["profileChanges"][0]["quantity"].as_i64().unwrap();
+        assert_eq!(credited, start + 2_800);
+        let core = app.clone().oneshot(authed("POST", &core_uri, Body::from("{}"))).await.unwrap();
+        let core: Value = serde_json::from_slice(&axum::body::to_bytes(core.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(core["profileChanges"][0]["profile"]["items"]["Currency:MtxPurchased"]["quantity"].as_i64(), Some(credited));
+        let again = app.clone().oneshot(Request::builder().method("POST").uri("/payment/v1/confirm").body(Body::empty()).unwrap()).await.unwrap();
+        let again = String::from_utf8(axum::body::to_bytes(again.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
+        assert!(again.contains("No charge. Retrora receipt."));
+        let repeat = app.clone().oneshot(authed("POST", &redeem_uri, Body::from("{}"))).await.unwrap();
+        let repeat: Value = serde_json::from_slice(&axum::body::to_bytes(repeat.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let core_again = app.clone().oneshot(authed("POST", &core_uri, Body::from("{}"))).await.unwrap();
+        let core_again: Value = serde_json::from_slice(&axum::body::to_bytes(core_again.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(core_again["profileChanges"][0]["profile"]["items"]["Currency:MtxPurchased"]["quantity"].as_i64(), Some(credited));
+        assert_eq!(repeat["profileChanges"][0]["quantity"].as_i64(), Some(credited));
+
+        settings.vbucks = "infinite".into();
+        crate::player_settings::save(&db, player.id, &settings).unwrap();
+        let catalog = app.clone().oneshot(authed("GET", "/fortnite/api/storefront/v2/catalog", Body::empty())).await.unwrap();
+        let catalog: Value = serde_json::from_slice(&axum::body::to_bytes(catalog.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let packs = catalog["storefronts"].as_array().unwrap().iter().find(|front| front["name"] == "CurrencyStorefront").unwrap();
+        assert_eq!(packs["catalogEntries"].as_array().unwrap().len(), 0);
+        let refused = app.clone().oneshot(authed("POST", "/retrora/2801/vbucks/begin", Body::from(r#"{"pack":1000}"#))).await.unwrap();
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn a_28_01_user_agent_puts_winterfest_on_the_calendar() {
+        let app = router_for(OgState::new(), Service::Fortnite);
+        let ua = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26300.1.256.64bit";
+        let req = Request::builder()
+            .method("GET")
+            .uri("/fortnite/api/calendar/v1/timeline")
+            .header("user-agent", ua)
+            .body(Body::empty())
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        let calendar = &body["channels"]["client-events"]["states"][0];
+        assert_eq!(calendar["state"]["seasonNumber"], 28);
+        assert_eq!(calendar["state"]["seasonTemplateId"], "AthenaSeason:athenaseason28");
+        let events = calendar["activeEvents"].as_array().unwrap();
+        assert!(
+            events.iter().any(|e| e["eventType"] == "EventFlag.Event_S28_Winterfest"),
+            "28.01 UA must announce Winterfest without relying on active-build.txt: {body}"
+        );
+        let winterfest = events.iter().find(|event| event["eventType"] == "EventFlag.Event_S28_Winterfest").unwrap();
+        let start = parse_iso_day(winterfest["activeSince"].as_str().unwrap()).unwrap();
+        let end = parse_iso_day(winterfest["activeUntil"].as_str().unwrap()).unwrap();
+        assert_eq!(end - start, 19);
+    }
+
+    #[tokio::test]
+    async fn a_28_01_present_open_through_http_claims_the_gift() {
+        let app = router_for(OgState::new(), Service::Fortnite);
+        let ua = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26300.1.256.64bit";
+        let token_req = Request::builder()
+            .method("POST")
+            .uri("/account/api/oauth/token?grant_type=password&username=Player&password=pw")
+            .header("user-agent", ua)
+            .body(Body::empty())
+            .unwrap();
+        let token_res = app.clone().oneshot(token_req).await.unwrap();
+        let token_bytes = axum::body::to_bytes(token_res.into_body(), 1 << 20).await.unwrap();
+        let token: Value = serde_json::from_slice(&token_bytes).unwrap();
+        let access = token["access_token"].as_str().unwrap();
+        let account = token["account_id"].as_str().unwrap();
+        let query = Request::builder()
+            .method("POST")
+            .uri(format!("/fortnite/api/game/v2/profile/{account}/client/QueryProfile?profileId=athena&rvn=-1"))
+            .header("authorization", format!("Bearer {access}"))
+            .header("content-type", "application/json")
+            .header("user-agent", ua)
+            .body(Body::from("{}"))
+            .unwrap();
+        let _ = app.clone().oneshot(query).await.unwrap();
+        let open = Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/fortnite/api/game/v2/profile/{account}/client/UpdateQuestClientObjectives?profileId=athena&rvn=-1"
+            ))
+            .header("authorization", format!("Bearer {access}"))
+            .header("content-type", "application/json")
+            .header("user-agent", ua)
+            .body(Body::from(
+                r#"{"advance":[{"statName":"Quest_S28_Winterfest_DailyGift_Q01_obj0","count":1}]}"#,
+            ))
+            .unwrap();
+        let open_res = app.oneshot(open).await.unwrap();
+        assert_eq!(open_res.status(), StatusCode::OK);
+        let open_bytes = axum::body::to_bytes(open_res.into_body(), 1 << 20).await.unwrap();
+        let body: Value = serde_json::from_slice(&open_bytes).unwrap();
+        let items = &body["profileChanges"][0]["profile"]["items"];
+        assert_eq!(
+            items["quest_s28_winterfest_dailygift_q01"]["attributes"]["quest_state"],
+            "Claimed",
+            "HTTP present-open must claim the gift: {body}"
+        );
+        assert!(
+            items.get("AthenaBackpack:Backpack_WinterGift").is_some(),
+            "day 1 gift missing from locker: {body}"
+        );
+        // A banner record in `athena` has no client instance there: the 28.01 client logs `IsSlotDataValid - Found MCP item
+        // but could not find MCP item instance for HomebaseBannerIcon:StandardBanner20` and resets the banner slot.
+        let banners: Vec<&str> = items
+            .as_object()
+            .unwrap()
+            .values()
+            .filter_map(|i| i["templateId"].as_str())
+            .filter(|template| template.starts_with("HomebaseBanner"))
+            .collect();
+        assert!(banners.is_empty(), "28.01 athena must not hold banner items: {banners:?}");
+    }
+}
+
+#[cfg(test)]
 mod build_id_tests {
-    use super::build_from_user_agent;
+    use super::{build_from_user_agent, build_version_from_client};
 
     /// The real header a 1.8.1 client sent on the rejoin search.
     #[test]
@@ -7032,6 +13361,18 @@ mod build_id_tests {
             build_from_user_agent(Some(agent)).as_deref(),
             Some("++Fortnite+Release-Cert-CL-3729133")
         );
+    }
+
+    #[test]
+    fn presence_build_names_28_01_and_1_8_1_apart() {
+        let modern = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26300.1.256.64bit";
+        let classic = "game=Fortnite, engine=UE4, build=++Fortnite+Release-Cert-CL-3729133";
+        let status = r#"{"Properties":{"party.joininfodata.286331153_j":{"buildId":"1:3:++Fortnite+Release-28.01-CL-30313795"}}}"#;
+        assert_eq!(build_version_from_client(modern).as_deref(), Some("28.01"));
+        assert_eq!(build_version_from_client(classic).as_deref(), Some("1.8.1"));
+        assert_eq!(build_version_from_client(status).as_deref(), Some("28.01"));
+        assert_eq!(build_version_from_client("in lobby"), None);
+        assert_eq!(build_version_from_client("Fortnite/++Fortnite+Release-3"), Some("3".to_string()));
     }
 
     /// The value has to match what the client compares against, so it is echoed exactly and not
@@ -7066,9 +13407,959 @@ mod build_id_tests {
 #[cfg(test)]
 mod region_tests {
     use super::*;
+    use axum::body::Body;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn interleaved_tickets_keep_their_builds_and_winterfest_playlists() {
+        let inner = Inner {
+            winterfest_endpoint: Some(crate::match_family::WinterfestEndpoint {
+                game: "192.0.2.30:27777".parse().unwrap(),
+                beacon_port: 25009,
+            }),
+            ..Inner::default()
+        };
+        let clients = [
+            ("season-one-token", "Fortnite/++Fortnite+Release-1.8.1-CL-3729133", "858118782", 7777, "2", "Playlist_DefaultSolo"),
+            ("winterfest-zero", "Fortnite/++Fortnite+Release-28.01-CL-30313795", "987654321", 27777, "playlist_nobuildbr_duo", "Playlist_NoBuildBR_Duo"),
+            ("winterfest-build", "Fortnite/++Fortnite+Release-28.01-CL-30313795", "987654321", 27777, "Playlist_DefaultSquad", "Playlist_DefaultSquad"),
+        ];
+        for (token, _, _, _, _, _) in clients {
+            inner.tokens.lock().unwrap().insert(token.into(), Session::default());
+        }
+        let app = router_for(OgState { inner: Arc::new(inner), early: false }, Service::Fortnite);
+        for (token, agent, build_id, _, mnemonic, _) in clients {
+            let request = Request::builder()
+                .uri(format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/SessionIsolationTest?bucketId={build_id}%3A0%3AEU%3A{mnemonic}"))
+                .header("authorization", format!("Bearer {token}"))
+                .header("user-agent", agent)
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(app.clone().oneshot(request).await.unwrap().status(), StatusCode::OK);
+        }
+        for (token, _, build_id, port, _, playlist) in clients {
+            let request = Request::builder()
+                .uri("/fortnite/api/matchmaking/session/test-session")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let raw = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+            let body: Value = serde_json::from_slice(&raw).unwrap();
+            assert_eq!(body["buildUniqueId"], build_id);
+            assert_eq!(body["serverPort"], port);
+            assert_eq!(body["attributes"]["PLAYLISTNAME_s"], playlist);
+        }
+    }
+
+    #[test]
+    fn only_exact_native_2801_shared_intent_is_recognized() {
+        let native = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0";
+        assert!(windows_2801_shared_required(Some(native), Some("shared-required")));
+        for agent in [None, Some("Fortnite"), Some("Fortnite/++Fortnite+Release-28.10-CL-30313795 Windows/10.0"),
+                      Some("Fortnite/++Fortnite+Release-1.8.1-CL-3729133 Windows/10.0"),
+                      Some("Fortnite/++Fortnite+Release-28.01-CL-30313795 Linux/1")] {
+            assert!(!windows_2801_shared_required(agent, Some("shared-required")));
+        }
+        for mode in [None, Some("local"), Some("unknown")] {
+            assert!(!windows_2801_shared_required(Some(native), mode));
+        }
+    }
+
+    #[tokio::test]
+    async fn native_2801_ticket_does_not_replace_requested_mode_with_solo() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("playlist-ticket.db")).unwrap()));
+        let player = crate::db::create_account(&db, "PlaylistFixture", "test-hash", false).unwrap();
+        let account = render_account_id(player.id);
+        let state = OgState::with_accounts(db);
+        state.inner.tokens.lock().unwrap().insert("playlist-fixture".into(), Session {
+            account_id: account.clone(), ..Session::default()
+        });
+        let app = router_for(state.clone(), Service::Fortnite);
+        let queue = |list: &str| Request::builder()
+            .uri(format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{account}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}:1:EU:{list}"))
+            .header("authorization", "Bearer playlist-fixture")
+            .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0")
+            .body(Body::empty()).unwrap();
+        let supported = app.clone().oneshot(queue("Playlist_NoBuildBR_Duo")).await.unwrap();
+        assert_eq!(supported.status(), StatusCode::OK);
+        let rejected = app.oneshot(queue("Playlist_UnavailableFixture")).await.unwrap();
+        assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(rejected.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(body["errorCode"], "errors.com.epicgames.fortnite.matchmaking.playlist_unavailable");
+        assert!(body.get("serviceUrl").is_none());
+        let sessions = state.inner.tokens.lock().unwrap();
+        assert_eq!(sessions["playlist-fixture"].matchmaking_build.as_ref().unwrap().playlist, Some("Playlist_NoBuildBR_Duo"));
+    }
+
+    #[tokio::test]
+    async fn native_2801_token_refresh_keeps_the_matchmaking_ticket() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("refresh-ticket.db")).unwrap()));
+        let hash = crate::auth::hash_password("password123").unwrap();
+        let player = crate::db::create_account(&db, "RefreshTicket", &hash, false).unwrap();
+        let account = render_account_id(player.id);
+        let state = OgState::with_accounts(db);
+        let app = router(state.clone());
+        let signed_response = app.clone().oneshot(Request::builder().method("POST")
+            .uri("/account/api/oauth/token?grant_type=password&username=RefreshTicket&password=password123")
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(signed_response.status(), StatusCode::OK);
+        let signed: Value = serde_json::from_slice(&axum::body::to_bytes(signed_response.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let access = signed["access_token"].as_str().unwrap().to_string();
+        let refresh = signed["refresh_token"].as_str().unwrap().to_string();
+        let native = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0";
+        let queue = format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{account}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}:1:EU:playlist_nobuildbr_duo");
+        let ticket = app.clone().oneshot(Request::builder()
+            .uri(&queue)
+            .header("authorization", format!("Bearer {access}"))
+            .header("user-agent", native)
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(ticket.status(), StatusCode::OK);
+        let renewed_response = app.clone().oneshot(Request::builder().method("POST")
+            .uri(format!("/account/api/oauth/token?grant_type=refresh_token&refresh_token={refresh}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(renewed_response.status(), StatusCode::OK);
+        let renewed: Value = serde_json::from_slice(&axum::body::to_bytes(renewed_response.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let next = renewed["access_token"].as_str().unwrap();
+        assert_ne!(next, access);
+        assert!(state.inner.tokens.lock().unwrap().get(next).unwrap().matchmaking_build.is_some());
+        let initialize = format!("/fortnite/api/gamesession/v2/account/{account}/token/{SESSION_ID}?sessionKey={MATCH_SESSION_KEY}");
+        let issued = app.clone().oneshot(Request::builder().method("POST").uri(&initialize)
+            .header("authorization", format!("Bearer {next}"))
+            .header("user-agent", native)
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(issued.status(), StatusCode::OK);
+        let join = format!("/fortnite/api/matchmaking/session/{SESSION_ID}/join?accountId={account}&sessionKey={MATCH_SESSION_KEY}");
+        let joined = app.oneshot(Request::builder().method("POST").uri(&join)
+            .header("authorization", format!("Bearer {next}"))
+            .header("user-agent", native)
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(joined.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn native_2801_preflight_reports_configuration_without_advertising_play() {
+        let pair = crate::match_family::WinterfestEndpoint {
+            game: "192.0.2.30:27777".parse().unwrap(), beacon_port: 25009,
+        };
+        for endpoint in [None, Some(pair)] {
+            let state = OgState { inner: Arc::new(Inner { winterfest_endpoint: endpoint, ..Inner::default() }), early: false };
+            let app = router_for(state.clone(), Service::Fortnite);
+            let req = |agent: &str| Request::builder().uri("/retrora/2801/matchmaking/status")
+                .header("user-agent", agent).body(Body::empty()).unwrap();
+            let response = app.clone().oneshot(req("Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0")).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()["cache-control"], "no-store");
+            let raw = axum::body::to_bytes(response.into_body(), 65536).await.unwrap();
+            let status: Value = serde_json::from_slice(&raw).unwrap();
+            assert_eq!(status["endpointConfigured"], endpoint.is_some());
+            assert_eq!(status["sharedMatchReady"], false);
+            assert_eq!(status["reason"], if endpoint.is_some() { "gameplay_authority_unverified" } else { "game_and_beacon_endpoint_missing" });
+            for key in ["gameAddress", "serverAddress", "serverPort", "beaconPort", "serviceUrl", "ticketPayload"] {
+                assert!(status.get(key).is_none());
+            }
+            let legacy = app.oneshot(req("Fortnite/++Fortnite+Release-1.8.1-CL-3729133 Windows/10.0")).await.unwrap();
+            assert_eq!(legacy.status(), StatusCode::NOT_FOUND);
+            assert!(state.inner.tokens.lock().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn native_2801_helios_overlay_syncs_two_signed_in_players() {
+        let _gate = crate::native_2801_room::lock_for_test();
+        crate::native_2801_room::reset_for_test();
+        let inner = Arc::new(Inner::default());
+        inner.tokens.lock().unwrap().insert("helios-a".into(), Session { account_id: "acct-route-a".into(), display: "Alpha".into(), ..Session::default() });
+        inner.tokens.lock().unwrap().insert("helios-b".into(), Session { account_id: "acct-route-b".into(), display: "Bravo".into(), ..Session::default() });
+        let app = router_for(OgState { inner, early: false }, Service::Fortnite);
+        let join = |token: &'static str| {
+            Request::builder()
+                .method("POST")
+                .uri("/retrora/2801/helios/join")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        let first = app.clone().oneshot(join("helios-a")).await.unwrap();
+        assert_eq!(first.status(), StatusCode::OK);
+        let second = app.clone().oneshot(join("helios-b")).await.unwrap();
+        assert_eq!(second.status(), StatusCode::OK);
+        let pose = |token: &'static str, body: &'static str| {
+            Request::builder()
+                .method("POST")
+                .uri("/retrora/2801/helios/pose")
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let posed = app.clone().oneshot(pose("helios-a", r#"{"x":115500.0,"y":-9000.0,"z":2250.0,"yaw":45.0}"#)).await.unwrap();
+        assert_eq!(posed.status(), StatusCode::OK);
+        let seen = app.oneshot(pose("helios-b", r#"{"x":115520.0,"y":-9010.0,"z":2250.0,"yaw":90.0}"#)).await.unwrap();
+        assert_eq!(seen.status(), StatusCode::OK);
+        let raw = axum::body::to_bytes(seen.into_body(), 64 * 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(body["others"][0]["name"], "Alpha");
+        assert!((body["others"][0]["x"].as_f64().unwrap() - 115500.0).abs() < 1.0);
+        crate::native_2801_room::reset_for_test();
+    }
+
+    #[tokio::test]
+    async fn public_matchmaking_requires_a_live_rac_ticket() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("rac-admit.db")).unwrap()));
+        let player = crate::db::create_account(&db, "RacFixture", "test-hash", false).unwrap();
+        let account_id = render_account_id(player.id);
+        let mut state = OgState::with_accounts(db);
+        {
+            let inner = Arc::get_mut(&mut state.inner).unwrap();
+            inner.rac_enforce = true;
+            inner.rac_key = Some(crate::rac::TEST_TICKET_KEY.to_vec());
+        }
+        state.inner.tokens.lock().unwrap().insert("rac-fixture".into(), Session {
+            account_id: account_id.clone(),
+            ..Session::default()
+        });
+        let game = router_for(state.clone(), Service::Fortnite);
+        let ticket_uri = format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{account_id}?bucketId=29883529%3A1%3AEU%3Aplaylist_defaultsolo");
+        let denied = game.clone().oneshot(Request::builder().uri(&ticket_uri).header("authorization", "Bearer rac-fixture").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        let challenge = game.clone().oneshot(Request::builder().uri("/retrora/rac/challenge").header("authorization", "Bearer rac-fixture").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(challenge.status(), StatusCode::OK);
+        let challenge_body = axum::body::to_bytes(challenge.into_body(), 4 << 20).await.unwrap();
+        let nonce = serde_json::from_slice::<serde_json::Value>(&challenge_body).unwrap()["nonce"].as_str().unwrap().to_string();
+        let rac = retrora_rac::issue_ticket(crate::rac::TEST_TICKET_KEY, 11, retrora_rac::now_secs(), &nonce);
+        let bound = game.clone().oneshot(Request::builder().method("POST").uri("/retrora/rac/session").header("authorization", "Bearer rac-fixture").header("content-type", "application/json").body(Body::from(format!("{{\"ticket\":\"{}\"}}", rac.encode()))).unwrap()).await.unwrap();
+        assert_eq!(bound.status(), StatusCode::OK);
+        let allowed = game.oneshot(Request::builder().uri(&ticket_uri).header("authorization", "Bearer rac-fixture").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(allowed.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn native_2801_shared_required_ticket_fails_closed_before_queue_state_changes() {
+        let endpoint = crate::match_family::WinterfestEndpoint {
+            game: "192.0.2.30:27777".parse().unwrap(),
+            beacon_port: 25009,
+        };
+        for configured in [None, Some(endpoint)] {
+            let inner = Arc::new(Inner { winterfest_endpoint: configured, ..Inner::default() });
+            inner.tokens.lock().unwrap().insert("shared-mode-fixture".into(), Session::default());
+            let app = router_for(OgState { inner: inner.clone(), early: false }, Service::Fortnite);
+            let request = Request::builder()
+                .uri("/fortnite/api/game/v2/matchmakingservice/ticket/player/SharedModeQa?bucketId=29883529:1:EU:playlist_defaultsolo")
+                .header("authorization", "Bearer shared-mode-fixture")
+                .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0")
+                .header("x-retrora-match-mode", "shared-required")
+                .body(Body::empty()).unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(response.headers()["x-retrora-match-readiness"].to_str().unwrap(), "unavailable");
+            assert_eq!(response.headers()["cache-control"], "no-store");
+            let raw = axum::body::to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+            let body: Value = serde_json::from_slice(&raw).unwrap();
+            assert_eq!(body["errorCode"], "errors.com.epicgames.fortnite.matchmaking.winterfest_shared_unavailable");
+            assert!(body.get("serviceUrl").is_none());
+            let sessions = inner.tokens.lock().unwrap();
+            assert!(sessions["shared-mode-fixture"].matchmaking_build.is_none());
+            assert!(sessions["shared-mode-fixture"].match_initialization.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn native_2801_shared_handoff_never_returns_destination_or_init_token() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("shared-handoff.db")).unwrap()));
+        let player = crate::db::create_account(&db, "SharedHandoffFixture", "test-hash", false).unwrap();
+        let account = render_account_id(player.id);
+        let mut state = OgState::with_accounts(db);
+        Arc::get_mut(&mut state.inner).unwrap().winterfest_endpoint = Some(crate::match_family::WinterfestEndpoint {
+            game: "192.0.2.30:27777".parse().unwrap(),
+            beacon_port: 25009,
+        });
+        state.inner.tokens.lock().unwrap().insert("shared-handoff-fixture".into(), Session {
+            account_id: account.clone(), ..Session::default()
+        });
+        let app = router_for(state.clone(), Service::Fortnite);
+        let request = |method: &str, uri: &str, strict: bool| {
+            let mut b = Request::builder().method(method).uri(uri)
+                .header("authorization", "Bearer shared-handoff-fixture")
+                .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0");
+            if strict { b = b.header("x-retrora-match-mode", "shared-required"); }
+            b.body(Body::empty()).unwrap()
+        };
+        let queue = format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{account}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}:1:EU:playlist_nobuildbr_duo");
+        assert_eq!(app.clone().oneshot(request("GET", &queue, false)).await.unwrap().status(), StatusCode::OK);
+        let lookup = format!("/fortnite/api/matchmaking/session/{SESSION_ID}");
+        let join = format!("{lookup}/join");
+        let init = format!("/fortnite/api/gamesession/v2/account/{account}/token/{SESSION_ID}?sessionKey={MATCH_SESSION_KEY}");
+        let key = format!("/fortnite/api/game/v2/matchmaking/account/{account}/session/{SESSION_ID}");
+        for (method, uri) in [("GET", lookup.as_str()), ("POST", join.as_str()), ("GET", key.as_str()), ("GET", init.as_str()), ("POST", init.as_str())] {
+            let r = app.clone().oneshot(request(method, uri, true)).await.unwrap();
+            assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(r.headers()["x-retrora-match-readiness"], "unavailable");
+            assert_eq!(r.headers()["cache-control"], "no-store");
+            let body: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 65536).await.unwrap()).unwrap();
+            assert_eq!(body["errorCode"], "errors.com.epicgames.fortnite.matchmaking.winterfest_shared_unavailable");
+            for key in ["key", "token", "state", "serviceUrl", "serverAddress", "serverPort", "sessionId", "sessionKey", "ticketPayload"] {
+                assert!(body.get(key).is_none(), "strict handoff included {key}");
+            }
+        }
+        {
+            let sessions = state.inner.tokens.lock().unwrap();
+            let player = &sessions["shared-handoff-fixture"];
+            assert!(player.match_initialization.is_none());
+            assert_eq!(player.matchmaking_build.as_ref().unwrap().playlist, Some("Playlist_NoBuildBR_Duo"));
+        }
+        let ordinary = app.oneshot(request("GET", &lookup, false)).await.unwrap();
+        assert_eq!(ordinary.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(ordinary.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(body["attributes"]["PLAYLISTNAME_s"], "Playlist_NoBuildBR_Duo");
+    }
+
+    #[tokio::test]
+    async fn shared_2801_header_does_not_filter_legacy_session() {
+        let endpoint = crate::match_family::WinterfestEndpoint {
+            game: "192.0.2.30:27777".parse().unwrap(), beacon_port: 25009,
+        };
+        let inner = Arc::new(Inner { winterfest_endpoint: Some(endpoint), ..Inner::default() });
+        inner.tokens.lock().unwrap().insert("legacy-shared-header".into(), Session::default());
+        let app = router_for(OgState { inner, early: false }, Service::Fortnite);
+        let request = Request::builder().uri(format!("/fortnite/api/matchmaking/session/{SESSION_ID}"))
+            .header("authorization", "Bearer legacy-shared-header")
+            .header("user-agent", "Fortnite/++Fortnite+Release-1.8.1-CL-3729133 Windows/10.0")
+            .header("x-retrora-match-mode", "shared-required")
+            .body(Body::empty()).unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(body["serverPort"], 7777);
+        assert_eq!(body["attributes"]["PLAYLISTNAME_s"], "Playlist_DefaultSolo");
+    }
+
+    #[test]
+    fn winterfest_ticket_build_conflicts_only_when_both_builds_are_known() {
+        for (request, queued, expected) in [
+            (Some(28), Some(1), true),
+            (Some(1), Some(28), true),
+            (Some(29), Some(28), true),
+            (Some(28), Some(28), false),
+            (None, Some(28), false),
+            (Some(28), None, false),
+            (Some(1), Some(5), false),
+        ] {
+            assert_eq!(winterfest_ticket_build_conflicts(request, queued), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn native_2801_hosted_warmup_keeps_generic_queue_out_of_native_roster() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("roster-scope.db")).unwrap()));
+        let first = render_account_id(crate::db::create_account(&db, "WarmupFirst", "test-hash", false).unwrap().id);
+        let second = render_account_id(crate::db::create_account(&db, "WarmupSecond", "test-hash", false).unwrap().id);
+        let state = OgState::with_accounts(db);
+        for (bearer, account) in [("warmup-a", &first), ("warmup-b", &second)] {
+            state.inner.tokens.lock().unwrap().insert(bearer.into(), Session {
+                account_id: account.clone(), ..Session::default()
+            });
+        }
+        let app = router_for(state.clone(), Service::Fortnite);
+        let native = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0";
+        let generic = "Fortnite/++Fortnite+Release-28.01-CL-30313795";
+        let queue = |account: &str| format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{account}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}:1:EU:playlist_defaultsolo");
+        let send = |method: &str, path: &str, bearer: &str, agent: &str| app.clone().oneshot(Request::builder()
+            .method(method).uri(path).header("authorization", format!("Bearer {bearer}"))
+            .header("user-agent", agent).body(Body::empty()).unwrap());
+        for (bearer, account, agent) in [("warmup-a", &first, native), ("warmup-b", &second, generic)] {
+            assert_eq!(send("GET", &queue(account), bearer, agent).await.unwrap().status(), StatusCode::OK);
+            let init = format!("/api/gamesession/v2/account/{account}/token/{SESSION_ID}");
+            assert_eq!(send("POST", &init, bearer, agent).await.unwrap().status(), StatusCode::OK);
+            let ticket = state.inner.tokens.lock().unwrap()[bearer].match_initialization.as_ref().unwrap().token.clone();
+            assert!(player_for_match_ticket(&state, &ticket, true).is_some());
+        }
+        let counts = |slot: &Mutex<Option<WinterfestWarmup>>| slot.lock().unwrap().as_ref()
+            .map(|room| (room.game.players(), room.game.bot_slots()));
+        assert_eq!(counts(&state.inner.winterfest_native_solo), Some((1, 99)));
+        assert_eq!(counts(&state.inner.winterfest_solo), Some((1, 99)));
+        assert_eq!(send("GET", &queue(&second), "warmup-b", generic).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(counts(&state.inner.winterfest_solo), None);
+        assert_eq!(counts(&state.inner.winterfest_native_solo), Some((1, 99)));
+        assert_eq!(send("GET", &queue(&first), "warmup-a", generic).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(counts(&state.inner.winterfest_native_solo), None);
+    }
+
+    #[tokio::test]
+    async fn native_2801_hosted_teardown_clears_queue_and_requeues_cleanly() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("teardown-queue.db")).unwrap()));
+        let account = render_account_id(crate::db::create_account(&db, "TeardownFixture", "test-hash", false).unwrap().id);
+        let state = OgState::with_accounts(db);
+        state.inner.tokens.lock().unwrap().insert("teardown-fixture".into(), Session {
+            account_id: account.clone(), ..Session::default()
+        });
+        let app = router_for(state.clone(), Service::Fortnite);
+        let native = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0";
+        let queue = format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{account}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}:1:EU:playlist_defaultsolo");
+        let init = format!("/api/gamesession/v2/account/{account}/token/{SESSION_ID}");
+        let send = |method: &str, uri: &str| app.clone().oneshot(Request::builder().method(method)
+            .uri(uri).header("authorization", "Bearer teardown-fixture")
+            .header("user-agent", native).body(Body::empty()).unwrap());
+        assert_eq!(send("GET", &queue).await.unwrap().status(), StatusCode::OK);
+        let result = send("POST", &init).await.unwrap();
+        assert_eq!(result.status(), StatusCode::OK);
+        let doc: Value = serde_json::from_slice(&axum::body::to_bytes(result.into_body(), 65536).await.unwrap()).unwrap();
+        let ticket = doc["token"].as_str().unwrap();
+        assert!(player_for_match_ticket(&state, ticket, true).is_some());
+        assert!(state.inner.winterfest_native_solo.lock().unwrap().is_some());
+        state.inner.tokens.lock().unwrap().insert("teardown-peer".into(), Session {
+            account_id: render_account_id(2), ..Session::default()
+        });
+        for bearer in [None, Some("Bearer teardown-peer")] {
+            let mut request = Request::builder().method("POST").uri("/api/oauth/sessions/kill")
+                .header("user-agent", native).header("x-retrora-match-initialization", ticket);
+            if let Some(bearer) = bearer {
+                request = request.header("authorization", bearer);
+            }
+            assert_eq!(app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap().status(), StatusCode::NO_CONTENT);
+            assert!(player_for_match_ticket(&state, ticket, true).is_some());
+        }
+        let teardown = |generation: &str| app.clone().oneshot(Request::builder().method("POST")
+            .uri("/api/oauth/sessions/kill").header("authorization", "Bearer teardown-fixture")
+            .header("user-agent", native).header("x-retrora-match-initialization", generation)
+            .body(Body::empty()).unwrap());
+        assert_eq!(send("POST", "/api/oauth/sessions/kill").await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert!(state.inner.winterfest_native_solo.lock().unwrap().is_some());
+        for _ in 0..2 {
+            assert_eq!(teardown(ticket).await.unwrap().status(), StatusCode::NO_CONTENT);
+        }
+        assert!(player_for_match_ticket(&state, ticket, true).is_none());
+        assert!(state.inner.winterfest_native_solo.lock().unwrap().is_none());
+        assert_eq!(send("POST", &init).await.unwrap().status(), StatusCode::CONFLICT);
+        assert_eq!(send("GET", &queue).await.unwrap().status(), StatusCode::OK);
+        let fresh = send("POST", &init).await.unwrap();
+        assert_eq!(fresh.status(), StatusCode::OK);
+        let fresh: Value = serde_json::from_slice(&axum::body::to_bytes(fresh.into_body(), 65536).await.unwrap()).unwrap();
+        let fresh = fresh["token"].as_str().unwrap();
+        assert_ne!(fresh, ticket);
+        assert!(player_for_match_ticket(&state, fresh, true).is_some());
+        assert_eq!(teardown(ticket).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert!(player_for_match_ticket(&state, fresh, true).is_some());
+    }
+
+    #[tokio::test]
+    async fn native_2801_two_hosted_sign_ins_look_up_the_canonical_eu_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("session-id.db")).unwrap()));
+        let first = render_account_id(crate::db::create_account(&db, "HandoffFirst", "test-hash", false).unwrap().id);
+        let second = render_account_id(crate::db::create_account(&db, "HandoffSecond", "test-hash", false).unwrap().id);
+        let mut state = OgState::with_accounts(db);
+        Arc::get_mut(&mut state.inner).unwrap().winterfest_endpoint = Some(crate::match_family::WinterfestEndpoint {
+            game: "192.0.2.30:27777".parse().unwrap(), beacon_port: 25009,
+        });
+        for (bearer, account) in [("handoff-a", &first), ("handoff-b", &second)] {
+            state.inner.tokens.lock().unwrap().insert(bearer.into(), Session {
+                account_id: account.clone(), ..Session::default()
+            });
+        }
+        let app = router_for(state, Service::Fortnite);
+        let send = |method: &str, uri: &str, bearer: &str| app.clone().oneshot(Request::builder()
+            .method(method).uri(uri).header("authorization", format!("Bearer {bearer}"))
+            .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0")
+            .body(Body::empty()).unwrap());
+        for (bearer, account) in [("handoff-a", &first), ("handoff-b", &second)] {
+            let queue = format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{account}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}:1:EU:playlist_nobuildbr_duo");
+            assert_eq!(send("GET", &queue, bearer).await.unwrap().status(), StatusCode::OK);
+        }
+        for (bearer, method, suffix) in [("handoff-a", "GET", ""), ("handoff-b", "POST", "/join")] {
+            let path = format!("/fortnite/api/matchmaking/session/{SESSION_ID}{suffix}");
+            let response = send(method, &path, bearer).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+            assert_eq!(body["id"], SESSION_ID);
+            assert_eq!(body["attributes"]["REGION_s"], "EU");
+            assert_eq!(body["attributes"]["PLAYLISTNAME_s"], "Playlist_NoBuildBR_Duo");
+            assert_eq!(body["serverPort"], 27777);
+            let stale = format!("/fortnite/api/matchmaking/session/stale-session{suffix}");
+            let response = send(method, &stale, bearer).await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            let body: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+            assert_eq!(body["errorCode"], "errors.com.epicgames.fortnite.matchmaking.session_not_found");
+            assert!(body.get("serverAddress").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn native_2801_authenticated_reservation_attaches_two_assigned_players_once() {
+        use crate::native_2801_authority::HeliosAuthority;
+        use crate::protocol::{ActorKind, ServerMessage};
+        use std::num::NonZeroU64;
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("helios-reservations.db")).unwrap()));
+        let first = crate::db::create_account(&db, "HeliosReserveA", "test-hash", false).unwrap();
+        let second = crate::db::create_account(&db, "HeliosReserveB", "test-hash", false).unwrap();
+        let first_number = NonZeroU64::new(first.id as u64).unwrap();
+        let second_number = NonZeroU64::new(second.id as u64).unwrap();
+        let first_id = render_account_id(first.id);
+        let second_id = render_account_id(second.id);
+        let state = OgState::with_accounts(db);
+        for (bearer, account) in [("helios-a", &first_id), ("helios-b", &second_id)] {
+            state.inner.tokens.lock().unwrap().insert(bearer.into(), Session {
+                account_id: account.clone(), ..Session::default()
+            });
+        }
+        let app = router_for(state.clone(), Service::Fortnite);
+        let native = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0";
+        let queue = |account: &str, mode: &str| format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{account}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}:1:EU:{mode}");
+        let init = |account: &str| format!("/api/gamesession/v2/account/{account}/token/{SESSION_ID}");
+        let send = |method: &str, uri: &str, bearer: &str| app.clone().oneshot(Request::builder()
+            .method(method).uri(uri).header("authorization", format!("Bearer {bearer}"))
+            .header("user-agent", native).body(Body::empty()).unwrap());
+        let initialize = |bearer: &'static str, account: String| {
+            let call = send("POST", &init(&account), bearer);
+            async move {
+                let response = call.await.unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                let body: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 17_000).await.unwrap()).unwrap();
+                body["token"].as_str().unwrap().to_owned()
+            }
+        };
+        let mut public_host = HeliosAuthority::new(&[first_number, second_number], 30313795).unwrap();
+        let mut rac_required_private = HeliosAuthority::new_private(&[first_number, second_number], 30313795, true).unwrap();
+        let mut host = HeliosAuthority::new_private(&[first_number, second_number], 30313795, false).unwrap();
+        let unknown = NonZeroU64::new(100).unwrap();
+        let mut foreign_host = HeliosAuthority::new_private(&[second_number, unknown], 28, false).unwrap();
+        let mut overlapping_host = HeliosAuthority::new_private(&[first_number, second_number], 7918, false).unwrap();
+
+        assert_eq!(send("POST", &init(&first_id), "helios-b").await.unwrap().status(), StatusCode::FORBIDDEN);
+        assert!(admit_verified_helios_peer(&state, &mut host, "helios-a", "28.01", 30313795).is_err());
+        assert_eq!(send("GET", &queue(&first_id, "playlist_nobuildbr_duo"), "helios-a").await.unwrap().status(), StatusCode::OK);
+        let duo = initialize("helios-a", first_id.clone()).await;
+        assert!(admit_verified_helios_peer(&state, &mut host, &duo, "28.01", 30313795).is_err());
+        assert_eq!(send("GET", &queue(&first_id, "playlist_defaultsolo"), "helios-a").await.unwrap().status(), StatusCode::OK);
+        let stale = initialize("helios-a", first_id.clone()).await;
+        assert_eq!(send("GET", &queue(&first_id, "playlist_defaultsolo"), "helios-a").await.unwrap().status(), StatusCode::OK);
+        let a_ticket = initialize("helios-a", first_id.clone()).await;
+        assert_ne!(a_ticket, stale);
+        assert!(admit_verified_helios_peer(&state, &mut host, &stale, "28.01", 30313795).is_err());
+        assert!(admit_verified_helios_peer(&state, &mut host, &a_ticket, "1.8.1", 3729133).is_err());
+        assert!(admit_verified_helios_peer(&state, &mut foreign_host, &a_ticket, "28.01", 30313795).is_err());
+        for closed in [&mut public_host, &mut rac_required_private] {
+            assert_eq!(admit_verified_helios_peer(&state, closed, &a_ticket, "28.01", 30313795).err().unwrap(),
+                "native RAC verification unavailable; online admission closed");
+        }
+        let (a, a_player, a_spawn) = admit_verified_helios_peer(&state, &mut host, &a_ticket, "28.01", 30313795).unwrap();
+        assert!(admit_verified_helios_peer(&state, &mut overlapping_host, &a_ticket, "28.01", 30313795).is_err());
+
+        assert_eq!(send("GET", &queue(&second_id, "playlist_defaultsolo"), "helios-b").await.unwrap().status(), StatusCode::OK);
+        let b_ticket = initialize("helios-b", second_id.clone()).await;
+        let (b, b_player, b_spawn) = admit_verified_helios_peer(&state, &mut host, &b_ticket, "28.01", 30313795).unwrap();
+        assert_ne!(a_player, b_player);
+        assert_ne!(a_spawn, b_spawn);
+        host.ready(&a).unwrap();
+        host.ready(&b).unwrap();
+        host.loaded(&a).unwrap();
+        host.loaded(&b).unwrap();
+        let ServerMessage::State { actors, .. } = host.snapshot(&b).unwrap() else { panic!("expected Helios state") };
+        assert!(actors.iter().any(|actor| actor.id == a_player && actor.name == first.username && actor.pos == a_spawn));
+        assert!(actors.iter().any(|actor| actor.id == b_player && actor.name == second.username && actor.pos == b_spawn));
+        assert_eq!(actors.iter().filter(|actor| actor.kind == ActorKind::Bot).count(), 98);
+    }
+
+    #[tokio::test]
+    async fn native_2801_two_sign_ins_initialize_only_their_own_current_build() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("initialize-build.db")).unwrap()));
+        let first = render_account_id(crate::db::create_account(&db, "InitFirst", "test-hash", false).unwrap().id);
+        let second = render_account_id(crate::db::create_account(&db, "InitSecond", "test-hash", false).unwrap().id);
+        let state = OgState::with_accounts(db);
+        for (bearer, account) in [("init-a", &first), ("init-b", &second)] {
+            state.inner.tokens.lock().unwrap().insert(bearer.into(), Session {
+                account_id: account.clone(), ..Session::default()
+            });
+        }
+        let app = router_for(state.clone(), Service::Fortnite);
+        let native = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0";
+        let old = "Fortnite/++Fortnite+Release-28.10-CL-30500000 Windows/10.0";
+        let queue = |id: &str| format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{id}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}:1:EU:playlist_nobuildbr_duo");
+        let init = |id: &str| format!("/api/gamesession/v2/account/{id}/token/{SESSION_ID}");
+        let send = |method: &str, uri: &str, bearer: &str, agent: &str| app.clone().oneshot(Request::builder()
+            .method(method).uri(uri).header("authorization", format!("Bearer {bearer}"))
+            .header("user-agent", agent).body(Body::empty()).unwrap());
+        assert_eq!(send("GET", &queue(&first), "init-a", old).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(send("GET", &queue(&second), "init-b", native).await.unwrap().status(), StatusCode::OK);
+        let stale = send("POST", &init(&first), "init-a", native).await.unwrap();
+        assert_eq!(stale.status(), StatusCode::CONFLICT);
+        let stale: Value = serde_json::from_slice(&axum::body::to_bytes(stale.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(stale["errorCode"], "errors.com.epicgames.fortnite.matchmaking.build_mismatch");
+        assert!(stale.get("token").is_none());
+        assert!(state.inner.tokens.lock().unwrap()["init-a"].match_initialization.is_none());
+        assert_eq!(send("POST", &init(&second), "init-b", native).await.unwrap().status(), StatusCode::OK);
+        let second_token = state.inner.tokens.lock().unwrap()["init-b"].match_initialization.as_ref().unwrap().token.clone();
+        assert_eq!(send("GET", &queue(&first), "init-a", native).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(send("POST", &init(&first), "init-a", native).await.unwrap().status(), StatusCode::OK);
+        let sessions = state.inner.tokens.lock().unwrap();
+        assert_ne!(sessions["init-a"].match_initialization.as_ref().unwrap().token, second_token);
+        assert_eq!(sessions["init-b"].match_initialization.as_ref().unwrap().token, second_token);
+    }
+
+    #[tokio::test]
+    async fn native_2801_hosted_session_rejects_a_different_known_season_28_changelist() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("session-build.db")).unwrap()));
+        let account = render_account_id(crate::db::create_account(&db, "BuildHandoffFixture", "test-hash", false).unwrap().id);
+        let mut state = OgState::with_accounts(db);
+        Arc::get_mut(&mut state.inner).unwrap().winterfest_endpoint = Some(crate::match_family::WinterfestEndpoint {
+            game: "192.0.2.30:27777".parse().unwrap(), beacon_port: 25009,
+        });
+        state.inner.tokens.lock().unwrap().insert("session-build-fixture".into(), Session {
+            account_id: account.clone(), ..Session::default()
+        });
+        let app = router_for(state, Service::Fortnite);
+        let old = "Fortnite/++Fortnite+Release-28.10-CL-30500000 Windows/10.0";
+        let native = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0";
+        let queue = format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{account}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}:1:EU:playlist_nobuildbr_duo");
+        let session = &format!("/fortnite/api/matchmaking/session/{SESSION_ID}");
+        let send = |uri: &str, agent: &str| app.clone().oneshot(Request::builder()
+            .uri(uri).header("authorization", "Bearer session-build-fixture")
+            .header("user-agent", agent).body(Body::empty()).unwrap());
+        let no_queue = send(session, native).await.unwrap();
+        assert_eq!(no_queue.status(), StatusCode::CONFLICT);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(no_queue.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(body["errorCode"], "errors.com.epicgames.fortnite.matchmaking.ticket_required");
+        assert!(body.get("serverAddress").is_none());
+        assert_eq!(send(&queue, old).await.unwrap().status(), StatusCode::OK);
+        let stale = send(session, native).await.unwrap();
+        assert_eq!(stale.status(), StatusCode::CONFLICT);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(stale.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(body["errorCode"], "errors.com.epicgames.fortnite.matchmaking.build_mismatch");
+        assert!(body.get("serverAddress").is_none());
+        assert_eq!(send(&queue, native).await.unwrap().status(), StatusCode::OK);
+        let fresh = send(session, native).await.unwrap();
+        assert_eq!(fresh.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(fresh.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(body["buildUniqueId"], WINTERFEST_NATIVE_BUCKET_BUILD);
+        assert_eq!(body["attributes"]["REGION_s"], "EU");
+        assert_eq!(body["attributes"]["PLAYLISTNAME_s"], "Playlist_NoBuildBR_Duo");
+    }
+
+    #[tokio::test]
+    async fn eu_winterfest_session_rejects_a_stale_ticket_from_another_build() {
+        let inner = Inner {
+            winterfest_endpoint: Some(crate::match_family::WinterfestEndpoint {
+                game: "192.0.2.30:27777".parse().unwrap(),
+                beacon_port: 25009,
+            }),
+            ..Inner::default()
+        };
+        let account_token = "switch-build-token";
+        inner.tokens.lock().unwrap().insert(account_token.into(), Session::default());
+        let app = router_for(OgState { inner: Arc::new(inner), early: false }, Service::Fortnite);
+        let legacy = "Fortnite/++Fortnite+Release-1.8.1-CL-3729133";
+        let modern = "Fortnite/++Fortnite+Release-28.01-CL-30313795";
+        let session_uri = "/fortnite/api/matchmaking/session/test-session";
+        let queue_uri = "/fortnite/api/game/v2/matchmakingservice/ticket/player/BuildSwitchTest";
+        let call = |uri: &str, agent: &str| app.clone().oneshot(Request::builder()
+            .uri(uri)
+            .header("authorization", format!("Bearer {account_token}"))
+            .header("user-agent", agent)
+            .body(Body::empty()).unwrap());
+        let old_queue = format!("{queue_uri}?bucketId=111%3A0%3AEU%3Aplaylist_defaultsolo");
+        assert_eq!(call(&old_queue, legacy).await.unwrap().status(), StatusCode::OK);
+        let stale = call(session_uri, modern).await.unwrap();
+        assert_eq!(stale.status(), StatusCode::CONFLICT);
+        let raw = axum::body::to_bytes(stale.into_body(), 1 << 20).await.unwrap();
+        let body: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(body["errorCode"], "errors.com.epicgames.fortnite.matchmaking.build_mismatch");
+        let new_queue = format!("{queue_uri}?bucketId=222%3A0%3AEU%3Aplaylist_defaultsolo");
+        assert_eq!(call(&new_queue, modern).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(call(session_uri, legacy).await.unwrap().status(), StatusCode::CONFLICT);
+        let response = call(session_uri, modern).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let raw = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        let body: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(body["buildUniqueId"], "222");
+        assert_eq!(body["attributes"]["REGION_s"], "EU");
+        assert_eq!(body["serverPort"], 27777);
+    }
+
+    #[tokio::test]
+    async fn winterfest_session_requires_its_own_beacon_and_game_ports() {
+        let winterfest = "Fortnite/++Fortnite+Release-28.01-CL-30313795";
+        let season_one = "Fortnite/++Fortnite+Release-1.8.1-CL-3729133";
+        let endpoint = crate::match_family::WinterfestEndpoint {
+            game: "192.0.2.30:27777".parse().unwrap(),
+            beacon_port: 25009,
+        };
+        for (agent, configured, expected) in [
+            (winterfest, None, Some(("127.0.0.1".to_string(), 7777, 15009))),
+            (winterfest, Some(endpoint), Some(("192.0.2.30".to_string(), 27777, 25009))),
+            (season_one, Some(endpoint), Some((match_server_host(), 7777, 15009))),
+        ] {
+            let inner = Inner { winterfest_endpoint: configured, ..Inner::default() };
+            inner.tokens.lock().unwrap().insert("test-session-token".into(), Session::default());
+            let state = OgState { inner: Arc::new(inner), early: false };
+            let request = Request::builder()
+                .uri("/fortnite/api/matchmaking/session/test-session")
+                .header("authorization", "Bearer test-session-token")
+                .header("user-agent", agent)
+                .body(Body::empty())
+                .unwrap();
+            let response = router_for(state, Service::Fortnite).oneshot(request).await.unwrap();
+            let status = response.status();
+            let raw = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+            let body: Value = serde_json::from_slice(&raw).unwrap();
+            if let Some((host, game, beacon)) = expected {
+                assert_eq!(status, StatusCode::OK, "{body}");
+                assert_eq!(body["serverAddress"], host);
+                assert_eq!(body["serverPort"], game);
+                assert_eq!(body["attributes"]["BEACONPORT_i"], beacon);
+            } else {
+                panic!("session lookup expected a destination: {body}");
+            }
+        }
+    }
+
+    /// The session the queue ends with must be internally consistent, because the client's session
+    /// parser rejects one that is not and `UFortMatchmakingV2::OnFindSessionByIdComplete` reports
+    /// that as `FindSessionFailure` — which is what a 28.01 run logged after a 200 on this endpoint,
+    /// and why Play fell back to mode select instead of travelling to the match server.
+    #[tokio::test]
+    async fn the_matchmaking_session_agrees_with_itself() {
+        let inner = Inner {
+            winterfest_endpoint: Some(crate::match_family::WinterfestEndpoint {
+                game: "127.0.0.1:27777".parse().unwrap(),
+                beacon_port: 25009,
+            }),
+            ..Inner::default()
+        };
+        inner.tokens.lock().unwrap().insert("session-shape-token".into(), Session::default());
+        let state = OgState { inner: Arc::new(inner), early: false };
+        let request = Request::builder()
+            .uri("/fortnite/api/matchmaking/session/test-session")
+            .header("authorization", "Bearer session-shape-token")
+            .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795")
+            .body(Body::empty())
+            .unwrap();
+        let response = router_for(state, Service::Fortnite).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let raw = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        let body: Value = serde_json::from_slice(&raw).unwrap();
+        let public = body["publicPlayers"].as_array().map_or(0, Vec::len);
+        let private = body["privatePlayers"].as_array().map_or(0, Vec::len);
+        assert_eq!(
+            body["totalPlayers"].as_u64().unwrap_or(u64::MAX) as usize,
+            public + private,
+            "totalPlayers must agree with the player lists: {body}"
+        );
+        assert_eq!(body["isDedicated"], true, "a matchmaking session is a dedicated server: {body}");
+        assert_eq!(
+            body["openPublicPlayers"], body["maxPublicPlayers"],
+            "an empty session has every slot open: {body}"
+        );
+        assert_eq!(body["attributes"]["MAXPLAYERS_i"], 100, "{body}");
+    }
+
+    /// The client's JoinSession step must answer, and with the session it joined. A 404 here ends the
+    /// queue after a successful find, without travelling.
+    #[tokio::test]
+    async fn joining_the_session_answers_with_the_session() {
+        let inner = Inner {
+            winterfest_endpoint: Some(crate::match_family::WinterfestEndpoint {
+                game: "127.0.0.1:27777".parse().unwrap(),
+                beacon_port: 25009,
+            }),
+            ..Inner::default()
+        };
+        inner.tokens.lock().unwrap().insert("session-join-token".into(), Session::default());
+        let state = OgState { inner: Arc::new(inner), early: false };
+        let request = Request::builder()
+            .method("POST")
+            .uri("/fortnite/api/matchmaking/session/test-session/join")
+            .header("authorization", "Bearer session-join-token")
+            .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795")
+            .body(Body::empty())
+            .unwrap();
+        let response = router_for(state, Service::Fortnite).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let raw = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        let body: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(body["id"].as_str(), Some("test-session"), "{body}");
+        assert_eq!(body["isDedicated"], true, "{body}");
+    }
+
+    #[test]
+    fn winterfest_requeue_releases_only_the_replaced_solo_seat() {
+        let mut room = None;
+        let ticket = |id: &str| MatchInitialization { token: id.into(), expires_at: 300 };
+        let mut first = Session {
+            account_id: "a".into(), display: "First".into(), match_initialization: Some(ticket("old")),
+            ..Default::default()
+        };
+        let second = Session {
+            account_id: "b".into(), display: "Second".into(), match_initialization: Some(ticket("other")),
+            ..Default::default()
+        };
+        assert_eq!(WinterfestWarmup::reserve(&mut room, &first, 0), Ok((1, 99)));
+        assert_eq!(WinterfestWarmup::reserve(&mut room, &second, 1), Ok((2, 98)));
+        first.match_initialization = Some(ticket("new"));
+        assert_eq!(WinterfestWarmup::reserve(&mut room, &first, 2), Ok((2, 98)));
+        WinterfestWarmup::release(&mut room, "a", &ticket("old"));
+        assert_eq!(room.as_ref().unwrap().game.players(), 2);
+        WinterfestWarmup::release(&mut room, "a", &ticket("new"));
+        assert_eq!(room.as_ref().unwrap().game.players(), 1);
+        assert_eq!(room.as_ref().unwrap().game.bot_slots(), 99);
+        WinterfestWarmup::release(&mut room, "b", &ticket("other"));
+        assert!(room.is_none());
+    }
+
+    #[test]
+    fn winterfest_solo_replaces_bots_once_per_verified_account() {
+        let mut room = None;
+        let mut player = Session {
+            account_id: "a".into(),
+            display: "First".into(),
+            match_initialization: Some(MatchInitialization { token: "fixture".into(), expires_at: 120 }),
+            ..Default::default()
+        };
+        assert_eq!(WinterfestWarmup::reserve(&mut room, &player, 0), Ok((1, 99)));
+        assert_eq!(WinterfestWarmup::reserve(&mut room, &player, 1), Ok((1, 99)));
+        let first = room.as_ref().unwrap().game.id.clone();
+        player.account_id = "b".into();
+        player.display = "Second".into();
+        assert_eq!(WinterfestWarmup::reserve(&mut room, &player, 5), Ok((2, 98)));
+        assert_eq!(room.as_ref().unwrap().game.id, first);
+        assert_eq!(WinterfestWarmup::reserve(&mut room, &player, 32), Ok((1, 99)));
+        assert_eq!(room.as_ref().unwrap().game.id, first);
+        for count in 2..=100 {
+            player.account_id = format!("account-{count}");
+            player.display = format!("Guest{count}");
+            assert_eq!(WinterfestWarmup::reserve(&mut room, &player, 33), Ok((count, 100 - count)));
+        }
+        player.account_id = "overflow".into();
+        assert!(WinterfestWarmup::reserve(&mut room, &player, 34).is_err());
+        assert_eq!(WinterfestWarmup::reserve(&mut room, &player, 62), Ok((100, 0)));
+        assert!(WinterfestWarmup::reserve(&mut room, &player, 120).is_err());
+    }
+
+    /// The server-initialization token the client polls in `WaitBeforeTravel`. It answered 401 on a
+    /// real run, and the client failed with `FailedToAcquireServerInitializationState` after 30 s.
+    #[tokio::test]
+    async fn the_gamesession_token_answers_the_wait_before_travel() {
+        // This success-path fixture only checks generated session metadata.
+        // The Axum router is invoked in-process; no socket uses this TEST-NET address.
+        let inner = Inner {
+            winterfest_endpoint: Some(crate::match_family::WinterfestEndpoint {
+                game: "192.0.2.30:27777".parse().unwrap(), beacon_port: 25009,
+            }),
+            ..Inner::default()
+        };
+        let account = "00000000000000000000000000000006";
+        inner.tokens.lock().unwrap().insert("gamesession-token".into(), Session { account_id: account.into(), ..Session::default() });
+        let state = OgState { inner: Arc::new(inner), early: false };
+        let game = router_for(state.clone(), Service::Fortnite);
+        let queue = format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{account}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}:1:EU:playlist_defaultsolo");
+        let request = |method: &str, uri: &str, token: &str| Request::builder().method(method).uri(uri)
+            .header("authorization", format!("Bearer {token}"))
+            .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795")
+            .body(Body::empty()).unwrap();
+        let initialize = format!("/fortnite/api/gamesession/v2/account/{account}/token/{SESSION_ID}?sessionKey={MATCH_SESSION_KEY}");
+        let premature = game.clone().oneshot(request("POST", &initialize, "gamesession-token")).await.unwrap();
+        assert_eq!(premature.status(), StatusCode::CONFLICT);
+        assert!(state.inner.tokens.lock().unwrap()["gamesession-token"].match_initialization.is_none());
+        assert_eq!(game.clone().oneshot(request("GET", &queue, "gamesession-token")).await.unwrap().status(), StatusCode::OK);
+        let issue = || async {
+            let response = game.clone().oneshot(request("POST", &initialize, "gamesession-token")).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()[axum::http::header::CACHE_CONTROL], "no-store");
+            let raw = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+            let body: Value = serde_json::from_slice(&raw).unwrap();
+            assert_eq!(body["sessionId"], SESSION_ID);
+            assert_eq!(body["sessionKey"], MATCH_SESSION_KEY);
+            body["token"].as_str().unwrap().to_owned()
+        };
+        let token = issue().await;
+        assert!(token.starts_with("match-init-"));
+        assert_eq!(issue().await, token);
+        assert!(player_for_match_ticket(&state, &token, true).is_some());
+        assert!(player_for_match_ticket(&state, &token, false).is_none());
+        let protected = format!("/fortnite/api/game/v2/matchmaking/account/{account}/session/{SESSION_ID}");
+        assert_eq!(game.clone().oneshot(request("GET", &protected, &token)).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        state.inner.tokens.lock().unwrap().get_mut("gamesession-token").unwrap().match_initialization.as_mut().unwrap().expires_at = now();
+        assert!(player_for_match_ticket(&state, &token, true).is_none());
+        let fresh = issue().await;
+        assert_ne!(fresh, token);
+        assert!(player_for_match_ticket(&state, &fresh, true).is_some());
+        assert!(state.inner.winterfest_solo.lock().unwrap().is_some());
+        assert_eq!(game.clone().oneshot(request("GET", &queue, "gamesession-token")).await.unwrap().status(), StatusCode::OK);
+        assert!(player_for_match_ticket(&state, &fresh, true).is_none());
+        assert!(state.inner.winterfest_solo.lock().unwrap().is_none());
+
+        // The session advertises Solo for a ticket with no playlist suffix.
+        let default_queue = queue.rsplit_once(':').unwrap().0;
+        assert_eq!(game.clone().oneshot(request("GET", default_queue, "gamesession-token")).await.unwrap().status(), StatusCode::OK);
+        let default_session = game.clone().oneshot(request(
+            "GET", "/fortnite/api/matchmaking/session/default-solo", "gamesession-token",
+        )).await.unwrap();
+        assert_eq!(default_session.status(), StatusCode::OK);
+        let raw = axum::body::to_bytes(default_session.into_body(), 1 << 20).await.unwrap();
+        let body: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(body["attributes"]["PLAYLISTNAME_s"], crate::match_family::PLAYLIST_DEFAULT_SOLO);
+        let default_token = issue().await;
+        assert!(player_for_match_ticket(&state, &default_token, true).is_some());
+        assert!(state.inner.winterfest_solo.lock().unwrap().is_some());
+
+        // An explicit non-Solo queue must not allocate a Solo seat.
+        let duo_queue = format!("{default_queue}:playlist_defaultduo");
+        assert_eq!(game.clone().oneshot(request("GET", &duo_queue, "gamesession-token")).await.unwrap().status(), StatusCode::OK);
+        assert!(state.inner.winterfest_solo.lock().unwrap().is_none());
+        let duo_token = issue().await;
+        assert!(player_for_match_ticket(&state, &duo_token, true).is_some());
+        assert!(state.inner.winterfest_solo.lock().unwrap().is_none());
+
+        let other = "00000000000000000000000000000007";
+        for (method, uri, expected) in [
+            ("GET", protected, StatusCode::OK),
+            ("GET", format!("/fortnite/api/game/v2/matchmaking/account/{other}/session/{SESSION_ID}"), StatusCode::FORBIDDEN),
+            ("POST", format!("/fortnite/api/gamesession/v2/account/{other}/token/{SESSION_ID}"), StatusCode::FORBIDDEN),
+            ("POST", format!("/fortnite/api/gamesession/v2/account/{account}/token/unknown"), StatusCode::NOT_FOUND),
+            ("POST", initialize.replace(MATCH_SESSION_KEY, "invalid"), StatusCode::NOT_FOUND),
+        ] {
+            let response = game.clone().oneshot(request(method, &uri, "gamesession-token")).await.unwrap();
+            assert_eq!(response.status(), expected);
+        }
+    }
+
+    /// Ranked is a switch on the unranked Battle Royale and Zero Build rows, not extra tiles.
+    #[tokio::test]
+    async fn the_play_screen_offers_ranked_and_unranked_tiles() {
+        let (panels, art) = playlist_panels();
+        let entries = panels["playlist_info"]["playlists"].as_array().unwrap();
+        let ranked: Vec<&Value> = entries.iter().filter(|e| e["gameplay_tags"][0] == "Ranked").collect();
+        let unranked: Vec<&Value> = entries.iter().filter(|e| e["gameplay_tags"][0] == "Unranked").collect();
+        assert_eq!(ranked.len(), 0, "ranked stays a switch, not extra playlist rows: {panels}");
+        assert_eq!(unranked.len(), 14, "{panels}");
+        let solo = entries.iter().find(|row| row["playlist_name"] == "Playlist_DefaultSolo").unwrap();
+        assert_eq!(solo["alt_playlists"], json!(["playlist_habanerosolo"]));
+        assert_eq!(solo["RatingType"], "ranked-br");
+        assert_eq!(solo["bIsRankedMode"], false);
+        assert_eq!(solo["fill"], false);
+        let duo = entries.iter().filter(|row| row["playlist_name"] == "Playlist_NoBuildBR_Duo");
+        assert!(duo.into_iter().all(|row| row["display_name"] == "Zero Build Duos"));
+        let images = art["playlistimages"]["images"].as_array().unwrap();
+        for image in images {
+            let matching = entries.iter().find(|row| row["playlist_name"] == image["playlist_name"]).unwrap();
+            assert_eq!(image["display_name"], matching["display_name"]);
+        }
+    }
 
     #[test]
     fn only_europe_is_served_by_default() {
+        assert_eq!(parse_regions("Auto, Europe, eu"), ["EU"]);
+        assert_eq!(parse_regions("AUTO"), ["EU"]);
+        assert_eq!(parse_regions("Auto,Europe,NAE"), ["EU", "NAE"]);
         assert_eq!(region_of_bucket("858118782:0:NA:2"), Some("NA"));
         assert_eq!(region_of_bucket("858118782:0:EU:2"), Some("EU"));
         assert_eq!(region_of_bucket("858118782"), None);
@@ -7076,6 +14367,137 @@ mod region_tests {
         for other in ["NA", "NAE", "NAW", "OCE", "BR", "ASIA", "ME"] {
             assert!(!region_served(other), "{other} must be refused");
         }
+    }
+
+    #[tokio::test]
+    async fn winterfest_auto_can_queue_when_the_client_prefers_na_west() {
+        let app = router_for(OgState::new(), Service::Fortnite);
+        let winterfest = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26100.1.256.64bit";
+        let login = Request::builder()
+            .method("POST")
+            .uri("/account/api/oauth/token?grant_type=password&username=WinterfestAutoTest&password=pw")
+            .header("user-agent", winterfest)
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(login).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        let login: Value = serde_json::from_slice(&body).unwrap();
+        let token = login["access_token"].as_str().unwrap();
+        for (agent, expected) in [(winterfest, StatusCode::OK), ("Fortnite/1.8.1", StatusCode::BAD_REQUEST)] {
+            let ticket = Request::builder()
+                .uri("/fortnite/api/game/v2/matchmakingservice/ticket/player/WinterfestAutoTest?bucketId=test%3A0%3ANAW%3A2")
+                .header("authorization", format!("Bearer {token}"))
+                .header("user-agent", agent)
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(app.clone().oneshot(ticket).await.unwrap().status(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn windows_winterfest_with_europe_saved_can_queue_with_a_stale_na_west_bucket() {
+        let account = format!("winterfest-region-test-{:016x}", rand::random::<u64>());
+        let token = "winterfest-region-test-token";
+        let state = OgState::new();
+        state.inner.tokens.lock().unwrap().insert(token.into(), Session {
+            account_id: account.clone(),
+            player: true,
+            ..Session::default()
+        });
+        let encoded_string = |value: &str| {
+            let mut bytes = ((value.len() + 1) as i32).to_le_bytes().to_vec();
+            bytes.extend_from_slice(value.as_bytes());
+            bytes.push(0);
+            bytes
+        };
+        let mut settings = encoded_string("SelectedRegionId");
+        settings.extend(encoded_string("StrProperty"));
+        settings.extend(7i32.to_le_bytes());
+        settings.extend(0i32.to_le_bytes());
+        settings.push(0);
+        settings.extend(encoded_string("EU"));
+        assert_eq!(store_cloud_settings(&account, "ClientSettings.Sav", &settings).status(), StatusCode::NO_CONTENT);
+        let saved = stored_region_choice(&account);
+
+        let response = router_for(state, Service::Fortnite).oneshot(Request::builder()
+            .uri(format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{account}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}:1:NAW:playlist_defaultsolo"))
+            .header("authorization", format!("Bearer {token}"))
+            .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795")
+            .body(Body::empty()).unwrap()).await.unwrap();
+
+        let saved_path = cloud_user_path(&account, Some("ClientSettings.Sav")).unwrap();
+        std::fs::remove_file(&saved_path).unwrap();
+        std::fs::remove_dir(saved_path.parent().unwrap()).unwrap();
+        assert_eq!(saved.as_deref(), Some("EU"));
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn windows_winterfest_auto_and_europe_use_the_same_solo_destination() {
+        let endpoint = crate::match_family::WinterfestEndpoint::configured().unwrap_or(crate::match_family::WinterfestEndpoint {
+            game: "192.0.2.30:7777".parse().unwrap(),
+            beacon_port: 15009,
+        });
+        let inner = Inner { winterfest_endpoint: Some(endpoint), ..Inner::default() };
+        inner.tokens.lock().unwrap().insert("eu-routing-test".into(), Session::default());
+        let app = router_for(OgState { inner: Arc::new(inner), early: false }, Service::Fortnite);
+        let request = |uri: String| Request::builder().uri(uri)
+            .header("authorization", "Bearer eu-routing-test")
+            .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795")
+            .body(Body::empty()).unwrap();
+        for choice in ["AUTO", "EU", "Europe", ""] {
+            let ticket = request(format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/WindowsBucketQa?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}%3A1%3A{choice}%3Aplaylist_defaultsolo"));
+            assert_eq!(app.clone().oneshot(ticket).await.unwrap().status(), StatusCode::OK);
+            let session = request(format!("/fortnite/api/matchmaking/session/{SESSION_ID}"));
+            let response = app.clone().oneshot(session).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let raw = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+            let body: Value = serde_json::from_slice(&raw).unwrap();
+            assert_eq!(body["attributes"]["REGION_s"], "EU");
+            assert_eq!(body["attributes"]["PLAYLISTNAME_s"], "Playlist_DefaultSolo");
+            assert_eq!(body["serverAddress"], endpoint.game.ip().to_string());
+            assert_eq!(body["serverPort"], endpoint.game.port());
+            assert_eq!(body["attributes"]["BEACONPORT_i"], endpoint.beacon_port);
+        }
+    }
+
+    #[tokio::test]
+    async fn windows_winterfest_bucket_carries_the_build_into_session_lookup() {
+        let inner = Inner {
+            winterfest_endpoint: Some(crate::match_family::WinterfestEndpoint {
+                game: "192.0.2.30:27777".parse().unwrap(),
+                beacon_port: 25009,
+            }),
+            ..Inner::default()
+        };
+        inner.tokens.lock().unwrap().insert("winterfest-bucket-token".into(), Session::default());
+        let app = router_for(OgState { inner: Arc::new(inner), early: false }, Service::Fortnite);
+        for (build, agent, expected) in [
+            ("29883530", "Fortnite", StatusCode::BAD_REQUEST),
+            (WINTERFEST_NATIVE_BUCKET_BUILD, "Fortnite/++Fortnite+Release-1.8.1-CL-3729133", StatusCode::BAD_REQUEST),
+            (WINTERFEST_NATIVE_BUCKET_BUILD, "Fortnite", StatusCode::OK),
+        ] {
+            let request = Request::builder()
+                .uri(format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/WindowsBucketQa?bucketId={build}%3A1%3ANAW%3Aplaylist_defaultsolo"))
+                .header("authorization", "Bearer winterfest-bucket-token")
+                .header("user-agent", agent)
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(app.clone().oneshot(request).await.unwrap().status(), expected);
+        }
+        let request = Request::builder()
+            .uri("/fortnite/api/matchmaking/session/test-session")
+            .header("authorization", "Bearer winterfest-bucket-token")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let raw = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        let body: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(body["buildUniqueId"], WINTERFEST_NATIVE_BUCKET_BUILD);
+        assert_eq!(body["serverPort"], 27777);
+        assert_eq!(body["attributes"]["BEACONPORT_i"], 25009);
     }
 }
 
@@ -7085,6 +14507,451 @@ mod tests {
     use axum::body::Body;
     use axum::http::Request;
     use tower::ServiceExt;
+
+    #[test]
+    fn remote_shop_entries_name_known_items_or_any_template_and_are_bought_at_their_price() {
+        use crate::remote_config::{Shop, ShopEntry};
+        let known = remote_shop_item(&ShopEntry { item: "CID_028_Athena_Commando_F".into(), price: Some(2000), name: None }).expect("a season 1 item");
+        assert_eq!((known.0.as_str(), known.1.as_str(), known.3), ("CID_028_Athena_Commando_F", "AthenaCharacter:CID_028_Athena_Commando_F", 2000));
+        let custom = remote_shop_item(&ShopEntry { item: "AthenaCharacter:CID_Custom_Shadow".into(), price: None, name: Some("Shadow".into()) }).unwrap();
+        assert_eq!((custom.0.as_str(), custom.2.as_str(), custom.3), ("CID_Custom_Shadow", "Shadow", 800));
+        assert!(remote_shop_item(&ShopEntry { item: "NotAnItem".into(), ..Default::default() }).is_none());
+        let shop = Shop { daily: vec![ShopEntry { item: "AthenaCharacter:CID_Custom_Shadow".into(), price: Some(1500), name: None }], ..Default::default() };
+        let cards = remote_shop_section(&shop, false);
+        assert_eq!(cards[0]["offerId"], "offer-CID_Custom_Shadow");
+        assert_eq!(cards[0]["prices"][0]["finalPrice"], 1500);
+        assert!(remote_shop_section(&shop, true).is_empty());
+    }
+
+    #[test]
+    #[cfg(not(feature = "account-service-only"))]
+    fn the_28_01_content_build_is_epics_own() {
+        use sha1::Digest;
+        // The chunk: magic, version 3, a 66-byte header, zlib-stored data whose SHA-1 is the manifest's for this chunk.
+        let chunk = STARTUP_CHUNK_28_01_BYTES;
+        assert_eq!(&chunk[0..4], &0xB1FE_3AA2u32.to_le_bytes());
+        assert_eq!(hex_of(&chunk[41..61]), "9302a2519f78dbb34d75b37079c7caca1397b450");
+        assert_eq!(chunk.len(), 6348);
+        // The manifest served is the one the build's own cloudcontent.json names.
+        assert_eq!(format!("{:x}", sha1::Sha1::digest(CONTENT_BUILDS_28_01)), "1c9d108e8d4a55f745c9f862e76c908e5420d9f7");
+    }
+
+    fn hex_of(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn playlists_have_links_and_nothing_else_does() {
+        let entry = link_entry("Playlist_DefaultSquad").unwrap();
+        assert_eq!(entry["mnemonic"], "playlist_defaultsquad");
+        assert_eq!(entry["linkType"], "BR:Playlist");
+        assert_eq!(entry["metadata"]["matchmaking"]["override_playlist"], "playlist_defaultsquad");
+        assert!(link_entry("1234-5678-9012").is_none());
+        assert_eq!(entry["metadata"]["parent_set"], "set_br_playlists");
+        let set = link_entry("set_nobuild_playlists").unwrap();
+        assert_eq!((set["linkType"].as_str(), set["metadata"]["sub_link_codes"][3].as_str()), (Some("ModeSet"), Some("playlist_nobuildbr_squad")));
+        assert_eq!(entry["metadata"]["title"], "Battle Royale Squads");
+        assert_eq!(link_entry("set_br_playlists").unwrap()["metadata"]["title"], "Battle Royale");
+        assert_eq!(set["metadata"]["title"], "Zero Build");
+        for (playlist, title) in [
+            ("playlist_defaultsolo", "Battle Royale Solo"),
+            ("playlist_defaultduo", "Battle Royale Duos"),
+            ("playlist_defaulttrio", "Battle Royale Trios"),
+            ("playlist_nobuildbr_solo", "Zero Build Solo"),
+            ("playlist_nobuildbr_duo", "Zero Build Duos"),
+            ("playlist_nobuildbr_trio", "Zero Build Trios"),
+            ("playlist_nobuildbr_squad", "Zero Build Squads"),
+        ] {
+            assert_eq!(link_entry(playlist).unwrap()["metadata"]["title"], title);
+        }
+        assert!(entry["metadata"]["image_url"].as_str().unwrap().ends_with("/battle-royale-mode.jpg"));
+        assert!(set["metadata"]["image_url"].as_str().unwrap().ends_with("/zero-build-mode.jpg"));
+        assert_eq!(entry["metadata"]["image_urls"]["url_m"], entry["metadata"]["image_url"]);
+        assert_eq!(set["metadata"]["sub_link_codes"].as_array().unwrap().len(), 4);
+        let br_set = link_entry("set_br_playlists").unwrap();
+        assert_eq!(br_set["metadata"]["sub_link_codes"].as_array().unwrap().len(), 4);
+        let ranked_solo = link_entry("playlist_habanerosolo").unwrap();
+        assert_eq!(ranked_solo["metadata"]["parent_set"], "set_habanero_br_playlists");
+        assert_eq!(ranked_solo["metadata"]["title"], "Solo");
+        assert_eq!(ranked_solo["metadata"]["matchmakingV2"]["isRanked"], true);
+        assert_eq!(ranked_solo["metadata"]["matchmakingV2"]["ratingType"], "ranked-br");
+        assert_eq!(ranked_solo["metadata"]["matchmakingV2"]["MaxTeamSize"], 1);
+        assert_eq!(ranked_solo["metadata"]["matchmakingV2"]["AllowSquadFillOption"], false);
+        assert!(link_entry("playlist_defaultsolo").unwrap()["metadata"].get("matchmakingV2").is_none());
+        assert_eq!(link_entry("playlist_defaultsolo").unwrap()["metadata"]["matchmaking"]["playersPerTeam"], 1);
+        assert!(link_entry("playlist_nobuildbr_solo").unwrap()["metadata"].get("matchmakingV2").is_none());
+        assert_eq!(link_entry("playlist_defaultsolo").unwrap()["metadata"]["alt_playlists"], json!({ "default": "playlist_defaultsolo", "habanero": "playlist_habanerosolo" }));
+        assert!(link_entry("playlist_defaultduo").unwrap()["metadata"].get("OverridePlaylists").is_none());
+        assert!(link_entry("playlist_defaultduo").unwrap()["metadata"]["matchmaking"].get("OverridePlaylists").is_none());
+        assert!(link_entry("set_toss_playlists").unwrap()["metadata"].get("discoveryOptionsOverride").is_none());
+        assert!(link_entry("set_toss_playlists").unwrap()["metadata"].get("matchmakingV2").is_none());
+        assert!(link_entry("playlist_toss_solo").unwrap()["metadata"].get("discoveryOptionsOverride").is_none());
+        assert_eq!(link_entry("playlist_toss_solo").unwrap()["metadata"]["matchmaking"]["playersPerTeam"], 1);
+        assert_eq!(link_entry("playlist_toss_squads").unwrap()["metadata"]["matchmaking"]["playersPerTeam"], 4);
+        assert_eq!(br_set["metadata"]["matchmakingV2"]["isRanked"], false);
+        assert_eq!(br_set["metadata"]["fallback_links"]["graceful"], "playlist_defaultsolo");
+        let ranked_br_set = link_entry("set_habanero_br_playlists").unwrap();
+        assert_eq!(ranked_br_set["metadata"]["matchmakingV2"]["isRanked"], true);
+        assert_eq!(ranked_br_set["metadata"]["matchmakingV2"]["ratingType"], "ranked-br");
+        assert_eq!(ranked_br_set["metadata"]["fallback_links"]["graceful"], "playlist_habanerosolo");
+        assert_eq!(link_entry("playlist_defaulttrio").unwrap()["metadata"]["matchmaking"]["override_playlist"], "playlist_trios");
+        assert_eq!(ranked_solo["metadata"]["alt_playlists"], json!({ "default": "playlist_defaultsolo", "habanero": "playlist_habanerosolo" }));
+        assert_eq!(link_entry("playlist_nobuildbr_duo").unwrap()["metadata"]["alt_playlists"], json!({ "default": "playlist_nobuildbr_duo", "habanero": "playlist_nobuildbr_habanero_duo" }));
+        assert_eq!(link_entry("playlist_nobuildbr_habanero_duo").unwrap()["metadata"]["matchmakingV2"]["ratingType"], "ranked-zb");
+        assert!(link_entry("playlist_toss_solo").unwrap()["metadata"].get("matchmakingV2").is_none());
+        assert_eq!(link_entry("playlist_nobuildbr_habanero_solo").unwrap()["metadata"]["parent_set"], "set_habanero_nobuild_playlists");
+        assert_eq!(link_entry("set_toss_playlists").unwrap()["metadata"]["title"], "Ship It! Express");
+        assert!(link_entry("playlist_toss_squads").unwrap()["metadata"].get("parent_set").is_none());
+        assert_eq!(link_entry("playlist_toss_squads").unwrap()["metadata"]["title"], "Ship It! Express");
+        assert!(link_entry("playlist_../x").is_none());
+    }
+
+    #[tokio::test]
+    async fn all_2801_modes_appear_in_discovery_and_matchmaking() {
+        let state = OgState::new();
+        let app = router_for(state.clone(), Service::Fortnite);
+
+        let surface_request = Request::builder()
+            .method("POST")
+            .uri("/api/v2/discovery/surface/CreativeDiscoverySurface_Frontend")
+            .body(Body::empty())
+            .unwrap();
+        let surface_reply = app.clone().oneshot(surface_request).await.unwrap();
+        assert_eq!(surface_reply.status(), StatusCode::OK);
+        let surface_bytes = axum::body::to_bytes(surface_reply.into_body(), 1024 * 1024).await.unwrap();
+        let surface_body: Value = serde_json::from_slice(&surface_bytes).unwrap();
+        let results = surface_body["panels"][0]["firstPage"]["results"].as_array().unwrap();
+        let codes: Vec<&str> = results.iter().filter_map(|item| item["linkCode"].as_str()).collect();
+        assert_eq!(codes, DISCOVERY_MODES.to_vec());
+        assert!(!codes.iter().any(|code| code.contains("juno") || code.contains("lego")));
+        assert!(!codes.iter().any(|code| code.contains("delmar")));
+        assert!(!codes.iter().any(|code| code.contains("ranked")));
+        assert!(codes.contains(&"playlist_toss_squads"));
+
+        for code in DISCOVERY_MODES {
+            let entry = link_entry(code).unwrap();
+            assert_eq!(entry["mnemonic"], code);
+            assert!(entry["metadata"]["title"].as_str().is_some_and(|title| !title.is_empty()));
+            assert!(entry["metadata"]["image_url"].as_str().unwrap().ends_with(".jpg"));
+            assert_eq!(entry["metadata"]["image_urls"]["url_s"], entry["metadata"]["image_url"]);
+        }
+
+        let login = Request::builder()
+            .method("POST")
+            .uri("/account/api/oauth/token?grant_type=password&username=Modes2801Qa&password=pw")
+            .body(Body::empty())
+            .unwrap();
+        let login_reply = app.clone().oneshot(login).await.unwrap();
+        assert_eq!(login_reply.status(), StatusCode::OK);
+        let login_bytes = axum::body::to_bytes(login_reply.into_body(), 64 * 1024).await.unwrap();
+        let login_body: Value = serde_json::from_slice(&login_bytes).unwrap();
+        let token = login_body["access_token"].as_str().unwrap();
+        let account_id = login_body["account_id"].as_str().unwrap();
+
+        for (mnemonic, expected_epic_name) in EPIC_PLAYLIST_NAMES {
+            let entry = link_entry(mnemonic).unwrap();
+            assert_eq!(entry["linkType"], "BR:Playlist");
+            let expected_override = if mnemonic == "playlist_defaulttrio" { "playlist_trios" } else { mnemonic };
+            assert_eq!(entry["metadata"]["matchmaking"]["override_playlist"], expected_override);
+
+            let ticket_request = Request::builder()
+                .method("GET")
+                .uri(format!(
+                    "/fortnite/api/game/v2/matchmakingservice/ticket/player/{account_id}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}%3A1%3AEU%3A{mnemonic}"
+                ))
+                .header("authorization", format!("bearer {token}"))
+                .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26100.1.256.64bit")
+                .body(Body::empty())
+                .unwrap();
+            let ticket_reply = app.clone().oneshot(ticket_request).await.unwrap();
+            assert_eq!(ticket_reply.status(), StatusCode::OK, "failed for {mnemonic}");
+
+            let sessions = state.inner.tokens.lock().unwrap();
+            let build = sessions.get(token).and_then(|session| session.matchmaking_build.as_ref()).unwrap();
+            assert_eq!(build.playlist, Some(expected_epic_name), "wrong playlist for {mnemonic}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_28_01_gets_the_seasonal_backdrop() {
+        let app = router_for(OgState::new(), Service::Content);
+        let get = |path: &str, agent: &str| {
+            let app = app.clone();
+            let request = Request::builder().uri(path).header("user-agent", agent).body(Body::empty()).unwrap();
+            async move { app.oneshot(request).await.unwrap() }
+        };
+        let page_path = "/content/api/pages/fortnite-game";
+        let panel_path = "/content/api/pages/fortnite-game/dynamicbackgrounds?lang=en-US";
+        let winterfest = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows";
+        for agent in ["Fortnite/++Fortnite+Release-Cert-CL-3729133 Windows", "Fortnite/++Fortnite+Release-28.20-CL-1 Windows"] {
+            let page = get(page_path, agent).await;
+            let bytes = axum::body::to_bytes(page.into_body(), 1024 * 1024).await.unwrap();
+            let page: Value = serde_json::from_slice(&bytes).unwrap();
+            assert!(page.get("dynamicbackgrounds").is_none());
+            assert_eq!(get(panel_path, agent).await.status(), StatusCode::NOT_FOUND);
+        }
+        let page = get(page_path, winterfest).await;
+        let bytes = axum::body::to_bytes(page.into_body(), 4 * 1024 * 1024).await.unwrap();
+        let page: Value = serde_json::from_slice(&bytes).unwrap();
+        let panel = get(panel_path, winterfest).await;
+        assert_eq!(panel.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(panel.into_body(), 4 * 1024 * 1024).await.unwrap();
+        let panel: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(panel["backgrounds"], page["dynamicbackgrounds"]["backgrounds"]);
+        for service in [Service::Fortnite, Service::Content] {
+            let app = router_for(OgState::new(), service);
+            let alias = "/content/api/pages/fortnite-gamefortnite-game/dynamicbackgrounds?lang=en-US";
+            let request = Request::builder().uri(alias).header("user-agent", winterfest).body(Body::empty()).unwrap();
+            let reply = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(reply.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(reply.into_body(), 4 * 1024 * 1024).await.unwrap();
+            let reply: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(reply["backgrounds"], panel["backgrounds"]);
+            for path in ["/content/api/pages/fortnite-game/", "/content/api/pages/fortnite-gamefortnite-game/"] {
+                let request = Request::builder().uri(path).header("user-agent", winterfest).body(Body::empty()).unwrap();
+                let reply = app.clone().oneshot(request).await.unwrap();
+                assert_eq!(reply.status(), StatusCode::OK);
+                assert_eq!(reply.headers()[axum::http::header::CONTENT_TYPE], "application/json");
+                let bytes = axum::body::to_bytes(reply.into_body(), 4 * 1024 * 1024).await.unwrap();
+                let reply: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(reply["dynamicbackgrounds"]["backgrounds"], panel["backgrounds"]);
+            }
+        }
+        let lobby = &panel["backgrounds"]["backgrounds"][0];
+        assert_eq!(lobby["key"], "lobby");
+        assert_eq!(lobby["stage"], "default");
+        assert!(page["_images_"].as_array().unwrap().contains(&lobby["backgroundimage"]));
+        let url = lobby["backgroundimage"].as_str().unwrap();
+        let image = get(url.strip_prefix(&content_origin()).unwrap(), winterfest).await;
+        assert_eq!(image.status(), StatusCode::OK);
+        assert_eq!(image.headers()[axum::http::header::CONTENT_TYPE], "image/jpeg");
+        let bytes = axum::body::to_bytes(image.into_body(), 1024 * 1024).await.unwrap();
+        assert!(bytes.starts_with(&[0xff, 0xd8]) && bytes.ends_with(&[0xff, 0xd9]));
+    }
+
+    #[tokio::test]
+    async fn winterfest_discovery_links_point_to_served_mode_images() {
+        let state = OgState::new();
+        let links = router_for(state.clone(), Service::Fortnite);
+        let content = router_for(state, Service::Content);
+        for (mnemonic, filename) in [
+            ("set_br_playlists", "battle-royale-mode.jpg"),
+            ("set_nobuild_playlists", "zero-build-mode.jpg"),
+            ("set_toss_playlists", "ship-it-mode.jpg"),
+        ] {
+            let request = Request::builder()
+                .uri(format!("/links/api/fn/mnemonic/{mnemonic}"))
+                .body(Body::empty())
+                .unwrap();
+            let link = links.clone().oneshot(request).await.unwrap();
+            assert_eq!(link.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(link.into_body(), 64 * 1024).await.unwrap();
+            let link: Value = serde_json::from_slice(&body).unwrap();
+            let url = link["metadata"]["image_url"].as_str().unwrap();
+            let path = url.strip_prefix(&mode_image_origin()).unwrap();
+            assert_eq!(path, format!("/content/images/{filename}"));
+            assert_eq!(link["metadata"]["image_urls"]["url_l"], url);
+
+            let request = Request::builder().uri(path).body(Body::empty()).unwrap();
+            let image = content.clone().oneshot(request).await.unwrap();
+            assert_eq!(image.status(), StatusCode::OK);
+            assert_eq!(image.headers()[axum::http::header::CONTENT_TYPE], "image/jpeg");
+            let bytes = axum::body::to_bytes(image.into_body(), 1 << 20).await.unwrap();
+            assert!(bytes.starts_with(&[0xff, 0xd8]), "the tile is a JPEG");
+
+            for child in link["metadata"]["sub_link_codes"].as_array().unwrap() {
+                let child = child.as_str().unwrap();
+                let ranked = ranked_counterpart(child);
+                let expected_related = link["metadata"]["sub_link_codes"].as_array().unwrap().len() + 1 + usize::from(ranked.is_some()) * 5;
+                let request = Request::builder()
+                    .uri(format!("/links/api/fn/mnemonic/{child}/related"))
+                    .body(Body::empty())
+                    .unwrap();
+                let response = links.clone().oneshot(request).await.unwrap();
+                let body = axum::body::to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+                let related: Value = serde_json::from_slice(&body).unwrap();
+                assert!(related["parentLinks"].as_array().unwrap().contains(&link));
+                assert_eq!(related["links"].as_object().unwrap().len(), expected_related);
+                if let Some(ranked) = ranked {
+                    assert!(related["links"].get(ranked).is_some(), "{child} related is missing {ranked}");
+                    assert_eq!(related["links"][child]["metadata"]["alt_playlists"], json!({ "default": child, "habanero": ranked }), "{child}");
+                    assert_eq!(related["links"][ranked]["metadata"]["matchmakingV2"]["isRanked"], true, "{ranked}");
+                }
+                let expected_playlist = if child == "playlist_defaulttrio" { "playlist_trios" } else { child };
+                assert_eq!(related["links"][child]["metadata"]["matchmaking"]["override_playlist"], expected_playlist);
+                assert_eq!(related["links"][mnemonic], link);
+            }
+        }
+    }
+
+    #[test]
+    fn mode_image_origin_requires_an_https_authority() {
+        assert_eq!(https_content_origin(" https://retrora.org/ ").as_deref(), Some("https://retrora.org"));
+        assert_eq!(https_content_origin("https://127.0.0.1:8454").as_deref(), Some("https://127.0.0.1:8454"));
+        for invalid in [
+            "http://retrora.org",
+            "https://retrora.org/content",
+            "https://retrora.org/?x=1",
+            "https://retrora.org/#x",
+            "https://user@retrora.org",
+        ] {
+            assert!(https_content_origin(invalid).is_none(), "{invalid}");
+        }
+    }
+
+    /// The Play screen's tiles and the shop's sections come from the content page, and both were
+    /// empty lists: the client logged `PlaylistData is null` and `SectionsWithOffers of length 0`
+    /// while every other endpoint answered correctly.
+    #[tokio::test]
+    async fn the_content_page_carries_playlists_and_shop_sections() {
+        let content = router_for(OgState::new(), Service::Content);
+        let request = Request::builder()
+            .uri("/content/api/pages/fortnite-game")
+            .body(Body::empty())
+            .unwrap();
+        let response = content.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+        let page: Value = serde_json::from_slice(&body).unwrap();
+
+        let playlists = page["playlistinformation"]["playlist_info"]["playlists"].as_array().unwrap();
+        assert_eq!(playlists.len(), 15, "all BR, Zero Build, Ship It Express, Team Rumble, Creative, and 1v1 Box Fight entries");
+        for playlist in playlists {
+            let name = playlist["playlist_name"].as_str().unwrap();
+            assert!(name.starts_with("Playlist_"), "{name} is not the CMS name");
+            let image = playlist["image"].as_str().unwrap();
+            assert!(image.starts_with(&content_origin()), "{image} is not served here");
+            // The fill button reasons about the team shape, and logs
+            // `CanModifyFillState - PlaylistData is null` when it has none to read.
+            let team_size = playlist["team_size"].as_i64().unwrap();
+            let max_teams = playlist["max_teams"].as_i64().unwrap();
+            assert!((1..=4).contains(&team_size), "{name} has team_size {team_size}");
+            assert_eq!(playlist["max_players"].as_i64(), Some(team_size * max_teams), "{name}");
+            assert!(matches!(max_teams, 2 | 4), "{name} has max_teams {max_teams}");
+            assert_eq!(playlist["fill"].as_bool(), Some(team_size > 1), "{name}");
+            assert!(playlist["lobby_background_image"].as_str().unwrap().starts_with(&content_origin()));
+        }
+        assert_eq!(page["playlistimages"]["playlistimages"]["images"].as_array().unwrap().len(), 15);
+        // The client's CMS reader keys off the panel's own `_type`; without it the panel parses to
+        // nothing, `SetCurrentPlaylistData` gets null and the lobby draws no Play button.
+        assert_eq!(page["playlistinformation"]["_type"], "Playlist Information", "{page}");
+        assert_eq!(page["playlistimages"]["_type"], "PlaylistImages", "{page}");
+
+        let sections = page["shopSections"]["sectionList"]["sections"].as_array().unwrap();
+        assert!(!sections.is_empty(), "the shop screen builds its sections from this list");
+        for section in sections {
+            assert!(!section["offerIds"].as_array().unwrap().is_empty(), "{section} names no offer");
+            assert_eq!(
+                section["offers"].as_array().unwrap().len(),
+                section["offerIds"].as_array().unwrap().len(),
+                "{section} carries a different number of offers than ids"
+            );
+        }
+
+        // The Chapter 5 shop reads a `FortMPItemShopContent` document and reports the shop as
+        // missing without one (`UCMSContext::GetItemShopData: MP Item Shop Data could not be found
+        // or failed to parse`), so the page has to carry it beside the older `shopSections` panel.
+        let mp = &page["mpItemShop"];
+        assert_eq!(mp["_type"].as_str(), Some("FortMPItemShopContent"), "{mp}");
+        let mp_sections = mp["sections"].as_array().unwrap();
+        assert!(!mp_sections.is_empty(), "the shop document carries no sections");
+        let rooted = mp_sections.first().and_then(|section| section["sectionId"].as_str()) == Some("BattleRoyale");
+        if rooted {
+            assert!(mp_sections.len() > 1, "the navigator root must not be the only section the VM sees");
+            let leaf_sections = mp_sections[0]["subsections"].as_array().unwrap();
+            assert!(!leaf_sections.is_empty(), "sidebar subsections keep the section dots");
+            let bound = mp_sections.iter().skip(1).filter(|section| {
+                section["offerIds"].as_array().is_some_and(|ids| !ids.is_empty())
+            }).count();
+            assert_eq!(bound, leaf_sections.len(), "each sidebar group is also a section the VM can bind");
+        } else {
+            assert_eq!(mp_sections.len(), sections.len(), "the two shop documents disagree");
+            for section in mp_sections {
+                assert!(!section["offers"].as_array().unwrap().is_empty(), "{section} names no offer");
+            }
+        }
+        assert_eq!(page["shopData"]["_type"].as_str(), Some("FortMPItemShopContent"));
+        assert_eq!(mp["_templateName"].as_str(), Some("FortMPItemShopContent"), "a CMS document names its template");
+        assert_eq!(page["shopData"]["_templateName"].as_str(), Some("FortMPItemShopContent"));
+    }
+
+    /// A path that names one panel is answered with that panel alone. The client asks for the shop
+    /// by its own path and parses the answer as that document; handed the whole page it logged
+    /// `MP Item Shop Data could not be found or failed to parse`, because the page root is not a
+    /// `FortMPItemShopContent`. An unknown name still gets the page, so nothing starts 404ing.
+    #[tokio::test]
+    async fn a_content_path_that_names_a_document_gets_that_document() {
+        let content = router_for(OgState::new(), Service::Content);
+        for path in [
+            "/content/api/pages/fortnite-game/mpItemShop",
+            "/content/api/pages/fortnite-gamefortnite-game/mpItemShop?lang=en-US",
+        ] {
+            let request = Request::builder()
+                .uri(path)
+                .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795")
+                .body(Body::empty())
+                .unwrap();
+            let response = content.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(response.into_body(), 4 << 20).await.unwrap();
+            let document: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(document["_type"].as_str(), Some("FortMPItemShopContent"), "{document}");
+            assert!(!document["sections"].as_array().unwrap().is_empty(), "the shop document carries no sections");
+            let shop_sections = document["shopData"]["sections"].as_array().unwrap();
+            assert!(shop_sections.len() > 1, "the navigator root must not be the only section the VM sees");
+            assert_eq!(shop_sections[0]["sectionId"], "BattleRoyale");
+            let leaf_sections = shop_sections[0]["subsections"].as_array().expect("BattleRoyale subsections");
+            assert_eq!(shop_sections.len(), leaf_sections.len() + 1, "offering sections sit beside the navigator");
+            for section in shop_sections.iter().skip(1) {
+                assert!(!section["offerIds"].as_array().unwrap().is_empty(), "{section} names no offer");
+            }
+            for section in leaf_sections {
+                let groups = section["offerGroups"].as_array().unwrap();
+                let mut paged = Vec::new();
+                for group in groups {
+                    paged.extend(group["offerIds"].as_array().unwrap().iter().cloned());
+                }
+                assert_eq!(paged, section["offerIds"].as_array().unwrap().clone());
+                let count = section["offerIds"].as_array().unwrap().len();
+                assert_eq!(groups.len(), count.div_ceil(5));
+                if count <= 5 {
+                    assert_eq!(groups[0]["offerGroupId"], section["sectionId"]);
+                }
+            }
+        }
+
+        // An unknown name is the page, not a 404: a client that asks for something this server does
+        // not publish still gets everything it does.
+        let request = Request::builder()
+            .uri("/content/api/pages/fortnite-game/not-a-panel")
+            .body(Body::empty())
+            .unwrap();
+        let response = content.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 4 << 20).await.unwrap();
+        let page: Value = serde_json::from_slice(&body).unwrap();
+        assert!(page["shopSections"].is_object(), "an unknown name should still be the page");
+    }
+
+    #[test]
+    fn modern_builds_are_told_apart_by_their_user_agent() {
+        let ask = |agent: &str| modern_client(&Request::builder().header("user-agent", agent).body(axum::body::Body::empty()).unwrap());
+        assert!(ask("Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26300.1.256.64bit"));
+        assert!(!ask("Fortnite/++Fortnite+Release-Cert-CL-3729133 Windows/10.0"), "1.8.1");
+        assert!(!ask("Fortnite/++Fortnite+Release-4.5-CL-4166199 Windows/10.0"));
+        assert!(!ask(""));
+        assert_eq!(release_major_from_agent("Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0"), Some(28));
+        assert_eq!(release_major_from_agent("Fortnite/++Fortnite+Release-19.40-CL-1 Windows/10.0"), Some(19));
+        assert_eq!(release_major_from_agent("Fortnite/++Fortnite+Release-Cert-CL-3729133"), None);
+        assert_eq!(base64_url(b"{\"a\":1}"), "eyJhIjoxfQ");
+    }
+
+    #[test]
+    fn maintenance_puts_the_services_down_with_the_message() {
+        let down = availability_entry_with("Fortnite", Some("Back at 6"));
+        assert_eq!((down["status"].as_str(), down["message"].as_str()), (Some("DOWN"), Some("Back at 6")));
+        assert_eq!(availability_entry_with("Fortnite", None)["status"], "UP");
+    }
 
     fn app() -> Router {
         router(OgState::new())
@@ -7801,6 +15668,7 @@ mod tests {
             "recentPlayers",
             "pendingInvites",
             "invites",
+            "suggested",
         ] {
             // Present and a list. An absent key and an empty one are not the same to this
             // parser, which is the whole reason this block exists.
@@ -8012,6 +15880,43 @@ mod tests {
         let account: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(account["id"], id, "the record and the token name the same account");
         assert_eq!(account["displayName"], "SomeFortniteName", "{account}");
+    }
+
+    /// Two players on one server: each request answers for the player whose token it carries, not for whoever signed in last
+    /// (the owner, 2026-11-05: other players' feedback arrived "from hitboyxx23").
+    #[tokio::test]
+    async fn each_player_is_answered_as_themselves_on_a_shared_server() {
+        let temp = tempfile::tempdir().unwrap();
+        let conn = crate::db::open(&temp.path().join("og.db")).unwrap();
+        let db: crate::db::Db = std::sync::Arc::new(std::sync::Mutex::new(conn));
+        let hash = crate::auth::hash_password("password123").unwrap();
+        for (login, name) in [("firstplayer", "FirstName"), ("secondplayer", "SecondName")] {
+            let account = crate::db::create_account(&db, login, &hash, false).unwrap();
+            crate::db::set_game_name(&db, account.id, "fortnite", name).unwrap();
+        }
+        let (realm, app) = (crate::db::realm(), router(OgState::with_accounts(db)));
+        let (_, first) = token_request(&app, &format!("grant_type=password&username=firstplayer%40{realm}&password=password123")).await;
+        // The second player signs in last: before, every later request answered as them.
+        let (_, second) = token_request(&app, &format!("grant_type=password&username=secondplayer%40{realm}&password=password123")).await;
+        assert_eq!(second["displayName"], "SecondName");
+        let get = |path: String, token: &Value| {
+            Request::builder().uri(path).header("authorization", format!("Bearer {}", token["access_token"].as_str().unwrap())).body(Body::empty()).unwrap()
+        };
+        let id = first["account_id"].as_str().unwrap().to_string();
+        for path in [format!("/account/api/account/{id}"), format!("/account/api/public/account?accountId={id}")] {
+            let response = app.clone().oneshot(get(path.clone(), &first)).await.unwrap();
+            let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            assert!(text.contains("FirstName") && !text.contains("SecondName"), "{path}: {text}");
+        }
+        // A refresh is for the account it was issued to, whoever signed in since (it used to be the last sign-in's account).
+        let refresh = first["refresh_token"].as_str().unwrap();
+        let (status, renewed) = token_request(&app, &format!("grant_type=refresh_token&refresh_token={refresh}")).await;
+        assert_eq!(status, StatusCode::OK, "{renewed}");
+        assert_eq!((renewed["displayName"].as_str(), renewed["account_id"].as_str()), (Some("FirstName"), Some(id.as_str())));
+        // An unknown refresh token gets nobody's account.
+        let (status, _) = token_request(&app, "grant_type=refresh_token&refresh_token=made-up").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
     /// A valid code is redeemed at the path the client uses, and the changes it carries come
@@ -8457,6 +16362,17 @@ mod tests {
         let id = token["account_id"].as_str().unwrap();
         assert!(!id.is_empty(), "a person signs in with an account id: {token}");
 
+        let ticket_response = app.clone().oneshot(
+            Request::builder()
+                .uri(format!("/api/game/v2/matchmakingservice/ticket/player/{id}?bucketId=858118782:0:EU:2"))
+                .header("authorization", format!("Bearer {access}"))
+                .body(Body::empty()).unwrap(),
+        ).await.unwrap();
+        assert_eq!(ticket_response.status(), StatusCode::OK);
+        let ticket_bytes = axum::body::to_bytes(ticket_response.into_body(), 1 << 20).await.unwrap();
+        let ticket: Value = serde_json::from_slice(&ticket_bytes).unwrap();
+        assert_eq!(ticket["serviceUrl"], format!("ws://{}:{}/matchmaking", match_server_host(), early_http_port()));
+
         let response = app
             .oneshot(
                 Request::builder()
@@ -8559,7 +16475,6 @@ mod tests {
         assert_eq!(parse_account_id(&format!("{:x}", (i64::MAX as u64) + 1)), None);
     }
 
-    /// The bare name works too: the realm is not required, and is ignored when given.
     #[tokio::test]
     async fn the_realm_is_optional_in_a_login() {
         let (_t, app, _) = app_with_account();
@@ -8569,10 +16484,17 @@ mod tests {
 
         let (status, _) = token_request(
             &app,
-            "grant_type=password&username=someplayer%40retrora.example&password=password123",
+            "grant_type=password&username=someplayer%40retrora.org&password=password123",
         )
         .await;
-        assert_eq!(status, StatusCode::OK, "a different realm must still resolve");
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, _) = token_request(
+            &app,
+            "grant_type=password&username=someplayer%40retrora.not&password=password123",
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 
     /// A wrong password and an account that does not exist have to look identical, or the
@@ -8599,6 +16521,39 @@ mod tests {
         let (_t, app, _) = app_with_account();
         let (status, body) = token_request(&app, "grant_type=client_credentials").await;
         assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    #[tokio::test]
+    async fn match_identity_requires_an_active_player_session() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&temp.path().join("match-identity.db")).unwrap()));
+        let password = crate::auth::hash_password("fixture-password").unwrap();
+        let player = crate::db::create_account(&db, "MatchFixture", &password, false).unwrap();
+        let state = OgState::with_accounts(db.clone());
+        let app = router_for(state.clone(), Service::Account);
+
+        let (status, login) = token_request(&app, "grant_type=password&username=MatchFixture&password=fixture-password").await;
+        assert_eq!(status, StatusCode::OK);
+        let player_ticket = login["access_token"].as_str().unwrap();
+        assert_eq!(player_for_match_ticket(&state, player_ticket, false).as_deref(), Some("MatchFixture"));
+        assert_eq!(player_for_match_ticket(&state, player_ticket, true), None);
+        let game = router_for(state.clone(), Service::Fortnite);
+        let account_id = render_account_id(player.id);
+        let uri = format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{account_id}?bucketId=29883529%3A1%3AEU%3Aplaylist_defaultsolo");
+        let (status, _) = send_as(&game, "GET", &uri, player_ticket).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(player_for_match_ticket(&state, player_ticket, true).as_deref(), Some("MatchFixture"));
+
+        let (status, service) = token_request(&app, "grant_type=client_credentials").await;
+        assert_eq!(status, StatusCode::OK);
+        let service_ticket = service["access_token"].as_str().unwrap();
+        assert_eq!(player_for_match_ticket(&state, service_ticket, false), None);
+        assert_eq!(player_for_match_ticket(&state, "", true), None);
+
+        crate::moderation::ban(&db, player.id, "fixture", "server", None).unwrap();
+        assert_eq!(player_for_match_ticket(&state, player_ticket, true), None);
+        crate::moderation::unban(&db, player.id, "server").unwrap();
+        assert_eq!(player_for_match_ticket(&state, player_ticket, true).as_deref(), Some("MatchFixture"));
     }
 
     /// With no database attached the services still run and accept anything, which is what
@@ -8634,6 +16589,17 @@ mod tests {
         assert!(line.contains("refresh_token"), "{line}");
         assert!(!line.contains("eg1~abc"), "{line}");
         assert!(!line.contains("xyz"), "{line}");
+    }
+
+    #[test]
+    fn request_diagnostics_redact_tickets_and_untyped_authorization() {
+        let target = "/matchmaking?playlist=solo&Auth%54icket=sample-ticket&access_token=sample-token";
+        assert_eq!(
+            redacted_target(target),
+            "/matchmaking?playlist=solo&Auth%54icket=<redacted>&access_token=<redacted>",
+        );
+        assert_eq!(authorization_summary(&axum::http::HeaderValue::from_static("sample-token")), "unrecognized/12");
+        assert_eq!(authorization_summary(&axum::http::HeaderValue::from_static("Bearer sample-token")), "bearer/19");
     }
 
     /// Truncation runs after redaction, not before.
@@ -8682,6 +16648,26 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::NO_CONTENT, "a refused save is read as a busy server");
         assert!(body.is_empty(), "nothing is read back, so nothing is returned");
+
+        let state = OgState::new();
+        let account = format!("settings-test-{:016x}", rand::random::<u64>());
+        state.inner.tokens.lock().unwrap().insert("settings-save-test".into(), Session {
+            account_id: account.clone(),
+            ..Session::default()
+        });
+        let app = router_for(state, Service::Fortnite);
+        let cloud_file = format!("/api/cloudstorage/user/{account}/ClientSettings.Sav");
+        for settings in [b"first settings".as_slice(), b"updated settings".as_slice()] {
+            let upload = Request::builder().method("PUT").uri("/")
+                .header("Authorization", "Bearer settings-save-test")
+                .body(Body::from(settings)).unwrap();
+            assert_eq!(send(&app, upload).await.0, StatusCode::NO_CONTENT);
+            let download = Request::builder().uri(&cloud_file).body(Body::empty()).unwrap();
+            assert_eq!(send(&app, download).await, (StatusCode::OK, settings.to_vec()));
+        }
+        let saved_path = cloud_user_path(&account, Some("ClientSettings.Sav")).unwrap();
+        std::fs::remove_file(&saved_path).unwrap();
+        std::fs::remove_dir(saved_path.parent().unwrap()).unwrap();
     }
 
     /// `GET` on the same path is still the profile, not the settings handler.
@@ -8718,11 +16704,113 @@ mod tests {
         assert!(doc["profiles"].is_array(), "got {}", String::from_utf8_lossy(&bytes));
     }
 
-    /// A friend can actually be added, which was a 405 before.
-    ///
-    /// The route knew `GET` only, so adding a friend was refused and the list could never
-    /// leave the empty state the client first sees. A friends list nobody can add to is not a
-    /// feature.
+    #[tokio::test]
+    async fn native_and_web_friends_share_accounts_without_using_the_last_login() {
+        use tower::ServiceExt;
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&dir.path().join("friends.db")).unwrap()));
+        let alice = crate::db::create_account(&db, "Alice", "test-hash", false).unwrap();
+        let bob = crate::db::create_account(&db, "Bob", "test-hash", false).unwrap();
+        let carol = crate::db::create_account(&db, "Carol", "test-hash", false).unwrap();
+        let state = OgState::with_accounts(db.clone());
+        for (token, account) in [("native-alice", &alice), ("native-bob", &bob)] {
+            let session = Session { account_id: render_account_id(account.id), display: account.username.clone(), ..Session::default() };
+            state.inner.tokens.lock().unwrap().insert(token.into(), session.clone());
+            state.sign_in(&session);
+        }
+        let native = router_for_with(state, Service::Friends, true);
+        let keys = crate::auth::Keys::load(&dir.path().join("api.key")).unwrap();
+        let alice_token = keys.issue(&alice).unwrap().0;
+        let bob_token = keys.issue(&bob).unwrap().0;
+        let carol_token = keys.issue(&carol).unwrap().0;
+        let api = crate::api::router().with_state(crate::auth::AppState { db: db.clone(), keys, storage: dir.path().to_path_buf() });
+        async fn web(app: &Router, method: &str, path: &str, token: &str, body: Value) -> (StatusCode, Value) {
+            let request = Request::builder().method(method).uri(path).header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+            (status, serde_json::from_slice(&bytes).unwrap())
+        }
+        assert_eq!(web(&api, "GET", "/api/v1/friends", "", json!(null)).await.0, StatusCode::UNAUTHORIZED);
+        let bob_id = render_account_id(bob.id);
+        let alice_id = render_account_id(alice.id);
+        assert_eq!(send_as(&native, "POST", &format!("/api/v1/Friends/{bob_id}/add"), "native-alice").await.0, StatusCode::OK);
+        let alice_summary = format!("/friends/api/v1/{alice_id}/summary");
+        let bob_summary = format!("/friends/api/v1/{bob_id}/summary");
+        let (_, bytes) = send_as(&native, "GET", &alice_summary, "native-alice").await;
+        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()["outgoing"][0]["accountId"], bob_id);
+        let (_, bytes) = send_as(&native, "GET", &bob_summary, "native-bob").await;
+        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()["incoming"][0]["accountId"], alice_id);
+        assert_eq!(send_as(&native, "GET", &bob_summary, "native-alice").await.0, StatusCode::FORBIDDEN);
+        let (_, incoming) = web(&api, "GET", "/api/v1/friends", &bob_token, json!(null)).await;
+        assert_eq!(incoming["friends"][0]["account_id"], alice_id);
+        assert_eq!(incoming["friends"][0]["status"], "incoming");
+        let (_, unrelated) = web(&api, "GET", "/api/v1/friends", &carol_token, json!(null)).await;
+        assert!(unrelated["friends"].as_array().unwrap().is_empty());
+        assert_eq!(web(&api, "POST", "/api/v1/friends/Bob", &alice_token, json!({"action":"accept"})).await.0, StatusCode::CONFLICT);
+        assert_eq!(web(&api, "POST", "/api/v1/friends/Alice", &bob_token, json!({"action":"accept"})).await.0, StatusCode::OK);
+        let (status, bytes) = send_as(&native, "GET", "/", "native-alice").await;
+        assert_eq!(status, StatusCode::OK);
+        let summary: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(summary["friends"][0]["accountId"], bob_id);
+        let (status, bytes) = send_as(&native, "GET", &alice_summary, "native-alice").await;
+        assert_eq!(status, StatusCode::OK);
+        let summary: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(summary["friends"][0]["displayName"], "Bob");
+        assert_eq!(summary["outgoing"], json!([]));
+        assert_eq!(send_as(&native, "GET", &format!("/api/public/friends/{bob_id}"), "native-alice").await.0, StatusCode::FORBIDDEN);
+        let (status, bytes) = send_as(&native, "GET", "/account/api/public/account/displayName/Bob", "native-alice").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()["id"], bob_id);
+        assert_eq!(web(&api, "POST", "/api/v1/friends/Bob", &alice_token, json!({"action":"remove"})).await.0, StatusCode::OK);
+        let (_, bytes) = send_as(&native, "GET", "/", "native-bob").await;
+        assert!(serde_json::from_slice::<Value>(&bytes).unwrap()["friends"].as_array().unwrap().is_empty());
+        assert_eq!(web(&api, "POST", "/api/v1/friends/Alice", &alice_token, json!({"action":"request"})).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(web(&api, "POST", "/api/v1/friends/Unknown", &alice_token, json!({"action":"request"})).await.0, StatusCode::NOT_FOUND);
+    }
+
+    /// A request sent from Retrora for Xbox or the website (the account API) reaches the real client: its public list shows it
+    /// PENDING and INBOUND, a POST on the public path accepts it, and both sides then see the friendship.
+    #[tokio::test]
+    async fn a_request_from_xbox_is_pending_for_the_client_until_it_accepts() {
+        use tower::ServiceExt;
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&dir.path().join("friends.db")).unwrap()));
+        let windows = crate::db::create_account(&db, "WinTester", "test-hash", false).unwrap();
+        let xbox = crate::db::create_account(&db, "XboxTester", "test-hash", false).unwrap();
+        let state = OgState::with_accounts(db.clone());
+        let session = Session { account_id: render_account_id(windows.id), display: windows.username.clone(), ..Session::default() };
+        state.inner.tokens.lock().unwrap().insert("native-win".into(), session.clone());
+        state.sign_in(&session);
+        let native = router_for_with(state, Service::Friends, true);
+        let keys = crate::auth::Keys::load(&dir.path().join("api.key")).unwrap();
+        let xbox_token = keys.issue(&xbox).unwrap().0;
+        let api = crate::api::router().with_state(crate::auth::AppState { db: db.clone(), keys, storage: dir.path().to_path_buf() });
+        let request = Request::builder().method("POST").uri("/api/v1/friends/WinTester").header("authorization", format!("Bearer {xbox_token}"))
+            .header("content-type", "application/json").body(Body::from(r#"{"action":"request"}"#)).unwrap();
+        assert_eq!(api.clone().oneshot(request).await.unwrap().status(), StatusCode::OK);
+
+        let (win_id, xbox_id) = (render_account_id(windows.id), render_account_id(xbox.id));
+        let list = |doc: &[u8]| serde_json::from_slice::<Value>(doc).unwrap();
+        let (_, bytes) = send_as(&native, "GET", &format!("/api/public/friends/{win_id}"), "native-win").await;
+        assert_eq!(list(&bytes), json!([]), "without includePending a request is not a friend");
+        let (status, bytes) = send_as(&native, "GET", &format!("/api/public/friends/{win_id}?includePending=true"), "native-win").await;
+        assert_eq!(status, StatusCode::OK);
+        let pending = list(&bytes);
+        assert_eq!(pending[0]["accountId"], xbox_id);
+        assert_eq!((pending[0]["status"].as_str(), pending[0]["direction"].as_str()), (Some("PENDING"), Some("INBOUND")));
+
+        assert_eq!(send_as(&native, "POST", &format!("/api/public/friends/{xbox_id}/{xbox_id}"), "native-win").await.0, StatusCode::FORBIDDEN);
+        assert_eq!(send_as(&native, "POST", &format!("/api/public/friends/{win_id}/{xbox_id}"), "native-win").await.0, StatusCode::NO_CONTENT);
+        let (_, bytes) = send_as(&native, "GET", &format!("/api/public/friends/{win_id}?includePending=true"), "native-win").await;
+        assert_eq!(list(&bytes)[0]["status"], "ACCEPTED");
+        assert_eq!(crate::friends::list(&db, xbox.id).unwrap()[0].status, "accepted", "the Xbox side sees the friendship");
+
+        assert_eq!(send_as(&native, "DELETE", &format!("/api/public/friends/{win_id}/{xbox_id}"), "native-win").await.0, StatusCode::NO_CONTENT);
+        assert!(crate::friends::list(&db, xbox.id).unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn a_friend_can_be_added_and_then_reads_back() {
         use tower::ServiceExt;
@@ -9135,6 +17223,11 @@ mod tests {
         let app = router_for(state.clone(), Service::Account);
         let (_, tok) = token_request(&app, "grant_type=password&username=Player&password=pw").await;
         let token = tok["access_token"].as_str().unwrap().to_string();
+        let account = state.account_id();
+        state.inner.mcp.save(&account, "common_core", &json!({
+            "items": {"Currency:MtxPurchased": {"templateId": "Currency:MtxPurchased", "attributes": {"platform": "Shared"}, "quantity": 73_200}}
+        }));
+        assert_eq!(state.inner.mcp.wallet_balance(&format!("{account}@modern"), None), Some(73_200));
         for uri in [
             "/api/public/accounts/00000000000000000000000000000001/wallet?currencyCode=Common_Currency",
             "/api/public/accounts/x/wallet?currencyCode=GameItem",
@@ -9152,11 +17245,47 @@ mod tests {
             assert_eq!(response.status(), StatusCode::OK, "{uri}");
             let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
             let doc: Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(doc["balance"], json!(0), "{uri} disagrees with the shop");
+            assert_eq!(doc["balance"], json!(73_200), "{uri} disagrees with the shop");
             assert_eq!(doc["currencyCode"].as_str(), Some(
                 uri.rsplit("currencyCode=").next().unwrap()), "{uri} echoed the wrong currency");
             assert!(doc["active"].as_bool().unwrap_or(false), "{uri} says the wallet is closed");
         }
+    }
+
+    #[tokio::test]
+    async fn webport_credit_updates_the_same_wallet_native_builds_read() {
+        use tower::ServiceExt;
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("wallet.db")).unwrap()));
+        let player = crate::db::create_account(&db, "WalletFixture", "test-hash", false).unwrap();
+        let mut settings = crate::player_settings::PlayerSettings::default();
+        settings.vbucks = "shop".into();
+        crate::player_settings::save(&db, player.id, &settings).unwrap();
+        let state = OgState::with_accounts(db.clone());
+        let account = render_account_id(player.id);
+        state.inner.mcp.save(&account, "common_core", &json!({
+            "rvn": 1,
+            "items": {"Currency:MtxPurchased": {"templateId": "Currency:MtxPurchased", "attributes": {"platform": "Shared"}, "quantity": 73_200}}
+        }));
+        state.inner.tokens.lock().unwrap().insert("native-wallet".into(), Session {
+            account_id: account.clone(), display: player.username.clone(), ..Session::default()
+        });
+        let keys = crate::auth::Keys::load(&directory.path().join("signing.key")).unwrap();
+        let web_token = keys.issue(&player).unwrap().0;
+        let api = crate::api::router().with_state(crate::auth::AppState { db, keys, storage: directory.path().to_path_buf() });
+        let response = api.oneshot(Request::builder()
+            .method("POST").uri("/api/v1/game/vbucks/purchase")
+            .header("authorization", format!("Bearer {web_token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"amount": 1000, "purchase_id": "wallet-cross-build"}).to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(body["balance"], 74_200);
+        let native = router_for(state.clone(), Service::Account);
+        let (status, body) = send_as(&native, "GET", &format!("/api/public/accounts/{account}/wallet?currencyCode=Common_Currency"), "native-wallet").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["balance"], 74_200);
+        assert_eq!(state.inner.mcp.wallet_balance(&format!("{account}@modern"), None), Some(74_200));
     }
 
     /// The shop answers on the game service too, so it does not depend on which port was picked.
@@ -9287,7 +17416,7 @@ mod tests {
     /// A frame's body is the text after the blank line, without the frame terminator.
     ///
     /// Taking it after the blank line rather than by header count is what keeps the NUL and the
-    /// newline out of the message - the difference between "hello" and "hello ".
+    /// newline out of the message - the difference between "hello" and "hello\0".
     #[test]
     fn a_frame_body_has_no_terminator_left_on_it() {
         let frame = "SEND\ndestination:/topic/fn/chat/global\n\n{\"ChatText\":\"hi\"}\n\u{0}";
@@ -9472,6 +17601,29 @@ mod tests {
         assert_eq!(retrora_title(Some("   ")), "Retrora");
     }
 
+    #[test]
+    fn season_label_and_welcome_body_match_every_installed_build_family() {
+        assert_eq!(season_label(Some("0.6.5")), "Online Test");
+        assert_eq!(season_label(Some("OT 0.6.5")), "Online Test");
+        assert_eq!(season_label(Some("1.7.2")), "Season 1");
+        assert_eq!(season_label(Some("1.8.1")), "Season 1");
+        assert_eq!(season_label(Some("1.11")), "Season 1");
+        assert_eq!(season_label(Some("2.1.0")), "Season 2");
+        assert_eq!(season_label(Some("3.6")), "Season 3");
+        assert_eq!(season_label(Some("4.5")), "Season 4");
+        assert_eq!(season_label(Some("5.21")), "Season 5");
+        assert_eq!(season_label(None), "Season 1");
+
+        assert_eq!(
+            welcome_news_body(Some("0.6.5")),
+            "Online Test is running on your own server. Your account, V-Bucks and cosmetics are saved on this PC."
+        );
+        assert_eq!(
+            welcome_news_body(Some("2.1.0")),
+            "Season 2 is running on your own server. Your account, V-Bucks and cosmetics are saved on this PC."
+        );
+    }
+
     /// The note is a file any process could have written, and its text ends up on a news
     /// card and in a page. Only something that looks like a version gets through.
     #[test]
@@ -9578,6 +17730,25 @@ mod tests {
         assert_eq!(fixed.query(), Some("next=http://example.test//a"));
     }
 
+    #[test]
+    fn a_port_in_the_path_is_dropped_and_anything_else_is_left_alone() {
+        let fixed = without_port_segment(&uri("/:8444/fortnite/api/cloudstorage/system?x=1")).unwrap();
+        assert_eq!(fixed.path(), "/fortnite/api/cloudstorage/system");
+        assert_eq!(fixed.query(), Some("x=1"));
+        assert_eq!(without_port_segment(&uri("/:8444")).unwrap().path(), "/");
+        for other in ["/fortnite/api", "/:abc/x", "/:/x", "/a/:8444/x"] {
+            assert!(without_port_segment(&uri(other)).is_none(), "{other}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_season_5_hotfix_list_is_served_with_the_port_in_its_path() {
+        let game = router_for_with(OgState::new(), Service::Fortnite, true);
+        let (status, body) = send(&game, "GET", "/////////:8444//////////fortnite/api/cloudstorage/system", "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(serde_json::from_slice::<Value>(&body).unwrap().is_array());
+    }
+
     /// The common case allocates nothing and changes nothing.
     #[test]
     fn a_tidy_path_is_left_alone() {
@@ -9661,7 +17832,7 @@ mod tests {
     #[tokio::test]
     async fn strict_mode_answers_an_unknown_path_with_epics_not_found() {
         let app = router_for_with(OgState::new(), Service::Eula, true);
-        let (status, body) = send(&app, "GET", "/eulatracking/api/public/agreements/fn/account/abc", "").await;
+        let (status, body) = send(&app, "GET", "/eulatracking/api/public/nothing/here", "").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         let doc: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(doc["errorCode"], "errors.com.epicgames.common.not_found");
@@ -9726,6 +17897,9 @@ mod tests {
         for target in [
             "/fortnite/api/versioncheck?version=%2B%2BFortnite%2BRelease-Cert-CL-3700114-Windows",
             "/fortnite/api/versioncheck/Windows?version=x",
+            "//////////fortnite/api/v2/versioncheck/Windows?version=%2B%2BFortnite%2BRelease-4.5-CL-4166199-Windows",
+            "/fortnite/api/v2/versioncheck?version=x",
+            "/////////:8444//////////fortnite/api/v2/versioncheck/Windows?version=%2B%2BFortnite%2BRelease-5.21-CL-4288479-Windows",
         ] {
             let (status, body) = send(&game, "GET", target, "").await;
             assert_eq!(status, StatusCode::OK, "{target}");
@@ -9833,15 +18007,29 @@ mod tests {
             v.extend(fs("None"));
             v
         }
-        assert_eq!(with_region_eu(&file("None")), file("EU"));
-        // A region the player chose is not touched, and the server refuses it at the ticket.
-        assert_eq!(with_region_eu(&file("NA")), file("NA"));
-        assert_eq!(with_region_eu(&file("EU")), file("EU"));
+        assert_eq!(with_saved_region(&file("None"), "EU"), file("EU"));
+        assert_eq!(with_saved_region(&file("NA"), "EU"), file("EU"));
+        assert_eq!(with_saved_region(&file("EU"), "EU"), file("EU"));
+        assert_eq!(with_saved_region(&file("EU"), "NAE"), file("NAE"));
         assert_eq!(saved_region_choice(&file("None")), None);
         assert_eq!(saved_region_choice(&file("NA")).as_deref(), Some("NA"));
         assert_eq!(saved_region_choice(&file("EU")).as_deref(), Some("EU"));
         assert!(!region_served("NA") && region_served("EU"));
-        assert_eq!(with_region_eu(b"no such property"), b"no such property".to_vec());
+        assert_eq!(with_saved_region(b"no such property", "EU"), b"no such property".to_vec());
+        // A new account's settings have no region: Europe is added, so the screen does not show North America.
+        let mut stub = b"HEADER".to_vec();
+        stub.extend(fs("LastNewsVersionViewed"));
+        stub.extend(fs("StrProperty"));
+        stub.extend(((4 + 25) as i32).to_le_bytes());
+        stub.extend(0i32.to_le_bytes());
+        stub.push(0);
+        stub.extend(fs("2026-10-16T12:05:45.000Z"));
+        stub.extend(fs("None"));
+        stub.extend(0i32.to_le_bytes());
+        let added = with_saved_region(&stub, "EU");
+        assert_eq!(saved_region_choice(&added).as_deref(), Some("EU"));
+        assert!(added.ends_with(b"None\0\0\0\0\0"), "the file still ends as it did");
+        assert_eq!(with_saved_region(&added, "EU"), added, "added once only");
     }
 
     #[test]
@@ -9971,11 +18159,38 @@ mod tests {
         assert_eq!(today.len(), 6, "four daily cards (2x2) and two weekly, as the real screen");
         let tomorrow = ids(&storefronts_for(&rotating, 101));
         assert_ne!(today[..4], tomorrow[..4], "the day's four change");
+        let daily = |day| {
+            let fronts = storefronts_for(&rotating, day);
+            let front = fronts.as_array().unwrap().iter().find(|front| front["name"] == "BRDailyStorefront").unwrap();
+            front["catalogEntries"].as_array().unwrap().iter().map(|entry| entry["offerId"].as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_ne!(daily(100), daily(101));
         let free = ["CID_001_Athena_Commando_F_Default", "DefaultPickaxe"];
         assert!(!today.iter().any(|o| free.iter().any(|f| o.contains(f))), "free items are not for sale");
 
         let all = Gameplay { shop: Shop::All, ..Gameplay::default() };
         assert_eq!(ids(&storefronts_for(&all, 100)).len(), season_items().len() + daily_items().len());
+    }
+
+    #[test]
+    fn renegade_raider_is_featured_once_in_the_season_one_rotation() {
+        let rotating = crate::gameplay::Gameplay { shop: crate::gameplay::Shop::Rotating, ..Default::default() };
+        for day in 100..114 {
+            let shop = storefronts_for(&rotating, day);
+            let entries: Vec<&Value> = shop.as_array().unwrap().iter()
+                .filter(|front| front["name"].as_str().is_some_and(|name| name.starts_with("BR")))
+                .flat_map(|front| front["catalogEntries"].as_array().unwrap()).collect();
+            assert_eq!(entries.len(), 6);
+            let ids: std::collections::HashSet<_> = entries.iter().map(|entry| entry["offerId"].as_str().unwrap()).collect();
+            assert_eq!(ids.len(), 6);
+            if current_season() == 1 {
+                assert!(ids.contains("offer-CID_028_Athena_Commando_F"));
+                let offer = offer_for("offer-CID_028_Athena_Commando_F").unwrap();
+                assert_eq!(offer.template_id, "AthenaCharacter:CID_028_Athena_Commando_F");
+                let entry = entries.iter().find(|entry| entry["offerId"] == "offer-CID_028_Athena_Commando_F").unwrap();
+                assert_eq!(entry["prices"][0]["finalPrice"], offer.price);
+            }
+        }
     }
 
     #[test]
@@ -10002,18 +18217,25 @@ mod tests {
     }
 
     #[test]
-    fn the_vbucks_packs_are_listed_in_every_mode() {
+    fn the_vbucks_packs_are_listed_only_in_free_shop_mode() {
         use crate::gameplay::{Gameplay, VBucks};
-        let has = |g: Gameplay| storefronts_for(&g, 1).as_array().unwrap().iter().any(|f| f["name"] == "CurrencyStorefront");
-        for vbucks in [VBucks::Shop, VBucks::Infinite, VBucks::Quests, VBucks::Custom] {
-            assert!(has(Gameplay { vbucks, ..Gameplay::default() }), "{vbucks:?}");
+        let packs = |g: Gameplay| {
+            storefronts_for(&g, 1).as_array().unwrap().iter()
+                .find(|front| front["name"] == "CurrencyStorefront")
+                .and_then(|front| front["catalogEntries"].as_array())
+                .map(|entries| entries.len())
+                .unwrap_or(0)
+        };
+        assert!(packs(Gameplay { vbucks: VBucks::Shop, ..Gameplay::default() }) > 0);
+        for vbucks in [VBucks::Infinite, VBucks::Matches, VBucks::MatchesEasy, VBucks::Custom] {
+            assert_eq!(packs(Gameplay { vbucks, ..Gameplay::default() }), 0, "{vbucks:?}");
         }
     }
 
     /// The content page carries the login message the dialog is built from, with the notice in it.
     #[test]
     fn the_content_page_has_a_login_message_with_a_title_and_body() {
-        let page = content_pages_json();
+        let page = content_pages_json(false, &storefronts());
         let msg = &page["loginmessage"]["loginmessage"]["message"];
         assert!(page["_images_"].is_array(), "the client reads the list of images off the root");
         assert_eq!(msg["title"], "Retrora");
@@ -10050,11 +18272,39 @@ mod tests {
     /// The Engine hotfix keeps the chat connection's SSL on and the chat flags on.
     #[test]
     fn the_engine_hotfix_sets_up_the_chat_connection() {
-        let ini = hotfix_default_engine_ini();
+        let ini = hotfix_default_engine_ini(false);
         assert!(ini.contains("[OnlineSubsystemMcp.Xmpp]"), "{ini}");
         assert!(ini.contains("bUseSSL=true"), "{ini}");
+        assert!(ini.contains("ServerAddr=127.0.0.1"), "{ini}");
+        assert!(ini.contains("ServerPort=5222"), "{ini}");
         assert!(ini.contains("bEnableXmpp=true"), "{ini}");
+        let hosted = payment_service_ini(&std::env::var("RETRORA_OG_HOST").unwrap_or_default());
+        if hosted.is_empty() {
+            assert!(!ini.contains("OnlinePaymentServiceMcp"), "{ini}");
+        } else {
+            assert!(ini.contains(&hosted), "{ini}");
+        }
+        let hosted = payment_service_ini("eu.retrora.org");
+        assert!(hosted.contains("[OnlineSubsystemMcp.OnlinePaymentServiceMcp]\r\nProtocol=https\r\nDomain=eu.retrora.org:8444\r\n"));
+        assert!(hosted.contains("[OnlineSubsystemMcp.OnlinePaymentServiceMcp Prod]\r\nProtocol=https\r\nDomain=eu.retrora.org:8444\r\n"));
+        assert!(!hosted.contains("127.0.0.1"));
+        assert!(payment_service_ini("").is_empty());
+        assert!(payment_service_ini("127.0.0.1").is_empty());
+        assert!(payment_service_ini("localhost").is_empty());
+        assert!(payment_service_ini("evil\r\nDomain=attacker.example").is_empty());
+        // The Epic public-key pin is cleared for the domain-pinned builds, but certificate checking itself is left on: the hotfix
+        // must never turn `bVerifyPeer` off (that would make the client trust any certificate), only empty the pin list.
+        assert!(ini.contains("!PinnedPublicKeys=ClearArray"), "{ini}");
+        assert!(!ini.to_lowercase().contains("verifypeer=false"), "{ini}");
+        assert!(ini.contains("[/Script/Qos.QosRegionManager]\r\n!RegionDefinitions=ClearArray\r\n+RegionDefinitions=(DisplayName=\"Europe\",RegionId=\"EU\",bEnabled=true,bVisible=true,bAutoAssignable=true)\r\nForceRegionId=EU\r\n"), "{ini}");
         assert!(hotfix_files().iter().any(|(n, _)| *n == "DefaultEngine.ini"));
+    }
+
+    #[test]
+    fn the_engine_hotfix_sets_the_ue5_oodle_network_section_when_requested() {
+        let section = "[OodleNetworkHandlerComponent]\r\nbEnableOodle=false\r\n";
+        assert!(hotfix_default_engine_ini(true).contains(section));
+        assert!(!hotfix_default_engine_ini(false).contains(section));
     }
 
     /// The generated picture is a real PNG: signature, header with the size asked for, and a CRC the
@@ -10082,7 +18332,7 @@ mod tests {
     /// Every news card names a picture, and the page lists the same pictures.
     #[test]
     fn every_news_card_has_a_picture_the_page_also_lists() {
-        let page = content_pages_json();
+        let page = content_pages_json(false, &storefronts());
         let cards = page["battleroyalenews"]["news"]["messages"].as_array().unwrap();
         let listed: Vec<&str> = page["_images_"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
         assert_eq!(cards.len(), listed.len());
@@ -10096,12 +18346,19 @@ mod tests {
     /// The News panel's title and body are on `athenamessage.overrideablemessage`, for both sub-games.
     #[test]
     fn the_news_panel_has_a_title_and_a_body() {
-        let page = content_pages_json();
+        let page = content_pages_json(false, &storefronts());
         for key in ["athenamessage", "survivalmessage"] {
             let m = &page[key]["overrideablemessage"]["message"];
             assert!(!m["title"].as_str().unwrap_or("").is_empty(), "{key}: {m}");
             assert!(m["body"].as_str().unwrap_or("").contains("Retrora"), "{key}: {m}");
         }
+    }
+
+    #[test]
+    fn athena_profile_includes_season_num() {
+        let state = OgState::new();
+        let prof = profile("athena", &state);
+        assert_eq!(prof["stats"]["attributes"]["season_num"], 1);
     }
 
     // -----------------------------------------------------------------------
@@ -10154,6 +18411,42 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
     }
 
+    /// 1.8.1 (by its User-Agent) gets Season 1's daily challenges in its Battle Royale profile; a later build does not.
+    #[tokio::test]
+    async fn season_one_builds_get_their_daily_challenges() {
+        let (_t, state, _db, _row, realm) = world_with_a_player();
+        let account = router_for_with(state.clone(), Service::Account, true);
+        let game = router_for_with(state, Service::Fortnite, true);
+        let (_, body) = sign_in_as(&account, &realm).await;
+        let token = body["access_token"].as_str().unwrap().to_string();
+        let query = |agent: &str| {
+            Request::builder()
+                .method("POST")
+                .uri("/fortnite/api/game/v2/profile/x/client/QueryProfile?profileId=athena&rvn=-1")
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .header("user-agent", agent)
+                .body(Body::from("{}"))
+                .unwrap()
+        };
+        let dailies = |body: &Value| -> Vec<String> {
+            let profile = &body["profileChanges"][0]["profile"];
+            profile["items"]
+                .as_object()
+                .map(|m| m.values().filter_map(|i| i["templateId"].as_str().filter(|t| t.starts_with("Quest:AthenaDaily")).map(String::from)).collect())
+                .unwrap_or_default()
+        };
+        let read = |response: axum::response::Response| async move {
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        };
+        let later = read(game.clone().oneshot(query("game=Fortnite, engine=UE4, build=++Fortnite+Release-3.6-CL-3870737")).await.unwrap()).await;
+        assert!(dailies(&later).is_empty(), "{:?}", dailies(&later));
+        let s1 = read(game.clone().oneshot(query("game=Fortnite, engine=UE4, build=++Fortnite+Release-Cert-CL-3729133")).await.unwrap()).await;
+        let got = dailies(&s1);
+        assert_eq!(got.len(), 3, "{s1}");
+    }
+
     /// Buying with a tampered price is refused, flagged, and enough of it bans the account.
     #[tokio::test]
     async fn tampering_with_prices_is_flagged_and_repeated_tampering_bans() {
@@ -10184,8 +18477,8 @@ mod tests {
             let _ = game.clone().oneshot(buy(1)).await.unwrap();
         }
         let ban = crate::moderation::active_ban(&db, row).unwrap().expect("banned for repeated tampering");
-        assert_eq!(ban.banned_by, "anticheat");
-        assert!(ban.reason.starts_with("Automatic"), "{}", ban.reason);
+        assert_eq!(ban.banned_by, "RAC");
+        assert!(ban.reason.starts_with("RAC:"), "{}", ban.reason);
     }
 
     #[test]
@@ -10226,25 +18519,155 @@ mod tests {
 
     #[test]
     fn every_listed_pack_and_item_has_an_offer_document() {
-        for (id, amount) in VBUCKS_PACKS {
-            let doc = offer_document(&format!("offer-{id}")).expect("a pack document");
-            assert_eq!(doc["price"], pack_cents(*amount));
-            assert!(doc["title"].as_str().unwrap().contains("V-Bucks"));
+        for (packs, winterfest) in [(&crate::gameplay::PACKS[..], false), (&crate::gameplay::WINTERFEST_PACKS[..], true)] {
+            for amount in packs {
+                let doc = offer_document(&format!("offer-vbucks-{amount}"), None, winterfest).expect("a pack document");
+                assert_eq!(doc["price"], pack_cents(*amount, winterfest));
+                assert!(doc["title"].as_str().unwrap().contains("V-Bucks"));
+            }
         }
         let first = season_items().iter().find(|i| i.3 > 0).unwrap();
-        assert_eq!(offer_document(&format!("offer-{}", first.0)).unwrap()["price"], first.3);
-        assert!(offer_document("offer-nonsense").is_none());
+        assert_eq!(offer_document(&format!("offer-{}", first.0), None, false).unwrap()["price"], first.3);
+        let later = "offer-Emoji_Disco";
+        let price = offer_for(later).expect("a later-season shop offer").price;
+        assert_eq!(offer_document(later, None, false).expect("a later-season offer document")["price"], price);
+        assert!(offer_document("offer-nonsense", None, false).is_none());
+        assert!(offer_document("offer-vbucks-4200", None, true).is_none());
+        assert!(offer_document("offer-vbucks-7500", None, true).is_none());
+        assert!(offer_document(PASS_28_OFFER, None, false).is_none());
+    }
+
+    #[tokio::test]
+    async fn bulk_offer_posts_resolve_currency_and_item_offers_from_the_body() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&temp.path().join("shop.db")).unwrap()));
+        let id = crate::cosmetics::insert(&db, temp.path(), crate::cosmetics::NewItem {
+            owner_id: None,
+            kind: "outfit".into(),
+            base: "AthenaCharacter:CID_029_Athena_Commando_F_Halloween".into(),
+            name: "Shop test outfit".into(),
+            description: String::new(),
+            rarity: "rare".into(),
+            source: "admin",
+            png: None,
+            in_shop: true,
+            price: 800,
+        }).unwrap();
+        let account = crate::db::create_account(&db, "ShopFixture", "test-hash", false).unwrap();
+        let settings = crate::player_settings::PlayerSettings { item_shop: "all".into(), ..Default::default() };
+        crate::player_settings::save(&db, account.id, &settings).unwrap();
+        let state = OgState::with_accounts(db.clone());
+        state.inner.tokens.lock().unwrap().insert("shop-fixture".into(), Session {
+            account_id: render_account_id(account.id),
+            ..Session::default()
+        });
+        let app = router_for(state.clone(), Service::Catalog);
+        let cosmetic = "offer-Emoji_Disco";
+        let custom = format!("offer-custom-{id}");
+        let pack = "offer-vbucks-1000";
+        let request = Request::builder().method("POST")
+            .uri("/catalog/api/shared/namespace/fn/bulk/offers")
+            .header("Content-Type", "application/json")
+            .body(Body::from(json!({ "offerIds": [pack, cosmetic, custom.as_str(), "unknown"] }).to_string())).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        let offers: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(offers[pack]["price"], json!(999));
+        assert_eq!(offers[pack]["currencyCode"], "USD");
+        assert_eq!(offers[cosmetic]["id"], cosmetic);
+        assert_eq!(offers[cosmetic]["currencyCode"], "MtxCurrency");
+        assert_eq!(offers[&custom]["title"], "Shop test outfit");
+        assert_eq!(offers[&custom]["price"], 800);
+        assert!(offers.get("unknown").is_none());
+
+        let native_request = Request::builder().method("POST")
+            .uri("/catalog/api/shared/namespace/fn/bulk/offers?returnItemDetails=false&country=US&locale=en")
+            .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+            .header("User-Agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows")
+            .body(Body::from(format!("id=offer-vbucks-1000&id=offer-vbucks-2800&id=offer-vbucks-5000&id=offer-vbucks-13500&id={PASS_28_OFFER}&"))).unwrap();
+        let response = app.clone().oneshot(native_request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        let offers: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(offers.as_object().unwrap().len(), 5);
+        assert_eq!(offers[pack]["price"], 899);
+        assert_eq!(offers["offer-vbucks-5000"]["price"], 3699);
+        assert_eq!(offers[PASS_28_OFFER]["price"], 0);
+        assert_eq!(offers[PASS_28_OFFER]["currencyCode"], "MtxCurrency");
+
+        let request = |uri| Request::builder()
+            .uri(uri)
+            .header("authorization", "Bearer shop-fixture")
+            .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795")
+            .body(Body::empty()).unwrap();
+        let response = app.oneshot(request("/fortnite/api/storefront/v2/catalog")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 4 << 20).await.unwrap();
+        let catalog: Value = serde_json::from_slice(&body).unwrap();
+
+        let content = router_for(state, Service::Content);
+        let response = content.oneshot(request("/content/api/pages/fortnite-game/mpItemShop")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 4 << 20).await.unwrap();
+        let shop: Value = serde_json::from_slice(&body).unwrap();
+        let listed: std::collections::BTreeSet<_> = catalog["storefronts"].as_array().unwrap().iter()
+            .filter(|front| matches!(front["name"].as_str(), Some("BRDailyStorefront" | "BRWeeklyStorefront" | "CurrencyStorefront")))
+            .flat_map(|front| front["catalogEntries"].as_array().unwrap())
+            .map(|offer| offer["offerId"].as_str().unwrap())
+            .collect();
+        let sections: std::collections::BTreeSet<_> = shop["shopData"]["sections"].as_array().unwrap().iter()
+            .flat_map(|section| section["offerIds"].as_array().unwrap())
+            .map(|offer_id| offer_id.as_str().unwrap())
+            .collect();
+        assert_eq!(listed, sections);
+        assert!(sections.contains(custom.as_str()));
+        assert!(sections.contains(pack));
+
+        assert!(crate::cosmetics::set_shop(&db, id, false, 800).unwrap());
+        assert!(offer_document(&custom, Some(&db), true).is_none());
     }
 
     #[tokio::test]
     async fn the_price_engine_answers_each_line_offer_with_its_price() {
         let body = Bytes::from(json!({ "accountId": "abc", "lineOffers": [{ "offerId": "offer-vbucks-1000", "quantity": 2 }] }).to_string());
-        let reply = offer_prices(body).await;
+        let reply = offer_prices(State(OgState::new()), HeaderMap::new(), body).await;
         let bytes = axum::body::to_bytes(reply.into_body(), 1 << 20).await.unwrap();
         let v: Value = serde_json::from_slice(&bytes).unwrap();
         let line = &v["lineOffers"][0];
         assert_eq!((line["offerId"].as_str(), line["quantity"].as_i64(), line["unitPrice"].as_i64()), (Some("offer-vbucks-1000"), Some(2), Some(999)));
         assert_eq!(v["totalPrice"], 1998);
+        assert!(v.get("offers").is_none());
+    }
+
+    #[tokio::test]
+    async fn battle_pass_quotes_do_not_charge_dollars_for_vbucks_offers() {
+        let pass = offer_document(PASS_28_OFFER, None, true).unwrap();
+        assert_eq!(pass["currencyCode"], "MtxCurrency");
+        assert_eq!(pass["currencyDecimals"], 0);
+        assert_eq!(pass["price"], 0);
+        let mut headers = HeaderMap::new();
+        headers.insert("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0".parse().unwrap());
+
+        let fixtures = [
+            (vec![json!({ "offerId": PASS_28_OFFER })], json!(0)),
+            (vec![json!({ "offerId": PASS_28_OFFER }), json!({ "offerId": "offer-vbucks-1000" })], Value::Null),
+        ];
+        for (lines, total) in fixtures {
+            let reply = offer_prices(State(OgState::new()), headers.clone(), Bytes::from(json!({ "lineOffers": lines }).to_string())).await;
+            assert_eq!(reply.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(reply.into_body(), 1 << 20).await.unwrap();
+            let quote: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(quote["lineOffers"][0]["unitPrice"], 0);
+            assert_eq!(quote["lineOffers"][0]["currencyCode"], "MtxCurrency");
+            assert_eq!(quote["currencyTotals"]["MtxCurrency"], 0);
+            assert_eq!(quote["totalPrice"], total);
+            if total.is_null() {
+                assert_eq!(quote["currencyTotals"]["USD"], 899);
+            }
+        }
+        let overflow = Bytes::from(json!({ "lineOffers": [{ "offerId": PASS_28_OFFER, "quantity": i64::MAX }] }).to_string());
+        assert_eq!(offer_prices(State(OgState::new()), headers, overflow).await.status(), StatusCode::BAD_REQUEST);
     }
 
     #[test]
@@ -10333,5 +18756,1852 @@ mod tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), all.len());
+    }
+
+    #[tokio::test]
+    async fn dev_locker_follows_the_named_account_across_native_builds_and_platforms() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("dev-locker.db")).unwrap()));
+        let owner = crate::db::create_account(&db, "HitBoyXx23", "test-hash", true).unwrap();
+        let peer = crate::db::create_account(&db, "OtherDevLockerAdmin", "test-hash", true).unwrap();
+        let settings = crate::player_settings::PlayerSettings { cosmetics: "all".into(), ..Default::default() };
+        crate::player_settings::save(&db, peer.id, &settings).unwrap();
+        let state = OgState::with_accounts(db.clone());
+        for (token, id) in [("locker-owner", owner.id), ("locker-peer", peer.id)] {
+            state.inner.tokens.lock().unwrap().insert(token.into(), Session {
+                account_id: render_account_id(id), ..Session::default()
+            });
+        }
+        let app = router_for(state, Service::Fortnite);
+        let request = |id: i64, token: &str, ua: &str, command: &str, body: Value| {
+            let request = Request::builder().method("POST")
+                .uri(format!("/fortnite/api/game/v2/profile/{}/client/{command}?profileId=athena&rvn=-1", render_account_id(id)))
+                .header("user-agent", ua).header("authorization", format!("Bearer {token}"))
+                .body(Body::from(body.to_string())).unwrap();
+            let app = app.clone();
+            async move {
+                let response = app.oneshot(request).await.unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                let bytes = axum::body::to_bytes(response.into_body(), 4 << 20).await.unwrap();
+                let value: Value = serde_json::from_slice(&bytes).unwrap();
+                value["profileChanges"][0]["profile"].clone()
+            }
+        };
+        let windows = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0";
+        let outfit = "AthenaCharacter:Character_BrightShimmer";
+        let schema = "CosmeticLoadout:LoadoutSchema_Character";
+        let payload = json!({
+            "loadoutType": schema, "presetId": 0,
+            "loadoutData": { "slots": [{ "slot_template": "CosmeticLoadoutSlotTemplate:LoadoutSlot_Character", "equipped_item": outfit }] },
+        });
+        let owner_profile = request(owner.id, "locker-owner", windows, "PutModularCosmeticLoadout", payload.clone()).await;
+        assert!(!winterfest_dev_locker().is_empty());
+        assert!(winterfest_dev_locker().iter().all(|template| owner_profile["items"][template]["quantity"] == 1));
+        assert_eq!(owner_profile["items"][outfit]["attributes"]["retrora_unlock"], true);
+        let travis_styles = json!([{ "channel": "Parts", "active": "Stage1", "owned": ["Stage1", "Stage2"] }]);
+        assert_eq!(owner_profile["items"][TRAVIS_SCOTT_TEMPLATE]["attributes"]["variants"], travis_styles);
+        let renegade = "AthenaCharacter:CID_028_Athena_Commando_F";
+        let renegade_styles = json!([{ "channel": "Material", "active": "Mat1", "owned": ["Mat1", "Mat2"] }]);
+        assert_eq!(owner_profile["items"][renegade]["attributes"]["variants"], renegade_styles);
+        let preset = owner_profile["stats"]["attributes"]["loadout_presets"][schema]["0"].as_str().unwrap();
+        assert_eq!(owner_profile["items"][preset]["attributes"]["slots"][0]["equipped_item"], outfit);
+        let checkered_slot = json!({
+            "slot_template": "CosmeticLoadoutSlotTemplate:LoadoutSlot_Character",
+            "equipped_item": "AthenaCharacter:cid_028_athena_commando_f",
+            "customization_info": [{ "channel_tag": "Material", "variant_tag": "Mat2" }],
+        });
+        let loadout = json!({ "slots": [checkered_slot.clone()] });
+        let save = json!({ "loadoutType": schema, "presetId": 0, "loadoutData": loadout.to_string() });
+        request(owner.id, "locker-owner", windows, "PutModularCosmeticLoadout", save).await;
+        let saved = request(owner.id, "locker-owner", windows, "QueryProfile", json!({})).await;
+        assert_eq!(saved["items"][preset]["attributes"]["slots"][0], checkered_slot);
+        assert_eq!(saved["items"][renegade]["attributes"]["variants"][0]["active"], "Mat2");
+        let peer_profile = request(peer.id, "locker-peer", windows, "PutModularCosmeticLoadout", payload).await;
+        assert!(peer_profile["items"].get(outfit).is_none());
+        assert!(peer_profile["items"][TRAVIS_SCOTT_TEMPLATE]["attributes"]["variants"] != travis_styles);
+        assert!(peer_profile["items"][renegade]["attributes"]["variants"] != renegade_styles);
+        for platform in ["Xbox", "Android", "iOS", "PS4", "Switch", "Mac", "Linux"] {
+            let agent = format!("Fortnite/++Fortnite+Release-28.01-CL-30313795 {platform}");
+            let profile = request(owner.id, "locker-owner", &agent, "QueryProfile", json!({})).await;
+            assert_eq!(profile["items"][outfit]["quantity"], 1, "{platform}");
+        }
+        let old = request(owner.id, "locker-owner", "Fortnite/++Fortnite+Release-1.8.1-CL-3729133 Windows", "QueryProfile", json!({})).await;
+        assert_eq!(old["items"]["AthenaCharacter:CID_030_Athena_Commando_M_Halloween"]["quantity"], 1);
+        assert!(old["items"].get(outfit).is_none());
+        assert!(old["items"][renegade]["attributes"]["variants"] != renegade_styles);
+    }
+
+    #[test]
+    fn local_receipt_is_display_only_and_closes_after_three_seconds() {
+        let before = crate::gameplay::bought_total();
+        let page = purchase_page_html("pack=1000&credited=1");
+        assert!(page.contains("You have purchased"));
+        assert!(page.contains("1000 V-Bucks"));
+        assert!(page.contains("background:#000;color:#fff"));
+        assert!(page.contains("},3000)"));
+        assert_eq!(crate::gameplay::bought_total(), before);
+        assert!(!purchase_page_html("pack=123").contains("You have purchased"));
+    }
+
+    #[test]
+    fn local_purchase_flow_only_confirms_a_successful_credit() {
+        let hotfix = hotfix_default_game_ini();
+        assert!(hotfix.contains("[EpicContentService]"));
+        assert!(hotfix.contains("[EpicPurchaseFlow]"));
+        assert!(hotfix.contains("Prod=\"http://127.0.0.1:8457/checkout\""));
+        let page = purchase_flow_page_html("offers=offer-vbucks-1000");
+        assert!(page.contains("x.status===200&&x.responseText==='ok'"));
+        assert!(page.contains("PURCHASE NOT COMPLETED"));
+        assert!(page.contains("}},3000)") || page.contains("},3000)"));
+        let invalid = purchase_flow_page_html("offers=offer-vbucks-999999");
+        assert!(invalid.contains("var PACK=0;"));
+        assert!(!purchase_flow_page_html("offers='</script>").contains("offers='</script>"));
+    }
+
+    /// Every path a modern build asks for that used to fall through to the bare origin.
+    ///
+    /// The list is the server's own "no handler for" lines from a 28.01 session, not a guess. Each
+    /// one answered with the profile or news document, which the client reports as `cant_parse` or
+    /// "not a JSON object literal" - so the assertion is that the body is the shape that belongs
+    /// there, not merely that the status is 200.
+    #[tokio::test]
+    async fn the_paths_a_modern_build_asks_for_answer_their_own_shape() {
+        use tower::ServiceExt;
+        async fn send(app: &Router, method: &str, uri: &str) -> (StatusCode, serde_json::Value) {
+            let request = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+            let value = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+            (status, value)
+        }
+        let app = router_for(OgState::new(), Service::Fortnite);
+        let id = "00000000000000000000000000000001";
+
+        let (status, body) = send(&app, "POST", "/api/v2/discovery/surface/CreativeDiscoverySurface_Frontend").await;
+        assert_eq!(status, StatusCode::OK);
+        let panels = body["panels"].as_array().unwrap();
+        assert_eq!(panels.len(), 2);
+        let results: Vec<&Value> = panels
+            .iter()
+            .flat_map(|p| p["firstPage"]["results"].as_array().into_iter().flatten())
+            .collect();
+        assert_eq!(results.len(), DISCOVERY_MODES.len());
+        let codes: std::collections::BTreeSet<&str> = results
+            .iter()
+            .filter_map(|e| e["linkCode"].as_str())
+            .collect();
+        for code in DISCOVERY_MODES {
+            assert!(codes.contains(code), "missing {code} in discovery panels");
+        }
+        for entry in results {
+            assert_eq!(entry["globalCCU"], 0);
+        }
+
+        for path in [
+            format!("/api/v2/interactions/latest/Fortnite/{id}"),
+            format!("/api/v2/interactions/aggregated/Fortnite/{id}"),
+        ] {
+            let (status, body) = send(&app, "GET", &path).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert_eq!(body["interactions"], json!([]), "{path} answered {body}");
+        }
+
+        let (status, body) = send(&app, "GET", &format!("/socialban/api/public/v1/{id}")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["bans"], json!([]), "socialban answered {body}");
+        assert_eq!(body["warnings"], json!([]), "socialban answered {body}");
+
+        for path in [
+            "/app_installation/status".to_string(),
+            format!("/party/api/v1/Fortnite/user/{id}/notifications/undelivered/count"),
+        ] {
+            let (status, body) = send(&app, "GET", &path).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert_eq!(body["count"], json!(0), "{path} answered {body}");
+        }
+
+        let (status, body) = send(&app, "GET", &format!("/v1/avatar/fortnite/ids?accountIds={id},not-an-account")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.as_array().map(Vec::len), Some(1), "avatars answered {body}");
+        assert_eq!(body[0]["accountId"], json!(id));
+        assert!(body[0]["avatarId"].as_str().is_some_and(|avatar| avatar.starts_with("ATHENACHARACTER:")), "avatars answered {body}");
+
+        // Documents that are read for one field, or for none.
+        for path in [
+            format!("/statsproxy/api/statsv2/account/{id}"),
+            format!("/presence/api/v1/_/{id}/last-online"),
+            format!("/party/api/v1/Fortnite/user/{id}"),
+            format!("/party/api/v1/Fortnite/user/{id}/settings/privacy"),
+            format!("/friends/api/v1/{id}/summary"),
+            "/region".to_string(),
+            "/hotconfigs/v2/livefn.json".to_string(),
+            format!("/content-controls/{id}"),
+            "/api/content/v2/launch-data".to_string(),
+            format!("/api/v1/events/Fortnite/download/{id}"),
+            format!("/fortnite/api/game/v2/br-inventory/account/{id}"),
+        ] {
+            let (status, body) = send(&app, "GET", &path).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert!(body.is_object(), "{path} answered {body}, which is not an object");
+        }
+
+        let (status, body) = send(&app, "GET", &format!("/content-controls/{id}")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["contentControlsEnabled"], json!(false), "content-controls answered {body}");
+        assert_eq!(body["canUseVoiceChat"], json!(true), "content-controls answered {body}");
+        assert_eq!(body["voiceChat"], json!("EVERYONE"), "content-controls answered {body}");
+        assert_eq!(body["canUseTextChat"], json!(true), "content-controls answered {body}");
+        assert_eq!(body["canRecieveInGameItems"], json!(true), "content-controls answered {body}");
+        assert_eq!(body["ugcSharing"], json!("EVERYONE"), "content-controls answered {body}");
+        assert_eq!(body["ugcViewing"], json!("EVERYONE"), "content-controls answered {body}");
+        assert_eq!(body["canUseFortniteMedia"], json!(true), "content-controls answered {body}");
+
+        let (status, body) = send(&app, "GET", &format!("/v1/epic-settings/public/users/{id}/values?game=fn")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["response"]["initialSync"], json!(false), "epic-settings answered {body}");
+        let voice = body["response"]["settings"].as_array().and_then(|list| {
+            list.iter().find(|s| s["namespace"] == "chat" && s["settingName"] == "voice")
+        }).expect("chat|voice missing in epic-settings");
+        assert_eq!(voice["effectiveValue"], json!("everyone"));
+        assert_eq!(voice["definition"]["valueType"], json!("option"));
+        assert_eq!(voice["definition"]["restrictiveOrder"], json!("firstPermissive"));
+        assert!(voice.get("effectiveSource").is_none());
+
+        let (status, body) = send(&app, "GET", "/api/v1/public/accounts").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "accounts": [] }), "the account list answered {body}");
+
+        let (status, body) = send(&app, "GET", &format!("/api/v1/lfg/Fortnite/users/{id}/settings")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "isLookingForGroup": false }));
+
+        let (status, body) = send(&app, "GET", &format!("/party/api/v1/Fortnite/user/{id}/notifications/undelivered/count")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "count": 0, "invites": 0, "pings": 0 }));
+
+        let (status, body) = send(&app, "GET", &format!("/party/api/v1/Fortnite/user/{id}/settings/privacy")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "receiveIntentions": "ALL", "receiveInvites": "ALL" }));
+
+        let (status, body) = send(&app, "GET", &format!("/v1/{id}/blocklist")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!([]), "EOS GetBlockList answered {body}");
+
+        let (status, body) = send(&app, "GET", &format!("/statsproxy/api/statsv2/account/{id}")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["accountId"], json!(id));
+
+        let (status, body) = send(&app, "POST", "/api/v1/public/data/clients").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({}));
+
+        let (status, body) = send(&app, "GET", &format!("/api/v1/games/fortnite/tracks/activeBy/2026-11-25T10:34:57.138Z")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.is_array(), "the active tracks answered {body}");
+        assert_eq!(body[0]["trackguid"], json!(RANKED_BR_TRACK), "the active tracks answered {body}");
+        assert_eq!(body[1]["rankingType"], json!("ranked-zb"));
+        let (status, body) = send(&app, "GET", &format!("/api/v1/games/fortnite/trackprogress/{id}")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.is_array(), "track progress answered {body}");
+        assert_eq!(body[0]["trackguid"], json!(RANKED_BR_TRACK));
+
+        let (status, body) = send(&app, "POST", "/api/shared/offers/price").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["lineOffers"], json!([]));
+
+        // The six MOTD surfaces the lobby asks for, and the two settings writes.
+        for surface in ["br-motd", "delmar-motd", "eco-motd", "juno-motd", "sparks-motd", "stw-motd"] {
+            let (status, body) = send(&app, "POST", &format!("/api/v1/fortnite-br/surfaces/{surface}/target")).await;
+            assert_eq!(status, StatusCode::OK, "{surface}");
+            assert!(body.is_object(), "{surface} answered {body}");
+        }
+        for path in ["/profile/privacy_settings", "/profile/play_region", "/profile/languages"] {
+            let (status, _) = send(&app, "PUT", path).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{path}");
+        }
+
+        // The rating and sales-event badges are images, not documents.
+        let (status, _) = send(&app, "GET", "/gameRating/gameRating/ESRB_T_192_192x192-abc").await;
+        assert_eq!(status, StatusCode::OK, "a rating badge is served");
+        let (status, _) = send(&app, "GET", "/salesEvent/salesEvent/cero_a_208x256-abc").await;
+        assert_eq!(status, StatusCode::OK, "a sales-event badge is served");
+    }
+
+    #[tokio::test]
+    async fn native_2801_explicit_free_pack_quote_never_credits_and_confirm_is_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("free-pack.db")).unwrap()));
+        let player = crate::db::create_account(&db, "FreePackFixture", "test-hash", false).unwrap();
+        let account = render_account_id(player.id);
+        let state = OgState::with_accounts(db);
+        state.inner.tokens.lock().unwrap().insert("free-pack-test".into(), Session {
+            account_id: account.clone(), ..Session::default()
+        });
+        let app = free_pack_routes(true).with_state(state.clone());
+        let disabled = free_pack_routes(false).with_state(state.clone());
+        let send = |method: &str, offer: &str, endpoint: &str| Request::builder()
+            .method(method).uri(format!("/retrora/2801/free-pack/{offer}/{endpoint}"))
+            .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0")
+            .header("authorization", "Bearer free-pack-test")
+            .body(Body::empty()).unwrap();
+
+        let quote = app.clone().oneshot(send("GET", FREE_2801_OFFER, "quote")).await.unwrap();
+        assert_eq!(quote.status(), StatusCode::OK);
+        assert_eq!(quote.headers()["cache-control"], "private, no-store");
+        let data: Value = serde_json::from_slice(&axum::body::to_bytes(quote.into_body(), 8192).await.unwrap()).unwrap();
+        assert_eq!(data["price"], 0);
+        assert_eq!(data["offerId"], FREE_2801_OFFER);
+        assert_eq!(data["amount"], FREE_2801_AMOUNT);
+        assert_eq!(state.inner.mcp.wallet_balance(&account, None), None);
+        for offer in ["offer-vbucks-1000", "offer-vbucks-4200"] {
+            assert_eq!(app.clone().oneshot(send("GET", offer, "quote")).await.unwrap().status(), StatusCode::NOT_FOUND);
+            assert_eq!(app.clone().oneshot(send("POST", offer, "confirm")).await.unwrap().status(), StatusCode::NOT_FOUND);
+        }
+        assert_eq!(disabled.clone().oneshot(send("GET", FREE_2801_OFFER, "quote")).await.unwrap().status(), StatusCode::NOT_FOUND);
+        assert_eq!(disabled.oneshot(send("POST", FREE_2801_OFFER, "confirm")).await.unwrap().status(), StatusCode::NOT_FOUND);
+        let mut no_session = send("POST", FREE_2801_OFFER, "confirm");
+        no_session.headers_mut().remove("authorization");
+        assert_eq!(app.clone().oneshot(no_session).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(state.inner.mcp.wallet_balance(&account, None), None);
+        // Explicit confirmation, not opening or closing the quote, grants the promotion.
+        for _ in 0..2 {
+            let confirmed = app.clone().oneshot(send("POST", FREE_2801_OFFER, "confirm")).await.unwrap();
+            assert_eq!(confirmed.status(), StatusCode::OK);
+            let body: Value = serde_json::from_slice(&axum::body::to_bytes(confirmed.into_body(), 8192).await.unwrap()).unwrap();
+            assert_eq!(body["balance"], FREE_2801_AMOUNT);
+        }
+        assert_eq!(state.inner.mcp.wallet_balance(&account, None), Some(FREE_2801_AMOUNT));
+        assert_eq!(state.inner.mcp.wallet_balance(&format!("{account}@modern"), None), Some(FREE_2801_AMOUNT));
+        let requote = app.oneshot(send("GET", FREE_2801_OFFER, "quote")).await.unwrap();
+        assert_eq!(requote.status(), StatusCode::CONFLICT);
+        assert_eq!(requote.headers()["cache-control"], "private, no-store");
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(requote.into_body(), 8192).await.unwrap()).unwrap();
+        assert_eq!(body["errorCode"], "errors.com.retrora.store.pack_already_claimed");
+    }
+
+    #[tokio::test]
+    async fn winterfest_native_store_quote_preserves_quantity_contract() {
+        let app = router_for(OgState::new(), Service::Fortnite);
+        let native = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0";
+        let legacy = "Fortnite/++Fortnite+Release-Cert-CL-3729133 Windows/10.0";
+        for (agent, line, expected, quantity) in [
+            (native, json!({ "offerId": PASS_28_OFFER }), StatusCode::OK, 1),
+            (native, json!({ "offerId": PASS_28_OFFER, "quantity": 2 }), StatusCode::BAD_REQUEST, 0),
+            (native, json!({ "offerId": "offer-vbucks-1000", "quantity": 2 }), StatusCode::OK, 2),
+            (native, json!({ "offerId": "offer-vbucks-1000", "quantity": 0 }), StatusCode::BAD_REQUEST, 0),
+            (native, json!({ "offerId": "offer-vbucks-1000", "quantity": -1 }), StatusCode::BAD_REQUEST, 0),
+            (native, json!({ "offerId": "offer-vbucks-1000", "quantity": "1" }), StatusCode::BAD_REQUEST, 0),
+            (native, json!({ "offerId": "offer-vbucks-1000", "quantity": 101 }), StatusCode::BAD_REQUEST, 0),
+            (legacy, json!({ "offerId": "offer-vbucks-1000", "quantity": 0 }), StatusCode::OK, 1),
+        ] {
+            let response = app.clone().oneshot(Request::builder().method("POST")
+                .uri("/api/shared/offers/price")
+                .header("user-agent", agent)
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "lineOffers": [line] }).to_string())).unwrap()).await.unwrap();
+            assert_eq!(response.status(), expected);
+            let doc: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap();
+            if expected == StatusCode::OK {
+                assert_eq!(doc["lineOffers"][0]["quantity"], quantity);
+            } else {
+                assert_eq!(doc["errorCode"], "errors.com.epicgames.priceengine.invalid_quantity");
+                assert!(doc.get("lineOffers").is_none());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn winterfest_native_store_rejects_a_retired_currency_pack_quote() {
+        let app = router_for(OgState::new(), Service::Fortnite);
+        for (agent, offer, expected) in [
+            ("Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0", "offer-vbucks-4200", StatusCode::NOT_FOUND),
+            ("Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0", "offer-vbucks-1000", StatusCode::OK),
+            ("Fortnite/++Fortnite+Release-Cert-CL-3729133 Windows/10.0", "offer-vbucks-4200", StatusCode::OK),
+        ] {
+            let response = app.clone().oneshot(Request::builder().method("POST")
+                .uri("/api/shared/offers/price")
+                .header("user-agent", agent)
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "lineOffers": [{ "offerId": offer, "quantity": 1 }] }).to_string()))
+                .unwrap()).await.unwrap();
+            assert_eq!(response.status(), expected);
+            let body: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap();
+            if expected == StatusCode::NOT_FOUND {
+                assert_eq!(body["errorCode"], "errors.com.retrora.store.pack_unavailable");
+                assert!(body.get("lineOffers").is_none());
+            } else {
+                assert_eq!(body["lineOffers"][0]["price"]["currencyCode"], "USD");
+                assert!(body["lineOffers"][0]["unitPrice"].as_i64().is_some_and(|amount| amount > 0));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn winterfest_2801_lobby_endpoints_serve_shop_vbucks_privacy_and_ranked_tracks() {
+        let ua = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26300.1.256.64bit";
+        let state = OgState::new();
+        let app = router_for(state.clone(), Service::Fortnite);
+
+        let req = |method: &str, uri: &str, body: Body| {
+            Request::builder().method(method).uri(uri).header("user-agent", ua).body(body).unwrap()
+        };
+
+        // Multi-Product Item Shop CMS includes FortItemShopCMSSectionMetadata with offerGroups, stackRanks, and lowercase showIneligibleOffers.
+        let shop_res = app.clone().oneshot(req("GET", "/content/api/pages/fortnite-game/mpItemShop", Body::empty())).await.unwrap();
+        assert_eq!(shop_res.status(), StatusCode::OK);
+        let shop: Value = serde_json::from_slice(&axum::body::to_bytes(shop_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let sections = shop["shopData"]["sections"].as_array().expect("shopData.sections");
+        assert!(sections.len() > 1, "the navigator root must not be the only section the VM sees");
+        assert_eq!(sections[0]["sectionId"], "BattleRoyale");
+        let leaf_sections = sections[0]["subsections"].as_array().expect("subsections");
+        assert_eq!(sections.len(), leaf_sections.len() + 1);
+        assert!(
+            leaf_sections.len() >= 10,
+            "expected full 12/19/2023 multi-section shop, got {}",
+            leaf_sections.len()
+        );
+        let section_ids: Vec<&str> = leaf_sections.iter().filter_map(|s| s["sectionId"].as_str()).collect();
+        for expected in ["Winterfest", "SurvivorsInArms", "TeenageMutantNinjaTurtles", "JujutsuKaisen", "FortniteCrew", "Daily", "VBucks"] {
+            assert!(section_ids.contains(&expected), "missing section {expected} in {section_ids:?}");
+        }
+        let top_ids: Vec<&str> = sections.iter().skip(1).filter_map(|section| section["sectionId"].as_str()).collect();
+        assert_eq!(top_ids, section_ids, "the VM section list must carry the same groups as the sidebar");
+        for section in leaf_sections {
+            assert_eq!(section["context"], json!("BattleRoyale"));
+            assert_eq!(section["metadata"]["showIneligibleOffers"], "Always");
+            assert_eq!(section["bShowIneligibleOffers"], true);
+            assert_eq!(shop["sectionList"]["sections"], shop["shopData"]["sections"]);
+            assert!(!section["metadata"]["offerGroups"].as_array().unwrap().is_empty());
+            assert!(!section["metadata"]["stackRanks"].as_array().unwrap().is_empty());
+            assert_eq!(section["metadata"]["stackRanks"][0]["context"], json!("BattleRoyale"));
+            let sid = section["sectionId"].as_str().unwrap_or_default();
+            if matches!(sid, "Featured" | "Daily") {
+                assert_eq!(section["displayName"], json!(sid));
+                assert_eq!(section["sectionDisplayName"], json!(sid));
+            }
+            if sid == "VBucks" {
+                assert_eq!(section["displayName"], json!("V-Bucks"));
+                assert!(!section["offerIds"].as_array().unwrap().is_empty());
+            }
+        }
+        let subsection_nav = sections[0]["metadata"]["subsections"].as_array().expect("navigator subsections");
+        assert_eq!(subsection_nav.len(), leaf_sections.len());
+
+        let cat_res = app.clone().oneshot(req("GET", "/fortnite/api/storefront/v2/catalog", Body::empty())).await.unwrap();
+        assert_eq!(cat_res.status(), StatusCode::OK);
+        let cat: Value = serde_json::from_slice(&axum::body::to_bytes(cat_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        for front in cat["storefronts"].as_array().expect("storefronts") {
+            if !matches!(front["name"].as_str(), Some("BRDailyStorefront" | "BRWeeklyStorefront")) {
+                continue;
+            }
+            let entries = front["catalogEntries"].as_array().expect("catalogEntries");
+            assert!(!entries.is_empty());
+            for offer in entries {
+                let sid = offer["meta"]["SectionId"].as_str().expect("SectionId");
+                assert!(section_ids.contains(&sid), "offer section {sid} missing from mpItemShop");
+                let layout = offer["meta"]["LayoutId"].as_str().expect("LayoutId");
+                let parts: Vec<&str> = layout.split('.').collect();
+                let group = offer["meta"]["OfferGroupId"].as_str().expect("OfferGroupId");
+                assert_eq!(parts, vec![sid, group], "layout {layout} must be the two-part Section.Group id");
+                let published = leaf_sections.iter()
+                    .filter(|section| section["sectionId"].as_str() == Some(sid))
+                    .flat_map(|section| section["offerGroups"].as_array().into_iter().flatten())
+                    .any(|entry| entry["offerGroupId"].as_str() == Some(group)
+                        && entry["offerIds"].as_array().is_some_and(|ids| ids.contains(&offer["offerId"])));
+                assert!(published, "{layout} does not name the published group holding {}", offer["offerId"]);
+                let offer_count = leaf_sections.iter()
+                    .find(|section| section["sectionId"].as_str() == Some(sid))
+                    .and_then(|section| section["offerIds"].as_array())
+                    .map(|ids| ids.len())
+                    .unwrap_or(0);
+                if offer_count <= 5 {
+                    assert_eq!(group, sid, "{layout}");
+                } else {
+                    assert!(group.starts_with(sid) && group != sid && !group.contains('.'), "{group}");
+                }
+                let meta_layout = offer["metaInfo"].as_array().unwrap().iter()
+                    .find(|e| e["key"] == "LayoutId")
+                    .and_then(|e| e["value"].as_str());
+                assert_eq!(meta_layout, Some(layout));
+                for grant in offer["itemGrants"].as_array().into_iter().flatten() {
+                    let tid = grant["templateId"].as_str().unwrap_or_default();
+                    assert!(!tid.starts_with("AthenaSpray:"), "spray grant must use AthenaDance: {tid}");
+                }
+                if offer["offerId"] == "offer-Glider_ID_263_FancyCandyMale" {
+                    let path = offer["meta"]["NewDisplayAssetPath"].as_str().unwrap_or("");
+                    assert!(path.contains("DAv2_Glider_ID_263_FancyCandyMale"), "{path}");
+                    assert!(!offer["displayAssetPath"].as_str().unwrap_or("").contains("DAv2"));
+                }
+                if offer["offerId"] == "offer-CID_977_Athena_Commando_M_Wombat_R7Q8K" {
+                    assert!(offer["meta"]["NewDisplayAssetPath"].as_str().unwrap_or("").contains("DAv2_CID_977_M_Wombat_r7q8k"));
+                }
+                if offer["offerId"] == "offer-bundle-cyclone-bundle" {
+                    assert_eq!(offer["title"], "Travis Scott");
+                    assert_eq!(offer["displayName"], "Travis Scott");
+                    assert_eq!(offer["shortDescription"], "Travis Scott");
+                    assert_eq!(offer["devName"], "Travis Scott");
+                    assert_eq!(offer["meta"]["DisplayName"], "Travis Scott");
+                    assert_eq!(offer["itemGrants"][0]["templateId"], "AthenaCharacter:CID_703_Athena_Commando_M_Cyclone");
+                    assert!(offer["meta"]["NewDisplayAssetPath"].as_str().unwrap_or("").contains("DAv2_Bundle_Cyclone"));
+                    assert_eq!(offer["meta"]["SectionId"], "Bundles");
+                }
+            }
+        }
+        let currency = cat["storefronts"].as_array().unwrap().iter().find(|front| front["name"] == "CurrencyStorefront").expect("CurrencyStorefront");
+        let packs = currency["catalogEntries"].as_array().expect("vbucks packs");
+        assert_eq!(packs.len(), 4);
+        for offer in packs {
+            let amount = offer["itemGrants"][0]["quantity"].as_i64().unwrap();
+            let path = mtx_pack_display_asset(amount);
+            assert_eq!(offer["displayAssetPath"].as_str(), Some(path.as_str()));
+            assert_eq!(offer["meta"]["NewDisplayAssetPath"].as_str(), Some(path.as_str()));
+            assert_eq!(offer["meta"]["SectionId"], "VBucks");
+            assert_eq!(offer["meta"]["LayoutId"], "VBucks.VBucks");
+            assert_eq!(offer["meta"]["OfferGroupId"], "VBucks");
+        }
+
+        // Price Engine answers on the exact 28.01 client path `/api/shared/offers/price` for CurrencyStorefront V-Bucks packs.
+        let price_body = json!({ "accountId": "test-account", "lineOffers": [{ "offerId": "offer-vbucks-1000", "quantity": 1 }, { "offerId": "offer-vbucks-2800", "quantity": 1 }] }).to_string();
+        let price_res = app.clone().oneshot(req("POST", "/api/shared/offers/price", Body::from(price_body))).await.unwrap();
+        assert_eq!(price_res.status(), StatusCode::OK);
+        let priced: Value = serde_json::from_slice(&axum::body::to_bytes(price_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(priced["lineOffers"].as_array().unwrap().len(), 2);
+        assert_eq!(priced["offers"][0]["offerId"], "offer-vbucks-1000");
+        assert_eq!(priced["offers"][0]["currentPrice"]["discountPrice"], 899);
+        assert_eq!(priced["offers"][0]["currentPrice"]["fmtPrice"]["discountPrice"], "$8.99");
+        assert_eq!(priced["offers"][1]["currentPrice"]["currencyInfo"]["decimals"], 2);
+        assert!(priced["lineOffers"][0]["unitPrice"].as_i64().unwrap() > 0);
+        assert_eq!(priced["lineOffers"][0]["price"]["unitPrice"], 899);
+        assert_eq!(priced["lineOffers"][0]["price"]["currencyCode"], "USD");
+        assert!(priced["totalPrice"].as_i64().unwrap() > 0);
+
+        // Bulk offers POST resolves all requested V-Bucks packs.
+        let bulk_body = json!(["offer-vbucks-1000", "offer-vbucks-2800"]).to_string();
+        let bulk_res = app.clone().oneshot(req("POST", "/api/shared/namespace/fn/bulk/offers", Body::from(bulk_body))).await.unwrap();
+        assert_eq!(bulk_res.status(), StatusCode::OK);
+        let bulk: Value = serde_json::from_slice(&axum::body::to_bytes(bulk_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(bulk["offer-vbucks-1000"]["status"], json!("ACTIVE"));
+        assert_eq!(bulk["offer-vbucks-2800"]["status"], json!("ACTIVE"));
+
+        for path in ["/api/v1/games/fortnite/tracks/activeBy/2026-12-06T00:00:00.000Z", "/api/v1/games/fortnite/tracks/query"] {
+            let res = app.clone().oneshot(req("GET", path, Body::empty())).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let tracks: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap();
+            assert!(tracks.as_array().is_some_and(|rows| rows.len() == 2), "{path} must return two ranked tracks, got {tracks}");
+            assert_eq!(tracks[0]["trackguid"], json!(RANKED_BR_TRACK));
+        }
+
+        // RFC 7395 XMPP-over-WebSocket handshake for 28.01 completes open -> SASL PLAIN -> bind -> session -> presence.
+        let mut xmpp = XmppWsSession { account: "00000000000000000000000000000007".into(), ..Default::default() };
+        let (r1, close1) = xmpp_ws_reply(&mut xmpp, "<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' to='prod.ol.epicgames.com' version='1.0'/>");
+        assert!(!close1 && r1.len() == 2 && r1[0].contains("xmpp-framing") && r1[1].contains("PLAIN"));
+        let (r2, close2) = xmpp_ws_reply(&mut xmpp, "<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'>redacted</auth>");
+        assert!(!close2 && r2 == vec!["<success xmlns=\"urn:ietf:params:xml:ns:xmpp-sasl\"/>"]);
+        let (r3, _) = xmpp_ws_reply(&mut xmpp, "<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' to='prod.ol.epicgames.com' version='1.0'/>");
+        assert!(r3.len() == 2 && r3[1].contains("xmpp-bind"));
+        let (r4, _) = xmpp_ws_reply(&mut xmpp, "<iq id='_xmpp_bind1' type='set'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><resource>V2:Fortnite:WIN::abc</resource></bind></iq>");
+        assert!(r4.len() == 1 && r4[0].contains("00000000000000000000000000000007@prod.ol.epicgames.com/V2:Fortnite:WIN::abc"));
+        let (r5, _) = xmpp_ws_reply(&mut xmpp, "<iq id='_xmpp_session1' type='set'><session xmlns='urn:ietf:params:xml:ns:xmpp-session'/></iq>");
+        assert_eq!(r5, vec!["<iq type=\"result\" id=\"_xmpp_session1\" from=\"prod.ol.epicgames.com\" to=\"00000000000000000000000000000007@prod.ol.epicgames.com/V2:Fortnite:WIN::abc\"/>"]);
+        let (r6, _) = xmpp_ws_reply(&mut xmpp, "<presence to='Party-123@muc.prod.ol.epicgames.com/Nick'/>");
+        assert!(r6.len() == 1 && r6[0].contains("status code=\"110\""));
+        let (r7, close7) = xmpp_ws_reply(&mut xmpp, "<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>");
+        assert!(close7 && r7.len() == 1 && r7[0].contains("<close"));
+    }
+
+    #[tokio::test]
+    async fn winterfest_2801_shop_purchase_vbucks_and_eu_matchmaking_end_to_end() {
+        let ua = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26300.1.256.64bit";
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("winterfest-shop.db")).unwrap()));
+        let player = crate::db::create_account(&db, "EuPlayer", "test-hash", false).unwrap();
+        let stranger = crate::db::create_account(&db, "OtherPlayer", "test-hash", false).unwrap();
+        let cosmetic_id = {
+            let connection = db.lock().unwrap();
+            connection.execute(
+                "INSERT INTO custom_cosmetics (kind, base_template, template, name, source, status, created_at)
+                 VALUES ('outfit', 'AthenaCharacter:CID_005_Athena_Commando_M_Default', ?1, 'Travis Scott', 'pack', 'approved', 0)",
+                [TRAVIS_SCOTT_TEMPLATE],
+            ).unwrap();
+            connection.last_insert_rowid()
+        };
+        crate::cosmetics::grant(&db, cosmetic_id, player.id, "test").unwrap();
+        let state = OgState::with_accounts(db.clone());
+        let token = "winterfest-e2e-shop-token".to_string();
+        let account_id = render_account_id(player.id);
+        state.inner.tokens.lock().unwrap().insert(
+            token.clone(),
+            Session { account_id: account_id.clone(), display: "EuPlayer".into(), vbucks: 5_000, ..Session::default() },
+        );
+        let other_id = render_account_id(stranger.id);
+        state.inner.tokens.lock().unwrap().insert(
+            "other-account".into(),
+            Session { account_id: other_id.clone(), display: "OtherPlayer".into(), ..Session::default() },
+        );
+        let app = router_for(state.clone(), Service::Fortnite);
+
+        let authed = |method: &str, uri: &str, body: Body| {
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("user-agent", ua)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(body)
+                .unwrap()
+        };
+
+        // 1. Region endpoint is Europe (EU) for eu.retrora.org.
+        let region_res = app.clone().oneshot(authed("GET", "/region", Body::empty())).await.unwrap();
+        assert_eq!(region_res.status(), StatusCode::OK);
+        let region_body: Value = serde_json::from_slice(&axum::body::to_bytes(region_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(region_body["region"], json!("EU"));
+
+        let cat_res = app.clone().oneshot(authed("GET", "/fortnite/api/storefront/v2/catalog", Body::empty())).await.unwrap();
+        assert_eq!(cat_res.status(), StatusCode::OK);
+        let catalog: Value = serde_json::from_slice(&axum::body::to_bytes(cat_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let storefronts = catalog["storefronts"].as_array().expect("storefronts");
+        let currency = storefronts.iter().find(|s| s["name"] == "CurrencyStorefront").expect("CurrencyStorefront");
+        let vbucks_entries = currency["catalogEntries"].as_array().expect("vbucks entries");
+        let amounts: Vec<i64> = vbucks_entries.iter().map(|offer| offer["itemGrants"][0]["quantity"].as_i64().unwrap()).collect();
+        assert_eq!(amounts, [1000, 2800, 5000, 13500]);
+        for (entry, amount) in vbucks_entries.iter().zip(amounts) {
+            let price = &entry["prices"][0];
+            assert_eq!(price["dynamicRegularPrice"], pack_cents(amount, true));
+            assert_eq!(price["dynamicRegularPrice"], price["finalPrice"]);
+        }
+        assert_eq!(vbucks_entries[2]["displayAssetPath"], "/Game/Catalog/DisplayAssets/DA_MtxPack4200.DA_MtxPack4200");
+        assert_eq!(vbucks_entries[2]["itemGrants"][0]["quantity"], 5000);
+        assert_eq!(vbucks_entries[2]["prices"][0]["finalPrice"], 3699);
+        let pass = storefronts.iter().find(|s| s["name"] == "BRSeason28").unwrap();
+        assert_eq!(pass["catalogEntries"][0]["offerId"], PASS_28_OFFER);
+        assert_eq!(pass["catalogEntries"][0]["prices"][0]["currencyType"], "RealMoney");
+        assert_eq!(pass["catalogEntries"][0]["prices"][0]["currencySubType"], "");
+        assert_eq!(pass["catalogEntries"][0]["prices"][0]["priceTextOverride"], price_text(PASS_28_PRICE));
+
+        // Price every V-Bucks pack through the exact 28.01 price engine path.
+        let line_offers: Vec<Value> = vbucks_entries
+            .iter()
+            .map(|e| json!({ "offerId": e["offerId"], "quantity": 1 }))
+            .collect();
+        let price_res = app
+            .clone()
+            .oneshot(authed("POST", "/api/shared/offers/price", Body::from(json!({ "accountId": account_id, "lineOffers": line_offers }).to_string())))
+            .await
+            .unwrap();
+        assert_eq!(price_res.status(), StatusCode::OK);
+        let priced: Value = serde_json::from_slice(&axum::body::to_bytes(price_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(priced["lineOffers"].as_array().unwrap().len(), vbucks_entries.len());
+        let cents: Vec<i64> = priced["lineOffers"].as_array().unwrap().iter().map(|offer| offer["unitPrice"].as_i64().unwrap()).collect();
+        assert_eq!(cents, [899, 2299, 3699, 8999]);
+
+        // 3. Buy a real Shop item with V-Bucks via PurchaseCatalogEntry and confirm V-Bucks deduction + athena grant.
+        let daily = storefronts.iter().find(|s| s["name"] == "BRDailyStorefront").expect("BRDailyStorefront");
+        let first_offer = &daily["catalogEntries"][0];
+        let offer_id = first_offer["offerId"].as_str().expect("offerId");
+        let price = first_offer["prices"][0]["finalPrice"].as_i64().expect("finalPrice");
+        let purchase_body = json!({
+            "offerId": offer_id,
+            "purchaseQuantity": 1,
+            "currency": "MtxCurrency",
+            "currencySubType": "",
+            "expectedTotalPrice": price,
+            "gameContext": ""
+        });
+        let buy_uri = format!("/fortnite/api/game/v2/profile/{account_id}/client/PurchaseCatalogEntry?profileId=common_core&rvn=-1");
+        let buy_res = app.clone().oneshot(authed("POST", &buy_uri, Body::from(purchase_body.to_string()))).await.unwrap();
+        assert_eq!(buy_res.status(), StatusCode::OK);
+        let buy_json: Value = serde_json::from_slice(&axum::body::to_bytes(buy_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert!(buy_json["multiUpdate"].as_array().is_some_and(|u| !u.is_empty()), "purchase should update athena profile");
+        assert_eq!(
+            buy_json["profileChanges"][0]["quantity"].as_i64(),
+            Some(5_000 - price),
+            "PurchaseCatalogEntry response must return deducted V-Bucks"
+        );
+
+        let core_uri = format!("/fortnite/api/game/v2/profile/{account_id}/client/QueryProfile?profileId=common_core&rvn=-1");
+        let core_res = app.clone().oneshot(authed("POST", &core_uri, Body::from("{}"))).await.unwrap();
+        assert_eq!(core_res.status(), StatusCode::OK);
+        let core_json: Value = serde_json::from_slice(&axum::body::to_bytes(core_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let after_shop = core_json["profileChanges"][0]["profile"]["items"]["Currency:MtxPurchased"]["quantity"].as_i64();
+        assert_eq!(after_shop, Some(5_000 - price), "common_core V-Bucks balance must deduct the offer price");
+
+        let pack_offer = &vbucks_entries[2];
+        let pack_id = pack_offer["offerId"].as_str().expect("pack offerId");
+        let pack_amount = pack_offer["itemGrants"][0]["quantity"].as_i64().expect("pack quantity");
+
+        let legacy_pack = json!({ "offerId": "offer-vbucks-4200", "purchaseQuantity": 1 });
+        let unavailable_pack = app.clone().oneshot(authed("POST", &buy_uri, Body::from(legacy_pack.to_string()))).await.unwrap();
+        assert_eq!(unavailable_pack.status(), StatusCode::BAD_REQUEST);
+        let pack_res = app
+            .clone()
+            .oneshot(authed("POST", &buy_uri, Body::from(json!({ "offerId": pack_id, "purchaseQuantity": 1 }).to_string())))
+            .await
+            .unwrap();
+        assert_eq!(pack_res.status(), StatusCode::OK);
+        let held: Value = serde_json::from_slice(&axum::body::to_bytes(pack_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert!(held["profileChanges"].as_array().is_some_and(|changes| changes.is_empty()));
+        let core_while_pending = app.clone().oneshot(authed("POST", &core_uri, Body::from("{}"))).await.unwrap();
+        let core_while_pending: Value = serde_json::from_slice(&axum::body::to_bytes(core_while_pending.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(
+            core_while_pending["profileChanges"][0]["profile"]["items"]["Currency:MtxPurchased"]["quantity"].as_i64(),
+            after_shop,
+            "the pack stays pending until the receipt redeem"
+        );
+        let redeem_uri = format!("/fortnite/api/game/v2/profile/{account_id}/client/RedeemRealMoneyPurchases?profileId=common_core&rvn=-1");
+        let redeem_res = app.clone().oneshot(authed("POST", &redeem_uri, Body::from("{}"))).await.unwrap();
+        assert_eq!(redeem_res.status(), StatusCode::OK);
+        let redeem_json: Value = serde_json::from_slice(&axum::body::to_bytes(redeem_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(redeem_json["profileChanges"][0]["changeType"], "itemQuantityChanged");
+        assert_eq!(redeem_json["profileChanges"][0]["quantity"].as_i64(), Some(5_000 - price + pack_amount));
+        let core_after_pack_res = app.clone().oneshot(authed("POST", &core_uri, Body::from("{}"))).await.unwrap();
+        let core_after_pack: Value = serde_json::from_slice(&axum::body::to_bytes(core_after_pack_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(
+            core_after_pack["profileChanges"][0]["profile"]["items"]["Currency:MtxPurchased"]["quantity"].as_i64(),
+            Some(5_000 - price + pack_amount),
+            "receipt redeem must credit Currency:MtxPurchased"
+        );
+
+        let pass_request = json!({ "offerId": PASS_28_OFFER, "purchaseQuantity": 1, "expectedTotalPrice": 0 });
+        let pass_res = app.clone().oneshot(authed("POST", &buy_uri, Body::from(pass_request.to_string()))).await.unwrap();
+        assert_eq!(pass_res.status(), StatusCode::OK);
+        let receipt: Value = serde_json::from_slice(&axum::body::to_bytes(pass_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(receipt["profileChanges"][0]["quantity"], after_shop.unwrap() + pack_amount);
+        assert_eq!(receipt["multiUpdate"][0]["profileChanges"][1]["name"], "book_purchased");
+        let crew = storefronts.iter().flat_map(|front| front["catalogEntries"].as_array().into_iter().flatten())
+            .find(|offer| offer["offerId"] == crate::mcp::CREW_28_OFFER).unwrap();
+        assert_eq!(crew["itemGrants"].as_array().unwrap().len(), 5);
+        let crew_request = |price: i64| authed("POST", &buy_uri, Body::from(json!({
+            "offerId": crew["offerId"], "expectedTotalPrice": price, "currency": "RealMoney", "purchaseQuantity": 1
+        }).to_string()));
+        let cost = crew["prices"][0]["finalPrice"].as_i64().unwrap();
+        let response = app.clone().oneshot(crew_request(cost)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let confirmation: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 1 << 24).await.unwrap()).unwrap();
+        let balance = receipt["profileChanges"][0]["quantity"].as_i64().unwrap() + crate::mcp::WINTERFEST_CREW_VBUCKS - cost;
+        assert_eq!(confirmation["profileChanges"][0]["quantity"], balance);
+        assert_eq!(confirmation["notifications"][0]["lootResult"]["items"].as_array().unwrap().len(), 5);
+        assert_eq!(app.clone().oneshot(crew_request(cost)).await.unwrap().status(), StatusCode::BAD_REQUEST);
+        let crew_page = app.clone().oneshot(authed("GET", "/content/api/pages/fortnite-game/crewscreendata", Body::empty())).await.unwrap();
+        let document: Value = serde_json::from_slice(&axum::body::to_bytes(crew_page.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(document["crewInfo"]["packClaimed"], true);
+        assert_eq!(document["crewInfo"]["purchaseAllowed"], false);
+        assert_eq!(state.inner.mcp.wallet_balance(&format!("{account_id}@modern"), None), Some(balance));
+
+        // Reopen the SQLite file with a new profile store, not the old store's cache.
+        let reopened_db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("winterfest-shop.db")).unwrap()));
+        let restarted = OgState::with_accounts(reopened_db);
+        restarted.inner.tokens.lock().unwrap().insert(
+            token.clone(),
+            Session { account_id: account_id.clone(), display: "EuPlayer".into(), ..Session::default() },
+        );
+        let restarted_app = router_for(restarted, Service::Fortnite);
+        let restarted_core = restarted_app.clone().oneshot(authed("POST", &core_uri, Body::from("{}"))).await.unwrap();
+        assert_eq!(restarted_core.status(), StatusCode::OK);
+        let restarted_core: Value = serde_json::from_slice(&axum::body::to_bytes(restarted_core.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(restarted_core["profileChanges"][0]["profile"]["items"]["Currency:MtxPurchased"]["quantity"], balance);
+        let stars_request = json!({ "offerId": BATTLE_STARS_28_OFFER, "purchaseQuantity": 2, "expectedTotalPrice": BATTLE_STARS_28_PACK_PRICE * 2 });
+        let stars = restarted_app.clone().oneshot(authed("POST", &buy_uri, Body::from(stars_request.to_string()))).await.unwrap();
+        assert_eq!(stars.status(), StatusCode::OK);
+        let stars: Value = serde_json::from_slice(&axum::body::to_bytes(stars.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(stars["profileChanges"][0]["quantity"], balance - BATTLE_STARS_28_PACK_PRICE * 2);
+        assert_eq!(stars["notifications"][0]["lootResult"]["items"][0]["quantity"], 10);
+        let after_stars = restarted_app.clone().oneshot(authed("POST", &core_uri, Body::from("{}"))).await.unwrap();
+        let after_stars: Value = serde_json::from_slice(&axum::body::to_bytes(after_stars.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(after_stars["profileChanges"][0]["profile"]["items"]["Currency:MtxPurchased"]["quantity"], balance - BATTLE_STARS_28_PACK_PRICE * 2);
+        for (path, panel, owned) in [
+            ("crewscreendata", "crewInfo", "packClaimed"),
+            ("battlepasspurchase", "purchaseInfo", "owned"),
+        ] {
+            let uri = format!("/content/api/pages/fortnite-game/{path}");
+            let doc = restarted_app.clone().oneshot(authed("GET", &uri, Body::empty())).await.unwrap();
+            assert_eq!(doc.status(), StatusCode::OK);
+            assert_eq!(doc.headers()["cache-control"], "private, no-store");
+            let doc: Value = serde_json::from_slice(&axum::body::to_bytes(doc.into_body(), 1 << 20).await.unwrap()).unwrap();
+            assert_eq!(doc[panel][owned], true);
+            assert_eq!(doc[panel]["purchaseAllowed"], false);
+        }
+        assert_eq!(restarted_app.oneshot(crew_request(cost)).await.unwrap().status(), StatusCode::BAD_REQUEST);
+
+        let pass_document = "/content/api/pages/fortnite-game/battlepasspurchase";
+        for (authorization, owned) in [(format!("Bearer {token}"), true), ("Bearer other-account".into(), false), (String::new(), false)] {
+            let mut request = authed("GET", pass_document, Body::empty());
+            if authorization.is_empty() {
+                request.headers_mut().remove("authorization");
+            } else {
+                request.headers_mut().insert("authorization", authorization.parse().unwrap());
+            }
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            let document: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap();
+            assert_eq!(document["purchaseInfo"]["owned"], owned);
+            assert_eq!(document["purchaseInfo"]["purchaseAllowed"], !owned);
+            assert_eq!(document["purchaseInfo"]["offerId"], PASS_28_OFFER);
+            assert_eq!(document["purchaseInfo"]["currencyType"], "RealMoney");
+        }
+        let settings = crate::player_settings::PlayerSettings { battle_pass: "unlocked".into(), ..Default::default() };
+        crate::player_settings::save(&db, stranger.id, &settings).unwrap();
+        let mut unlocked_request = authed("GET", pass_document, Body::empty());
+        unlocked_request.headers_mut().insert("authorization", "Bearer other-account".parse().unwrap());
+        let unlocked = app.clone().oneshot(unlocked_request).await.unwrap();
+        let unlocked: Value = serde_json::from_slice(&axum::body::to_bytes(unlocked.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(unlocked["purchaseInfo"]["owned"], true);
+        assert_eq!(unlocked["purchaseInfo"]["purchaseAllowed"], false);
+        let duplicate = app.clone().oneshot(authed("POST", &buy_uri, Body::from(pass_request.to_string()))).await.unwrap();
+        assert_eq!(duplicate.status(), StatusCode::BAD_REQUEST);
+        let athena_uri = format!("/fortnite/api/game/v2/profile/{account_id}/client/QueryProfile?profileId=athena&rvn=-1");
+        let profile = app.clone().oneshot(authed("POST", &athena_uri, Body::from("{}"))).await.unwrap();
+        let profile: Value = serde_json::from_slice(&axum::body::to_bytes(profile.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(profile["profileChanges"][0]["profile"]["stats"]["attributes"]["book_purchased"], true);
+        assert_eq!(profile["profileChanges"][0]["profile"]["items"][TRAVIS_SCOTT_TEMPLATE]["templateId"], TRAVIS_SCOTT_TEMPLATE);
+        let mut other_request = authed("POST", &athena_uri.replace(&account_id, &other_id), Body::from("{}"));
+        other_request.headers_mut().insert("authorization", "Bearer other-account".parse().unwrap());
+        let profile = app.clone().oneshot(other_request).await.unwrap();
+        let profile: Value = serde_json::from_slice(&axum::body::to_bytes(profile.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert!(profile["profileChanges"][0]["profile"]["items"].get(TRAVIS_SCOTT_TEMPLATE).is_none());
+
+        // 5. EU matchmaking ticket succeeds cleanly for 28.01 Battle Royale.
+        let eu_uri = format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{account_id}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}%3A1%3AEU%3Aplaylist_defaultsolo");
+        let eu_res = app.clone().oneshot(authed("GET", &eu_uri, Body::empty())).await.unwrap();
+        assert_eq!(eu_res.status(), StatusCode::OK);
+        let ticket: Value = serde_json::from_slice(&axum::body::to_bytes(eu_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert!(ticket["serviceUrl"].as_str().is_some_and(|u| u.ends_with("/matchmaking")), "ticket: {ticket}");
+
+        // 6. Support-A-Creator code lookup and SetAffiliateName accept hitboyxx23 (case-insensitive) and reject unknown codes.
+        let sac_ok = app.clone().oneshot(authed("GET", "/affiliate/api/public/affiliates/slug/HitBoyXx23", Body::empty())).await.unwrap();
+        assert_eq!(sac_ok.status(), StatusCode::OK);
+        let sac_doc: Value = serde_json::from_slice(&axum::body::to_bytes(sac_ok.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(sac_doc["slug"], "hitboyxx23");
+        assert_eq!(sac_doc["displayName"], "HitBoyXx23");
+        assert_eq!(sac_doc["status"], "ACTIVE");
+        let sac_404 = app.clone().oneshot(authed("GET", "/affiliate/api/public/affiliates/slug/notarealcreator", Body::empty())).await.unwrap();
+        assert_eq!(sac_404.status(), StatusCode::NOT_FOUND);
+
+        let set_aff_uri = format!("/fortnite/api/game/v2/profile/{account_id}/client/SetAffiliateName?profileId=common_core&rvn=-1");
+        let set_bad = app.clone().oneshot(authed("POST", &set_aff_uri, Body::from(json!({ "affiliateName": "notarealcreator" }).to_string()))).await.unwrap();
+        assert_eq!(set_bad.status(), StatusCode::BAD_REQUEST);
+        let set_ok = app.clone().oneshot(authed("POST", &set_aff_uri, Body::from(json!({ "affiliateName": "HITBOYXX23" }).to_string()))).await.unwrap();
+        assert_eq!(set_ok.status(), StatusCode::OK);
+        let core_after_sac = app.clone().oneshot(authed("POST", &core_uri, Body::from("{}"))).await.unwrap();
+        let core_after_sac: Value = serde_json::from_slice(&axum::body::to_bytes(core_after_sac.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(core_after_sac["profileChanges"][0]["profile"]["stats"]["attributes"]["mtx_affiliate"], "hitboyxx23");
+
+        // 7. Online VPS matchmaking bot-fill roster forces Mixed difficulty filling to 100 players.
+        let bots_res = app
+            .clone()
+            .oneshot(authed("GET", "/api/game/v2/matchmaking/bots?mode=online&humans=2&seed=42", Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(bots_res.status(), StatusCode::OK);
+        let roster: Value = serde_json::from_slice(&axum::body::to_bytes(bots_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(roster["mode"], "online");
+        assert_eq!(roster["hosting"], "vps");
+        assert_eq!(roster["difficulty"], "mixed");
+        assert_eq!(roster["totalPlayers"], 100);
+        assert_eq!(roster["humanPlayers"], 2);
+        assert_eq!(roster["botCount"], 98);
+        assert_eq!(roster["bots"].as_array().map(Vec::len), Some(98));
+        let easy = roster["counts"]["easy"].as_u64().unwrap();
+        let normal = roster["counts"]["normal"].as_u64().unwrap();
+        let normal_pro = roster["counts"]["normal_pro"].as_u64().unwrap();
+        let hard = roster["counts"]["hard"].as_u64().unwrap();
+        let fnc_pro = roster["counts"]["fnc_pro"].as_u64().unwrap();
+        assert_eq!(easy + normal + normal_pro + hard + fnc_pro, 98);
+        assert!(easy + normal >= 80, "online mixed must be mostly easy + mid: {roster}");
+        assert!((5..=12).contains(&hard), "online mixed has a handful of hard bots: {roster}");
+        assert!(normal_pro <= 2, "online mixed keeps Normal Pro as a handful: {roster}");
+        assert!(fnc_pro <= 1, "online mixed spawns at most 1 fnc_pro per match: {roster}");
+        assert_eq!(roster["spawnRates"]["fncProPerGamePercent"], 15.0);
+        assert_eq!(roster["spawnRates"]["normalProPerGamePercent"], 33.0);
+        assert_eq!(roster["bossDifficulty"], "insane");
+        assert_eq!(roster["bosses"].as_array().map(Vec::len), Some(5));
+        assert_eq!(roster["bosses"][0]["name"], "Oscar");
+        assert_eq!(roster["bosses"][0]["poi"], "Lavish Lair");
+        assert!(roster["bosses"][0]["shieldRegenPerSec"].as_u64().unwrap() >= 10);
+
+        // Offline mode allows picking boss difficulty (easy, hard, or insane OG boss AI), while online stays insane.
+        let offline_boss = app
+            .clone()
+            .oneshot(authed("GET", "/api/game/v2/matchmaking/bots?mode=offline&boss=hard&seed=7", Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(offline_boss.status(), StatusCode::OK);
+        let offline_doc: Value = serde_json::from_slice(&axum::body::to_bytes(offline_boss.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(offline_doc["bossDifficulty"], "hard");
+        assert_eq!(offline_doc["bossCombatTier"], "normal_pro");
+    }
+
+    #[tokio::test]
+    async fn winterfest_match_complete_credits_dailies_and_vbucks_idempotently() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("match-rewards.db")).unwrap()));
+        let player = crate::db::create_account(&db, "MatchWinner", "test-hash", false).unwrap();
+        let mut settings = crate::player_settings::load(&db, player.id).unwrap();
+        settings.vbucks = "matches".into();
+        crate::player_settings::save(&db, player.id, &settings).unwrap();
+        let state = OgState::with_accounts(db.clone());
+        let account_hex = render_account_id(player.id);
+        let token = "match-complete-test-token".to_string();
+        state.inner.tokens.lock().unwrap().insert(
+            token.clone(),
+            Session {
+                account_id: account_hex.clone(),
+                display: player.username.clone(),
+                player: true,
+                vbucks: 0,
+                matchmaking_build: None,
+                match_initialization: None,
+            },
+        );
+        let app = router(state);
+
+        // Unauthenticated requests are refused.
+        let unauth = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/game/v2/match/complete")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({"matchId": "helios-test-1", "eliminations": 3, "place": 1, "totalPlayers": 100}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        let submit = |body: Value| {
+            Request::builder()
+                .method("POST")
+                .uri("/api/game/v2/match/complete")
+                .header("authorization", format!("bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+
+        // First submission: 3 eliminations (+150) + Victory Royale (+300) = +450 V-Bucks + dailies credited.
+        let res = app
+            .clone()
+            .oneshot(submit(json!({
+                "matchId": "helios-test-1",
+                "eliminations": 3,
+                "place": 1,
+                "totalPlayers": 100
+            })))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let doc: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(doc["recorded"], true);
+        assert_eq!(doc["victory"], true);
+        assert_eq!(doc["dailiesCredited"], true);
+        assert_eq!(doc["vbucksAwarded"], 450);
+        let bal1 = doc["balance"].as_i64().unwrap();
+        assert!(bal1 >= 450);
+
+        // Replaying the same matchId must be idempotent (no double dailies, no extra V-Bucks).
+        let replay = app
+            .clone()
+            .oneshot(submit(json!({
+                "matchId": "helios-test-1",
+                "eliminations": 3,
+                "place": 1,
+                "totalPlayers": 100
+            })))
+            .await
+            .unwrap();
+        assert_eq!(replay.status(), StatusCode::OK);
+        let doc2: Value = serde_json::from_slice(&axum::body::to_bytes(replay.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(doc2["dailiesCredited"], false);
+        assert_eq!(doc2["vbucksAwarded"], 0);
+        assert_eq!(doc2["balance"].as_i64(), Some(bal1));
+    }
+
+    #[tokio::test]
+    async fn winterfest_crew_grant_is_atomic_and_visible_only_to_its_recipient() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("crew.db")).unwrap()));
+        let player = crate::db::create_account(&db, "CrewBuyer", "test-hash", false).unwrap();
+        let peer = crate::db::create_account(&db, "CrewPeer", "test-hash", false).unwrap();
+        let state = OgState::with_accounts(db.clone());
+        let account = render_account_id(player.id);
+        let modern = format!("{account}@modern");
+        db.lock().unwrap().execute_batch(
+            "CREATE TRIGGER reject_crew_wallet BEFORE INSERT ON mcp_profiles
+             WHEN NEW.profile_id = 'common_core' AND NEW.account LIKE '%@modern'
+             BEGIN SELECT RAISE(ABORT, 'wallet write unavailable'); END;",
+        ).unwrap();
+        assert!(crate::mcp::grant_winterfest_crew_pack(&db, player.id).is_err());
+        assert!(!state.inner.mcp.has_winterfest_crew_pack(&account));
+        assert_eq!(state.inner.mcp.wallet_balance(&account, None), None);
+        db.lock().unwrap().execute_batch("DROP TRIGGER reject_crew_wallet;").unwrap();
+        assert!(crate::mcp::grant_winterfest_crew_pack(&db, player.id).unwrap());
+        assert!(!crate::mcp::grant_winterfest_crew_pack(&db, player.id).unwrap());
+        assert_eq!(state.inner.mcp.wallet_balance(&account, None), Some(1_000));
+        assert_eq!(state.inner.mcp.wallet_balance(&modern, None), Some(1_000));
+        assert!(state.inner.mcp.owns_season_28_pass(&account));
+        let owned = crate::cosmetics::game_owned_items(&db, player.id).unwrap();
+        for (template, _) in crate::mcp::WINTERFEST_CREW_COSMETICS {
+            assert!(owned.iter().any(|item| item.template == template));
+        }
+
+        let app = router_for(state.clone(), Service::Fortnite);
+        for (token, id, claimed) in [("crew-buyer", account, true), ("crew-peer", render_account_id(peer.id), false)] {
+            state.inner.tokens.lock().unwrap().insert(token.into(), Session { account_id: id, ..Session::default() });
+            let request = Request::builder()
+                .uri("/content/api/pages/fortnite-game/crewscreendata")
+                .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty()).unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let document: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap();
+            assert_eq!(document["crewInfo"]["packClaimed"], claimed);
+            assert_eq!(document["crewInfo"]["crewItems"].as_array().unwrap().len(), 3);
+            let raw = format!("GET / HTTP/1.1\r\nUser-Agent: Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows\r\nAuthorization: Bearer {token}\r\n\r\n");
+            for (path, panel, flag) in [
+                ("/content/api/pages/fortnite-game/CREWSCREENDATA?lang=en-US", "crewInfo", "packClaimed"),
+                ("/content/api/pages/fortnite-gamefortnite-game/BattlePassPurchase", "purchaseInfo", "owned"),
+            ] {
+                for local in [true, false] {
+                    let (status, body) = plain_cms_document(&state, &raw, path, local);
+                    assert_eq!(status, StatusCode::OK);
+                    let document: Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(document[panel][flag], claimed && local);
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn winterfest_2801_party_v2_crud_and_xmpp_notifications() {
+        let state = OgState::new();
+        let token = "winterfest-party-v2-token".to_string();
+        let account_id = render_account_id(88);
+        state.inner.tokens.lock().unwrap().insert(
+            token.clone(),
+            Session { account_id: account_id.clone(), display: "PartyTester".into(), vbucks: 1_000, ..Session::default() },
+        );
+        let app = router_for(state.clone(), Service::Fortnite);
+        let mut xmpp_rx = xmpp_ws_bus().subscribe();
+
+        let authed = |method: &str, uri: &str, body: Body| {
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0")
+                .body(body)
+                .unwrap()
+        };
+
+        // Create Party V2.
+        let create_body = json!({
+            "config": { "joinability": "OPEN", "max_size": 4 },
+            "join_info": {
+                "connection": {
+                    "id": format!("{account_id}@prod.ol.epicgames.com/V2:Fortnite:WIN::test"),
+                    "meta": { "urn:epic:conn:platform_s": "WIN" }
+                },
+                "meta": { "urn:epic:member:dn_s": "PartyTester" }
+            },
+            "meta": { "Default:PartyState_s": "BattleRoyaleView" }
+        });
+        let create_res = app.clone().oneshot(authed("POST", "/party/api/v1/Fortnite/parties", Body::from(create_body.to_string()))).await.unwrap();
+        assert_eq!(create_res.status(), StatusCode::OK);
+        let party: Value = serde_json::from_slice(&axum::body::to_bytes(create_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let party_id = party["id"].as_str().expect("party id").to_string();
+        assert_eq!(party["members"][0]["account_id"], json!(account_id));
+        assert_eq!(party["members"][0]["role"], json!("CAPTAIN"));
+
+        // User party summary lists the active party.
+        let user_res = app.clone().oneshot(authed("GET", &format!("/party/api/v1/Fortnite/user/{account_id}"), Body::empty())).await.unwrap();
+        assert_eq!(user_res.status(), StatusCode::OK);
+        let user_parties: Value = serde_json::from_slice(&axum::body::to_bytes(user_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert!(user_parties["current"].as_array().unwrap().iter().any(|p| p["id"] == party_id));
+
+        // Same-version discovery still works, but a legacy or unknown client sees no
+        // modern party even with the exact account and party identifiers.
+        for (idx, agent) in [
+            (89, "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0"),
+            (90, "Fortnite/++Fortnite+Release-Cert-CL-3729133 Windows/10.0"),
+            (91, "Fortnite/++Fortnite+Release-Cert-CL-3729133 Windows/10.0"),
+            (92, "unknown"),
+        ] {
+            let other_token = format!("party-version-viewer-{idx}");
+            state.inner.tokens.lock().unwrap().insert(
+                other_token.clone(), Session { account_id: render_account_id(idx), ..Session::default() }
+            );
+            let build_request = |method: &str, path: String| Request::builder()
+                .method(method).uri(path)
+                .header("user-agent", agent)
+                .header("authorization", format!("Bearer {other_token}"))
+                .body(Body::empty()).unwrap();
+            let visible = idx == 89;
+            let rsp = app.clone().oneshot(build_request("GET", format!("/party/api/v1/Fortnite/user/{account_id}"))).await.unwrap();
+            let body: Value = serde_json::from_slice(&axum::body::to_bytes(rsp.into_body(), 1 << 20).await.unwrap()).unwrap();
+            assert_eq!(!body["current"].as_array().unwrap().is_empty(), visible);
+            let direct = format!("/party/api/v1/Fortnite/parties/{party_id}");
+            let rsp = app.clone().oneshot(build_request("GET", direct.clone())).await.unwrap();
+            assert_eq!(rsp.status(), if visible { StatusCode::OK } else { StatusCode::NOT_FOUND });
+            if !visible {
+                let _ = app.clone().oneshot(build_request("DELETE", format!("{direct}/members/{account_id}"))).await.unwrap();
+                let rsp = app.clone().oneshot(authed("GET", &direct, Body::empty())).await.unwrap();
+                assert_eq!(rsp.status(), StatusCode::OK, "foreign-version delete affected party");
+            }
+        }
+
+        // Patch party meta and verify PARTY_UPDATED is pushed to the XMPP WebSocket bus.
+        let patch_body = json!({
+            "meta": {
+                "update": { "Default:SelectedIsland_j": "{\"LinkId\":{\"mnemonic\":\"playlist_defaultsolo\"}}" },
+                "delete": []
+            },
+            "revision": 0
+        });
+        let patch_res = app.clone().oneshot(authed("PATCH", &format!("/party/api/v1/Fortnite/parties/{party_id}"), Body::from(patch_body.to_string()))).await.unwrap();
+        assert_eq!(patch_res.status(), StatusCode::NO_CONTENT);
+        let mut saw_party_updated = false;
+        while let Ok((acct, payload)) = xmpp_rx.try_recv() {
+            if acct == account_id && payload.contains("com.epicgames.social.party.notification.v0.PARTY_UPDATED") && payload.contains(&party_id) {
+                saw_party_updated = true;
+            }
+        }
+        assert!(saw_party_updated, "PATCH party must push PARTY_UPDATED over xmpp_ws_bus");
+
+        // Patch member meta and verify MEMBER_STATE_UPDATED is pushed to the XMPP WebSocket bus.
+        let member_patch = json!({
+            "update": { "Default:GameReadiness_s": "Ready" },
+            "delete": [],
+            "revision": 0
+        });
+        let member_res = app.clone().oneshot(authed("PATCH", &format!("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}/meta"), Body::from(member_patch.to_string()))).await.unwrap();
+        assert_eq!(member_res.status(), StatusCode::NO_CONTENT);
+        let mut saw_member_updated = false;
+        while let Ok((acct, payload)) = xmpp_rx.try_recv() {
+            if acct == account_id && payload.contains("com.epicgames.social.party.notification.v0.MEMBER_STATE_UPDATED") && payload.contains("GameReadiness_s") {
+                saw_member_updated = true;
+            }
+        }
+        assert!(saw_member_updated, "PATCH member meta must push MEMBER_STATE_UPDATED over xmpp_ws_bus");
+
+        // Clean up member from party.
+        let del_res = app.clone().oneshot(authed("DELETE", &format!("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}"), Body::empty())).await.unwrap();
+        assert_eq!(del_res.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[test]
+    fn creator_custom_match_keys_stay_off_public_playlists() {
+        let host = render_account_id(1);
+        assert!(issue_custom_key(&render_account_id(2), "Someone", None).is_err());
+        let issued = issue_custom_key(&host, "HitBoyXx23", None).unwrap();
+        let key = issued["key"].as_str().unwrap();
+        assert_ne!(key, "hitboyxx23");
+        assert!(!key.starts_with("playlist_"));
+        assert_eq!(issued["playlist"], CUSTOM_MATCH_PLAYLIST);
+        let link = link_entry(key).unwrap();
+        assert_eq!(link["metadata"]["matchmaking"]["override_playlist"], key);
+        assert!(link["metadata"].get("rankedSwitch").is_none());
+        assert!(open_custom_key("playlist_defaultsolo").is_none());
+        assert!(link_entry("playlist_defaultsolo").is_some());
+        revoke_custom_key(&host, key).unwrap();
+        assert!(open_custom_key(key).is_none());
+        assert!(link_entry(key).is_none());
+        let again = issue_custom_key(&host, "HitBoyXx23", None).unwrap();
+        let key = again["key"].as_str().unwrap();
+        expire_custom_key(key);
+        assert!(open_custom_key(key).is_none());
+        assert!(issue_custom_key(&render_account_id(4), "Guest", None).is_err());
+    }
+
+    #[tokio::test]
+    async fn winterfest_2801_party_invite_rejects_a_different_current_build() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = std::sync::Arc::new(std::sync::Mutex::new(crate::db::open(&directory.path().join("party-invite.db")).unwrap()));
+        let host = crate::db::create_account(&db, "InviteHost", "test-hash", false).unwrap();
+        let older = crate::db::create_account(&db, "InviteOlder", "test-hash", false).unwrap();
+        let same = crate::db::create_account(&db, "InviteSame", "test-hash", false).unwrap();
+        let away = crate::db::create_account(&db, "InviteAway", "test-hash", false).unwrap();
+        let newer = crate::db::create_account(&db, "InviteNewer", "test-hash", false).unwrap();
+        let unknown = crate::db::create_account(&db, "InviteUnknown", "test-hash", false).unwrap();
+        crate::db::note_presence_build(&db, "InviteOlder", "1.8.1").unwrap();
+        crate::db::note_presence_build(&db, "InviteSame", "28.01").unwrap();
+        crate::db::note_presence_build(&db, "InviteNewer", "28.10").unwrap();
+        crate::db::note_presence_build(&db, "InviteAway", "28.01").unwrap();
+        crate::db::mark_presence_offline(&db, "InviteAway").unwrap();
+        let away_player = crate::db::presence_for(&db, "InviteAway").unwrap().unwrap();
+        assert_eq!(crate::db::current_build_version(&away_player), "");
+        assert_ne!(crate::db::current_build_version(&away_player), "28.01");
+        assert!(party_invite_rejection("++Fortnite+Release-28.01-CL-30313795", "").is_none());
+        assert!(party_invite_rejection("28.01", "28.01").is_none());
+        assert!(party_invite_rejection("", "1.8.1").is_none());
+
+        let state = OgState::with_accounts(db);
+        let host_id = render_account_id(host.id);
+        let older_id = render_account_id(older.id);
+        let same_id = render_account_id(same.id);
+        let away_id = render_account_id(away.id);
+        let newer_id = render_account_id(newer.id);
+        let unknown_id = render_account_id(unknown.id);
+        let token = "winterfest-party-invite-token".to_string();
+        state.inner.tokens.lock().unwrap().insert(
+            token.clone(),
+            Session { account_id: host_id.clone(), display: "InviteHost".into(), ..Session::default() },
+        );
+        let app = router_for(state, Service::Fortnite);
+        let mut xmpp_rx = xmpp_ws_bus().subscribe();
+        let native = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0";
+        let authed = |method: &str, uri: &str, body: Body| {
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .header("user-agent", native)
+                .body(body)
+                .unwrap()
+        };
+        let create_body = json!({
+            "config": { "joinability": "OPEN", "max_size": 16 },
+            "join_info": {
+                "connection": { "id": format!("{host_id}@prod.ol.epicgames.com/V2:Fortnite:WIN::invite") },
+                "meta": { "urn:epic:member:dn_s": "InviteHost" }
+            },
+            "meta": {}
+        });
+        let create_res = app.clone().oneshot(authed("POST", "/party/api/v1/Fortnite/parties", Body::from(create_body.to_string()))).await.unwrap();
+        assert_eq!(create_res.status(), StatusCode::OK);
+        let party: Value = serde_json::from_slice(&axum::body::to_bytes(create_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let party_id = party["id"].as_str().unwrap().to_string();
+
+        let invite = |target: String| {
+            let app = app.clone();
+            let token = token.clone();
+            let party_id = party_id.clone();
+            async move {
+                app.oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/party/api/v1/Fortnite/parties/{party_id}/invites/{target}"))
+                        .header("authorization", format!("Bearer {token}"))
+                        .header("content-type", "application/json")
+                        .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0")
+                        .body(Body::from("{}"))
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+            }
+        };
+        let older_res = invite(older_id.clone()).await;
+        assert_eq!(older_res.status(), StatusCode::CONFLICT);
+        let older_body: Value = serde_json::from_slice(&axum::body::to_bytes(older_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(older_body["errorCode"], "errors.com.epicgames.social.party.incompatible_version");
+        assert_eq!(older_body["errorMessage"], "Unable to join <Username>{0}'s</> party, their version of Fortnite is older than yours.");
+        let newer_res = invite(newer_id.clone()).await;
+        assert_eq!(newer_res.status(), StatusCode::CONFLICT);
+        let newer_body: Value = serde_json::from_slice(&axum::body::to_bytes(newer_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(newer_body["errorMessage"], "Unable to join <Username>{0}'s</> party, their version of Fortnite is newer than yours.");
+        while xmpp_rx.try_recv().is_ok() {}
+
+        let same_res = invite(same_id.clone()).await;
+        assert_eq!(same_res.status(), StatusCode::NO_CONTENT);
+        let away_res = invite(away_id.clone()).await;
+        assert_eq!(away_res.status(), StatusCode::NO_CONTENT);
+        let unknown_res = invite(unknown_id.clone()).await;
+        assert_eq!(unknown_res.status(), StatusCode::NO_CONTENT);
+        let mut invited = Vec::new();
+        while let Ok((acct, payload)) = xmpp_rx.try_recv() {
+            if payload.contains("com.epicgames.social.party.notification.v0.INITIAL_INVITE") {
+                invited.push(acct);
+            }
+        }
+        assert!(invited.contains(&same_id));
+        assert!(invited.contains(&away_id));
+        assert!(invited.contains(&unknown_id));
+        assert!(!invited.contains(&older_id));
+        assert!(!invited.contains(&newer_id));
+
+        let listed = app.clone().oneshot(authed("GET", &format!("/party/api/v1/Fortnite/user/{same_id}"), Body::empty())).await.unwrap();
+        let listed: Value = serde_json::from_slice(&axum::body::to_bytes(listed.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert!(listed["invites"].as_array().unwrap().iter().any(|invite| invite["sent_to"] == same_id && invite["party_id"] == party_id));
+    }
+
+    #[tokio::test]
+    async fn matchmaking_loadout_returns_hitboyxx23_dev_locker_and_equipped_skin() {
+        let dir = std::env::temp_dir().join(format!("retrora-loadout-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = std::sync::Arc::new(std::sync::Mutex::new(crate::db::open(&dir.join("retrora.db")).unwrap()));
+        let owner = crate::db::create_account(&db, "HitBoyXx23", "test-hash", true).unwrap();
+        let state = OgState::with_accounts(db);
+        let account_id = render_account_id(owner.id);
+        let token = "hitboy-loadout-token".to_string();
+        state.inner.tokens.lock().unwrap().insert(
+            token.clone(),
+            Session { account_id: account_id.clone(), display: "HitBoyXx23".into(), vbucks: 10_000, player: true, ..Session::default() },
+        );
+        let app = router_for(state, Service::Fortnite);
+        let authed = |method: &str, uri: &str, body: Body| {
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("authorization", format!("bearer {token}"))
+                .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.22631.1.256.64bit")
+                .header("content-type", "application/json")
+                .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0")
+                .body(body)
+                .unwrap()
+        };
+
+        // 1. QueryProfile(athena) populates HitBoyXx23's 28.01 dev locker (8,900+ cosmetics).
+        let qp = app.clone().oneshot(authed(
+            "POST",
+            &format!("/fortnite/api/game/v2/profile/{account_id}/client/QueryProfile?profileId=athena"),
+            Body::from("{}"),
+        )).await.unwrap();
+        assert_eq!(qp.status(), StatusCode::OK);
+
+        // 2. Equip Skull Scout + Leviathan Axe + Mako via PutModularCosmeticLoadout.
+        let loadout_data = json!({
+            "slots": [
+                { "slot_template": "CosmeticLoadoutSlotTemplate:LoadoutSlot_Character", "equipped_item": "AthenaCharacter:character_skeleprobe" },
+                { "slot_template": "CosmeticLoadoutSlotTemplate:LoadoutSlot_Backpack", "equipped_item": "AthenaBackpack:backpack_skeleprobe" },
+                { "slot_template": "CosmeticLoadoutSlotTemplate:LoadoutSlot_Pickaxe", "equipped_item": "AthenaPickaxe:pickaxe_id_508_historianmale_6bqsw" },
+                { "slot_template": "CosmeticLoadoutSlotTemplate:LoadoutSlot_Glider", "equipped_item": "AthenaGlider:glider_warthog" }
+            ]
+        });
+        let put = app.clone().oneshot(authed(
+            "POST",
+            &format!("/fortnite/api/game/v2/profile/{account_id}/client/PutModularCosmeticLoadout?profileId=athena"),
+            Body::from(json!({
+                "loadoutType": "CosmeticLoadout:LoadoutSchema_Character",
+                "presetId": 0,
+                "loadoutData": loadout_data.to_string()
+            }).to_string()),
+        )).await.unwrap();
+        assert_eq!(put.status(), StatusCode::OK);
+
+        // 2b. Equip Hoppin Dih (EID_Hoppin) + Worm into the Emotes wheel.
+        let emote_data = json!({
+            "slots": [
+                { "slot_template": "CosmeticLoadoutSlotTemplate:LoadoutSlot_Emote_0", "equipped_item": "AthenaDance:eid_hoppin" },
+                { "slot_template": "CosmeticLoadoutSlotTemplate:LoadoutSlot_Emote_1", "equipped_item": "AthenaDance:eid_worm" }
+            ]
+        });
+        let put_emotes = app.clone().oneshot(authed(
+            "POST",
+            &format!("/fortnite/api/game/v2/profile/{account_id}/client/PutModularCosmeticLoadout?profileId=athena"),
+            Body::from(json!({
+                "loadoutType": "CosmeticLoadout:LoadoutSchema_Emotes",
+                "presetId": 0,
+                "loadoutData": emote_data.to_string()
+            }).to_string()),
+        )).await.unwrap();
+        assert_eq!(put_emotes.status(), StatusCode::OK);
+
+        // 3. GET /api/game/v2/matchmaking/loadout returns canonical asset ids + devLocker=true + emotes.
+        let res = app.clone().oneshot(authed("GET", "/api/game/v2/matchmaking/loadout", Body::empty())).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let doc: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(doc["devLocker"], true);
+        assert!(doc["itemCount"].as_u64().unwrap_or(0) > 8000, "dev locker should unlock 8,900+ 28.01 items: {doc}");
+        assert_eq!(doc["character"], "Character_SkeleProbe");
+        assert_eq!(doc["backpack"], "Backpack_SkeleProbe");
+        assert_eq!(doc["pickaxe"], "Pickaxe_ID_508_HistorianMale_6BQSW");
+        assert_eq!(doc["glider"], "Glider_Warthog");
+        assert_eq!(doc["emotes"], json!(["EID_Hoppin", "EID_Worm"]));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn owner_locker_has_hoppin_dih_and_galaxy_travis_and_keeps_them_equipped() {
+        let ua = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26300.1.256.64bit";
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("owner-customs.db")).unwrap()));
+        let owner = crate::db::create_account(&db, "HitBoyXx23", "test-hash", true).unwrap();
+        let other = crate::db::create_account(&db, "OtherPlayer", "test-hash", false).unwrap();
+        crate::cosmetics::grant_owner_customs(&db, owner.id);
+        let state = OgState::with_accounts(db.clone());
+        let owner_id = render_account_id(owner.id);
+        let other_id = render_account_id(other.id);
+        state.inner.tokens.lock().unwrap().insert("owner-customs".into(), Session { account_id: owner_id.clone(), display: "HitBoyXx23".into(), vbucks: 5_000, player: true, ..Session::default() });
+        state.inner.tokens.lock().unwrap().insert("other-customs".into(), Session { account_id: other_id.clone(), display: "OtherPlayer".into(), vbucks: 5_000, player: true, ..Session::default() });
+        let app = router_for(state, Service::Fortnite);
+        let authed = |token: &str, uri: String, body: Body| {
+            Request::builder().method("POST").uri(uri).header("authorization", format!("Bearer {token}")).header("user-agent", ua).header("content-type", "application/json").body(body).unwrap()
+        };
+        let owner_profile = app.clone().oneshot(authed("owner-customs", format!("/fortnite/api/game/v2/profile/{owner_id}/client/QueryProfile?profileId=athena&rvn=-1"), Body::from("{}"))).await.unwrap();
+        assert_eq!(owner_profile.status(), StatusCode::OK);
+        let owner_profile: Value = serde_json::from_slice(&axum::body::to_bytes(owner_profile.into_body(), 8 << 20).await.unwrap()).unwrap();
+        let owner_items = &owner_profile["profileChanges"][0]["profile"]["items"];
+        assert_eq!(owner_items[crate::cosmetics::HOPPIN_DIH_TEMPLATE]["templateId"], crate::cosmetics::HOPPIN_DIH_TEMPLATE);
+        assert_eq!(owner_items[crate::cosmetics::GALAXY_TRAVIS_TEMPLATE]["templateId"], crate::cosmetics::GALAXY_TRAVIS_TEMPLATE);
+        let other_profile = app.clone().oneshot(authed("other-customs", format!("/fortnite/api/game/v2/profile/{other_id}/client/QueryProfile?profileId=athena&rvn=-1"), Body::from("{}"))).await.unwrap();
+        let other_profile: Value = serde_json::from_slice(&axum::body::to_bytes(other_profile.into_body(), 8 << 20).await.unwrap()).unwrap();
+        let other_items = &other_profile["profileChanges"][0]["profile"]["items"];
+        assert!(other_items.get(crate::cosmetics::HOPPIN_DIH_TEMPLATE).is_none());
+        assert!(other_items.get(crate::cosmetics::GALAXY_TRAVIS_TEMPLATE).is_none());
+        let equip_skin = json!({
+            "loadoutType": "CosmeticLoadout:LoadoutSchema_Character",
+            "presetId": 0,
+            "loadoutData": json!({ "slots": [{ "slot_template": "CosmeticLoadoutSlotTemplate:LoadoutSlot_Character", "equipped_item": crate::cosmetics::GALAXY_TRAVIS_TEMPLATE }] }).to_string()
+        });
+        let put_skin = app.clone().oneshot(authed("owner-customs", format!("/fortnite/api/game/v2/profile/{owner_id}/client/PutModularCosmeticLoadout?profileId=athena"), Body::from(equip_skin.to_string()))).await.unwrap();
+        assert_eq!(put_skin.status(), StatusCode::OK);
+        let equip_emote = json!({
+            "loadoutType": "CosmeticLoadout:LoadoutSchema_Emotes",
+            "presetId": 0,
+            "loadoutData": json!({ "slots": [{ "slot_template": "CosmeticLoadoutSlotTemplate:LoadoutSlot_Emote_0", "equipped_item": crate::cosmetics::HOPPIN_DIH_TEMPLATE }] }).to_string()
+        });
+        let put_emote = app.clone().oneshot(authed("owner-customs", format!("/fortnite/api/game/v2/profile/{owner_id}/client/PutModularCosmeticLoadout?profileId=athena"), Body::from(equip_emote.to_string()))).await.unwrap();
+        assert_eq!(put_emote.status(), StatusCode::OK);
+        let again = app.clone().oneshot(authed("owner-customs", format!("/fortnite/api/game/v2/profile/{owner_id}/client/QueryProfile?profileId=athena&rvn=-1"), Body::from("{}"))).await.unwrap();
+        let again: Value = serde_json::from_slice(&axum::body::to_bytes(again.into_body(), 8 << 20).await.unwrap()).unwrap();
+        let profile = &again["profileChanges"][0]["profile"];
+        assert_eq!(profile["stats"]["attributes"]["favorite_character"], crate::cosmetics::GALAXY_TRAVIS_TEMPLATE);
+        assert_eq!(profile["stats"]["attributes"]["favorite_dance"][0], crate::cosmetics::HOPPIN_DIH_TEMPLATE);
+        let loadout = app.clone().oneshot(Request::builder().method("GET").uri("/api/game/v2/matchmaking/loadout").header("authorization", "Bearer owner-customs").header("user-agent", ua).body(Body::empty()).unwrap()).await.unwrap();
+        let loadout: Value = serde_json::from_slice(&axum::body::to_bytes(loadout.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(loadout["character"], "CID_Retrora_TravisScott_Galaxy");
+        assert_eq!(loadout["emotes"][0], "EID_Hoppin");
+        assert!(loadout["itemCount"].as_u64().unwrap_or(0) > 16_000);
+
+        let reopened = Arc::new(Mutex::new(crate::db::open(&directory.path().join("owner-customs.db")).unwrap()));
+        let restarted = OgState::with_accounts(reopened.clone());
+        restarted.inner.tokens.lock().unwrap().insert("owner-restart".into(), Session { account_id: owner_id.clone(), display: "HitBoyXx23".into(), vbucks: 5_000, player: true, ..Session::default() });
+        let app = router_for(restarted, Service::Fortnite);
+        let after = app.clone().oneshot(authed("owner-restart", format!("/fortnite/api/game/v2/profile/{owner_id}/client/QueryProfile?profileId=athena&rvn=-1"), Body::from("{}"))).await.unwrap();
+        assert_eq!(after.status(), StatusCode::OK);
+        let after: Value = serde_json::from_slice(&axum::body::to_bytes(after.into_body(), 8 << 20).await.unwrap()).unwrap();
+        let profile = &after["profileChanges"][0]["profile"];
+        assert_eq!(profile["items"][crate::cosmetics::HOPPIN_DIH_TEMPLATE]["templateId"], crate::cosmetics::HOPPIN_DIH_TEMPLATE);
+        assert_eq!(profile["items"][crate::cosmetics::GALAXY_TRAVIS_TEMPLATE]["templateId"], crate::cosmetics::GALAXY_TRAVIS_TEMPLATE);
+        assert_eq!(profile["stats"]["attributes"]["favorite_character"], crate::cosmetics::GALAXY_TRAVIS_TEMPLATE);
+        assert_eq!(profile["stats"]["attributes"]["favorite_dance"][0], crate::cosmetics::HOPPIN_DIH_TEMPLATE);
+        let wheel_id = profile["stats"]["attributes"]["loadout_presets"]["CosmeticLoadout:LoadoutSchema_Emotes"]["0"].as_str().unwrap_or("retrora-loadout-emotes-0");
+        let wheel = profile["items"][wheel_id]["attributes"]["slots"].as_array().cloned().unwrap_or_default();
+        assert!(wheel.iter().any(|slot| slot["slot_template"].as_str().is_some_and(|t| t.ends_with("LoadoutSlot_Emote_0"))
+            && slot["equipped_item"].as_str().is_some_and(|item| item.eq_ignore_ascii_case(crate::cosmetics::HOPPIN_DIH_TEMPLATE))), "emote wheel slot 0 lost Hoppin Dih after restart: {wheel:?}");
+        let loadout = app.clone().oneshot(Request::builder().method("GET").uri("/api/game/v2/matchmaking/loadout").header("authorization", "Bearer owner-restart").header("user-agent", ua).body(Body::empty()).unwrap()).await.unwrap();
+        let loadout: Value = serde_json::from_slice(&axum::body::to_bytes(loadout.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(loadout["character"], "CID_Retrora_TravisScott_Galaxy");
+        assert_eq!(loadout["emotes"][0], "EID_Hoppin");
+        let names: std::collections::HashMap<String, String> = crate::cosmetics::game_owned_items(&reopened, owner.id).unwrap()
+            .into_iter().map(|item| (item.template, item.name)).collect();
+        assert_eq!(names.get(crate::cosmetics::HOPPIN_DIH_TEMPLATE).map(String::as_str), Some("Hoppin Dih"));
+        assert_eq!(names.get(crate::cosmetics::GALAXY_TRAVIS_TEMPLATE).map(String::as_str), Some("Galaxy Travis"));
+        let other_names = crate::cosmetics::game_owned_items(&reopened, other.id).unwrap();
+        assert!(!other_names.iter().any(|item| item.template == crate::cosmetics::GALAXY_TRAVIS_TEMPLATE));
+    }
+
+    #[tokio::test]
+    async fn a_28_01_gift_goes_through_without_two_factor() {
+        let ua = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26300.1.256.64bit";
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("gift.db")).unwrap()));
+        let giver = crate::db::create_account(&db, "GiftGiver", "test-hash", false).unwrap();
+        let friend = crate::db::create_account(&db, "GiftFriend", "test-hash", false).unwrap();
+        assert!(!crate::two_factor::enabled(&db, giver.id));
+        let state = OgState::with_accounts(db);
+        let (giver_id, friend_id) = (render_account_id(giver.id), render_account_id(friend.id));
+        state.inner.tokens.lock().unwrap().insert("gift-giver".into(), Session { account_id: giver_id.clone(), display: "GiftGiver".into(), vbucks: 50_000, player: true, ..Session::default() });
+        let app = router_for(state, Service::Fortnite);
+        let send = |method: &str, uri: String, body: Value| {
+            let request = Request::builder().method(method).uri(uri).header("authorization", "Bearer gift-giver").header("user-agent", ua).header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+            let app = app.clone();
+            async move {
+                let response = app.oneshot(request).await.unwrap();
+                let status = response.status();
+                let bytes = axum::body::to_bytes(response.into_body(), 8 << 20).await.unwrap();
+                (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+            }
+        };
+        let (_, core) = send("POST", format!("/fortnite/api/game/v2/profile/{giver_id}/client/QueryProfile?profileId=common_core&rvn=-1"), json!({})).await;
+        let attributes = &core["profileChanges"][0]["profile"]["stats"]["attributes"];
+        assert_eq!(attributes["mfa_enabled"], true);
+        assert_eq!(attributes["allowed_to_send_gifts"], true);
+        let (_, catalog) = send("GET", "/fortnite/api/storefront/v2/catalog".into(), json!({})).await;
+        let daily = catalog["storefronts"].as_array().unwrap().iter().find(|front| front["name"] == "BRDailyStorefront").unwrap();
+        let offer = &daily["catalogEntries"][0];
+        assert_eq!(offer["giftInfo"]["bIsEnabled"], true);
+        assert_eq!(offer["giftInfo"]["purchaseRequirements"], json!([]));
+        let offer_id = offer["offerId"].as_str().unwrap();
+        let eligibility = |recipient: &str| format!("/fortnite/api/storefront/v2/gift/check_eligibility/recipient/{recipient}/offer/{offer_id}");
+        let (status, answer) = send("GET", eligibility(&friend_id), json!({})).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["price"], offer["prices"][0]);
+        assert_eq!(answer["items"], offer["itemGrants"]);
+        assert_eq!(send("GET", eligibility(&giver_id), json!({})).await.0, StatusCode::BAD_REQUEST);
+        let gift = json!({ "offerId": offer_id, "receiverAccountIds": [friend_id], "expectedTotalPrice": offer["prices"][0]["finalPrice"], "giftWrapTemplateId": "", "personalMessage": "" });
+        let (status, reply) = send("POST", format!("/fortnite/api/game/v2/profile/{giver_id}/client/GiftCatalogEntry?profileId=common_core&rvn=-1"), gift).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        let (status, answer) = send("GET", eligibility(&friend_id), json!({})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    }
+
+    #[tokio::test]
+    async fn winterfest_2801_banner_save_and_social_tags_and_dated_shop() {
+        let ua = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26300.1.256.64bit";
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("banner-shop.db")).unwrap()));
+        let player = crate::db::create_account(&db, "BannerPlayer", "test-hash", false).unwrap();
+        let state = OgState::with_accounts(db);
+        let account_id = render_account_id(player.id);
+        state.inner.tokens.lock().unwrap().insert("banner-shop".into(), Session { account_id: account_id.clone(), display: "BannerPlayer".into(), vbucks: 5_000, player: true, ..Session::default() });
+        let app = router_for(state, Service::Fortnite);
+        let authed = |method: &str, uri: &str, body: Body| {
+            Request::builder().method(method).uri(uri).header("authorization", "Bearer banner-shop").header("user-agent", ua).header("content-type", "application/json").body(body).unwrap()
+        };
+        let catalog = app.clone().oneshot(authed("GET", "/fortnite/api/storefront/v2/catalog", Body::empty())).await.unwrap();
+        let catalog: Value = serde_json::from_slice(&axum::body::to_bytes(catalog.into_body(), 2 << 20).await.unwrap()).unwrap();
+        let featured = catalog["storefronts"].as_array().unwrap().iter().find(|front| front["name"] == "BRWeeklyStorefront").unwrap();
+        let daily = catalog["storefronts"].as_array().unwrap().iter().find(|front| front["name"] == "BRDailyStorefront").unwrap();
+        assert!(featured["catalogEntries"].as_array().unwrap().iter().any(|offer| offer["title"] == "Daryl Dixon"));
+        assert!(daily["catalogEntries"].as_array().unwrap().iter().any(|offer| offer["title"] == "Channel 6"));
+        assert_eq!(featured["catalogEntries"][0]["meta"]["inDate"], "2023-12-19T00:00:00.000Z");
+        let tags = app.clone().oneshot(Request::builder().method("GET").uri("/api/v1/public/tags").header("user-agent", ua).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(tags.status(), StatusCode::OK);
+        let tags: Value = serde_json::from_slice(&axum::body::to_bytes(tags.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert!(tags["tags"].as_array().is_some_and(|tags| tags.iter().any(|tag| tag["types"] == json!(["game modes"]))));
+        let profile_of = |reply: Value| reply["profileChanges"][0]["profile"].clone();
+        let core = app.clone().oneshot(authed("POST", &format!("/fortnite/api/game/v2/profile/{account_id}/client/QueryProfile?profileId=common_core&rvn=-1"), Body::from("{}"))).await.unwrap();
+        let core = profile_of(serde_json::from_slice(&axum::body::to_bytes(core.into_body(), 2 << 20).await.unwrap()).unwrap());
+        for wanted in ["HomebaseBannerIcon:StandardBanner20", "HomebaseBannerColor:DefaultColor2", "HomebaseBannerIcon:StandardBanner1"] {
+            assert!(core["items"].as_object().unwrap().values().any(|item| item["templateId"] == wanted), "{wanted} missing from common_core");
+        }
+        let query = app.clone().oneshot(authed("POST", &format!("/fortnite/api/game/v2/profile/{account_id}/client/QueryProfile?profileId=athena&rvn=-1"), Body::from("{}"))).await.unwrap();
+        let query = profile_of(serde_json::from_slice(&axum::body::to_bytes(query.into_body(), 2 << 20).await.unwrap()).unwrap());
+        assert!(!query["items"].as_object().unwrap().values().any(|item| item["templateId"].as_str().is_some_and(|t| t.starts_with("HomebaseBanner"))), "28.01 athena must not hold banner items");
+        let platform = json!({
+            "loadoutType": "CosmeticLoadout:LoadoutSchema_Platform",
+            "presetId": 0,
+            "loadoutData": json!({ "slots": [
+                { "slot_template": "CosmeticLoadoutSlotTemplate:LoadoutSlot_Banner_Icon", "equipped_item": "HomebaseBannerIcon:StandardBanner1", "customization_info": [] },
+                { "slot_template": "CosmeticLoadoutSlotTemplate:LoadoutSlot_Banner_Color", "equipped_item": "HomebaseBannerColor:DefaultColor1", "customization_info": [] },
+            ] }).to_string(),
+        });
+        let banner = app.clone().oneshot(authed("POST", &format!("/fortnite/api/game/v2/profile/{account_id}/client/PutModularCosmeticLoadout?profileId=athena&rvn=-1"), Body::from(platform.to_string()))).await.unwrap();
+        assert_eq!(banner.status(), StatusCode::OK);
+        let saved = app.clone().oneshot(authed("POST", &format!("/fortnite/api/game/v2/profile/{account_id}/client/QueryProfile?profileId=athena&rvn=-1"), Body::from("{}"))).await.unwrap();
+        let saved = profile_of(serde_json::from_slice(&axum::body::to_bytes(saved.into_body(), 2 << 20).await.unwrap()).unwrap());
+        assert_eq!(saved["stats"]["attributes"]["banner_icon"], "StandardBanner1");
+        assert_eq!(saved["stats"]["attributes"]["banner_color"], "DefaultColor1");
+        let platform_id = saved["stats"]["attributes"]["loadout_presets"]["CosmeticLoadout:LoadoutSchema_Platform"]["0"].as_str().unwrap();
+        let slots = saved["items"][platform_id]["attributes"]["slots"].as_array().unwrap();
+        for (slot, item) in [("LoadoutSlot_Banner_Icon", "HomebaseBannerIcon:StandardBanner1"), ("LoadoutSlot_Banner_Color", "HomebaseBannerColor:DefaultColor1")] {
+            assert!(slots.iter().any(|s| s["slot_template"].as_str().is_some_and(|t| t.ends_with(slot)) && s["equipped_item"] == item), "{slot} did not keep {item}: {slots:?}");
+        }
+        let claim = app.clone().oneshot(authed("POST", &format!("/fortnite/api/game/v2/profile/{account_id}/client/ClaimQuestReward?profileId=athena"), Body::from(json!({ "questId": "Quest:Quest_S28_Winterfest_DailyGift_Q01" }).to_string()))).await.unwrap();
+        assert_eq!(claim.status(), StatusCode::OK);
+        let claimed: Value = serde_json::from_slice(&axum::body::to_bytes(claim.into_body(), 2 << 20).await.unwrap()).unwrap();
+        assert_eq!(claimed["profileChanges"][0]["profile"]["items"]["quest_s28_winterfest_dailygift_q01"]["attributes"]["quest_state"], "Claimed");
+    }
+
+    #[tokio::test]
+    async fn winterfest_2801_social_tags_equip_persists_across_query_profile_and_relaunch() {
+        let ua = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26300.1.256.64bit";
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("social-tags.db");
+        let db = Arc::new(Mutex::new(crate::db::open(&path).unwrap()));
+        let player = crate::db::create_account(&db, "TagPlayer", "test-hash", false).unwrap();
+        let other = crate::db::create_account(&db, "OtherPlayer", "test-hash", false).unwrap();
+        let player_id = render_account_id(player.id);
+        let other_id = render_account_id(other.id);
+        let app_for = |db: crate::db::Db, token: &str| {
+            let state = OgState::with_accounts(db);
+            state.inner.tokens.lock().unwrap().insert(token.into(), Session { account_id: player_id.clone(), display: "TagPlayer".into(), player: true, ..Session::default() });
+            router_for(state, Service::Fortnite)
+        };
+        let call = |app: Router, method: &'static str, uri: String, token: Option<&'static str>, body: Option<Value>| async move {
+            let mut request = Request::builder().method(method).uri(uri).header("user-agent", ua).header("content-type", "application/json");
+            if let Some(token) = token { request = request.header("authorization", format!("Bearer {token}")); }
+            let response = app.oneshot(request.body(body.map(|body| Body::from(body.to_string())).unwrap_or_else(Body::empty)).unwrap()).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 4 << 20).await.unwrap();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        };
+        let ids = |tags: &Value| tags.as_array().unwrap().iter().map(|tag| tag["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let app = app_for(db.clone(), "tag-player");
+
+        let (status, catalog) = call(app.clone(), "GET", "/api/v1/public/tags".into(), Some("tag-player"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(catalog.is_object());
+        assert!(catalog["cursor"].is_null(), "a cursor makes the client ask for another page");
+        let catalog = catalog["tags"].as_array().unwrap().clone();
+        assert_eq!(catalog.len(), 45);
+        for tag in &catalog {
+            for key in ["id", "name", "defaultLocaleName", "locale"] { assert!(tag[key].is_string(), "{key} in {tag}"); }
+            assert!(tag["primary"].is_boolean());
+            assert!(tag["types"].as_array().is_some_and(|types| !types.is_empty() && types.iter().all(Value::is_string)), "types in {tag}");
+        }
+        for (category, expected) in [("game modes", 36), ("mood", 5), ("vibes", 5), ("competitive", 4)] {
+            let count = catalog.iter().filter(|tag| tag["types"].as_array().unwrap().iter().any(|kind| kind == category)).count();
+            assert_eq!(count, expected, "{category}");
+        }
+        assert!(catalog.iter().any(|tag| tag["types"] == json!(["game modes"])));
+        assert!(catalog.iter().any(|tag| tag["types"] == json!(["mood", "vibes"])));
+        assert!(catalog.iter().any(|tag| tag["types"] == json!(["competitive"])));
+        assert_eq!(catalog.iter().find(|tag| tag["id"] == "hype-cup").unwrap()["icon"], "/Game/UI/Sidebar/Tags/Textures/TagCategoryIcon_Competitive.TagCategoryIcon_Competitive");
+        let hotfix = payment_service_ini("eu.retrora.org");
+        assert!(hotfix.contains("QuerySystemSocialTagsUrl=\"/api/v1/public/tags\"\r\n"), "{hotfix}");
+        assert!(hotfix.contains("SetSocialTagsForAccountUrl=\"/api/v1/public/accounts/`accountId/tags\"\r\n"));
+        assert!(hotfix.contains("QuerySocialTagsForAccountsUrl=\"/api/v1/public/accounts\"\r\n"));
+
+        let tags_url = format!("/api/v1/public/accounts/{player_id}/tags");
+        let equip = json!({ "tagsToAdd": ["chill", "mic-on"] });
+        assert_eq!(call(app.clone(), "PUT", tags_url.clone(), None, Some(equip.clone())).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(call(app.clone(), "PUT", format!("/api/v1/public/accounts/{other_id}/tags"), Some("tag-player"), Some(equip.clone())).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(app.clone(), "PUT", tags_url.clone(), Some("tag-player"), Some(json!({ "tagsToAdd": ["made-up"] }))).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(call(app.clone(), "PUT", tags_url.clone(), Some("tag-player"), Some(json!({ "tagsToAdd": ["2v2", "chill", "mic-on", "hype-cup"] }))).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(call(app.clone(), "PUT", tags_url.clone(), Some("tag-player"), Some(json!({ "tags": ["chill"] }))).await.0, StatusCode::BAD_REQUEST);
+
+        let (status, equipped) = call(app.clone(), "PUT", tags_url.clone(), Some("tag-player"), Some(equip)).await;
+        assert_eq!(status, StatusCode::OK, "{equipped}");
+        assert_eq!(ids(&equipped["tags"]), ["chill", "mic-on"]);
+
+        let (status, _) = call(app.clone(), "POST", format!("/fortnite/api/game/v2/profile/{player_id}/client/QueryProfile?profileId=athena&rvn=-1"), Some("tag-player"), Some(json!({}))).await;
+        assert_eq!(status, StatusCode::OK);
+        let lookup = format!("/api/v1/public/accounts?accountId={player_id}&accountId={other_id}");
+        let (status, accounts) = call(app.clone(), "GET", lookup.clone(), Some("tag-player"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(accounts["accounts"][0]["accountId"], player_id.as_str());
+        assert_eq!(ids(&accounts["accounts"][0]["tags"]), ["chill", "mic-on"]);
+        assert_eq!(accounts["accounts"][0]["tags"][0]["types"], json!(["mood", "vibes"]));
+        assert_eq!(accounts["accounts"][1]["accountId"], other_id.as_str());
+        assert_eq!(accounts["accounts"][1]["tags"], json!([]));
+
+        let lfg_url = format!("/api/v1/lfg/Fortnite/users/{player_id}/settings");
+        let (status, lfg) = call(app.clone(), "GET", lfg_url.clone(), Some("tag-player"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(lfg["isLookingForGroup"], false);
+        assert_eq!(call(app.clone(), "PATCH", lfg_url.clone(), None, Some(json!({ "isLookingForGroup": true }))).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(call(app.clone(), "PATCH", format!("/api/v1/lfg/Fortnite/users/{other_id}/settings"), Some("tag-player"), Some(json!({ "isLookingForGroup": true }))).await.0, StatusCode::FORBIDDEN);
+        let (status, lfg) = call(app.clone(), "PATCH", lfg_url.clone(), Some("tag-player"), Some(json!({ "isLookingForGroup": true }))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(lfg["isLookingForGroup"], true);
+        let (status, lfg_players) = call(app.clone(), "GET", "/api/v1/lfg/Fortnite/tags?tags=chill&limit=20&exact=false".into(), Some("tag-player"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(lfg_players["users"].is_array());
+
+        drop(app);
+        drop(db);
+        let relaunched = app_for(Arc::new(Mutex::new(crate::db::open(&path).unwrap())), "tag-player-again");
+        let (status, lfg) = call(relaunched.clone(), "GET", lfg_url, Some("tag-player-again"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(lfg["isLookingForGroup"], true);
+        let (status, accounts) = call(relaunched.clone(), "GET", lookup, Some("tag-player-again"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(ids(&accounts["accounts"][0]["tags"]), ["chill", "mic-on"]);
+
+        let (status, cleared) = call(relaunched.clone(), "PUT", tags_url, Some("tag-player-again"), Some(json!({ "tagsToAdd": [] }))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cleared["tags"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn winterfest_2801_vbucks_hotfix_purchase_token_vault_bg_and_delmar_rejection() {
+        let hotfix = hotfix_default_game_ini();
+        assert!(hotfix.contains("[EpicPurchaseFlow]\r\nbUsePaymentWeb=False\r\n"), "{hotfix}");
+
+        let backgrounds = winterfest_backgrounds();
+        let vault = &backgrounds["backgrounds"]["backgrounds"][1];
+        assert_eq!(vault["key"], "vault");
+        assert!(vault["backgroundimage"].as_str().is_some_and(|u| u.ends_with("/winterfest-lobby.jpg")), "{vault}");
+
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("qa6.db")).unwrap()));
+        let player = crate::db::create_account(&db, "QaSixPlayer", "test-hash", false).unwrap();
+        let player_id = render_account_id(player.id);
+        let state = OgState::with_accounts(db);
+        state.inner.tokens.lock().unwrap().insert("qa6-token".into(), Session {
+            account_id: player_id.clone(),
+            display: "QaSixPlayer".into(),
+            player: true,
+            ..Session::default()
+        });
+        let app = router_for(state, Service::Fortnite);
+
+        let token_res = app.clone().oneshot(
+            Request::builder().method("POST").uri("/payment/v1/purchaseToken").body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(token_res.status(), StatusCode::OK);
+        let token_doc: Value = serde_json::from_slice(&axum::body::to_bytes(token_res.into_body(), 16 * 1024).await.unwrap()).unwrap();
+        assert!(token_doc["purchaseToken"].as_str().is_some_and(|t| t.starts_with("rtr-")));
+
+        let delmar_ticket = app.clone().oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{player_id}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}%3A1%3AEU%3Aplaylist_delmar_competitive"))
+                .header("authorization", "Bearer qa6-token")
+                .header("user-agent", "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26300.1.256.64bit")
+                .body(Body::empty())
+                .unwrap()
+        ).await.unwrap();
+        assert_eq!(delmar_ticket.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn winterfest_2801_season_num_battle_pass_and_crew_unlock_reward_graph_and_subscriptions() {
+        let ua = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26300.1.256.64bit";
+        let state = OgState::new();
+        let bp_id = "00000000000000000000000000000281".to_string();
+        let crew_id = "00000000000000000000000000000282".to_string();
+        state.inner.tokens.lock().unwrap().insert("bp-tok".into(), Session {
+            account_id: bp_id.clone(), display: "BpBuyer".into(), vbucks: 5_000, player: true, ..Session::default()
+        });
+        state.inner.tokens.lock().unwrap().insert("crew-tok".into(), Session {
+            account_id: crew_id.clone(), display: "CrewBuyer".into(), vbucks: 5_000, player: true, ..Session::default()
+        });
+        let app = router_for(state, Service::Fortnite);
+
+        let timeline_res = app.clone().oneshot(
+            Request::builder().uri("/fortnite/api/calendar/v1/timeline").header("user-agent", ua).body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(timeline_res.status(), StatusCode::OK);
+        let timeline: Value = serde_json::from_slice(&axum::body::to_bytes(timeline_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let active_fronts = timeline["channels"]["client-events"]["states"][0]["state"]["activeStorefronts"].as_array().unwrap();
+        assert!(active_fronts.iter().any(|s| s == "BRSeason28"));
+        assert!(active_fronts.iter().any(|s| s == "BRSubscription"));
+
+        let qp = app.clone().oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/fortnite/api/game/v2/profile/{bp_id}/client/QueryProfile?profileId=athena&rvn=-1"))
+                .header("authorization", "Bearer bp-tok")
+                .header("user-agent", ua)
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap()
+        ).await.unwrap();
+        let qp: Value = serde_json::from_slice(&axum::body::to_bytes(qp.into_body(), 4 << 20).await.unwrap()).unwrap();
+        assert_eq!(qp["profileChanges"][0]["profile"]["stats"]["attributes"]["season_num"], 28);
+
+        let buy_bp = app.clone().oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/fortnite/api/game/v2/profile/{bp_id}/client/PurchaseCatalogEntry?profileId=common_core&rvn=-1"))
+                .header("authorization", "Bearer bp-tok")
+                .header("user-agent", ua)
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "offerId": PASS_28_OFFER, "purchaseQuantity": 1, "currency": "MtxCurrency", "expectedTotalPrice": PASS_28_PRICE }).to_string()))
+                .unwrap()
+        ).await.unwrap();
+        assert_eq!(buy_bp.status(), StatusCode::OK);
+        let buy_bp: Value = serde_json::from_slice(&axum::body::to_bytes(buy_bp.into_body(), 4 << 20).await.unwrap()).unwrap();
+        let bp_changes = buy_bp["multiUpdate"][0]["profileChanges"].as_array().unwrap();
+        assert!(bp_changes.iter().any(|c| c["itemId"] == "AthenaRewardGraph:s28_rg_bp" && c["item"]["attributes"]["reward_graph_purchased"] == true));
+
+        let sub_before = app.clone().oneshot(
+            Request::builder().uri(format!("/fortnite/api/game/v2/subscriptions/{crew_id}")).header("authorization", "Bearer crew-tok").header("user-agent", ua).body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(sub_before.status(), StatusCode::OK);
+        let sub_before: Value = serde_json::from_slice(&axum::body::to_bytes(sub_before.into_body(), 16 * 1024).await.unwrap()).unwrap();
+        assert_eq!(sub_before, json!([]));
+
+        let buy_crew = app.clone().oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/fortnite/api/game/v2/profile/{crew_id}/client/PurchaseCatalogEntry?profileId=common_core&rvn=-1"))
+                .header("authorization", "Bearer crew-tok")
+                .header("user-agent", ua)
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "offerId": crate::mcp::CREW_28_OFFER, "purchaseQuantity": 1, "currency": "MtxCurrency" }).to_string()))
+                .unwrap()
+        ).await.unwrap();
+        assert_eq!(buy_crew.status(), StatusCode::OK);
+        let buy_crew: Value = serde_json::from_slice(&axum::body::to_bytes(buy_crew.into_body(), 4 << 20).await.unwrap()).unwrap();
+        let crew_athena = &buy_crew["multiUpdate"][0]["profileChanges"][0]["profile"];
+        assert_eq!(crew_athena["stats"]["attributes"]["book_purchased"], true);
+        assert_eq!(crew_athena["stats"]["attributes"]["retrora_crew_december_2023"], true);
+        assert_eq!(crew_athena["items"]["AthenaRewardGraph:s28_rg_bp"]["attributes"]["reward_graph_purchased"], true);
+
+        let sub_after = app.clone().oneshot(
+            Request::builder().uri(format!("/fortnite/api/game/v2/subscriptions/{crew_id}")).header("authorization", "Bearer crew-tok").header("user-agent", ua).body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(sub_after.status(), StatusCode::OK);
+        let sub_after: Value = serde_json::from_slice(&axum::body::to_bytes(sub_after.into_body(), 16 * 1024).await.unwrap()).unwrap();
+        assert_eq!(sub_after[0]["status"], "ACTIVE");
+    }
+
+    #[tokio::test]
+    async fn winterfest_2801_battle_pass_and_crew_use_the_client_offer_ids() {
+        let ua = "Fortnite/++Fortnite+Release-28.01-CL-30313795 Windows/10.0.26300.1.256.64bit";
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(crate::db::open(&directory.path().join("crew-checkout.db")).unwrap()));
+        let player = crate::db::create_account(&db, "CrewBuyer", "test-hash", false).unwrap();
+        let account_id = render_account_id(player.id);
+        let state = OgState::with_accounts(db);
+        state.inner.tokens.lock().unwrap().insert("crew-checkout".into(), Session {
+            account_id: account_id.clone(), display: "CrewBuyer".into(), player: true, ..Session::default()
+        });
+        let app = router_for(state, Service::Fortnite);
+        let authed = |method: &str, uri: &str, body: Body| {
+            Request::builder().method(method).uri(uri).header("user-agent", ua).header("authorization", "Bearer crew-checkout").header("content-type", "application/json").body(body).unwrap()
+        };
+        let catalog = app.clone().oneshot(authed("GET", "/fortnite/api/storefront/v2/catalog", Body::empty())).await.unwrap();
+        let catalog: Value = serde_json::from_slice(&axum::body::to_bytes(catalog.into_body(), 4 << 20).await.unwrap()).unwrap();
+        let pass = catalog["storefronts"].as_array().unwrap().iter().find(|front| front["name"] == "BRSeason28").unwrap();
+        let pass_ids: Vec<&str> = pass["catalogEntries"].as_array().unwrap().iter().map(|entry| entry["offerId"].as_str().unwrap()).collect();
+        assert_eq!(pass_ids, [PASS_28_OFFER, PASS_28_BUNDLE_OFFER, BATTLE_STARS_28_OFFER]);
+        for entry in pass["catalogEntries"].as_array().unwrap() {
+            if entry["offerId"] == BATTLE_STARS_28_OFFER {
+                assert_eq!(entry["prices"][0]["currencyType"], "MtxCurrency");
+                assert_eq!(entry["prices"][0]["finalPrice"], BATTLE_STARS_28_PACK_PRICE);
+                assert_eq!(entry["prices"][0]["regularPrice"], BATTLE_STARS_28_REFERENCE_PRICE);
+                assert!(entry["prices"][0].get("priceTextOverride").is_none());
+                continue;
+            }
+            let cents = if entry["offerId"] == PASS_28_BUNDLE_OFFER { 2800 } else { PASS_28_PRICE };
+            assert_eq!(entry["prices"][0]["currencyType"], "RealMoney");
+            assert_eq!(entry["prices"][0]["currencySubType"], "");
+            assert_eq!(entry["prices"][0]["priceTextOverride"], price_text(cents));
+            assert_eq!(entry["prices"][0]["finalPrice"], cents);
+            assert_eq!(entry["itemGrants"][0]["templateId"], crate::mcp::PASS_28_TEMPLATE);
+        }
+        let crew = catalog["storefronts"].as_array().unwrap().iter().flat_map(|front| front["catalogEntries"].as_array().into_iter().flatten())
+            .find(|entry| entry["offerId"] == crate::mcp::CREW_28_OFFER).unwrap();
+        assert_eq!(crew["prices"][0]["currencyType"], "RealMoney");
+        assert!(crew["prices"][0]["finalPrice"].as_i64().unwrap() > 0);
+        assert_eq!(crew["appStoreId"].as_array().unwrap().len(), 7);
+        assert!(crew["appStoreId"].as_array().unwrap().iter().all(|id| id == crate::mcp::CREW_28_OFFER));
+        let issued = app.clone().oneshot(authed("POST", "/payment/v1/purchaseToken", Body::from(json!({
+            "offers": [{ "offerId": crate::mcp::CREW_28_OFFER }],
+        }).to_string()))).await.unwrap();
+        let issued: Value = serde_json::from_slice(&axum::body::to_bytes(issued.into_body(), 16 * 1024).await.unwrap()).unwrap();
+        let token = issued["purchaseToken"].as_str().unwrap();
+        let page = app.clone().oneshot(Request::builder().uri(format!("/payment/v1/purchase?purchaseToken={token}")).body(Body::empty()).unwrap()).await.unwrap();
+        let page = String::from_utf8(axum::body::to_bytes(page.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
+        assert!(page.contains("Fortnite Crew"));
+        let confirm = app.clone().oneshot(Request::builder().method("POST").uri(format!("/payment/v1/confirm?purchaseToken={token}")).body(Body::empty()).unwrap()).await.unwrap();
+        let receipt = String::from_utf8(axum::body::to_bytes(confirm.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
+        assert!(receipt.contains("Fortnite Crew is active"));
+        assert!(receipt.contains(crate::mcp::CREW_28_OFFER));
+        let query = |profile: &str| {
+            let uri = format!("/fortnite/api/game/v2/profile/{account_id}/client/QueryProfile?profileId={profile}&rvn=-1");
+            authed("POST", &uri, Body::from("{}"))
+        };
+        let athena = app.clone().oneshot(query("athena")).await.unwrap();
+        let athena: Value = serde_json::from_slice(&axum::body::to_bytes(athena.into_body(), 4 << 20).await.unwrap()).unwrap();
+        let profile = &athena["profileChanges"][0]["profile"];
+        assert_eq!(profile["stats"]["attributes"]["book_purchased"], true);
+        for template in crate::mcp::crew_pack_templates() {
+            assert!(profile["items"].as_object().unwrap().values().any(|item| item["templateId"] == template), "{template}");
+        }
+        let core = app.clone().oneshot(query("common_core")).await.unwrap();
+        let core: Value = serde_json::from_slice(&axum::body::to_bytes(core.into_body(), 4 << 20).await.unwrap()).unwrap();
+        let counts = &core["profileChanges"][0]["profile"]["stats"]["attributes"]["in_app_purchases"]["fulfillmentCounts"];
+        assert!(counts[crate::mcp::CREW_28_OFFER].as_i64().unwrap_or(0) >= 1, "{counts}");
+        assert!(counts.get("offer-vbucks-1000").is_none(), "{counts}");
     }
 }

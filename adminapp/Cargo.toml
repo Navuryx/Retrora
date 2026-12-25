@@ -1,0 +1,14 @@
+[workspace]
+
+[package]
+name = "retrora-admin"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+dirs = "7.0.0"
+eframe = "0.36.2"
+reqwest = { version = "0.13.5", features = ["blocking", "json", "rustls"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"

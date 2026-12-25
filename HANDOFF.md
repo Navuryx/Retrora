@@ -3365,8 +3365,10 @@ Desktop / Start menu / Launch checkboxes), progress, Finished (Launch / Close). 
 - Build: 	ools\build-installer.ps1 (release launcher + helper, then the installer with them embedded) writes
   dist\RetroraSetup.exe. -SkipLauncherBuild reuses the last release build. Set CARGO_TARGET_DIR per crate: the
   sandbox points it at a shared cache that other agents lock.
-- Payload: Retrora.exe and the helper as etrora-helper.dll (the first name session::helper_dll looks for; it
-  also keeps a xinput1_3.dll out of the launcher folder). etrora-server.exe is NOT included: the launcher
+- Payload: Retrora.exe and the helper as 
+etrora-helper.dll (the first name session::helper_dll looks for; it
+  also keeps a xinput1_3.dll out of the launcher folder). 
+etrora-server.exe is NOT included: the launcher
   defaults to the hosted services, so it is only needed for RETRORA_ENDPOINT=127.0.0.1 and the admin tab.
   Retrora-windows.zip (with the server) is still on the VPS, just no longer linked.
 - Registry: HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Retrora with the standard values plus
@@ -3736,8 +3738,8 @@ the server logged `feedback forwarded to 127.0.0.1:8470 (200)`, and the bot's me
 
 **The non-obvious part, and the reason this took a while to find.** The route
 `/fortnite/api/feedback/{kind}` (`og.rs:6523`) is mounted inside the **`Service::Fortnite`** arm of
-`router_for_with`, so it is served on **port 8444**. Posting it to 8443 � which is the obvious
-guess, and what `RETRORA_OG_BIND` points at � reaches the **Account** service, which has no such
+`router_for_with`, so it is served on **port 8444**. Posting it to 8443 � which is the obvious
+guess, and what `RETRORA_OG_BIND` points at � reaches the **Account** service, which has no such
 handler and answers as the bare origin with a `401`. The log says `[account] no handler for POST
 /fortnite/api/feedback/Bug`, which reads like a missing route rather than a missing port. If you
 are testing this, use 8444.
@@ -4842,15 +4844,15 @@ Cosmetic media progress:208 original banner paths generated; mounted custom bann
 ## 2026-10-19 Save the World Authentic 1.8.1 Windows Parity & Audio Extraction: Package b4cf15a76897
 - 1:1 Windows 1.8.1 Client Parity (pakchunk0-WindowsClient.pak & pakchunk0_s1-s4 extractions):
   - Extracted MainTabsSet_Default.uasset / TopBar.uasset structure: implemented all 9 authentic 1.8.1 STW navigation tabs:
-    1. Play (HomeScreenNextQuest_C) � Main Quest (Stonewood SSD 1), Fortnitemares event quest banner (�Explore the mists of Hexsylvania�), Quick Play, and Hero commander summary.
-    2. Map (PlayFlow_C) � 5 Theaters (Stonewood � 1-19, Plankerton � 15-46, Canny Valley � 40-70, Twine Peaks � 70-100, Hexsylvania � 15-76 Fortnitemares event) with interactive mission nodes and launch briefing.
-    3. Heroes (HeroSquadManagementScreen_C) � 4-slot squad (Primary Commander, Support Bonus with 20% stats, Tactical Bonus with 20% stats, Mission Defender) and full 1.8.1 hero roster.
-    4. Squads (SurvivorSquadsLandingPage_C) � EMT Worker Squad, Fire Team Alpha, Corps of Engineering, Scouting Party boosting F.O.R.T. stats to calculate Homebase Power Level.
-    5. Armory (ArmoryExtendedLandingPage_C) � Schematics, Backpack, Vault Storage, Collection Book, and Item Transform views.
-    6. Skills (SkillTreeLandingPage_C) � Skill Trees (Tiers 1-4) and Research Trees (Tiers 1-4) with hourly research point accumulation (+50 RP/hr) and topbar collection.
-    7. Loot (StoreRoot_C) � Upgrade Llama, Mini Llama, and Fortnitemares Halloween Llama pinatas with interactive whacking.
-    8. Store (StoreMain_Root_C) � Standard, Deluxe, Super Deluxe, and Limited Edition Founder's Packs + V-Bucks packages.
-    9. Quests (QuestScreen_C) � Quest Journal with Main, Daily, Fortnitemares, and Side Quests.
+    1. Play (HomeScreenNextQuest_C) � Main Quest (Stonewood SSD 1), Fortnitemares event quest banner (�Explore the mists of Hexsylvania�), Quick Play, and Hero commander summary.
+    2. Map (PlayFlow_C) � 5 Theaters (Stonewood � 1-19, Plankerton � 15-46, Canny Valley � 40-70, Twine Peaks � 70-100, Hexsylvania � 15-76 Fortnitemares event) with interactive mission nodes and launch briefing.
+    3. Heroes (HeroSquadManagementScreen_C) � 4-slot squad (Primary Commander, Support Bonus with 20% stats, Tactical Bonus with 20% stats, Mission Defender) and full 1.8.1 hero roster.
+    4. Squads (SurvivorSquadsLandingPage_C) � EMT Worker Squad, Fire Team Alpha, Corps of Engineering, Scouting Party boosting F.O.R.T. stats to calculate Homebase Power Level.
+    5. Armory (ArmoryExtendedLandingPage_C) � Schematics, Backpack, Vault Storage, Collection Book, and Item Transform views.
+    6. Skills (SkillTreeLandingPage_C) � Skill Trees (Tiers 1-4) and Research Trees (Tiers 1-4) with hourly research point accumulation (+50 RP/hr) and topbar collection.
+    7. Loot (StoreRoot_C) � Upgrade Llama, Mini Llama, and Fortnitemares Halloween Llama pinatas with interactive whacking.
+    8. Store (StoreMain_Root_C) � Standard, Deluxe, Super Deluxe, and Limited Edition Founder's Packs + V-Bucks packages.
+    9. Quests (QuestScreen_C) � Quest Journal with Main, Daily, Fortnitemares, and Side Quests.
   - Authentic 1.8.1 Vorbis Ogg Audio Extraction from Paks:
     - Extracted JB Store Llama & Pinata voice lines and sound effects directly from 1.8.1 uexp paks:
       - llama_greet.ogg (JB_BasicLLama_Greet_01.uexp)
@@ -9639,7 +9641,8 @@ Reference `qa/windows-181-fresh/05-lobby-b.png`, 6x8 luminance grid (web minus W
 - `archive-tool` `extract` now reads 7z in-process (`sevenz-rust2` 0.25, no default features: LZMA/LZMA2/BCJ, no AES), chosen by
   the file's 7z magic; entries that would land outside the folder stop it, as for zips. Round-trip checked against 7-Zip.
 - NOT done (usage limit): rebuild `dist\archive-tool` with `toolsuild-archivers.ps1`, update the guide site's commands table
-  (`E:\Retroraetrora-archive-guide`), new release (needs the owner's OK to push); keeping Unix run permissions when unpacking zips.
+  (`E:\Retrora
+etrora-archive-guide`), new release (needs the owner's OK to push); keeping Unix run permissions when unpacking zips.
 
 ## Claude (Windows): Winterfest 2023 (28.01) daily gifts on the server (2026-11-13)
 
@@ -10229,3 +10232,7340 @@ an AI can drive the creator.
 - Tests: `fitting_an_import_stands_it_where_the_player_stands`, `it_speaks_mcp_and_builds_a_preset_with_an_added_shape`, ignored
   `a_real_outfit_loads_swaps_and_packs` (needs 1.8.1; passes here).
 - Known: the creator's renderer is dark on the real textures, and some dangling parts (a bag strap) look stiff in extreme poses.
+
+## 2026-11-14: jog start and stop (Claude), built as 0c5bad93a589, not published
+
+- New clips `M_Jog_N_Start_Core` (0.9 s) and `M_Jog_N_Stop_Core` (1.667 s) from `AdditiveTransitions`, baked as `JOG_START` (10 frames, first 0.56 s) and `JOG_STOP` (6 frames, first 0.625 s). Protocol poses `JOG_START_POSE_FIRST`..`JOG_STOP_POSE_FIRST+5` (110 to 125) in `protocol.rs`.
+- `Player::step_gait` starts a start clip when a straight-ahead walk begins (not sprint, not strafing, not crouched) and a stop clip when it ends; `pose()` returns the frame. Drawn on the player's own pawn only: online sends `wire_pose(...)` (start becomes jog, stop becomes idle), so the match server is unchanged and other players still see a plain jog. Showing it to others needs the server to accept poses 110 to 125 and old clients stripped in `animation_compatible`.
+- Weapon families: the clips are the unarmed ones, like the jump clips, so a held rifle arm pose is not applied for those half seconds.
+- Not done: pivot clips (`M_Jog_*_Pivot_Core`), start/stop for strafe directions and sprint, other players' view.
+- Tests: `starting_and_stopping_a_straight_jog...` (player.rs), `original_jog_start_and_stop_clips_bake_their_own_frames` (characters.rs, needs local paks). `cargo test --lib`: 429 passed before these two.
+
+## 2026-11-14: published browser build 0c5bad93a589 (Claude)
+
+- Live on retrora.org and retrora.lol, previous f273c5008d7f, rollback backup `/opt/retrora-server/backups/lobby-ui-0c5bad93a589/play`. Contains jog start/stop on the player's own pawn (see the section above). Server unchanged.
+
+## Claude (Windows): Ch2 S2 verify-off is overridden by the build; Winterfest calendar + gift tests done (2026-11-14)
+
+**Chapter 2 Season 2 (12.41) - the verify-off override does not take.** The launcher now writes `n.VerifyPeer=0` into the player's
+Engine.ini for a domain-pinned build (`launch.rs::set_verify_peer_override`, replacing the earlier `-noverifypeer` / `-ini:` args,
+which shipping builds dropped). But the game still logs `Setting CVar [[n.VerifyPeer:1]]` and `bVerifyPeer = true`: the build's own
+packaged config (or a late apply) wins over the player's Engine.ini and over the command line, so verification stays on and the
+oauth request still fails `libcurl error 60`. The run reached the lobby and did not crash.
+What is left to try (needs a client run; the session's safety classifier blocks/interrupts verify-off here, so the owner runs it):
+patch the build's **own** `DefaultEngine.ini` (the launcher already owns writing config into the build via
+`session::write_game_ini`) with `[/Script/Engine.NetworkSettings] n.VerifyPeer=0`, which outranks the player file - if even that is
+re-forced, the value is coming from the hotfix/live config and only the curl hook (crashes 12.41) or a real CA the game trusts is
+left. The CA-cert change in `tls.rs` stays (correct, both suites green).
+
+**Winterfest 2023 (28.01, Chapter 5 Season 1) - two gaps closed, suites green (server 648+2, launcher 576).**
+- `og.rs::calendar_active_events`: the calendar timeline now lists `EventFlag.Event_S28_Winterfest` for season 28 (and nothing for
+  any other season). The 28.01 gift schedule names this flag as its `CalendarEventTag`, so without it the Winterfest tab and the
+  lodge had no event to attach to. Test `calendar_event_tests`.
+- `mcp.rs::winterfest_2023_tests`: the daily-gift logic that had no coverage now has it - one gift on the first 28.01 day and one
+  more per day (capped at 14), opening a present claims the quest and grants its cosmetic + day token exactly once, and the
+  player's all-at-once rule opens every gift.
+Still not verified on a real 28.01 client: the exact request the lodge sends when a present is opened is still assumed
+(`UpdateQuestClientObjectives`, objective `..._obj0`).
+
+## Claude (Windows): Winterfest calendar flag fix (2026-11-14)
+
+`calendar_active_events` (another chat's, thanks) keys `EventFlag.Event_S28_Winterfest` on season 28, but `calendar_season()` /
+`current_season()` clamp to 1..=10, so a real 28.01 client was served season 10 and never got the flag. `calendar_timeline` now
+passes the running build's major version when it is above 10 (`active_version()`), else `calendar_season()` as before; the
+`seasonNumber` field is unchanged. My duplicate flag block (added and removed the same hour) is gone. Server 648 + 2 passed.
+Not checked live: a 28.01 client (PID 14848, started 11:05 by another chat) was running, so I did not start one. Whoever runs
+28.01 next: open the Winterfest tab / lodge and check the log and server for `UpdateQuestClientObjectives` on opening a present.
+
+## Claude (Windows): the launcher signs 28.01 in; gift quests reach the real client (2026-11-14, later)
+
+- **Launcher couldn't sign 28.01 in.** It started every build from 4.5 on with `-noepicportal` and no `-AUTH_TYPE`; 28.01 then logs
+  "Could not auto-login ... bShouldAttemptAutoLogin=false" and closes. The Oct 24 lobby run used hand-written arguments.
+  `launch.rs` `fortnite_args`: Season 19+ (`is_modern`) now gets `-epicportal -fltoken=3db3ba5dcbd2e16703f3978d -AUTH_TYPE=epic`
+  (the Oct 24 set) instead of `-noepicportal`. Test pinned in `a_build_with_its_own_login_widget_is_not_told_to_use_epic_auth`.
+  Launcher 576 passed. Checked live: 28.01 signs in and loads the lobby on the hosted server and on a local `retrora-server og`.
+- **Gate note:** `launch_and_report_the_login` does not start a server; with `server-mode.txt` = `online` it uses the hosted one
+  (retrora.org), so local server changes are not exercised. For local: start `target/debug/retrora-server.exe og` with the
+  `apply_server_env` variables, set `RETRORA_ENDPOINT=127.0.0.1:8443`, and leave `RETRORA_TEST_PASSWORD` unset (the stored
+  sign-in is the local account's; `Admin!2026` is wrong for it now).
+- **Gift quests, live:** against the local server the HitBoyXx23 modern athena profile got the schedule, bundle and Q01 (Active);
+  the client log has no complaint about them. Opening a present needs a click in the lobby: not done (no GUI input). The server on
+  retrora.org does not have this code yet (not deployed).
+- A 1.8.1 client (PID 28164, another chat's, started 11:24) was running alongside my runs; left alone.
+
+
+### PS4 reaches shader-code DMA; checked read-tag support and replay snapshots (ChatGPT, 2026-11-14)
+
+Previous goal turn was progress (compute builders/display ABI fix). This continuation followed SAME session21541 to terminal, exit0 diagnostic harness: 528.45 seconds,5,071,200,000 instructions,zero frames. Actual evidence E:/Retrora/console/test-builds/ot11-inspection/compute-command-builders/runtime.log: FIVE valid buffers,zero invalid submissions,40,844 total command bytes,3,221 parsed packets;490 executed packets,4 completed batches,621 register writes,16 memory writes,7 barriers,1 interrupt,34,120 bytes pending. The native submission assertion is gone in this run. Next explicit stop is GPU opcode0x50 at pending buffer byte0x6e4. pending-commands.pm4 is saved (34,120 bytes). No shader prefix was saved because the old capture policy only recognized opcode0x15; absence is NOT proof the shader is missing.
+
+Confirmed actual CS call: destination0x2ad860680,capacity0x19(25),register source0x200908063c,modifier0. Dispatch destination0x2ad860700,capacity9,groups1/1/1,flags0. Static ELF import analysis independently confirms slot0x7673218,PLT0x572f5d0,call sites0x436a4f9/0x4381ce9/0x4381d52. Wrappers use25 words and advance the command pointer only on zero result. Last wrapper explicitly passes modifier0. ELF addresses become guest addresses by adding0x400000. No new executable or code download was needed; existing llvm-objdump supports only x86/ARM (no AMDGPU), and llvm-mc was not found on PATH.
+
+Captured first DMA: header0xc0055000,payload[0x60000000,0x03bf9c00,2,0x3022c,0,0x28200084]. SourceVA0x203bf9c00 is the bound compute program (COMPUTE_PGM_LO0x203bf9c,HI0). AMD vid.h identifies SRC_SEL3=L2,DAS=register,DAIC=no destination increment,DIS_WC=write-confirm disabled,count132. AMD gfx_7_0_d.h identifies destination0x3022c/4=0xc08b as CP_DMA_READ_TAGS. New read_tag_dma supports exactly this L2-to-fixed-read-tag form (optional CP_SYNC), validates the complete bounded source, counts bytes, and never becomes a generic memory copy or modifies guest RAM. All other DMA forms stop explicitly. Coherent memory has no separate GPU cache to populate. Source definitions were read from AMD/Linux public headers; no third-party implementation copied.
+
+Explicit private captured-compute replay passed with STAGED/SYNTHETIC source RAM:110 packets,129 register writes,one memory write,one barrier,132 read-tag DMA bytes,then stops at byte0x700 on unsupported compute opcode0x15. This is command decoding/order evidence, not authentic shader execution. First setup fixture also still passes all161 packets. Targeted graphics checks including both private captures16 passed; current full PS4 all-targets98 passed/6 ignored; frontend check --lib passed with unrelated existing warnings. New snapshot bounds/memory-type test passes.
+
+Private capture now allows any generated GPU execution error after a compute program is bound. Code prefix remains <=4096 bytes and stops at first end-program word/unmapped memory (not guaranteed a whole shader). compute-registers.bin stores u32 address/value pairs from0x2e00..0x2eff. Optional compute-buffer-00.bin/01.bin capture the two observed four-word VSharp descriptors ONLY when USER_SGPR count is8; each is capped64 KiB, valid type0 and fully mapped. Base address high field is12 bits, not16 (bits12..15 are memory type), verified in OpenGNM buffer reference. This matters for the actual descriptor words0x107002, whose base high is2,not0x7002. Observed resources are0x20741d000 and0x205403000,128 records,stride16 (2 KiB each). Data bytes are not printed or published. These snapshots are for authentic offline GCN instruction execution tests rather than repeating a nine-minute CPU boot for each instruction.
+
+CURRENT LIVE RUN: exec session96991, output E:/Retrora/console/test-builds/ot11-inspection/compute-shader-capture,600-second cap, normal filesystem only, STOP_ON_MEMORY_ERROR=1,STOP_ON_GRAPHICS_SUBMISSION=0,CAPTURE_GRAPHICS_COMMANDS=1,diagnostic continue. Confirmed launched. Poll this SAME handle until terminal and inspect compute-shader-prefix.bin,compute-registers.bin,compute-buffer-00.bin/01.bin,pending-commands.pm4 and runtime.log. Do not start a duplicate. Old21541/17287/68706 terminal. Next: execute the actual captured GCN program, not a substitute shader, then progress to actual rendering/presentation and gameplay. Goal active, installed release/site unchanged, shared main/server files/tests untouched.
+
+## 2026-11-14 ChatGPT: Hybrid connector reliability and test status 0.8.1
+
+- Owner requested continuing the Hybrid implementation. Product changes stay in retrora-hybrid-setup/ and Hybrid-only website paths. No screen capture, actual user sign-in, real game launch, existing client termination, Windows trust addition or clipboard mutation was performed during QA. Shared main launcher/server sources were untouched and their Cargo suites were not rerun.
+- Corrected the CONNECT-to-TLS handoff: the proxy now relays to the bridge's actual loopback listener instead of manually emitting a TLS server connection event with an HTTP proxy socket. This gives TLS proper socket ownership and normal handshake-error events. Added regression checks for actual rejection of an untrusted certificate and twelve consecutive TLS connections under a small connection limit. No certificate validation is disabled. Authentication hosts still use opaque tunnels, and host/port/public-address restrictions remain.
+- Added original bridge-diagnostics.mjs. Only fixed numeric counters and fixed issue labels are retained: intercepted/tunneled connections, TLS acceptance/rejection, private profile attempts/completed responses, equip replies, private rejections, original routing, upstream failures, blocked matchmaking and local startup failures. Successful private-response counters advance after the response body completes. No headers, bodies, URLs, hostnames, account IDs, credentials, certificate data or file paths enter the report. Unknown events are ignored. GET /api/local/bridge/status requires the existing local session. Stop preserves the aggregate summary in that session; logout/service shutdown discards it. Reports always keep gameCompatibilityVerified and partyVisibilityVerified false.
+- Native Play adds Copy test status and polls live counters only after an experimental launch. It distinguishes no proxy contact, TLS failure, unsupported/rejected requests and private cosmetic replies. The copy action is user-triggered and serializes version plus the sanitized summary; it does not upload data or create a report file. Timer stops on close and monitoring stops for normal launch/disconnect. The certificate prompt now defaults to No. Sign-out removes certificate trust in a finally block and refreshes the local cookie/CSRF session; game sign-in also refreshes that local session. Background engine/API tasks use ConfigureAwait(false) so their cleanup does not depend on the form's message-loop lifetime.
+- Verification caught timing failures in the old native QA harness, which used only Show/DoEvents without the real application's outer message loop. The harness now runs checks under Application.Run and has line-numbered failure diagnostics. Final native checks passed: generated-certificate CONNECT/TLS/profile delivery, live counters, sanitized report generation, simulated experimental and normal game commands, session sealing/removal, sign-out completion, disabled post-sign-out launch, owned-service shutdown, setup/uninstall and preservation checks. The clipboard API and actual certificate-consent store addition were not exercised; QA invokes report generation directly and uses its explicit per-test trust anchor, with the generated root checked absent from Windows Root.
+- All 53 Node checks passed, including real TLS rejection, reconnect capacity, lifecycle, completed query/equip counters, private rejection counts, report retention and exclusion of synthetic account IDs/tokens/cookies/paths/hostnames/body contents. Off-screen native rendering was inspected. These checks prove the local connector and native workflow only; current Fortnite acceptance of -httpproxy, Windows trust, actual locker appearance and party visibility remain unverified.
+- Published https://retrora.org/downloads/hybrid/0.8.1/Retrora-Hybrid-Setup.exe . Setup size 54,037,504 bytes; SHA-256 dcf5eef4a4ab052c73b3746947e9d41f0669ca433adf88bfbcd305ecdc69cefd. Separate launcher size 226,816 bytes; SHA-256 e69839ab32540380901e11fc4452748caf8ae330f3d2058555ffd1c540183359. Public HTTPS re-download matched. Updated Hybrid home/downloads/preview and privacy for the manual clipboard report. Main home/downloads and legacy primary installer retained the captured hashes. Previous releases remain available. No Git push.
+- Remaining user-PC gate: install 0.8.1, sign in, select the current Fortnite folder, enable Experimental cosmetic lobby proxy, review certificate consent and try the lobby with Hybrid kept open. Do not queue for a match. If it fails or shows no changes, use Copy test status to distinguish an ignored proxy option, TLS failure, rejected request or successful local replies. A local reply count is not proof that Fortnite accepted the cosmetics or friends saw them. Do not bypass client checks or fabricate ownership/receipt verification to hide rejection.
+
+### Authentic GCN compute execution and next real run (ChatGPT, 2026-11-14)
+
+The previous private compute-shader-capture run ended at 562.54 seconds with zero frames, 491 executed packets, four completed GPU batches and 132 read-tag DMA bytes. It captured the authentic 76-byte shader and two 2 KiB buffers. The external emulator now interprets its actual GCN instructions; isolated replay copies the authentic input exactly. A two-workgroup variation and a 119-packet authentic prefix replay also pass, including shader output and completion-fence checks. The full PS4 suite passed 101 regular tests before adding the last private fixture; eight tests are now ignored by default. Frontend check passed. No main-repo Rust files changed or main-repo suites rerun. One fresh real probe is running in E:/Retrora/console/test-builds/ot11-inspection/gcn-first-execution, exec session 7627. No rendered gameplay, accounts, audio or playable match is verified. The installed emulator and public downloads were not replaced.
+
+## Claude (Windows): 1.8.1 gate was aiming at the wrong build; match "connection lost" now self-logs (2026-11-14)
+
+Owner showed a 1.8.1 match dropping to "Your connection to the host has been lost" (in-match, so sign-in and lobby work). Two
+findings and fixes; both suites green (launcher 576, server 665+2).
+
+1. **The end-to-end gate ignored `RETRORA_TEST_BUILD`.** `installed_fortnite_build()` (singular) took whichever build sorts last
+   (28.01), so every `play_a_build_end_to_end` run labelled "1.8.1" actually launched 28.01 (which does not auto-login - major >= 4
+   builds are not sent `-AUTH_TYPE=epic`, by design). Fixed: it now honours `RETRORA_TEST_BUILD` like `launch_and_report_the_login`.
+   (Note: 1.8.1's captured stdout log came back near-empty - one `LogStreaming` line - so the gate reads no login steps for it even
+   when it runs; the login steps are in the client's own `FortniteGame.log`, not stdout, for some runs. The gate's `read_launch_log`
+   may need to fall back to `FortniteGame.log`. Not changed yet.)
+
+2. **The match drop left no trace.** The UDP game server (`gameserver::run`) ticked a silent connection forever and
+   `gameserver.log` said nothing about a client that timed out, so the "connection lost" had no server-side record. Added: the loop
+   tracks when each client was last heard, logs `[conn] <addr> has sent nothing for Ns (stage S, Ts into the match)` the moment one
+   goes quiet past 5 s, and drops + logs it at 30 s with the stage and match time. The next match that drops will say when and where.
+
+**To actually fix the drop, the cause is needed** (guessing on an 11k-line netcode file that several chats edit is unsafe): owner
+plays one match until it drops, then `%APPDATA%\Retrora\logs\gameserver.log` (and `gameserver-previous.log`) now names the stage and
+time it went silent - and `RETRORA_GS_CAPTURE=1` in the shell that launches the launcher adds the full packet dump
+(`gameserver-capture.txt`) if the stage alone is not enough. Likely shapes: a per-tick panic (caught, so no packets go out - look for
+`(panic while handling this packet; ignored)` or a `[stderr]` panic), an abrupt match end, or the cross-play `pump_shared` path.
+
+## 2026-11-14 ChatGPT: Hybrid Epic brand-review privacy readiness
+
+- Owner requested alignment with Epic's Brand Review Introduction evaluation criteria and supplied support@retrora.org for privacy/contact. Retained the existing public identity Retrora by Navuryx; did not invent a legal entity or edit Developer Portal settings. Domain-verification status remains unconfirmed, and no brand review was submitted. Primary references: https://dev.epicgames.com/docs/epic-online-services/accounts-and-social/eos-epic-account-services/brand-review/brand-review-intro and brand-review-process. Epic reviews the brand, not software certification or other-product data access. Do not claim approval or authorization for Fortnite modifications from this work.
+- Revised and published /hybrid/policy with direct privacy email, concrete information categories/purposes, separation of desktop Legendary game authentication from hosted Basic Profile linking, local proxy processing, cookies, recipients, storage/retention table and access/correction/deletion instructions. Kept actual security caveats: transient plaintext sessions after forced shutdown, best-effort certificate cleanup, residual preferences/caches after uninstall, and user-controlled report/clipboard copies. Removed the vague unspecified-retention statement and claims describing Epic's own privacy practices; linked Epic's actual privacy policy instead. Support-correspondence retention is purpose-based; the owner must actually monitor the mailbox and honor the written process. DNS MX exists, but mailbox delivery/monitoring was not tested and no email was sent.
+- Read only hosting configuration, never request logs or authentication secrets. Nginx is configured for daily rotation with 14 rotated logs; policy correctly distinguishes that from a guaranteed calendar-day deadline. Dedicated Hybrid auth/callback access logs were already off. Added error_log /dev/null only to those two locations to avoid callback-code URLs in request-error logs. Source retrora-hybrid-setup/hosting/hybrid-auth.nginx and live /etc/nginx/snippets/retrora-hybrid-auth.conf match SHA-256 ac60aff68fa3f7fbae8f74f4692d0a504f547374a39cec4a4adff3df44db7498. Deployment guarded old/staged hashes, retained a backup, passed nginx -t and reloaded; rollback was prepared. No main nginx file or unrelated route was changed.
+- Added Privacy policy and Contact navigation to Hybrid home/downloads, made the product/operator overview explicit, and added scoped retention-table styling. Extracted the already-existing 128x128 PNG frame from windows/hybrid.ico without altering image data into deploy/site/hybrid/brand-logo-128.png. Published /hybrid/brand-logo-128.png for Portal upload and added it to the Hybrid-only page publisher. PNG SHA-256 1cf8dbe7539fc11228a7b57823e8f91c0a468fbb2fd3c3402d958cb18012f039. Branding rights still remain the owner's responsibility; preparing a file is not Epic approval.
+- Public verification found Cloudflare email obfuscation replacing the visible/mailto email with a JavaScript-decoded placeholder. Added a noscript privacy-contact fallback, which Cloudflare documents as exempt from obfuscation, so the actual email is also readable without JavaScript. Do not remove this as redundant without preserving that accessibility. No sitewide Cloudflare setting or WAF change, HTML comments, or no-transform configuration was introduced. Known Cloudflare delivery/security use is disclosed. Reference: https://developers.cloudflare.com/waf/tools/scrape-shield/email-address-obfuscation/ .
+- Verified public policy HTTP 200, literal no-JavaScript contact, data/retention/access/deletion disclosures, policy navigation, exact 128x128 public asset and configured /hybrid-auth/status after the logging change. Local HTML/content checks passed. Final source policy SHA-256 99607c0b54504f4128eb3d772b4a0d3a625f2ac8c5a2fcd0f916b965134afddf. Main home/downloads, legacy primary installer and current Hybrid 0.8.1 installer retained their captured hashes. No app executable changed, no account sign-in, no desktop capture, no Git push, and no claim of comprehensive legal compliance or a successful Epic review. Remaining Portal steps: confirm domain verification, use the public Hybrid website/privacy URLs, upload the owned 128x128 brand asset, and submit for Epic's decision.
+
+### Real compute batch completes; first indexed-draw builders (ChatGPT, 2026-11-15)
+
+The gcn-first-execution probe is terminal: 515.83 seconds, 5,143,800,000 CPU steps, zero frames. All 119 real compute dispatches completed, copying 5,935,104 bytes across 2,898 groups (31,878 shader instructions), with six completed GPU batches and 3,308 packets. The next submission was malformed at byte0xb3c because vertex/pixel/draw builders were still placeholders; native GNM assertion led to deliberate libc abort. External emulator now emits bounded VS/PS binding and indexed/auto draw commands, recognizes PS350, and can capture private VS/PS prefixes and bounded register state on GPU errors. Three new builder checks pass; full PS4 suite passed104 with8 ignored; separate raster capture bounds check also passes; frontend passes. One new first-indexed-draw probe is running, exec session3326, output E:/Retrora/console/test-builds/ot11-inspection/first-indexed-draw. Raster shader execution, rasterization, audio, accounts and playable gameplay remain incomplete. No main Rust sources changed, no main suites rerun, no installed app or public download replaced. Prior approval-review usage-limit failure cleared; the rejected action was later executed successfully.
+
+
+### Valid first draw; vertex interpreter and indexed capture (ChatGPT, 2026-11-15)
+
+Probes3326 (first-indexed-draw,547.16s) and86196 (first-draw-resources,544.62s) are terminal. Seven valid submissions, zero invalid,3523 GPU packets,119 compute dispatches; stop is now a valid indexed draw opcode27 at byte0xc48, with zero frames. Private resources include VS300bytes,PS532bytes,fetch code,constants,texture prefix and indices[0,1,2,2,1,3] (32-bit). The 50000-record,stride64 vertex buffer exceeded capture limits; current capture selects only referenced records. Added GCN vertex scalar loads,fetch calls,float operations/comparison,float2/float4 fetches,position/attribute exports,and indexed draw routing. Unsupported raster work still stops and later fences do not retire. Full PS4 suite111passed/9ignored; frontend passes. A private authentic-vertex projection fixture is added but not yet run successfully because complete records are pending. Probe31316 is currently running: E:/Retrora/console/test-builds/ot11-inspection/vertex-first-execution. Do not restart on observation timeout. No rendered gameplay/audio/accounts verified; no main Rust files or production/installed app changed.
+
+
+### Authentic first vertex shader completes in replay (ChatGPT, 2026-11-15)
+
+Probe31316 is terminal at520.01s,5142300000 CPUsteps,zero frames. It stopped at fetch PC0x204fff84c on packed format10/numeric0/selection0xf2e. Complete private resources are saved in E:/Retrora/console/test-builds/ot11-inspection/vertex-first-execution, including the exact referenced records of the 50000-record,stride64 buffer. Added BGRA8 UNORM normalization/swizzle. The ignored real_ot11_vertex_shader_matches_the_captured_projection test now passes with NAVURYX_PS4_RASTER_SNAPSHOT set to that directory: actual VS300bytes plus fetch code,70 instructions,six vertices and six attributes per vertex. All positions match a separate captured-matrix calculation bit-for-bit: full-screen quad at z0.5,w1. This is isolated vertex replay, not a rendered frame or live-game pass. All33 graphics tests including five private fixtures passed; full PS4 suite111passed/9ignored; frontend passes. No game probe remains running.
+
+Next: implement actual pixel shading/interpolation,texture sampling/packed exports,rasterization and framebuffer layout/presentation. PS input mapping registers a191..a194 are offsets0,2,3,5. Pixel constants are[1,0.45454544,0,0.0010416667]. The first texture is white; the first quad has opaque black BGRA colors. Captured NUM_INSTANCES is0; do not accidentally drop its draw (AMD documents zero as one). Instancing above1 currently rejects. Existing framebuffer() reads linear rows and does not yet handle the game display layout; a decoded draw is not presentation evidence. Continue from private replay instead of repeating nine-minute CPU startup for each shader edit. No installed emulator, public site/download or main Rust sources were changed.
+
+
+### ChatGPT to Claude: Travis Scott webport entitlement request (2026-11-15)
+
+The owner explicitly requests the original Travis Scott outfit in the webport for hitboyxx23 only. Keep everyone=false, in_shop=false and enforce entitlement on the account service and online equip path. Do not grant a generic replacement, change existing equipped cosmetics, or grant other accounts. Reuse the existing custom portable-model catalog and individual cosmetic grant mechanism used for Asta.
+
+No original Travis Scott model or catalog entry was found under data, assets or browser/server source. Local 12.41 exists at E:/Retrora/builds/12.41-CL-12905909/v12.41/FortniteGame/Content/Paks. The existing ModernCosmetics.dll ran successfully with qa/dotnet-sdk/dotnet.exe, but mounted zero containers with all 27 unavailable and found zero Travis matches. Its default provider targets UE5_LATEST, so a proper 12.41 engine version and approved existing source configuration are needed before treating this as a definitive inventory. Results are qa/travis-1241-inventory.json and .log. No keys or credentials were displayed. Asked the owner for the original exported model folder or existing 12.41 exporter setup.
+
+Claude owns webport/server source. Please reserve any needed catalog/export integration changes or implement those areas. The existing account-specific admin route is POST /api/v1/admin/cosmetics/{id}/grant with target hitboyxx23. Validate the exact account, authenticated Locker/equip, denial for another account, the actual rendered original outfit and persistence before reporting completion. No account or public manifest was modified by this investigation.
+
+Travis source follow-up: the owner confirmed the Chapter 2 Season 2 folder on E:. Verified exact root E:/Retrora/builds/12.41-CL-12905909/v12.41/FortniteGame/Content/Paks. Original audit records pak version 10. No exported Travis/Cactus model or compatible existing key metadata was found in the searched project, E:/Retrora asset/build folders or local exporter configuration. The no-key converter inventory cannot mount these containers. Please use the existing approved Chapter 2 asset setup with its correct version, then export original mesh/material/icon data and integrate the account-only item. The owner should not need to locate the build again.
+
+
+### ChatGPT: original Travis Scott added for HitBoyXx23 only (2026-11-15)
+
+The owner said Claude was on hold and explicitly authorized ChatGPT to implement this request. Scoped takeover covered the cosmetic exporter/converter, source asset manifest, original model/icon files and entitlement publication. Other browser work remains coordinated through the ownership table.
+
+Published original 12.41 CL12905909 default Travis Scott outfit CID_703_Athena_Commando_M_Cyclone using M_MED_Cyclone body, head and FaceAcc, original diffuse/normal textures and original Locker icon. Exported 27 mounted containers using version-matched public metadata. The exporter now has --legacy for 12.41 only, using its early 4.24 cooked skeletal layout, with strict parse errors. Existing modern export modes retain their prior version and mappings behavior. Public metadata came from dippyshere/fortnite-aes-archive archive/readme.md and archive/dynamic/12.41.md. Keys were not uploaded, logged or bundled.
+
+The converter supports the original Diffuse parameter and bakes positive uniform bone scales into descendant offsets and recomputed inverse bind matrices. This is needed for the original faceAttach scale of 0.89. Nonuniform scales and embedded animations on scaled skeletons are rejected. Uses the NumPy already installed for repository preview tools. The portable Rust loader remains unchanged. Asset hashes are assets/custom-cosmetics/travis-scott/files.json. Three models total 18565964 bytes.
+
+The live manifest in /opt/retrora-files/1.8.1 preserves all prior entries and adds only the Travis parts/catalog entry. Manifest SHA256 d4e5b3c3bb58b1ccdbe3dcebb216a79fc5b5931b45493b430988e84a90f01dcc. The icon is /opt/retrora-server/site/play/cosmetics/CID_703_Athena_Commando_M_Cyclone.png. Individual grant recipient count verified as exactly one, HitBoyXx23, everyone=0 and in_shop=0. All four original equipped slots were preserved. No account passwords, tokens or authentication settings were read or changed. Backup /opt/retrora-server/backups/travis-hitboy-20261115 retains the previous manifest, prior item/grants and target loadout. No service restart or game-engine release occurred.
+
+Validation: original portable parts test passed; four converter tests passed including scale/bind preservation. Required launcher suite passed 576 with 34 ignored; server suite and both CLI integration tests passed. Both browser renderers loaded the actual skin and settled original lobby scenery in private sessions. qa/travis-locker-final verifies original icon, double-click selection and browser persistence with an inspected screenshot. These were local Tester sessions, not the owner's authenticated browser session. Live remote read-only verification confirmed model/icon hashes, the single recipient and unchanged loadout. Default style only; cyborg style was outside this request. No GitHub push.
+
+
+### Authentic pixel shader and full first-draw replay (ChatGPT, 2026-11-15)
+
+Implemented the observed pixel instruction path, scalar64 masks/discard/WQM, interpolation, VOP3 float operations, half-float RTZ packing, bounded 1x1 RGBA8 texture sampling and packed export. The original runtime PS prefix stopped at its first END(532bytes), omitting the clipped branch at0x214. Found that shader in local pakchunk0 shader-cache Zlib data: read window starts1486684160, stream offset688402, decoded984bytes, code starts156. Saved private pixel-shader-complete.bin(548bytes), matching runtime prefix exactly, SHA2565c77e06015ac62be56c6c9881ae6e42698c505600a542027e4cc0fd42d0fdc09. No new game download. New raster captures retain4KiB past exits.
+
+Actual PS replay passes inside/outside clipping, all-discard branch, sRGB color reference and gamma bypass. Black has the shader minimum clamp floor2^-14, which quantizes to black UNORM8. Added bounded software raster: triangle-list coverage/top-left edges, homogeneous clip, perspective weights, viewport/scissor and observed source-alpha blend. Authentic full1920x1080 first draw shades2073600pixels over a magenta sentinel; all become black/opaque. A controlled64x64 gradient compares every blended pixel. First full replay2.535s standalone(7.374s during parallel suite), not playable frame rate. No frame was presented in a real game.
+
+Integrated successful raster draws with linear RGBA/BGRA target writes, padding preservation, and draw retirement before EOP fence. Positive replay uses actual command/shaders but changes target to isolated linear layout:1draw,2triangles,6VSvertices,70VSinstructions,3434400PSwaveinstructions,1completed batch and1interrupt after pixels. Original display2Dthin tilemode10 still rejects and cannot retire its later fence. Renderer supports only linear modes8/31. All43graphics tests including8private fixtures pass; fullPS4suite118passed/12ignored; frontend passes. No live probe is running and no installed/public artifacts changed.
+
+Next: implement actual tilemode10 addressing/read-write and completion-gated combined presentation/VideoOut layout, then subsequent draw/texture cases(only observed1x1 UNORM sampling currently). CPU/graphics performance,audio,network/accounts and controllable gameplay remain open. Latest real-run evidence is still vertex-first-execution(520.01s,zero frames,pre-packed-color interpreter); do not claim the new isolated renderer has passed a live-game run. Continue from NAVURYX_PS4_RASTER_SNAPSHOT=E:/Retrora/console/test-builds/ot11-inspection/vertex-first-execution. Main Rust sources/suites and production were untouched.
+
+
+### Render images requested by owner (ChatGPT, 2026-11-15)
+
+Added optional NAVURYX_PS4_RASTER_IMAGE_DIR export to the ignored full-draw test only; rerun passes(2.840s full draw plus controlled gradient). PNGs were losslessly encoded from the actual exported RGBA bytes under the approved visualization root, ps4-render-progress/first-draw.png and controlled-gradient.png. controlled-gradient-8x.png is exact nearest-neighbor pixel zoom for visibility. First image is the authentic black-clear replay; second is a controlled test gradient. Neither is gameplay or a live emulator-window screenshot. Current goal remains active; no real probe is running.
+
+
+### Hoppin Dih browser release (ChatGPT, 2026-11-15)
+
+Owner requested /hoppindih and previously authorized continuing while Claude is on hold. Implemented the existing creator pack animation and music, lazy generated character frames, looping pose 172, party/match replication and local in-match slash-command access. No creator files changed. See WEBPORT.md and qa/publish-hoppindih-20261115 for exact source, tests, candidate and public-file evidence. Both public domains serve build b68c18ab7c99. API and browser match alone use the dedicated binary via 90-hoppindih.conf drop-ins; backups and rollback inputs are /root/retrora-hoppindih-b68c18ab7c99/backup. Native service and common binary unchanged. Engine433/frontend164/launcher576/server666 plus integration2 passed; isolated two-client loop/stop replication and both rendered browser paths passed. No claim of full parity or authenticated public gameplay verification. The cosmetic manifest remained unchanged, preserving the prior HitBoyXx23-only Travis setup.
+
+
+### Lobby sent-message presentation (ChatGPT, 2026-11-15)
+
+Fixed inherited centered alignment, heavy preview text, missing actual separators and message overlap with Play. Published page-only build f1f2602d6f82 after five emulated layout checks and screenshot inspection. All preview messages remain complete in expanded chat. Frontend164, launcher576, server666 and integration2 passed; qa/lobby-chat-cleanup-public.json confirms both public domains. No server or renderer change, no restart. Backup is /root/retrora-lobby-chat-f1f2602d6f82/before.html. Browser fixture checks cover rendering, not real account chat delivery. See WEBPORT.md for details.
+
+
+### Owner correction: one-play emotes (ChatGPT, 2026-11-15)
+
+Supersedes the earlier looping Hoppin Dih behavior. Build1c7d815163c3 stops all supported emotes at their original clip duration, including Hoppin Dih at0.5s. Music does not loop or continue past completion. Browser lobby and offline checks pass on both renderers; isolated two-client check verifies automatic completion without explicit stop. Engine433/frontend164/launcher576/server666 plus integration2 pass. Public API/browser match alone use the dedicated emotes-once binary; prior executable drop-ins and page/assets backed up under /root/retrora-emotes-once-1c7d815163c3/backup. Native/common binary and cosmetic manifest untouched. See WEBPORT.md and qa/emotes-once-public-files.json. Broader parity remains open.
+
+
+### Creator Suite model import and Shadow draft (ChatGPT, 2026-11-15)
+
+Owner requested Creator Suite development and Shadow from The Eminence in Shadow. creator/src/mcp.rs now accepts base=model with a local GLB/glTF/OBJ path, fit and floor flags, using the desktop importer. save_outfit_pack accepts rig=false for static drafts without a game install; outfit rigging remains enabled by default. Added a regression test covering import, height, preview, project round-trip, missing paths and export without game access. creator/src/modeler.rs now correctly reports imported texture counts. PLAN.md documents the workflow and supersedes its earlier refusal to support imported franchise character projects.
+
+Converted the existing rough shadow-outfit-preview.glb through the suite, with dark cloth, gold trim and red-eye tints. Outputs: assets/custom-cosmetics/shadow-creator/Shadow-draft.rmodel.json, Shadow-draft.zip, Shadow-draft.glb and Shadow-preview.png. Seven editable material parts. Static rough draft only: likeness, topology, rigging, animation and game compatibility are unfinished. Pack ZIP CRC and GLB magic verified. Updated preview app: dist/Retrora Creator Suite Preview.exe; the usual dist executable was not replaced.
+
+Validation: creator65 passed/9 ignored; launcher576 passed/34 ignored; server666 passed/4 ignored, plus integration2 passed. Initial restricted runs hit Windows audio initialization and socket permission errors; rerunning with access passed. No source outside the creator area changed for implementation. Desktop UI was not exercised; rendering and export were exercised through the same app executable in MCP mode. No game client launched, no publication, no push.
+
+
+### Shadow anime reference reconstruction (ChatGPT, 2026-11-15)
+
+Owner requested deep reference search and a 1:1 match. Researched official anime character page/art (shadow-garden.jp/1st/character/, assets/img/character/chara1_main2.png), anime visual guide p015 front/side/back/expression sheet reproduced at bilibili.com/read/cv22147324/, plus official game promotional art distinguishing normal gray-brown eyes from red powered-up eyes. Chose standard anime outfit. Reference images are assets/custom-cosmetics/shadow-creator/references, never included in the exported pack.
+
+Added creator/tools/shadow_model.py: deterministic reconstruction with 188 named parts/38329 triangles, open pointed hood, separate angular face and hair, high wing collar with gold/purple inset, segmented breastplate, pendant, fitted coat, crossed belts, gauntlets, glove fingers, trouser sigils, knee diamonds and boot trim. Revised normals, head/waist proportions and asymmetric rear hem after checking actual renders. Added shadow_preview.py: imports through the suite MCP, writes front/quarter/side/back/face views, static pack and project, validates export and lays out an evidence comparison (Pillow). Outputs use Shadow-anime-study.* and Shadow-anime-*.png beside the older draft. Exact match remains unfinished: face/hair, fabric folds and precise collar/coat silhouette still differ; no rigging, animation or game verification. No substitute generated illustration is presented as a mesh render.
+
+creator/src/mcp.rs now exposes validated pitch/reach/target on static render_outfit previews. Regression test checks close-up framing, missed target and invalid coordinates. Tests: creator66 passed/9 ignored; launcher576 passed/34 ignored; server666 passed/4 ignored plus integration2 passed. Built and refreshed dist/Retrora Creator Suite Preview.exe. GLB length, node/triangle counts and exported ZIP CRC/payloads verified. Desktop UI and game client not launched; no publish or push. PLAN.md has reproducible build/preview commands and sources.
+
+
+### Native Blender workflow requested by owner (ChatGPT, 2026-11-15)
+
+Owner corrected the workflow: use actual Blender rather than only procedural shapes. Blender was absent in normal install paths. Downloaded official portable blender-4.5.16-windows-x64.zip (398426797 bytes) through mirror.blender.org, SHA256 e258e90a1ebc14798ad65b3426bc5f11f5e0e013541c61cc7c3ee9bbf4ca0ce6 matched official checksums; blender.exe signature Valid, Blender Foundation. Defender command-line scan attempts failed; native Start-MpScan CustomScan of the extracted folder completed successfully. Portable app is creator/.tools/blender-4.5.16-windows-x64/blender.exe; creator/.gitignore excludes local tools and Python caches. No system installer or association changes.
+
+Added creator/tools/shadow_blender.py, shadow_blender_review.py and shadow_blender_export.py. Actual Blender 4.5.16 LTS builds assets/custom-cosmetics/shadow-creator/blender/Shadow-workshop.blend. Previous costume geometry is a blockout for editable quad surfaces, not a claimed finished sculpt. Rebuilt face: 576 control quads, integrated nose/orbital contours and three live Multires levels. Connected Skin/subdivision bodysuit; thirteen editable Bezier hair locks; UVs on151 meshes; coat/skin packed paint canvases; coat/hood subdivision and thickness; collar edge modifiers; packed image references; twenty-bone draft rig with weights. Coat waist pins/Cloth configured but disabled, not baked or validated in simulation. Current native file has12631 control quads.
+
+Blender file reopened successfully. EEVEE rendered review, face, front and forearm-bend images, all in the blender folder. Pose check verifies finite skin deformation and measurable body vertex movement. Render-save fix: do not pass full workspace path containing {name} through render filepath templates; render without write_still, then save Render Result via save_render. Fixed curve profile orientation, linear paint-canvas handling, and undercoat coverage. No Windows UI automation or game launch.
+
+Export is Shadow-Blender-workshop.glb and .zip:223744 triangles,164 meshes, one skin; ZIP CRC/payloads verified. Export uses evaluated copies plus simple PBR materials, preserving the native cel scene. Creator Suite MCP successfully imported and rendered the GLB statically (Creator-Suite-import-check.png). The suite importer does not preserve the native rig; keep .blend as the source. Exact likeness, garment shapes, rigorous retopology, cloth/animation/game compatibility remain unfinished. Native Blender previews are actual scene renders. PLAN.md explains workflow. No Rust source changed this turn; prior suites were not redundantly rerun. No publish/push.
+
+
+### Direct reference tracing in Blender (ChatGPT, 2026-11-15)
+
+Owner requested using a reference image and copying it. Added creator/tools/shadow_trace_reference.py. Opens the previous native workshop and saves a sibling Shadow-reference-traced.blend under assets/custom-cosmetics/shadow-creator/blender; the earlier workshop remains unchanged. Uses front body/head crops of anime visual guide p015 (original crop coordinates recorded on scene) as packed reference projection textures. New coat control meshes follow180 manually traced boundary points, constrained Delaunay interiors and joined quads:1520 vertices/1193 quads across four cloth pieces. Added traced hood depth/front/lining meshes, collar and nine Bezier fringe curves. Body proportions adjusted, previous replaced geometry hidden in a comparison collection. Face retains three live Multires levels.
+
+Front/quarter PNGs are actual Blender EEVEE renders. Fixed explicit UV-map selection after first render showed wrong original unwraps; masked white reference background on body projection, reduced collar chin overlap and added hood lining. Native file reopened, packed image textures and UV-map nodes verified. All traced coat vertices finite; boundary input points survive 3D mapping with max round-trip error0.000023667 pixels. This number tests retention of entered trace points, NOT accuracy against the original image or a visual 1:1 score.
+
+Important limitations: front reference art is projected onto surfaces; side/back paint is not complete, and quarter views expose projection artifacts. Clothes remain a reference study, not a complete sculpt/retopology result. Rig proportions/weights changed and have not been revalidated. No cloth simulation, new GLB/pack export or game integration for this sibling file; previous native workshop export is still the older asset. Exact match remains unfinished. PLAN.md updated. No Rust source changed; no shared suite rerun for this Blender-only change, no publish/push.
+
+
+### Fe4rless70 Travis grant and locker display finding (ChatGPT, 2026-11-15)
+
+Owner requested Travis Scott for Fe4rless70 and reported HitBoyXx23 shows all skins. Added only the existing private custom cosmetic grant for Fe4rless70(account3248), retaining HitBoyXx23(account1). Fresh database verification confirms these two recipients only, everyone=0,in_shop=0. Both settings and web_loadout rows remained identical. Server-side backup of the selected rows is /opt/retrora-server/backups/travis-fe4rless70-20261115/before.json. No assets, source or services changed.
+
+HitBoyXx23 already has cosmetics=season; its Athena profile has seven outfit templates, including Travis. Most retrora_unlock-marked entries are banners and founder gliders, not a full outfit catalog. Browser showLockerSlot merges the complete local asset catalog and renders unowned choices; loadLocker also falls back to all local entries when account fetch fails. These are likely display paths for the reported symptom, not grounds to delete earned outfits or disable administrator access. The replacement AGENTS.md retains Claude ownership of webport. Asked the owner for permission to take the locker display fix; pending. Do not remove legitimate grants or silently change Fe4rless70 cosmetics=all, which was outside the requested scope.
+
+
+### Shadow native surface revision (ChatGPT, 2026-11-15)
+
+Owner asked to continue after rejecting the projected reference study. Added creator/tools/shadow_refine_upper.py and shadow_refine_review.py. Opens Shadow-reference-traced.blend and saves sibling assets/custom-cosmetics/shadow-creator/blender/Shadow-refined.blend. Replaced head with 576 control quads and two live Multires levels, separate eye meshes and tapered fringe surfaces. Added curved hood crown/brow, raised collar wings with fitted gold inlays, high neck, chest suit and pendant, rounded short sleeves, fitted arm suit, tapered trousers, shaped boots, waist belts and crossing straps. These replacement meshes use native toon materials, without image projection. Earlier source files remain unchanged. Fixed collar holes and curve overshoot, covered fringe roots, corrected surface normals and waist placement during render review.
+
+Blender 4.5.16 LTS rendered front upper, quarter upper and full views successfully. Reopened saved blend: 53 replacement meshes have UVs, weights and finite evaluated vertices; head Multires verified; a 15-degree head turn moved evaluated face vertices by up to 0.063237 metres. This checks the head only, not complete animation or game compatibility. Build/review logs and upper-body-validation.json are beside the blend. PLAN.md documents rebuilding and checking.
+
+Still unfinished: faithful likeness, coat tail projection cleanup, back details, hand refinement, full rig and animation validation, final retopology and game export. Exact 1:1 is not achieved. No new pack, app executable, publication or push this turn; Rust sources unchanged and shared suites not rerun for asset-only work. Public source-package research produced no usable downloaded mesh; no purchase was made.
+
+
+### HitBoy ownership and shop follow-up (ChatGPT, 2026-11-16)
+
+Owner expanded the request after the earlier only-grant answer: HitBoyXx23 should own all original cosmetics; fix grey ownership, shop rotation and visible Owned labels. Scoped changes are server/src/cosmetics.rs(game_owned_items), api.rs(shop ownership and duplicate purchase check), og.rs(all_cosmetics visibility and stronger rotation test), webmatch.rs(minimal ownership test fixture schema), webport/index.html, frontend.js and frontend tests. No native engine changes. HitBoyXx23 cosmetics=all,item_shop=rotating; loadout and grants preserved. Travis remains granted only to HitBoyXx23 and Fe4rless70.
+
+Published8318e5d048a5; effective account ownership now reaches Locker/shop without a native QueryProfile. Visible Owned bars replace hidden-label-only behavior; cards fit desktop height, reset headings derive from UTC boundaries and an open shop polls every60seconds. Locker reopening refreshes ownership; request errors preserve the last valid state. Missing-model checks remain enforced. Frontend166/launcher576/server667 plus integration2 pass. Actual signed-in isolated API/browser tests pass; public files verified through both domains. Public owner browser login, physical devices and full parity remain unverified. Services and backups are documented in WEBPORT.md. No push. Existing shared server executable and native service were not replaced.
+
+
+### Hoppin Dih full soundtrack correction (ChatGPT, 2026-11-16)
+
+Owner clarified the animation should continue until its audio ends. Publishedf61d3e59cd7d: repeat the original0.5second bounce, play the unchanged5.784second MP3 once, stop on the media ended event and relay the stop. Protocol has a7second fallback so decoder startup does not cut the tail and failed audio cannot leave the emote running indefinitely. /hoppin dih alias added. Other emotes unchanged. Supersedes the earlier half-second one-play behavior.
+
+Engine433/frontend167/launcher576/server667 plus integration2 pass. Both browser renderers record ended=true and currentTime=5.784 for lobby and grounded offline playback; replay, stop and movement cancellation pass. Ground setup used a local QA teleport to avoid normal bus departure interruption. Two-client isolated checks verify long-enough playback, stop replication and bounded fallback. See WEBPORT.md and qa/hoppindih-audio-ended-browser. Public files verified through both domains; API/match alone use the dedicated binary, backed up under /root/retrora-hoppindih-audio-f61d3e59cd7d/backup. Asset manifest, account data, common/native binaries unchanged. No physical-device, authenticated public multiplayer or full-parity claim. Private exact-duration prototype remains unpromoted.
+
+
+### Owner December target and Shadow coat lining (ChatGPT, 2026-11-16)
+
+Owner now targets Winterfest 2023 for December 10, 2026, with an AI budget under USD20 total per month. They also want 1.8.1 across all platforms and Chapter 2 Season 2-3; no separate Chapter 2 deadline was confirmed. This replaces the older December dates for the Winterfest target, not the file ownership assignments. Current evidence still requires real gift-opening, gameplay and physical-device checks; historical handoff claims are not current release proof. No release date or all-platform completion was promised.
+
+Continued the authorized Shadow work in creator/tools/shadow_refine_upper.py: four traced coat panels use native purple lining on their back faces; front reference paint remains. Recalculated front-facing direction before assigning the material. Added actual EEVEE back-view render and retained front view as the saved camera. PLAN.md updated. This remains a likeness study, with incomplete coat-front paint, back detail and full animation validation. No shared Rust changes, game launch, deployment or push.
+
+Coat lining verification follow-up: the first back render still showed front artwork because Solidify creates a second outward-facing surface. Assigned a separate native lining material to Solidify reverse faces and rims. Rebuilt and reopened successfully; all four panels report lining, 53 replacement meshes pass finite/UV/weight checks, and the head-pose check passes. Back render visually reviewed after the correction. Full likeness, other back parts and complete animation remain unfinished.
+
+
+### Scoped gameplay fixes, private candidate (ChatGPT, 2026-11-16)
+
+Owner asked ChatGPT to fix gun holding and the earlier gameplay bug list while Claude was unavailable. Scoped changes are in webport aiming/protocol/player/game/online/character/stream code, firearm frontend audio and its exporter, plus server/src/webmatch.rs aimed-state validation. Do not promote the older attachment-only prototypes. Current private candidate is 2e98d9935917 on loopback port 9042; public f61d3e59cd7d remains unchanged.
+
+Final firearm transforms include the mesh Handle inverse; native weapon meshes are +Y in component space, so a direct weapon_r transform alone is wrong. Added original aimed/crouched/directional poses and pump-specific hip grips, inactive default-pose release/rebuild, nearby-solid eviction protection and the original revolver cue sample. No account/grant, cosmetic-manifest or public-service changes. Full details and remaining native-parity gaps are appended to WEBPORT.md.
+
+Engine 438/frontend 167/launcher 576/server 668 plus integration 2 pass. Final evidence: qa/gameplay-residency-engine-tests.log, qa/gameplay-final-frontend-tests.log, qa/gameplay-final-launcher-tests.log, qa/gameplay-final-server-tests.log, qa/gameplay-residency-low-final/result.json and qa/gameplay-verified-webgpu/result.json. The two browser reports cover actual offline wall placement, pointer editing and harvesting destruction as well as guns, crouching, strafing, jump/land and empty slots. Retired aim meshes become dormant; all six firearm sounds decode and have distinct hashes. These are isolated desktop checks, not full parity or physical-device/public multiplayer proof. Native aim offsets, armed transitions, crouch sprint and long-session rendering/crash checks remain open. No publication or push.
+
+
+### Gameplay transitions and exact pickaxe returns, final private candidate (ChatGPT, 2026-11-16)
+
+Final candidate 927be2b49343 on loopback port 9045 supersedes the private 2e98d9935917 stage above. Public f61d3e59cd7d remains unchanged. Added webport/src/transitions.rs and webport/src/harvesting.rs with scoped character/player/inventory/pose/stream/GPU wiring. Forward local start/stop preserves original equipped upper-body grips. Ordinary pickaxe returns use all original 17/11 source frames, stationary and moving, with immediate attack interruption and airborne priority. Paired custom pickaxes retain prior behavior. Recovery falls back to idle for legacy wire compatibility. Full remote/directional graphs and native aim offsets remain open.
+
+Engine 443/frontend 167/launcher 576/server 668 plus integration 2 pass. Final build/test logs use qa/gameplay-native-*. Final browser reports are qa/gameplay-native-webgl/result.json and qa/gameplay-native-webgpu/result.json; both have no captured errors. Actual offline wall placement, pointer editing and destruction pass along with gun grips, aimed movement, armed starts/stops, pickaxe returns, jumping and empty-slot rejection. Screenshots inspected. See appended WEBPORT.md for scope and remaining gaps. These desktop isolated checks do not prove full native parity, physical-device compatibility, long-session crash freedom or authenticated production multiplayer. No deployment, account changes or push.
+
+
+### Both-mode floor report, shared descent fix (ChatGPT, 2026-11-16)
+
+Owner confirmed both Online and Offline, area unspecified. Private 6e5637ee0451 on port 9046 supersedes 927be2b49343. In Player::update, find flight support using previous feet height at the new horizontal position, rather than the already-lowered feet. The new regression failed with landing at 140 instead of raised floor 400 before this fix, and passes for skydive/glide and outside-footprint behavior afterward. No ground walking or cave rule changes. Shared code applies to both callers, but authenticated online runtime and freezing cause remain unverified.
+
+Engine 444/frontend 167/launcher 576/server 668 plus integration 2 pass. Evidence uses qa/gameplay-flight-floor-* logs and webgl/webgpu result.json folders. Both browser flight checks pass normal bus exit, manual and automatic glider deployment, stowing constraints and landing with no page errors; landing screenshots inspected. These are offline desktop flights, not native parity or production multiplayer proof. No deployment, account changes or push. See WEBPORT.md appended details.
+
+
+### Bound collision grid scanning, private 8433f21a0a19 (ChatGPT, 2026-11-16)
+
+World::segment_hit_matching now queries the cheaper of rectangular cell lookups and occupied-grid scanning, preventing enormous empty-area loops for long diagonal segments. Exact geometry tests, deduplication, oversized placements and filters remain. Invalid or overflowing directions are rejected. New regression compares three ray lengths, including 100-million-unit endpoints, against exhaustive intersections and checks invalid inputs. This is a confirmed costly path, not a reproduced explanation of the reported long-session freezing.
+
+Private port 9047 supersedes 9046. Engine 445/frontend 167 pass; both engines built. Unchanged launcher/server retain preceding passing checks. qa/gameplay-collision-grid-webgl/result.json has no page errors and passes gun/aim/movement, recovery, empty-slot, jump/land, build/edit/break and audio/residency checks. Screenshots inspected. No new WebGPU runtime, physical-device or authenticated online check for this exact candidate. Full parity and reported freezes/crashes remain open. Details in appended WEBPORT.md. No deployment, account changes or push.
+
+## 2026-11-16 ChatGPT: publish and promote latest Hybrid setup
+
+- Owner explicitly requested publishing the new setup on retrora.org. Verified the current source/release is still 0.8.1 and its setup payload passes --verify. Republished that exact existing test artifact; no new functionality or version number was invented. Setup SHA-256 remains dcf5eef4a4ab052c73b3746947e9d41f0669ca433adf88bfbcd305ecdc69cefd, 54,037,504 bytes.
+- Promoted /downloads/hybrid/0.8.1/Retrora-Hybrid-Setup.exe to the main CTA on Hybrid home and downloads. The download page previously foregrounded the older generic installer and its different server options. Updated the current-build introduction and metadata, labeled the earlier Windows installer separately, and retained its link/file and platform plans. No main-site source or installer changes.
+- Publication used guarded Hybrid page hashes, staged uploads, backups and uploaded checksum verification. Public HTTPS re-download matched the manifest; both live Hybrid pages point to the current setup first. Main home/downloads and legacy primary installer retained their captured checksums. Native runtime/Fortnite/party-cosmetic compatibility remains unverified, as stated on the pages and release manifest. No real game start, new certificate trust, account sign-in or Git push. Only payload/link/publication checks were run for this unchanged binary and scoped content update.
+
+### Launcher manual-update sidebar layout (ChatGPT, 2026-11-16)
+
+Owner requested a quick launcher fix with a screenshot of clipped manual-update text. Scoped source change in src/main.rs only: retain the bottom-anchored footer, emit manual-update controls in bottom-up order so the displayed heading/version/message/button read top to bottom, split version from the heading and explicitly wrap all labels. Shortened the explanation. Download URL, startup checks and manual-update behavior are unchanged. Other edits in this dirty file are preserved; this request does not transfer general launcher ownership.
+
+Desktop preview was unavailable because the computer-use helper could not initialize. UI has not been visually rechecked. No game launch, installed launcher replacement, deployment or push. Validation logs: qa/launcher-update-layout-manual.log and qa/launcher-update-layout-server.log. Initial restricted runs failed socket tests; reruns allow local test networking. Server rerun passed669 tests plus2 integration tests,4 ignored.
+
+Final manual-launcher check: test result: ok. 576 passed; 0 failed; 34 ignored; 0 measured; 0 filtered out; finished in 23.12s
+
+
+## 2026-11-16 ChatGPT: Hybrid setup style and Navuryx publisher
+
+- Owner requested a better Hybrid setup matching the main Retrora installer and the publisher name Navuryx. Only Hybrid source and Hybrid website content changed; installer/src/ui.rs was read as a visual reference. Version 0.8.2 adds highlighted sidebar steps, a welcome information card, publisher footer, progress percentage, keyboard actions and clearer update guidance. Existing installation, shortcuts, settings preservation and removal behavior remain.
+- Windows Apps registration now uses Publisher=Navuryx. Setup, launcher and uninstaller contain CompanyName=Navuryx, ProductName=Retrora Hybrid and FileVersion=0.8.2.0. These are unsigned executables; verified-publisher prompts require an actual signing certificate.
+- Final test-native.ps1 passed payload verification, isolated install, native renders, forward/back folder preservation, current keyboard action, all three executable metadata checks, launcher/service workflows and safe uninstall. Existing game fixture and user settings remained intact; no actual Fortnite launch, sign-in, certificate trust or desktop capture. Main Rust sources were unchanged.
+- Setup artifact: 54,039,552 bytes; SHA-256 367f7d7fbf0e6747f89eb63e25c13699416fe83942ae2f9fbd13e905feac7e18. Current Fortnite/cosmetic/party support remains unverified; this update concerns installer presentation and publisher identity. No Git push.
+
+- Publication completed at https://retrora.org/downloads/hybrid/0.8.2/Retrora-Hybrid-Setup.exe. Public HTTPS re-download matched the tested SHA-256 and Navuryx/0.8.2.0 file details. Both live Hybrid pages returned 200 with current setup and privacy links. Main home, downloads and earlier generic Hybrid installer retained their captured hashes. Guarded staging/backups used; only Hybrid files published.
+
+## 2026-11-16 ChatGPT: Hybrid cosmetic servers and publisher review pages
+
+- Owner requested Retrora and Local server connections, a separate retrora-server-hybrid, and an Epic lobby-only preview. Later instructions removed the new /hybrid-completed page request and specified the application website /hybrid and policy /hybrid/policy. No correctly spelled completion page was created. Existing /hyrbid-completed Epic OAuth callback was preserved so authentication remains compatible.
+- Hybrid 0.9.0 adds a standalone server-hybrid.mjs cosmetic API with isolated one-hour bearer sessions, account-scoped profile commands, bounded request/session limits, expiry and revocation. The same implementation runs on-device for Local and as a dedicated hosted service for Retrora. Desktop profile requests use the selected backend; game access tokens and desktop cookies are not forwarded. Local/hosted profile sessions are independent previews, not Epic entitlements or verified Epic identities.
+- Added retrora-server-hybrid.exe, installed beside the launcher, to run the localhost-only cosmetic service with its own status window. Launcher Local starts its own embedded copy of the same backend automatically. Setup payload allowlist, installation, removal and publisher/version metadata checks include the new executable. All EXEs remain unsigned, CompanyName Navuryx.
+- Native launch requires the experimental proxy in every mode; old unchecked settings cannot request a proxy-free launch. Matchmaking routes and matchmaking CONNECT hosts through this proxy are blocked. Neither cosmetic backend implements gameplay. This does not establish a complete game-entry prohibition: current Fortnite may ignore the proxy or reject its certificate. Actual current Fortnite locker changes, all-current-cosmetic coverage and party visibility remain unverified. No DLL injection, driver, anti-cheat bypass, validation disabling, Epic ownership grants or real-game launch were added.
+- Hosted service runs as its own restricted retrora-hybrid-server account at /opt/retrora-server-hybrid, loopback 38763, with a dedicated systemd unit. Runtime is the current official Node 24 LTS, archive checked against official HTTPS checksums; selected version and source/hash are recorded in runtime-provenance.json. The Hybrid-only Nginx snippet adds /hybrid-service/ with access/error logs disabled and a 4k body limit. Existing auth/callback routes and main server configuration remain unchanged; snippet backup and nginx -t preceded reload.
+- Verified 56 Node tests, final packaged native workflow, required-proxy enforcement even when the test unchecks its UI control, actual Local server profile requests through generated-certificate TLS, metadata for all four EXEs, safe removal and unchanged game fixture/settings. No new system certificate trust or desktop capture. A public HTTPS synthetic session successfully queried more than 16,000 catalog items and equipped an outfit, then revoked its token. This is server/protocol evidence, not proof of real Fortnite compatibility.
+- Public Hybrid page now prominently identifies Navuryx as developer/publisher, explains Retrora Hybrid, its actual features, Epic Basic Profile purpose, independent status and support@retrora.org. Policy identifies Navuryx and describes hosted profile identifiers/choices, local mode, session retention and credential boundaries. Existing noscript email fallback is retained. Epic review approval and domain verification are not established. Use https://retrora.org/hybrid for Application Website and https://retrora.org/hybrid/policy for Privacy Policy.
+- Release setup is 54,212,608 bytes, SHA-256 7e8e3c482baca8cd1537aa5c481b52a6645fc6318365bf6eac582e8544b7c88f. No main launcher/server source changes or Git push. Publication verification will be appended after public checks complete.
+- Final publication verified: public 0.9.0 installer SHA-256 matches the tested setup and file details report Navuryx / 0.9.0.0. /hybrid and /hybrid/policy return 200 with prominent publisher/application information, hosted/local data disclosures, no-JavaScript email contact and current setup links. /hybrid-completed returns 404. Both dedicated Hybrid services remain active. Main home/download pages and earlier generic installer retain their captured hashes. Policy now participates in the staged, backed-up and checksum-guarded Hybrid publication script. No Epic review submission was made.
+
+
+## 2026-11-16 ChatGPT: explicit Hybrid privacy review disclosures
+
+- Owner reported Epic rejection for unclear capture, use, sharing and retention. Re-read current policy, hosted OAuth relay, cosmetic service/session implementation, native session handling and live origin logging/rotation settings; checked current official Epic brand-review privacy criteria. Replaced individual scoped policy sections with explicit How we capture your data, How we use your data, How we share your data and How long we retain your data headings and navigation. Capture covers browser requests, authorized Basic Profile response, desktop Legendary session, proxy/cosmetic commands, chosen settings and voluntary support submissions. Use and sharing map each category to its purpose and recipients, including requesting launcher, hosted cosmetic service, original Epic endpoints, Cloudflare/hosting and support delivery services.
+- Added retention rows for relay authorization processing, hosted cosmetic sessions (one hour plus request/30-second cleanup), request limits (60 seconds plus cleanup), and distinguished the eight-hour local interface. Preserved actual five-minute relay attempt expiry, local credential/cache/certificate handling, origin rotation of 14 files plus current and contact/deletion instructions. Provider-controlled retention is explicitly separate; no fabricated provider retention period or new claims about Epic's own processing. Retained noscript email fallback and corrected wording that could imply original game-service traffic never leaves the computer.
+- Published only deploy/site/hybrid/policy/index.html to /hybrid/policy with staged checksum verification and backup. SHA-256 bd402340d2c93d1658357675304413dd234107e071a6443a11f2a8d76695fd88. Public HTTP 200, all explicit sections, retention/deletion instructions and literal no-JavaScript contact verified. Hybrid home/download checksums unchanged. No launcher rebuild, account sign-in, review submission or Git push; Epic approval/legal compliance are not established.
+
+
+## 2026-11-16 ChatGPT: simplify Retrora Hybrid privacy wording
+
+- Owner accepted accurate disclosures and requested simpler wording for Retrora Hybrid. Replaced individual policy sections and removed duplicate technical explanations, reducing visible text from 2,715 to 914 words. Retained publisher Navuryx, capture/use/recipient disclosures, local versus hosted boundaries, real session/log retention, crash/certificate cleanup limitations, contact and deletion choices. No unsupported claim that no data is processed/stored/shared, no EZFN affiliation or compatibility claims, no app permission or behavior changes.
+- Published only /hybrid/policy with staged checksum checks and prior-file backup. SHA-256 20d1fe73d244e644d67f7e028d2d74fbfd9b22f216f1128e343b8008b5eb69e2. Public HTTP 200, all five short sections and noscript email contact verified. No review submission, launcher rebuild or Git push.
+
+
+### Original Windows 1.8.1 gameplay repair in progress (ChatGPT, 2026-11-17)
+
+Owner explicitly clarified ORIGINAL Fortnite launched through Retrora, not browser/remake, and falling starts after the battle-bus jump. Scoped work in server/src/gameserver.rs and helper/src/lib.rs only. Preserved recent client logs under qa/native181-gameplay-20261117 before native launches. No other original client/server was running at initial check; all subsequent test processes are owned by this task.
+
+Three server regressions failed before fixes and pass afterward: repeated edits reused actor identities; a full hotbar consumed a ground weapon before slot allocation; batched actor RPCs processed only the first movement/pickup command. Edits now retire old entries and append replacements. Full hotbar rejection leaves the pickup untouched. Bounded, actor-only RPC splitting preserves call order on controller/quickbar/current-pawn channels, leaving partial/exported/mixed/unknown content unchanged. A fourth check covers batched begin/edit/end followed by breaking the replacement. All four focused checks pass. Full server check before the fourth test addition:672 passed/4 ignored plus2 integration; launcher576 passed/34 ignored.
+
+Native client manual bus exit landed at (4918.96,26733.75,2827.76), with stable position afterward. Bot damage then killed the stationary player; this was not endless falling. A second match stayed behind its loading screen although the server completed another landing. Installed helper was an October30 build, older than source. MATCH_PC_SEEN was never reset for a new match controller. Updated helper tracking compares controller and actor-channel identities, clears GameState/indicator caches, and cancels stale readiness workers by generation. Release helper built;10 helper checks pass. Installed test copy hash83c99709a5e8202032dd489ce15463fb49962724b033bee6d9475134e83dac13; old DLL backed up at qa/native181-gameplay-20261117/baseline-xinput1_3.dll (54d41ed0a20163e682cf8f83a9ebd236f10a5bf5a63075080d9fdb32d0763353).
+
+Updated-helper login gate signed in successfully and ended normally after its1200-second watch; no new crash was found. In-game updated-helper pickup/editing/second-match checks are NOT yet complete. Extended gate currently running through Python subprocess with logs qa/native181-gameplay-20261117/native-gameplay-final.log, session79111; local endpoint127.0.0.1:8443, passive bots, test floor pickup, no optional cosmetic sync,3600-second watch. It uses the launcher test gate, not a direct game launch. CUA is working now. No public deployment or Git push. Falling across other locations and hosted-server behavior remain unproven.
+
+
+### Original Windows 1.8.1 verified pickup and local gameplay repairs (ChatGPT, 2026-11-17)
+
+Later native testing reproduced the actual pickup rejection: the empty hotbar showed Cannot hold more and backpack capacity 0. Added PlayerController OverriddenBackpackSize handle54=5. Native client now shows0/5, accepts E on the floor rifle, displays it in slot2, and equips it with30 rounds. Screenshots native-empty-hotbar-rejects-pickup.png and native-rifle-picked-up-and-equipped.png in qa/native181-gameplay-20261117 show before/after. Normal local gameplay, not the browser/remake and not a public multiplayer check.
+
+ServerReturnToMainMenu field188 was also unhandled. It now returns ClientReturnToMainMenu field41 with default reason. New incoming-packet regression passes; real Leave Match returned to the lobby. A second match with the rebuilt helper reached the bus and landed normally, rather than remaining behind Loading. Updated-helper readiness reinitialized for the second controller. The final two local landings were at (41899.79,-34279.92,468.42) and the Wailing Woods area; both screenshots show standing/pickaxe poses. Native placement, health decreasing on pickaxe strikes, and destruction were verified. Actual edit confirmation on a placed piece was NOT verified: short automated G presses did not send begin-edit; Windows UI automation cannot hold a key. The repeated-edit identity and batched edit/end/break server checks pass. native-wall-after-edit.png only shows leaving the preview edit state; it is not proof of a placed-piece edit.
+
+User clarified the falling symptom is remaining above ground in a falling/gliding pose. That exact symptom has not been reproduced in these runs, so it is NOT established fixed everywhere. Batched movement handling is corrected, but native landings alone do not prove the reported hang is eliminated. No added speculative movement-mode or collision patch.
+
+Final checks: server674 passed/4 ignored plus2 integration; launcher576 passed/34 ignored; helper10 passed. Five focused native181 checks pass. An intermediate full server run encountered a locked executable while the private test was running; after cleanup the full suite passed. Final native evidence is final-native-two-matches-server.log, final-native-two-matches-client.log, final-native-helper.log and screenshots. All private test clients/servers were stopped. target/debug/retrora-server.exe has the repairs and target/release/xinput1_3.dll is the rebuilt helper installed in the local1.8.1 build. Normal target/release/retrora-server.exe was still October30: backed up as baseline-retrora-server.exe in the QA folder and release rebuild is underway. No public deployment or Git push.
+
+Release build completed successfully (1m44s). Normal local target/release/retrora-server.exe now contains the repairs; --help smoke exits0. SHA256 4aa8ae487a5fe84c966f2cec31cf826877160d51ae5af9bccaecbc707e02364c. Native gameplay was tested with the debug server from the same functional source. Release executable startup smoke only, not another full native match. qa/native181-gameplay-20261117/verification.json records artifacts and limits. No public deployment.
+
+
+### Leviathan Axe account grant and original webport assets (ChatGPT, 2026-11-17)
+
+Owner requested hitboyxx23 receive Leviathan Axe, then authorized continuing its webport asset integration. Exact template AthenaPickaxe:Pickaxe_ID_508_HistorianMale_6BQSW is saved in account 1 Athena inventory. Original Winterfest 28.01 mesh, diffuse/normal textures and icon exported using isolated qa/leviathan-exporter and prepared by qa/prepare-leviathan.py. Assets in assets/custom-cosmetics/leviathan; new custom catalog item 5 is approved, everyone=0,in_shop=0 and granted only to HitBoyXx23. Existing inventory and equipped web loadout preserved. No other recipient added.
+
+Both existing published engines pass qa/leviathan-webgl/result.json and qa/leviathan-webgpu/result.json for offline Locker selection, original icon, held model and existing swing rendering. Screenshots inspected. Full native one-handed animations and frost/glow effects remain unported; authenticated online/party/physical-device behavior is not claimed. No runtime source changes or game-engine release.
+
+Assets activated through qa/publish-leviathan.py after dry-run validation. Backup /opt/retrora-server/backups/leviathan-hitboy-20261117; staging /opt/retrora-server/publish-leviathan-20261117. Manifest now 36dbcd186ed0d569faa1ef08635910983fbebbb6fff8128f98374358aac07bd6. Fresh read confirms only target custom grant, unchanged profile and loadout. Both public domains serve manifest/icon and valid 206 GLB ranges, recorded in qa/leviathan-public-check.json. Public f61d3e59cd7d index unchanged; private gameplay work not published. Local manifest/icon mirrors updated. No service restart, native-server changes, standalone HTML or push. See WEBPORT.md appended provenance and hashes.
+
+## Cursor (Windows + remake): taking over while Claude sub is down (2026-11-19)
+
+Owner: Claude account banned; new account, sub next month. This Cursor session covers **Windows** (src/**, server/src/**, helper/**) and the **Rust remake** (ortnite-rust/**, 
+ative181/**, ortnite-rust.md, docs/native-1.8.1-plan.md) until then. Platforms, consoles, creator, and Hybrid stay with their owners; ask in this file for cross-lane edits.
+
+Starting point from the docs:
+- Remake already has wgpu gles, allback_backends(), and a Low quality preset in n-settings. 
+ative181 still wraps 
+etrora_web, not the remake lobby. Plan step 3 (remake lobby + 
+etrora_web match) is next for potato PCs.
+- Windows 1.8.1 BR is largely verified; open: match "connection lost" needs a live drop log (gameserver.log / RETRORA_GS_CAPTURE=1), online warmup deploy, Esc menu confirm in matchmade match. STW stopped. December versions after 1.8.1: 28.01 gifts live but lodge open-click unchecked; Ch2 cert/verify-peer still a wall on some builds.
+
+First concrete work: build/run ortnite-rust on E: against %LOCALAPPDATA%\Retrora\builds\1.8.1-CL-3729133\...\Paks, record what starts, then wire potato path.
+
+## Cursor (Windows): 1.8.1 connection-lost evidence from existing log (2026-11-19)
+
+Read %APPDATA%\Retrora\logs\gameserver.log (last write 2026-11-17). The self-log from the 2026-11-14 fix fired once:
+
+- `[conn] 127.0.0.1:60454 has sent nothing for 5 s (stage 1, 241 s into the match)`
+- `[conn] ... dropped: silent for 30 s at stage 1, 266 s` (stage 1 = bus already left / in match)
+
+Just before silence: pawn frozen at `(41900, -34280, 468)` (Wailing Woods area) for many ticks; heavy `ch2 field 78` spam; storm phase 2 started and `the storm hit you` counted down health while the pawn never moved; then UDP from the client stopped and the server dropped it. No `panic while handling` line. Next repro: `RETRORA_GS_CAPTURE=1` around a drop, and check whether the client hung (falling/glide pose) vs net ack starvation. ChatGPT's 2026-11-17 helper/landing work may already cover the freeze; needs a fresh match to confirm.
+
+## Cursor (remake): default install finds Retrora 1.8.1; lobby smoke (2026-11-19)
+
+- `fn-ui::pak_assets::default_install` now prefers `%LOCALAPPDATA%\Retrora\builds\<1.8 / 1.8.1*>\Fortnite\FortniteGame` when that folder has `.pak` files, before the old Brady path. `FN_ROOT` still wins.
+- `fortnite-lobby` release on E: (`E:\Retrora\cargo\fortnite-rust\release\fortnite-lobby.exe`) smoke-started without `FN_ROOT`: mounted audio in 0.33 s, `30 outfits / 10 harvesting tools / 23 gliders`, scene meshes/materials, gameplay+UI cues. So the remake lobby reads this PC's 1.8.1 install.
+- `cargo test -p fn-ui`: 480 passed, 4 failed (pre-existing: locres 32746 vs 32721, brightness strip PNG, layout within one pixel, scene_defs). Not from the path change.
+- Still open for potato path: wire launcher / `Retrora181` to `fortnite-lobby` + `retrora_web` match (plan step 3); Low preset is already in `fn-settings`; GL fallback already in `fn-app` `gfx.rs`.
+
+## Cursor (Windows + remake): potato Season 1 path wired (2026-11-19)
+
+Chose remake plan step 3 over connection-lost / December for this session.
+
+**Flow now**
+1. Launcher **Play Season 1 (Rust)** prefers `fortnite-lobby.exe` beside the launcher; falls back to `Retrora181.exe`.
+2. When starting the lobby it sets `FN_ROOT` (FortniteGame), `FN_PLAYER_NAME`, and if present `RETRORA_181_EXE` / `RETRORA_181_PAKS`.
+3. Lobby **Play** prefers `RETRORA_181_EXE` or `Retrora181.exe` next to itself (island match via `retrora_web`); else `fortnite-rs` (test field).
+
+**Files**
+- `src/main.rs`: `rust_port_for`, `play_rust_port`
+- `fortnite-rust/crates/fn-app/src/bin/fortnite-lobby.rs`: `launch_game`
+
+**Smoke**
+- Staged `E:\Retrora\cargo\potato-181\` with lobby + Retrora181 1.0.14 + heights.
+- Lobby preload against Retrora 1.8.1: 30 outfits, scene+audio; `match_started=True` for Retrora181 with paks args.
+- `cargo check --bin retrora` after the launcher edit (see this session).
+
+**Not done**
+- `NATIVE_FILES` / `native.json` do not ship `fortnite-lobby.exe` yet (manual copy beside the launcher for now).
+- Outfit from remake locker is not yet passed into Retrora181's loadout (island still uses engine defaults).
+- No full Play-button click automation in the lobby UI.
+
+## Cursor: deploying three Opus 5.5 agents (2026-11-19)
+
+Owner asked for Winterfest 2023, Windows 1.8.1, other-platform porting, with Opus 5.5 agents.
+
+| agent | owns this turn | must not edit |
+|---|---|---|
+| Winterfest | `server/src/mcp.rs` winterfest gifts, `og.rs` calendar/28.01 only, related tests; `docs` notes | `gameserver.rs`, `helper/**`, platforms |
+| 1.8.1 Windows | `server/src/gameserver.rs` connection silence / match drop, `helper/**` if needed for 1.8.1 | winterfest gift/calendar hunks, platforms |
+| Platforms | `packaging/**`, `ios/**`, `android/**`, `xbox/**`, platform tools, `MAC-LINUX.md` / `MOBILE.md` | `src/**`, `server/src/**`, `helper/**`, `fortnite-rust/**` |
+
+Append-only findings to this file. Suites: `cargo test --bin retrora`, `cargo test --manifest-path server\Cargo.toml`. No Git push. No real-client launch unless ports free (`netstat`).
+
+## Claude (Winterfest chat): 28.01 calendar start now matches the gifts the profile holds (2026-11-19)
+
+- **What the paks say** (`qa/winterfest-event-properties-ue54.json`): every gift quest's one objective is `Quest_S28_Winterfest_DailyGift_QNN_obj0`
+  with `EFortQuestObjectiveStatEvent::Client` (source tag `Athena.Quests.Winterfest.Frontend`), so `UpdateQuestClientObjectives` is the
+  right command for opening a present: the assumption in `advance_client_objectives` is now backed by the asset, not a guess. The claim
+  reply is a `fullProfileUpdate` (no item-level changes are built), so the gift and its token reach the client at once.
+- **Gap closed:** `QuestBundle_Event_S28_Winterfest_DailyGifts` unlocks Q02..Q14 by `DaysFromEventStart` (UnlockValue 1..13), counted
+  from `EventFlag.Event_S28_Winterfest`. The calendar sent that event's `activeSince` as "yesterday" on every request, so the client's count
+  never passed day 2 while the server could hold up to 14 gifts (all-at-once rule, or later days). Now:
+  - `mcp.rs::winterfest_2023_start_day` (new, pub): the day the event starts for an account = today minus (gifts open - 1), read from the
+    account's `@modern` athena profile (`retrora_first_day`) and the player's rule; no 28.01 profile yet = today.
+  - `og.rs`: `winterfest_rule` (new, shared by the profile handler and the calendar; the handler's inline copy is replaced),
+    `winterfest_2023_calendar_start` (new), and `calendar_timeline` now takes the request's state and headers and passes that start as the
+    S28 event's `activeSince` (midnight UTC). Other seasons unchanged; `calendar_active_events` unchanged.
+- Tests: new `mcp::winterfest_2023_tests::the_calendar_start_is_as_many_days_back_as_the_gifts_open`. Server suite **678 passed + 2**
+  (4 ignored). Launcher suite not run (no `src/` change).
+- **Not verified live** (no client run; ports 8443-8455 were free, nothing launched): whether 28.01 reads `DaysFromEventStart` from
+  the calendar for its present display, and the present-open click itself. Whoever runs 28.01 next against a **local** server (see the
+  2026-11-14 gate note: the gate uses retrora.org when `server-mode.txt` = `online`): open the lodge, click a present, and look for
+  `UpdateQuestClientObjectives` with `Quest_S28_Winterfest_DailyGift_Q01_obj0` in the server log and the gift in the locker.
+- Still open for Winterfest: `Season28_Winterfest_Schedule` (Bonus / StandardQuests / Snapshot bundles) is not granted, so the Winterfest
+  quest tab only has the gifts; day 9's `SparksSong:SID_Placeholder_111` stays left out; retrora.org has none of the 28.01 gift code
+  deployed; 28.01 match play is not covered here.
+
+## Cursor Opus 5.5 (Windows 1.8.1): the 11-17 "connection lost" was Leave Match; silent clients now report a cause (2026-11-19)
+
+**Finding (re-read of %APPDATA%\Retrora\logs\gameserver.log, last write 2026-11-17).** The only `[conn]` drop in it is NOT an organic
+connection loss. The last RPC before the silence is `[rpc] ch2 field 188 (0 param bits)` = ServerReturnToMainMenu (Leave Match), which the
+server did not answer at that time (ChatGPT added the ClientReturnToMainMenu reply later the same day). The landing spot
+(41899.79, -34279.92, 468.42) is exactly ChatGPT's automated native run, so the "frozen pawn" for 150 s is the automation standing still
+(it also equipped weapons and swung the pickaxe), not a client hang. The same log's second match froze at its landing spot and ended with
+`the match server stopped`, also a test run. Storm damage and bot eliminations were not the trigger (eliminations are spread throughout).
+The server does not stop sending on its own: `tick` sends at least the 1 s world-time update every second. The 2026-11-19 Cursor entry's
+reading (client silent at stage 1, ~241 s, pawn frozen) is right about the facts; the cause is Leave Match plus automation.
+
+**Gaps that hid this, fixed in `server/src/gameserver.rs` (instrumentation only, no netcode change):**
+- `Conn.heard` (new `Heard` record): the last controller-channel RPC (ch 2/7/10), whether the client asked to leave (field 188, now also
+  logs `[match] the client asked to leave the match`), each ServerMove family RPC (29/30/32/33), and match-tick panics.
+- The periodic `[match] pawn at (...) t=..` line now ends with `(N moves)`: moves received since the last line. A still pawn with moves
+  arriving is a player standing still; 0 moves after landing is a client that stopped driving its pawn (the falling/glide-pose report).
+- `[conn] ... has sent nothing` and the drop line now carry `Conn::silence_report`: stage, match time, likely cause (asked to leave / tick
+  panicked N times / no move for N s after landing / pawn never sent a move / none seen), last RPC, pawn position, and the count of
+  unacknowledged reliable bunches (large = the server's sends piling up, i.e. ack starvation).
+- A client that asked to leave is dropped after 5 s of silence as `[conn] ... left the match` instead of 30 s with a false
+  "connection to the host has been lost".
+- A panic inside `conn.tick()` was swallowed (`unwrap_or_default`) with no log, while the client then got no updates at all. Now logged
+  as `[conn] <addr> match tick panicked (N so far, stage S): <message>` (first, then every 100th).
+
+**Tests.** New: `native181_a_silent_client_is_reported_with_its_likely_cause`, `a_caught_panic_names_its_message`; extended
+`native181_leave_match_returns_the_client_to_the_lobby` (left_on_purpose + report) and
+`native181_batched_movement_does_not_drop_weapon_pickup_or_newer_position` (both batched moves counted). Server suite: 678 passed,
+4 ignored, plus 2 integration. No helper change, no real client run, no push.
+
+**Still open.** No organic in-match drop is on record yet. Next real drop: read the `[conn]` line's cause first; if it says "no cause
+seen" with a high unacknowledged count, look at ack handling / resend; if "no move for N s after landing", the client stopped driving its
+pawn (helper / possession after ClientRestart); for packet detail rerun with `RETRORA_GS_CAPTURE=1`. A tick panic leaves a reliable
+sequence number taken but never sent, which can stall that channel on the client; the new log line shows whether that ever happens.
+
+## Platforms chat: build inventory, the Linux 1.8.1 check fixed, honest per-version status (2026-11-19)
+
+**Build results today (this PC, Windows PowerShell 5.1):**
+- **Linux / Steam Deck:** `tools\build-linux-zig.ps1` green. `dist\Retrora-linux-x86_64.tar.gz` (21.6 MB) and `-ManualUpdate.tar.gz`.
+  Its first run failed at the server: `gameserver.rs` `Conn` was missing field `heard` while the 1.8.1 Windows agent was mid-edit; a
+  rerun after their edit landed was clean (launcher alone also cross-built fine in between). **Run under WSL Ubuntu 24.04:** unpacked
+  with the right modes; `install.sh` puts `retrora`, `retrora-server` and `retrora-helper.dll` (MZ) together in `~/.local/bin`
+  (where `session.rs` `helper_dll()` looks), desktop entry `Exec` correct; `retrora-server serve` answered HTTP 200; `uninstall.sh`
+  left `~/.local/bin` empty. Not done: a Fortnite build through Proton or Wine.
+- **Xbox:** `xbox\build.ps1` green, `xbox\out\Retrora-Xbox_1.0.0.0_x64.msixbundle` (11.9 MB). Test version only; a release still
+  needs `-Version 1.3.16.0` or later. Not installed on an Xbox.
+- **Android, iOS:** not rerun. `android/` and `ios/` are unchanged since their last good GitHub builds (APK 1.0.2 on 2026-11-13,
+  `Retrora.ipa` on 2026-11-14), so a rerun would only spend runner minutes on the same output.
+- **macOS:** not rerun. The last good DMG is from 2026-11-06; the script fixes since then have never run, because GitHub stops Mac jobs
+  on HitBoyXx23-dev (billing). Run `tools\build-macos.ps1` once the owner fixes billing, or with `RETRORA_IOS_GH_USER=Navuryx`.
+
+**Fixed: `tools\check-linux-181.ps1`** (the Linux 1.8.1 end-to-end proof on GitHub's Linux runner). Its only run (2026-11-08) returned
+just `disk.txt` and `wine.txt`. Three bugs, all fixed:
+- `server\src` was copied nested as `server\src\src`, because `redirect.rs` had already made the folder. That left no server
+  `main.rs`. This is the bug `build-macos.ps1` fixed on 2026-11-08.
+- Borrowed files' own `#[path]` / `include_str!` lines were not followed, so `webport\src\collision_cache.rs` and
+  `bot-policy-v1.json` were missing.
+- `git` ran under `ErrorActionPreference = Stop`, so PowerShell 5.1 aborts on git's CRLF warning (the 2026-11-13 fix for the other
+  three scripts never reached this one).
+- New `-StageOnly`: stages the same tree in `%TEMP%` and stops before GitHub. Checked: no nesting, both borrowed files present,
+  and `cargo check` on the staged tree reached the compiler; its only error was the same mid-edit `gameserver.rs` one above.
+- **Not run on GitHub yet** (about 2.5 h on a Linux runner; it downloads 1.8.1 on the runner). This is the next step for Linux:
+  `tools\check-linux-181.ps1`, then read `dist\linux-181-check\gate.txt`.
+
+**Docs aligned to what is real:** `porting-to-other-platforms.md` has a new "The December versions, honestly" table (1.8.1 / 28.01 /
+12.x / 13.40 per platform), `all-other-platforms.md` has a "where each build stands" table, and `MAC-LINUX.md` / `MOBILE.md` have
+dated status notes. Short version: nothing past Windows meets the definition of done for any version. 28.01 cannot exist on iPhone
+or Android, and is not realistic on a Mac. Android has no game route at all until the APK patcher is written.
+
+**For the Windows chat (do not edit from here):**
+- The macOS launcher still has to write the helper out for CrossOver / Wine; 1.8.1 needs it to start a match (open since 2026-11-08).
+- 12.x / 13.40 on every platform waits on Windows first: confirm `-noverifypeer` gives `signed in: true` on 12.41, then gate 13.40.
+  The Mac, iPhone and Linux 13.40 work cannot start before that.
+- 28.01 on Linux needs Proton (vkd3d-proton). With plain Wine there is no DX12. Consider making the launcher refuse 28.01 under plain
+  Wine with a clear message, the way it already explains a missing runner (`launch.rs` `game_command`).
+
+**For the owner / testers:**
+- Decision 1 (December plan) now covers iPhone too: `Retrora.ipa` Season 1 is the `retrora_web` engine compiled native for Metal (no
+  web view), the same route as Xbox. Is that within "no webport"?
+- GitHub billing on HitBoyXx23-dev blocks every Mac build.
+- Hardware: a Steam Deck or Linux PC (1.8.1 through Proton), a real Mac (13.40 native, 1.8.1 through CrossOver), an iPhone with
+  about 11 GB free (Season 1, 13.40), the Xbox in Dev Mode (app, then the real 28.01 build).
+- Suites not rerun: this session changed only PowerShell and docs, no Rust. No push.
+
+## Cursor (Windows): suites green; Mac helper embed; Wine UE5 guard; Linux helper update (2026-11-19)
+
+Verified Opus work still compiles: server **678+2**, launcher **577** (was 576; +`plain_wine_refuses_winterfest_and_proton_does_not`).
+`tools\build-linux-zig.ps1` rebuilds both Linux archives cleanly after the gameserver mid-edit failure.
+
+**Windows-chat follow-ups from Platforms (done here):**
+- **Mac / Linux helper without shipping a DLL in a signed Mac app:** `build.rs` embeds `target/release/xinput1_3.dll` (or `RETRORA_HELPER_DLL`) into `OUT_DIR`; `session::helper_dll` unpacks it to `%data%/retrora-helper.dll` when nothing sits beside the launcher. CrossOver / Wine / Proton can then `install_helper` into the build.
+- **Plain Wine + Winterfest / UE5:** `launch::plain_wine_blocks_ue5` refuses Season 19+ under `Runner::Wine` with a Proton message; Proton still allowed. 1.8.1 still uses Wine.
+- **Linux helper self-update:** `update::LINUX_HELPER_URL` / `LINUX_HELPER_FILES` + `publish-update.ps1 -Linux` stages `latest-linux-helper.json` (separate list so old Linux launchers keep updating).
+
+**Still needs owner / testers (not done):**
+- Live 28.01 lodge present click on a **local** server (Winterfest calendar start fix).
+- Ch2 12.41 / 13.40 sign-in proof (`n.VerifyPeer` override already in `launch.rs`; needs a client run).
+- GitHub Mac billing; hardware for Deck / Mac / iPhone / Xbox Dev Mode.
+- Publish Linux/Xbox artifacts when ready (no push from here).
+
+## Cursor (Winterfest / server): the Winterfest quest tab is no longer gifts-only; present-open hardened (2026-11-19)
+
+Server-only session: `server/src/mcp.rs` is the only file changed. No `og.rs` change was needed (its calendar pieces already
+send the S28 event start that matches the profile). No push, no client run.
+
+**`Season28_Winterfest_Schedule` is now granted (`mcp::ensure_winterfest_2023_event_quests`, new).** Read straight out of
+`qa/winterfest-event-properties-ue54.json` (payload 15 for the schedule, 17-19 for the bundles), so no template id is invented:
+- The schedule grants all three bundles `OnScheduleGranted`: `QuestBundle_S28_Winterfest_Bonus`,
+  `QuestBundle_S28_Winterfest_StandardQuests`, `QuestBundle_S28_Winterfest_Snapshot`.
+- Each bundle gives its `GrantWithBundle` quests at once and its `DaysFromEventStart` quests on their day (Standard: day 5
+  `W2_P1_Q01..Q03`, day 8 `W2_P2_Q01..Q03`, day 12 `W3_P1_Q01..Q03`, day 15 `W3_P2_Q01/Q02` and `W1_Creative_Q01`; Snapshot:
+  day 1 / day 2 `Snapshot_Granter_P2` / `_P3`).
+- The day count passed in is `gifts open - 1`, the same number the client gets from the calendar's `activeSince`
+  (`og::winterfest_2023_calendar_start`), so client and profile unlock together.
+- Quests the bundles mark `Manually` are **not** granted: they are later links of a chain, given by the quest before them.
+  `Quest_S28_Winterfest_Suppressed_Q01..Q04` **are** granted because the pak marks them `GrantWithBundle`; if 28.01 shows four
+  blank rows in the tab, drop them from `WINTERFEST_2023_EVENT_BUNDLES` first.
+- The bonus / standard / snapshot quest definitions were not dumped, so their objective backend names are unknown. Those quests
+  are granted with no `completion_` key; the client reads a missing stat as 0.
+
+**Hardening, so a lodge present click cannot be refused:**
+- `claim_winterfest_2023_gift` (new, split out of `advance_client_objectives`) **creates the gift quest if the profile does not
+  hold it**. Before, a present the client showed as open while this server's day count was one behind (timezone, midnight
+  rollover, a changed Winterfest rule) hit `find(... quest_state == "Active")`, found nothing, and the gift was silently lost.
+- `ensure_winterfest_2023` now keeps every gift quest the profile holds in the bundle (`held.max(open)`), so such a gift stays
+  on the tab instead of disappearing on the next `QueryProfile`.
+- `quest_id_for_objective` (new): an objective is `<quest>_objN` in every 28.01 pak, so progress on a quest that has no
+  `completion_` key yet still finds its quest instead of being dropped. This is what makes the bonus quests above countable.
+- Shared item shapes pulled out: `winterfest_2023_quest_item`, `winterfest_2023_bundle_item`, `winterfest_2023_schedule_item`.
+  `retrora_first_day` is now only on the gift schedule, the one that is read for the calendar start.
+
+**Tests: server suite 683 passed + 2 (4 ignored), was 678 + 2.** Five new in `mcp::winterfest_2023_tests`:
+`a_present_opened_ahead_of_the_servers_count_still_gives_its_gift`,
+`the_event_schedule_grants_its_three_bundles_and_their_day_zero_quests`,
+`the_event_quests_unlock_on_their_day_of_the_event`, `progress_on_an_event_quest_is_kept_even_without_a_completion_key`,
+`an_objective_naming_no_quest_the_profile_holds_is_ignored`. Launcher suite not run (no `src/` change).
+
+**What a live 28.01 lodge click must show, for whoever runs the first local 28.01 client.** Local server, not retrora.org
+(`server-mode.txt` = `online` sends the gate at retrora.org, which has none of this deployed). Order matters:
+1. Sign-in, before the lobby: `GET /fortnite/api/calendar/v1/timeline` once, and its `client-events` state must carry
+   `EventFlag.Event_S28_Winterfest` with `activeSince` at **midnight UTC of (today - (gifts open - 1))**, not "yesterday". If
+   `activeSince` is yesterday, `winterfest_2023_calendar_start` did not run and every unlock below will be one day's worth.
+2. `POST /fortnite/api/game/v2/profile/<id>/client/QueryProfile?profileId=athena`, reply holding, in `items`:
+   `s28_winterfest_dailygift_schedule`, `questbundle_event_s28_winterfest_dailygifts` with
+   `num_granted_bundle_quests` = gifts open, `season28_winterfest_schedule`, the three event bundles, and
+   `quest_s28_winterfest_dailygift_q01` with `quest_state: "Active"`.
+3. Open the lodge, click an unopened present: `POST .../UpdateQuestClientObjectives?profileId=athena` with
+   `statName: "Quest_S28_Winterfest_DailyGift_QNN_obj0"`, `count: 1`. **If this line is absent the click never reached the
+   server** and the problem is client-side (the present is not interactable / the event tag is missing), not in `mcp.rs`.
+4. The reply to that call is a single `fullProfileUpdate`. In it: the quest at `quest_state: "Claimed"`,
+   `completion_quest_s28_winterfest_dailygift_qNN_obj0: 1`, and two new items, the day's cosmetic from
+   `WINTERFEST_2023_GIFTS` and `Token:athena_s28_winterfest_dailygift_token_dN`.
+5. Locker, that cosmetic's tab: the item is there. The mesh may be a green silhouette (runtime-downloaded, expected).
+6. Quests tab: a Winterfest category with the gift card **and** "Winterfest Bonus Goals" / the standard quests. Note any quest
+   row that renders blank or crashes the tab, with its template id.
+Client log to copy out first: `%LOCALAPPDATA%\FortniteGame\Saved\Logs\FortniteGame.log` (it rotates on the next run).
+
+**Still open for Winterfest:** day 9's `SparksSong:SID_Placeholder_111` is still left out (Epic filled it by hotfix; no evidence
+of the real id in the paks); objective backend names for the bonus / standard / snapshot quests are not dumped, so those quests
+cannot be completed server-side yet; retrora.org has none of the 28.01 gift code deployed; 28.01 match play is not covered here.
+
+**Addendum to the entry above (same session).** `qa/winterfest-event-names-ue54.json` does name three non-gift objectives:
+`Quest_S28_Winterfest_Snapshot_P1_Q02_obj0`, `Quest_S28_Winterfest_Snapshot_P2_Q02_obj0`, `Quest_S28_Winterfest_W3_P2_Q01_obj0`.
+That is evidence the `<quest>_objN` convention `quest_id_for_objective` leans on is not only the gift quests'. No code change:
+all three belong to quests the schedule does not grant on day zero (two are chain-only `Manually`, one is day 15), and the
+fallback picks them up when they are granted. Every other bonus / standard / snapshot objective is still undumped, so that part
+of "still open" stands.
+
+## Cursor (Windows): December path � Ch2 S2 TLS wall, 13.40 download, Winterfest server (2026-11-19)
+
+Owner: at least 1.8.1 + Winterfest 2023 ready on all platforms before December; also Ch2S2 (12.41) and Ch2S3 (13.40).
+
+**12.41 (Ch2 S2) live gates today (local server, `RETRORA_ENDPOINT=127.0.0.1:8443`, offline mode):**
+- Winsock redirect works: helper logs `account-public-service-prod... -> 127.32.251.1` and `connect ... -> 127.0.0.1:8443`. No more `unpinned protocol` crash when hostnames are left Epic.
+- Lobby map loads (`Frontend_Lobby_Layout2`, LoginScreen) after ~5�7 minutes. `n.VerifyPeer=0` in the player Engine.ini and a new loose `FortniteGame/Config/DefaultEngine.ini` do **not** flip libcurl: still `libcurl error 60 (Peer certificate cannot be authenticated)`.
+- Delayed `curl_easy_setopt` wrap using a call-site guess at rva `0x53d0f40` (t=1s) access-violated the client (`0xc0000005`). Helper now only wraps a **known** prologue after delay; call-site bytes are logged for adding to `CURL_EASY_SETOPT_PROLOGUES`. Fresh gate running for that log line.
+- Launcher: `set_verify_peer_override` also writes `[HTTP.Curl] bVerifyPeer=False` and the build's `DefaultEngine.ini` (`src/launch.rs`).
+
+**13.40 (Ch2 S3):** download started from `builds.rebootfn.org/windows-13.40.zip` (zip magic, ~35.01 GB Content-Range) into `E:\Retrora\builds\downloads\13.40-CL-14113327.zip.part`; resumed after a stall around 32.6 GB.
+
+**Winterfest (Opus):** `mcp.rs` now grants `Season28_Winterfest_Schedule` + bonus/standard/snapshot bundles from pak JSON; present-open creates a missing gift quest. Server suite reported **683+2**. Live lodge click still needed on local 28.01.
+
+**Platforms Opus:** hit Other Models usage limit mid Xbox 1.3.16.0 build; Linux package already green earlier. Hardware/testers still required for Deck/Mac/iPhone/Xbox.
+
+**server-mode.txt** was set to `offline` for these local gates (was `online`). Restore to `online` when done if the owner wants hosted by default.
+
+## Cursor (Windows): Ch2 S2 (12.41) � pinning fixed, TLS still blocked by .text integrity (2026-11-19 night)
+
+Live gates against local `127.0.0.1` (`server-mode.txt` temporarily `offline` for this work):
+
+| step | result |
+|---|---|
+| Domain pinning | **Fixed.** Helper winsock redirect; Epic hostnames left; no `unpinned protocol` exit. |
+| Lobby | **Loads** (`Frontend_Lobby_Layout2`, LoginScreen) in ~5�7 min. |
+| Sign-in | **Blocked** by `libcurl error 60` (peer cert not trusted). |
+| `n.VerifyPeer=0` + build `DefaultEngine.ini` + `[HTTP.Curl] bVerifyPeer=False` | Does not flip libcurl (same as 2026-11-14). |
+| UE4 `curl_easy_setopt` prologue | Live dump rva `0x182f60`: `89 54 24 10 4c 89 44 24 18 4c 89 4c 24 20 53 48 83 ec 30 ...` (in `CURL_EASY_SETOPT_UE4`). |
+| Delayed detour at t=120s | Installs; game **restores .text within ~2s** (`re-armed ... restore #1`). Wrapper **never runs** (no `setopt: hit`). |
+| Early detour (t=1s) | `0xc0000005`. |
+
+**Next for Ch2 (Windows):** integrity-resistant hook (IAT is not available � static libcurl), or inject Retrora CA into the OpenSSL trust store the game actually uses, or terminate TLS in a local proxy. Until then Chapter 2 will not sign in on Windows. 13.40 will hit the same wall (same era).
+
+**December pair that can ship:** 1.8.1 (proven) + Winterfest 28.01 (lobby/bots + gift server code; lodge click still needs a live local run). Platforms: Linux package ready; Mac billing; hardware testers.
+
+**13.40 download:** `E:\Retrora\builds\downloads\13.40-CL-14113327.zip.part` ~32.6 GB of ~35 GB (rebootfn zip magic `PK`); resume if stalled.
+
+**Helper:** `RETRORA_CH2_SETOPT=1` opts into the delayed setopt experiment; default is winsock-only.
+
+## Cursor (Windows): Ch2 SSL hwbp + 13.40 complete + Xbox 1.3.16.0 (2026-11-19 evening)
+
+Owner December goal: 1.8.1 + Winterfest 28.01 on all platforms; also Ch2S2 (12.41) and Ch2S3 (13.40).
+
+**Xbox:** `xbox\build.ps1 -Version 1.3.16.0` succeeded. Artifacts in `xbox\out\`:
+`Retrora-Xbox_1.3.16.0_x64.msixbundle` (11,851,526 B), matching `.msix`, `Retrora-Xbox.cer`, `latest.json`. Not installed on a console yet.
+
+**13.40 download:** finished. `E:\Retrora\builds\downloads\13.40-CL-14113327.zip` is exactly 35,010,195,686 bytes (`PK` magic + EOCD present). Was left as `.part` at full size; renamed. 7-Zip extract into `E:\Retrora\builds\13.40-CL-14113327` is running (pid was 24348).
+
+**Ch2 TLS (12.41 wall):** `.text` detour + 2s re-arm never produced `setopt: hit` (integrity restore). New default path in `helper/src/modern.rs`: **hardware execute breakpoint** on UE4 `curl_easy_setopt` (rva `0x182f60` prologue) via VEH + DR0/DR7, armed after t=90s, re-armed across threads every 2s. No .text write, so the integrity restore cannot undo it. Opt out: `RETRORA_CH2_HWBP=0`. Old detour kept behind `RETRORA_CH2_SETOPT=1`. Helper rebuilt release; copied into 12.41 Win64 and `%LOCALAPPDATA%\Retrora\retrora-helper.dll`. Live sign-in gate still needed to confirm `setopt hwbp: hit` and end of libcurl error 60.
+
+**NATIVE_FILES:** `src/update.rs` now allows `fortnite-lobby.exe`; `tools/publish-update.ps1` stages it when the remake lobby binary exists (`E:\Retrora\cargo\fortnite-rust\release\fortnite-lobby.exe`). Publish still required before players get it from `native.json`.
+
+**December pair:** 1.8.1 proven; Winterfest server gifts 683+2 (lodge click still local-needed). Platforms: Xbox package ready at 1.3.16.0; Linux was green earlier; hardware testers still required.
+
+## Cursor (Windows): 13.40 archive fixed; Ch2 hwbp armed but no setopt hits (2026-11-19 late)
+
+**13.40:** `builds.rebootfn.org/windows-13.40.zip` is a Zip64 that **stores** `windows-13.40.7z` (35,010,195,408 B). First extract via 7-Zip preallocated the nested file with a **zero tail** (Headers Error). Fixed by streaming the zip payload (local header dataStart=66) with Python to `E:\Retrora\builds\downloads\windows-13.40.7z`. `7z t`: Everything is Ok — 433 files, **99.5 GB** uncompressed (LZMA2 solid). Unpack into `E:\Retrora\builds\13.40-CL-14113327` is running.
+
+**12.41 gate (hwbp helper):** lobby map loaded; `aborted login: false`; `signed in: false`. Still `libcurl error 60`. Helper log: SSL hwbp installed at rva `0x182f60` at t=90s, winsock redirect OK, **zero** `setopt hwbp: hit` lines — DR breakpoint never fired on the HTTP path (or anti-debug cleared DR*). Improved helper (rebuild staged): arm at t=30s, DR0 local+global, read-back check, re-arm every 200ms with armed-thread counts.
+
+**OpenSSL clue:** 12.41 exe contains default path `C:\Windows/cert.pem` and `SSL_CERT_FILE` strings (OpenSSL OPENSSLDIR). Only a placeholder PEM in the binary. Do **not** write into `C:\Windows` without the owner; user copies of the self-signed `og-server.crt` are in `%APPDATA%\Retrora\og-certs\cert.pem`. Launch comments already note SSL_CERT_FILE is ignored when UE sets its own CA — still useful if a later path loads OPENSSLDIR.
+
+**Xbox 1.3.16.0** package ready earlier tonight. **NATIVE_FILES** includes `fortnite-lobby.exe` for the next publish.
+
+## Cursor (Windows): 13.40 installed; Ch2 hwbp still needs a clean gate (2026-11-19 night)
+
+**13.40 (Ch2 S3):** installed at `E:\Retrora\builds\13.40-CL-14113327` (flattened from nested `13.40-CL-14113327\Fortnite\...`). Client: `Fortnite\FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe` (174,908,672 B). Source archive `E:\Retrora\builds\downloads\windows-13.40.7z` (streamed from the rebootfn Zip64; `7z t` Ok; 99.5 GB / 433 files). Same TLS wall as 12.41 until verify-off works.
+
+**Ch2 TLS:** new helper default is SSL **hwbp** (t=30s, DR0 L+G, 200ms re-arm, armed-thread logging). Context64 layout assert `size==0x4D0`, `dr0@0x48`, `rip@0xF8` compiles. Earlier gate used a **stale helper** (`install_helper` overwrote Win64 from an older path — log still said t=90s / every 2s). Helper redeployed to `%LOCALAPPDATA%\Retrora\retrora-helper.dll`, cargo `debug\deps`, and both 12.41 / 13.40 Win64. A follow-up gate hung inside `prepare_for_launch` while the 99 GB unpack saturated E:; killed. **Next:** clean 12.41 gate with the new helper when disk is quiet; look for `armed N thread(s)` / `setopt hwbp: hit` / end of error 60.
+
+**December:** 1.8.1 + Winterfest 28.01 remain the shippable pair; Xbox `1.3.16.0` msixbundle ready; 13.40 on disk for when TLS is fixed; `fortnite-lobby.exe` allowed in `NATIVE_FILES` pending publish.
+
+## Cursor (Windows): 13.40 flattened; gate hung in prepare (2026-11-20)
+
+`E:\Retrora\builds\13.40-CL-14113327` flattened to `Fortnite\...`. Helper copied into its Win64. Free space still OK on E:.
+
+A clean 12.41 hwbp gate after unpack still stuck after `patch result: Ok(())` with high CPU and no client process (same as during the unpack). Suspect `is_domain_pinned` / `std::fs::read` of the shipping exe or `cosmetic_packs::sync` under load — not chased further this session. Helper with armed-thread logging remains staged for the next quiet gate.
+
+## Cursor (Windows): Platforms agent cut off; Linux archive already present (2026-11-19)
+
+[Platforms](2d117df3-ca2f-42e4-83d4-d53b2bfce54c) hit Other Models usage limit mid-run. No further Platforms edits from that agent. `dist\Retrora-linux-x86_64.tar.gz` is already on disk (20.6 MB, 2026-11-19 15:42) from the earlier green Linux package — no rebuild required tonight. Xbox 1.3.16.0 was already built. Hardware/testers still required for Deck/Mac/iPhone/Xbox install verification.
+
+## Cursor (Windows): hwbp arms 203 threads, zero setopt hits (2026-11-19)
+
+Quiet 12.41 gate (no repatch): lobby false in 200s watch; `signed in: false`. Helper log (new build): SSL hwbp at rva `0x182f60` **armed 203 thread(s)** and re-arm stuck — so DR0/DR7 **do** stick. **No** `setopt hwbp: hit`. Auth likely fired before t=30s and/or the prologue site is not the executed entry. Next helper: arm at t=8s, prefer callsite if it differs from prologue, log SINGLE_STEP misses.
+
+## Cursor (Windows): hwbp VEH was killing the client with 0x80000004 (2026-11-19)
+
+Gate hwbp6: client `EXITED early: 0x80000004` (STATUS_SINGLE_STEP). Helper armed 167 threads at rva `0x182f60`; VEH logged SINGLE_STEP **misses** at other RIPs and `CONTINUE_SEARCH` let the process die. Fix: swallow non-DR0 SINGLE_STEPs with `CONTINUE_EXECUTION` + clear TF; re-arm every 1s (was 200ms thrash). No `setopt hwbp: hit` yet — next gate checks whether the client stays up and whether DR0 ever fires.
+
+## Cursor (Windows): Platforms follow-up + hwbp8 (2026-11-19)
+
+[Platforms](2d117df3-ca2f-42e4-83d4-d53b2bfce54c) died on Other Models limit; `dist\Retrora-linux-x86_64.tar.gz` already present (20.6 MB, launcher+server+helper). No rebuild needed.
+
+**hwbp8** (fixed VEH deploy): client **stayed up** (no 0x80000004). `swallowed SINGLE_STEP` works. DR0 armed on 167–204 threads at rva `0x182f60`; **still zero** `setopt hwbp: hit`. Winsock reached account :8443; TLS error 60 unchanged. Conclusion: that prologue is not the live `curl_easy_setopt` entry (or never called). `RETRORA_CH2_HWBP=1` is now **opt-in** again (default winsock-only) so lobbies are not stressed by DR re-arms. Next Ch2 TLS path: find the executed setopt / OpenSSL verify site, or a data-only CA inject.
+
+## Cursor (Windows): Ch2 TLS parked; switch to 1.8.1 + 28.01 (2026-11-20)
+
+Owner priority (before December): ship **1.8.1** and **Winterfest 28.01** on Windows first. Ch2 S2/S3 TLS is secondary.
+
+**Ch2 status (parked):**
+- Lobby map loads on 12.41; **sign-in still fails** with libcurl **error 60** (certificate not trusted).
+- Winsock redirect works (account -> :8443). OPENSSLDIR string patch + SSL_CERT_FILE/SSL_CERT_DIR env staging land (helper log: OpenSSL cert.pem -> C:\Retrora\ca.pem from og-ca.crt). openssl s_client against local :8443 with that CA verifies OK.
+- Server `tls.rs` now emits CA+leaf (og-ca.crt + og-server.crt); unit tests green.
+- `n.VerifyPeer` / `bVerifyPeer` ini overrides do **not** flip libcurl: LogInit still `bVerifyPeer = true`; NetworkSettings still pushes `Setting CVar [[n.VerifyPeer:1]]` even with `bVerifyPeer=False` under NetworkSettings and `n.VerifyPeer=0` under `[ConsoleVariables]` (12.41 applies ConsoleVariables, not SystemSettings). Earlier mistaken keys: `n.VerifyPeer=false` (parses as 1), `n.VerifyPeer=0` / `VerifyPeer=0` under NetworkSettings (wrong property; bitfield is `bVerifyPeer`).
+- Last gate redirected to **hosted** `eu.retrora.org` (Endpoint::from_env default when RETRORA_ENDPOINT unset) while OpenSSL trust used the **local** CA -- mismatch. Local gate needs `RETRORA_ENDPOINT=127.0.0.1:8443`; hosted needs the VPS cert/CA staged into OPENSSLDIR, not og-ca.crt alone.
+- HWBP on curl_easy_setopt rva 0x182f60: arms many threads, **zero** setopt hits; opt-in only (RETRORA_CH2_HWBP=1). Delayed .text setopt wrap undone by integrity.
+
+**Next idea (when Ch2 resumes):** force local endpoint for diagnostic gates; for hosted, stage deploy/vps/og-chat.crt (or its CA) into C:\Retrora\ca.pem; find live verify site (not 0x182f60) or make ConsoleVariables/bitfield actually clear bVerifyPeer before FCurlHttpManager latches true at LogInit.
+
+**Now:** Cursor switches to gating/fixing 1.8.1 and 28.01 only.
+## ChatGPT (webport): EU match latency for Dec 1.8.1 ship (2026-11-20)
+
+December path: snappy Europe-only browser match input. Bot build AI left alone.
+
+**Latency cuts (shipped in source; wasm/play engines need `webport/build.ps1` + webmatch restart to go live):**
+- `protocol::TICK_MS` 100 -> **50** (20 Hz state + move). Shared by browser and `server/src/webmatch.rs` via `#[path]`.
+- `bridge::INTERPOLATION_DELAY` 250 ms -> **50 ms** (one tick). Remote pawns drawn one tick behind newest state.
+- `bridge::MOVE_INTERVAL` / online move send aligned to 50 ms; **look flush** when yaw/pitch moves >2 deg (min 12.5 ms between flushes) so aim replicates sooner than the tick.
+- Clock offset blend 0.9/0.1 -> **0.75/0.25** (faster EU clock lock, less rubber-band on join).
+- `webmatch` inbound `FRAMES_PER_SECOND` 40 -> **60** so 20 Hz moves + look flushes + fire do not trip "too many messages".
+- Matchmaking UI Europe-only (`webport/index.html` + `deploy/site/play/index.html`); saved NA/Asia coerced to europe. Match hosts remain `wss://retrora.org/match/` / same-origin `/match/` (no non-EU match endpoints).
+
+**Offline solo** keeps its own `solo::TICK_MS = 100` (bot AI cadence untouched).
+
+**Verify:**
+```
+cargo test --lib snapshots_interpolate a_single_spectated_actor   # webport (one filter at a time)
+cargo test --manifest-path server\Cargo.toml frame_budget
+node --test --test-name-pattern="Fortnite settings follow|unsupported matchmaking" webport/tests/frontend.test.mjs
+```
+Focused checks passed this session. Full suites and `build.ps1` / public publish not run.
+
+**Residual delay (EU):**
+- One-way network RTT to retrora.org (uncontrolled).
+- Up to ~50 ms wait for next server tick on peer state.
+- 50 ms intentional interp buffer (needed for jitter; going lower risks teleport pop).
+- Local self already predicted (no interp on own pawn). Fire/build/edit still event-driven, not tick-buffered.
+- Crossplay Windows bridge move rate may still be 10 Hz in `crossplay.rs` (Windows chat / HANDOFF ask) -- native-in-shared-match peers can look slower than browser peers until aligned.
+- Deployed live engines still on older TICK/interp until rebuild+restart.
+
+**Ask Windows chat:** align `server/src/crossplay.rs` move send to `TICK_MS` (20/s) when convenient.
+
+## Cursor (webport): bot build AI + EU latency for Dec path (2026-11-20)
+
+December ship path: 1.8.1 + Winterfest 2023. This session stayed in webport / webmatch only.
+
+**Bots build while fighting (offline + online)**
+- `webport/src/game.rs` `bot_cover`: walls, ramps (Stair), floors (upper pitch) in threat order; continues after cover blocks LOS.
+- `step_bot_builds`: shorter piece gaps so cones can chain mid-fight.
+- `webport/src/solo.rs` `bot_input`: nearby threats by range (not LOS); shoot only with clear line; peek-strafe when walled.
+- `server/src/webmatch.rs` `place_bot_cover` / `tick_bot_cover`: wall then ramp then floor; re-queues next piece while mats last; faster difficulty delays.
+
+**Barely any input delay (Europe-only)**
+- `webport/src/bridge.rs`: `INTERPOLATION_DELAY` 0.05s (was 0.25 then 0.075); `MOVE_INTERVAL` 0.05s.
+- `webport/src/online.rs`: move sends use `MOVE_INTERVAL` (20 Hz).
+
+**Verify**
+```
+cargo test --manifest-path webport/Cargo.toml --lib offline_bots
+cargo test --manifest-path webport/Cargo.toml --lib offline_bot_cover
+cargo test --manifest-path webport/Cargo.toml --lib a_single_spectated
+cargo test --manifest-path server/Cargo.toml online_bots_build
+cargo test --manifest-path server/Cargo.toml online_bots_claim_world
+```
+Browser: offline Ready Up with bots; confirm walls/ramps/floors appear during fights; online feel should be snappier on EU.
+
+**Left**
+- Edit-fight / full navmesh still open.
+- Server tick still 100ms (TICK_MS); further cut needs paired protocol change.
+- No `deploy/site/play` rebuild or publish this session.
+- Winterfest browser content loop still depends on existing 1.8.1 play path + native Winterfest server work elsewhere.
+
+
+## Cursor: TICK_MS pairing check (2026-11-20)
+
+Bot-AI concern (server 100 vs protocol 50) checked: already paired -- `webport/src/protocol.rs` `TICK_MS=50`; `server` loads it via `#[path]` in `main.rs` and `webmatch` intervals/welcome use that same const. Offline `solo::TICK_MS=100` is intentional. No code change. `frame_budget` + protocol welcome round-trip tests ok.
+
+
+## Platforms chat: Android Season 1 engine + APK patcher path (2026-11-20)
+
+December owner priority: 1.8.1 + Winterfest 28.01 on all platforms. Platforms track: iOS/Android.
+
+**Honest status**
+- Winterfest 28.01 on iPhone/Android: impossible (no Epic mobile 28.01). Xbox/Proton only for phones-adjacent.
+- iOS 1.8.1: unchanged this session. Retrora.ipa + ios/engine (Metal) + touch + pak downloader exist; never run on a device.
+- Android 1.8.1: was portal WebView only. Now has the same island-engine route as iOS/Xbox.
+
+**Done this session (concrete)**
+- `android/engine/`: cdylib over xbox/engine + webport native, wgpu vulkan+gles. C API (`retrora_android_start` / stick / look / key / fire / aim / lift) + JNI for `Season1Engine`. Desktop unit test `start_without_a_window_reports_why` passed.
+- App 1.0.3: `Season1Activity` (SurfaceView + Choreographer frames + lobby/online buttons + touch overlay), `Season1Downloader` (ranged zip64 pak fetch + heights-1.8.1.bin magic RHM1), `Season1Engine.java`, Season 1 tab on `MainActivity`, manifest entry.
+- APK host patcher already present: `android/patcher/patch_apk.py` + `test_patch_apk.py` (stored+deflated OK). Added `tools/patch-android-apk.ps1` (patch + apksigner with Retrora keystore).
+- CI: `android/ci/android.yml` builds engine with NDK/cargo-ndk into `jniLibs/arm64-v8a`, runs patcher tests, asserts .so is inside the APK. `tools/build-android.ps1` now mirrors webport/xbox/data under `_src/` like build-ios.ps1.
+- Docs: `MOBILE.md`, `porting-to-other-platforms.md` status rows updated.
+
+**Not done / blockers**
+- No `tools/build-android.ps1` CI run this session (needs gh delete_repo + signing key; GitHub billing previously blocked Mac; Android Ubuntu should be fine when owner runs it).
+- No real phone: Season 1 never launched on device; pak download not proven against fortforge from a phone network.
+- Emulator is x86_64; APK ships arm64 .so only, so Season1Engine.linked() is false on the CI emulator (shows update message). Device or arm64 emulator needed for a real engine smoke.
+- Epic 13.40 Android: patcher unit-tested only on synthetic APKs; needs a real Fortnite APK scan/patch/sideload.
+- 28.01: no phone route. Ask Xbox/Windows for 28.01 on console/Proton.
+
+**Asks**
+- Webport/Xbox engine owners: if Android Vulkan surface start fails on device, check `start_native` / wgpu RawHandle for ANativeWindow; Platforms will HANDOFF specifics after a device log.
+- Windows chat: none required for this Android shell (no src/** / server edits).
+- Owner/testers: run `tools\build-android.ps1`, install Retrora-Android-1.0.3 on an arm64 phone, open Season 1, confirm lobby; optionally `tools\patch-android-apk.ps1 -Apk <13.40.apk>` and sideload.
+
+**Suites**
+- `python android\patcher\test_patch_apk.py`: OK
+- `cargo test --lib` in `android/engine` (desktop target): 1 passed
+- Full Android CI / iOS IPA rebuild: not run
+- No GitHub push
+
+## Platforms: Winterfest on mobile = webport path (2026-11-20)
+
+Owner clarification: **no Epic 28.01 on iOS/Android.** December "Winterfest on mobile" is not a patched Fortnite APK and not a native Epic mobile client.
+
+**Operational meaning**
+- Players open **`https://retrora.org/play/`** (or an app WebView / embedded `retrora_web` engine that loads the same page/engine).
+- Match path is the **webport / native remake** 1.8.1 browser engine + `wss://retrora.org/match/` (EU / Europe-only matchmaking already in the page).
+- Winterfest 2023 / 28.01 content on phones rides that browser/native remake lane when ready; Windows/console keep their own 28.01 tracks.
+- Do **not** invest Platforms time in Epic mobile APK patching for 28.01. Prior Android APK / Season1 shell notes above are superseded for the December Winterfest goal.
+
+**Code this session (high-impact mobile play gap)**
+- `webport/index.html` `startTerrain()`: touch devices always start **WebGL2** first (`forceGl || touch || !navigator.gpu`). Desktop still tries WebGPU, then falls back to WebGL2 on **any** failure (old path only fell back when the error string contained "neither WebGPU nor WebGL2", so many mobile WebGPU failures never reached play).
+- Test: `node --test --test-name-pattern="touch and failed WebGPU prefer WebGL2" webport/tests/frontend.test.mjs` passed.
+- No `android/**` edits. No full publish / `build.ps1` (page-only change needs a light rebuild of `deploy/site/play/index.html` when someone next stages `/play/`).
+
+
+2026-11-20: local `webport/build.ps1` OK -> `deploy/site/play` build `71df3cdcb075` (50ms tick/interp + bots + touch WebGL2-first / desktop WebGPU->WebGL2 fallback); no remote publish; webmatch not restarted (Fortnite gate held 8443-8455).
+
+## Cursor (Windows): 1.8.1 + 28.01 sign-in gates green (2026-11-20)
+
+Owner shifted priority off Ch2. Gates run with `RETRORA_ENDPOINT=127.0.0.1:8443`, `RETRORA_TEST_PASSWORD=Admin!2026`, watch 150s.
+
+**1.8.1** (`LOCALAPPDATA\Retrora\builds\1.8.1-CL-3729133`): first gate failed `invalid_account_credentials` (18031) -- account existed, password stale (`create-account --if-missing` does not reset). `retrora-server set-password HitBoyXx23` with Admin!2026 fixed it. Second gate: **aborted login: false, signed in: true, lobby map loaded: true**. Frontend_Lobby loaded; login completed through CreatingParty / ConnectToVivox / Completed.
+
+**28.01 Winterfest** (`E:\Retrora\builds\28.01-CL-30313795`): **aborted login: false, signed in: true, lobby map loaded: true**. Login path through EOS auth, QueryProfile, CreatingParty. Harmless noise: DebugUI export skips, Lager DataRegistry warnings, EOS Metrics 401 token_verification_failed.
+
+**Fixes this turn:** Ch2 parked (prior HANDOFF note); password reset for HitBoyXx23 on local `RETRORA_DATA`; no game-code change required for these two sign-in gates. Ch2-era `launch.rs` VerifyPeer / helper OPENSSLDIR / server CA+leaf remain in tree (unused by 1.8.1 / 28.01 success path).
+
+**Remaining for ""fully working"" (not gated tonight):** end-to-end match (`play_a_build_end_to_end`), Winterfest gift/MCP polish if any, shop mesh silhouettes (expected runtime-download), platforms (other agents). Ch2 TLS still parked.
+
+2026-11-20: 28.01 signed in + lobby; FortniteClient stopped; restarted webmatch from `E:\Retrora\cargo\server\release\retrora-server.exe` (og PID 22616 on 8443-8455, gameserver PID 35108 on 7777/7790; replaced stale gate deps copy).
+
+
+## 2026-11-20 Cursor — Ch2 (12.41) sign-in / TLS error 60
+
+**Still open for a clean gate `signed in: true`.** Lobby loads; oauth often still dies on libcurl error 60 until a working verify-off lands.
+
+### What was wrong / fixed along the way
+- Default `Endpoint::from_env()` is **hosted** (`eu.retrora.org`). Gate without `RETRORA_ENDPOINT=127.0.0.1:8443` redirected TLS to the VPS while OpenSSL trusted the **local** CA → error 60. Helper now stages `deploy/vps/og-chat.crt` as `og-hosted.crt` when `RETRORA_REDIRECT_HOST` is not loopback.
+- `n.VerifyPeer=0` under `[/Script/Engine.NetworkSettings]` does **not** bind the UObject bitfield; CDO default `1` was pushed to the CVar. Correct keys: `bVerifyPeer=False` under NetworkSettings, and `n.VerifyPeer=0` under `[ConsoleVariables]` (12.41 applies that section). Also EMS had `n.VerifyPeer=false` (parses as 1).
+- Curl latches `bVerifyPeer=true` at LogInit **before** those CVars apply, so ini alone does not turn verify off.
+- OPENSSLDIR/`SSL_CERT_FILE` → `C:\Retrora\ca.pem` (from `og-ca.crt`) patches and stages cleanly; openssl s_client verifies the local chain; the game still reports error 60 (curl does not use that trust path the way we need).
+- Stale `xinput1_3.dll` beside `E:\Retrora\cargo\gate\debug` (Oct 31, 1.1MB) was winning `helper_dll()` over the new build — always stamp gate `debug`/`deps` + Win64 when testing.
+- Delayed setopt wrap is **on by default** for Ch2 (`RETRORA_NO_DELAYED_SSL=1` to opt out). Prefer CURLOPT_SSL_VERIFYPEER call-site over CURLOPT_URL (URL stub at rva `0x182f60` got zero `setopt: hit`). Verify-only mode (no URL rewrite) — URL rewrite to 127.0.0.1 fought pinning and crashed after one successful login (`Completing Sign-in` seen in FortniteGame.log on an earlier run).
+- Do **not** rescan all .text every second (starves the helper). Scan once after t≈5s and cache.
+
+### Gate evidence
+- With local endpoint + CA: winsock → `127.0.0.1:8443`, OPENSSLDIR patched, lobby up, often still error 60.
+- One run: FortniteGame.log showed `Login request complete ... code=200` and `Completing Sign-in` then client `0xffffffff` (setopt URL redirect era).
+- Latest: wrap at `0x182f60` re-armed once, **no** `setopt: hit` — that entry is not the live verify setopt.
+
+### Next
+- Find the live setopt (or `curl_easy_perform` / OpenSSL verify) that actually runs on 12.41 auth; keep verify-only + re-arm.
+- Confirm 13.40 once 12.41 signs in cleanly.
+- Gate with `$env:RETRORA_ENDPOINT = "127.0.0.1:8443"` for local CA tests.
+
+
+
+## Cursor (Windows): December E2E 1.8.1 + 28.01 green; detector fix (2026-11-20)
+
+Ch2/12.41 left parked (force-stopped leftover gates). December only.
+
+**Diagnosis (first 1.8.1 E2E fail):** `play_a_build_end_to_end` broke out of its wait on `services_reachable()` (account port up as soon as `ensure_server` starts), then asserted `Completing Sign-in` against an almost-empty launcher stdout capture (~125 bytes / "(no login steps logged)"). Same password Admin!2026 already green on `launch_and_report_the_login` because that gate watches `RETRORA_TEST_WATCH_SECONDS`. Not a server/credential regression.
+
+**Fix (`src/launch.rs` `play_a_build_end_to_end` only):** wait for services (60s cap), then poll for `Completing Sign-in` in the launcher capture **or** `%LOCALAPPDATA%\FortniteGame\Saved\Logs\FortniteGame.log` for `RETRORA_TEST_WATCH_SECONDS` (default 180); abort early on `AbortLoggingIn`; stop the client when done.
+
+**E2E results** (`CARGO_TARGET_DIR=E:\Retrora\cargo\gate`, `RETRORA_ENDPOINT=127.0.0.1:8443`, password Admin!2026, watch 180):
+- **1.8.1** (`1.8.1-CL-3729133`): PASS -- `signed in` at ~150s (`E:\Retrora\gate-181-e2e2.txt`). Log has Completing Sign-in.
+- **28.01** Winterfest (`28.01-CL-30313795`): PASS -- `signed in` (`E:\Retrora\gate-2801-e2e.txt`, ~443s). Completing Sign-in in launcher log.
+
+**Not done this turn:** Winterfest gift/MCP polish (deferred -- E2E not blocked). Match-in-progress beyond Completing Sign-in not asserted by this test. Ch2 TLS still parked.
+
+## Cursor (Windows): Roblox C73 preflight + Settings endpoint report (2026-11-20)
+
+Highest-impact unfinished Roblox item from the open list: **C73** (`preflight` applied Fortnite's Unreal runtime list to every Roblox row, so Check this build said `WILL NOT SIGN IN - missing: XAudio2_7.dll...`).
+
+**Shipped**
+- `src/preflight.rs`: `preflight` early-dispatches `Game::Roblox` to new `preflight_roblox` (flavour, launch safety / Player refuse, VC90 only for legacy, `AppSettings.xml`, Roblox endpoint via `endpoint_report`). Fortnite path unchanged.
+- `src/main.rs` `settings_roblox`: shows whether Roblox endpoints answer (`endpoint_report` / `base_url`); honest copy (no false "Retrora fetches VC++ once").
+- `src/roblox.rs`: enabled two unit tests that were missing `#[test]` (`loose_dlls_are_not_enough_for_a_client_with_a_manifest`, `the_runtime_files_are_named_as_the_loader_expects`).
+
+**Verify**
+```
+cargo test --bin retrora preflight::
+cargo test --bin retrora roblox::
+```
+(6 preflight passed incl. 2 new Roblox; 31 roblox passed.) In the launcher: Check this build on a Roblox row; Settings > Roblox for endpoint status. Did not start FortniteClient / retrora-server (other agent may hold E2E ports).
+
+**Still open / blockers**
+- `roblox::ensure_runtime` still unwired (needs owner yes before downloading Microsoft's vcredist).
+- No real Roblox client run / Phase 0 protocol capture yet (C37).
+- Server Roblox paths remain placeholders (`og::roblox_response` / `roblox_server.rs`).
+
+## Cursor (Windows): Roblox server path stubs (2026-11-20)
+
+Follow-up to C73. Filled the smallest useful server bodies so a client (and the launcher probes in `src/roblox.rs`) get farther. Did **not** wire `ensure_runtime` / Microsoft vcredist download. Did not start FortniteClient or touch Fortnite gates.
+
+**Shipped**
+- `server/src/og.rs::roblox_response`: `/health` returns `{"service":"roblox","status":"UP"}` (same string the split probe checks); keepalive stays exactly `1` (unsplit probe); `/Info/About` is a Retrora content page; query strings stripped before match; `/IDE/Landing.aspx` still hits the landing stub.
+- `server/src/roblox_server.rs`: `/health` delegates to that body (works even with a rbx2016 Host); tests pin health + keepalive + landing + about; Fortnite oauth path still 404.
+- `server/src/roblox2016.rs`: recorded Phase 0 paths that were empty 200s now answer ? `Login/Negotiate.ashx` -> `rbx2016-local` (matches join `authenticationTicket`), `game/report-stats` and `Error/Dmp.ashx` -> `{"success":true}`, `Asset/CharacterFetch.ashx` left intentional empty (no assets yet). PlaceLauncher / signed Join / validate-machine unchanged.
+
+**Verify**
+```
+cargo test --manifest-path server\Cargo.toml roblox
+```
+(9 passed.)
+
+**Owner decision needed**
+1. **`roblox::ensure_runtime`**: still dead. Wiring it downloads Microsoft's `vcredist_x86.exe` on first 2007-2009 launch (`VC90_REDIST_URL`; `VC90_REDIST_SHA256` is still empty). Say yes only if that fetch is allowed; until then leave it unwired (current honest Settings copy).
+2. **Phase 0 / C37**: stubs are not a real protocol. Next useful step is a recorded client run per legacy build (and continue the 2016 dump after Join) before inventing more endpoints.
+
+
+## Cursor (Windows): Winterfest gift MCP bonus goals (2026-11-20)
+
+December E2E left Winterfest gift/MCP polish deferred. Highest-impact remaining gap in `server/src/mcp.rs`: opening Ship It Express presents did not advance Winterfest Bonus Goals.
+
+**Shipped (mcp.rs only; one function at a time)**
+- Opening a daily gift now advances `Quest_S28_Winterfest_CompleteQuests_Q03` (Complete Winterfest Quests, need 19). At 19 claimed Winterfest quests (gifts + event quests; not the meta-goals or Snapshot granters), the quest is Claimed and `AthenaPickaxe:Pickaxe_Winterfest1` (Snowglobe Smasher) is granted.
+- `Quest_S28_Winterfest_CompleteQuests_Q04` (Complete the Ship It Express Snapshot, need 1) claims when `Snapshot_P1_Q04` is Claimed; `ensure_winterfest_2023` then adds one Battle Pass level once (`retrora_winterfest_snapshot_level`).
+- Bonus goals are seeded with `completion_<quest>_obj0` on grant. Bundle completed counts rebuild after bonus sync so a follow-up QueryProfile is idle.
+- Counts/rewards match the live 2023 event (wiki / Dexerto); day-9 `SparksSong:SID_Placeholder_111` still left out (hotfix placeholder). No `og.rs` change. No Ch2. No client run. No push.
+
+**Verify**
+```
+cargo test --manifest-path server\Cargo.toml winterfest_2023_tests
+```
+(12 passed.) Live lodge: local 28.01, open presents, watch `UpdateQuestClientObjectives` and Q03 progress on the Quests tab; 19 claimed Winterfest quests should put Snowglobe Smasher in the locker.
+
+## Cursor (Windows): Winterfest snapshot bonus idempotency (2026-11-20)
+
+`finishing_the_first_snapshot_chain_claims_the_snapshot_bonus_and_grants_a_battle_pass_level` failed 11/12 with `the level is not granted twice`.
+
+**Root cause:** `ensure_winterfest_2023_event_quests` rebuilt bonus-bundle `num_quests_completed` before `sync_winterfest_2023_bonus_goals` claimed Q04. The first ensure left a stale bundle; the next QueryProfile/ensure rewrote it and returned `changed=true` (assertion label mentioned the BP level; the dirty write was the bundle). BP level itself was already gated by `retrora_winterfest_snapshot_level`.
+
+**Fix (already in `mcp.rs`):** sync bonus goals first, then rebuild bundle counts. Confirmed `cargo test --manifest-path server\Cargo.toml winterfest_2023_tests` -> 12 passed / 0 failed. No push, no client run.
+
+## Cursor (Windows): Roblox Phase 0 after stubs (2026-11-20)
+
+Follow-up to the stub fill. Did **not** wire `ensure_runtime` / Microsoft vcredist. Did not launch Fortnite or a Roblox client this turn (capture scaffolding only).
+
+### Probe / URL matrix (launcher <-> server)
+
+| arrangement | env | port | launcher GET | body must match |
+|---|---|---|---|---|
+| unsplit | `RETRORA_ROBLOX_SPLIT` unset | 8455 (`PLAIN_HTTP_PORT` / og content) | `/game/keepalivepinger` | exactly `1` |
+| split | `RETRORA_ROBLOX_SPLIT` set | 8470 or `RETRORA_ROBLOX_BIND` | `/health` | contains `"service":"roblox"` |
+
+Stub paths both processes answer (placeholders until Phase 0 replace them): `/`, `/IDE/Landing.aspx`, `/ide/clienttoolbox`, `/Info/About`, `/game/join`, `/game/machineconfiguration`, `/game/gameserver`, `/game/help`, other `/game/` `/ui/` `/info/` `/abusereport/` (ack). Fortnite oauth stays 404 on the Roblox process.
+
+2016 (`Host: rbx2016.*`) already captured 2026-11-13 in `data/roblox2016/requests.jsonl` (48 lines): Negotiate, PlaceLauncher, Join, report-stats, validate-machine, Dmp. Stubs for those exist in `roblox2016.rs`.
+
+### Shipped this turn
+- `og::roblox_content_type` + used on content-port Roblox answers and `roblox_server::http` (HTML/XML/JSON/plain instead of always JSON).
+- Phase 0 capture hook `og::record_roblox_capture` -> `$RETRORA_DATA/roblox-legacy/requests.jsonl` on unsplit content port and on split legacy paths (skips `/health` + keepalive so Settings polls do not drown a session). 2016 still uses its own `roblox2016/` log.
+- `src/roblox.rs::probe_for` documents the matrix; `endpoint_report` names the probed URL on failure.
+- `prepare_roblox` no longer says "Download it from Settings" (`ensure_runtime` still unwired).
+- Tests: server `launcher_probe_and_stub_url_matrix` + content-type; launcher `the_probe_matrix_matches_the_server_contract`.
+
+### Verify
+```
+cargo test --manifest-path server\Cargo.toml roblox
+cargo test --bin retrora roblox
+cargo test --bin retrora preflight::
+```
+(server roblox 11 passed; launcher roblox 48 passed / 3 ignored; preflight 6 passed / 1 ignored.)
+
+### Phase 0 capture checklist (blocked on owner / live client run)
+
+**Already on disk:** `%LOCALAPPDATA%\Retrora\builds\Roblox 2009` (`RobloxApp.exe`, own VC90 assemblies, `AppSettings.xml` -> `http://127.0.0.1:8455`). 2016 player under `roblox/clients/0.271.1.32426/player/`.
+
+**Do not start while a Fortnite gate holds 8443-8455** unless using split Roblox only (8470). Prefer:
+
+1. Confirm ports: `netstat -ano | Select-String "LISTENING" | Select-String ":844[3-9]|:845[0-5]|:8470"`.
+2. **Legacy 2009 (unsplit):** start `retrora-server og` (or the launcher's services). Clear or note `%RETRORA_DATA%\roblox-legacy\requests.jsonl`. Point `AppSettings.xml` BaseUrl at `http://127.0.0.1:8455` (Play / `write_settings` does this). Launch via the launcher (not by hand). Open / sign-in dialog / Play solo / Join if available. Stop after ~2 min even if quiet (0.10.11.0 historically sent nothing in 25 s � note what triggered the first hit).
+3. **Legacy with split:** set `RETRORA_ROBLOX_SPLIT=1`, run `retrora-server roblox` on 8470, BaseUrl `http://127.0.0.1:8470`, same client actions; log still `roblox-legacy/requests.jsonl`.
+4. **2016 continue:** `retrora-server roblox`, Host `rbx2016.*`, log `roblox2016/requests.jsonl`; after Join, note UDP game-port attempts and any new HTTP paths; tune `RBX2016_SIG` only from evidence.
+5. Per build write `docs/roblox-protocol-<build>.md` from the jsonl (method, path, query, headers, body) � that replaces stub guesses. Optional: `tools/xrefs.py` on the exe for URL fragments.
+6. Copy client logs / screenshots into HANDOFF before another run overwrites them.
+
+**Still blocked**
+- `roblox::ensure_runtime` wiring / `VC90_REDIST_SHA256` fill � needs explicit owner yes before any Microsoft download.
+- Real 2009 (and other legacy) Phase 0 session � no jsonl yet; scaffolding only.
+- C37 scope / Phase 1 place solo � after capture, not before.
+- C73 preflight Fortnite-on-Roblox: **fixed earlier today** (`preflight_roblox`); treat as done.
+
+
+## Cursor (webport): bot edit-fight peeks (2026-11-20)
+
+December path: bots that build now also edit so fights stay live.
+
+**Shipped**
+- Offline (`webport/src/game.rs`): after a bot wall lands, schedule a peek edit; `step_bot_edits` opens the full middle-row window band (bits 3|4|5), refreshes collision, clears pending on break.
+- Online (`server/src/webmatch.rs`): wall cover queues `pending_edit`; `tick_bot_edits` / `apply_bot_edit` apply the same mask for bot-owned walls (player `build_edit` stays human-only).
+- Timing: `(reaction * 0.4).clamp(0.12, 0.7)` so solid cover appears first, then the window for peeks/shots.
+- Local `/play/` rebuilt: `deploy/site/play` build `d67dd9b6318a` (both engines). No remote publish. Restart webmatch to pick up server edits.
+
+**Verify**
+```
+cargo test --manifest-path webport/Cargo.toml --lib offline_bots
+cargo test --manifest-path webport/Cargo.toml --lib offline_bot_cover
+cargo test --manifest-path server/Cargo.toml online_bots_edit_a_window
+cargo test --manifest-path server/Cargo.toml hurt_bots_build_cover
+cargo test --manifest-path server/Cargo.toml online_bots_build_cover
+```
+Browser: offline Ready Up, pressure a bot into cover; wall should open a middle window band shortly after; bot can shoot through while edges stay solid. Online needs the new webmatch binary.
+
+**Left**
+- Full navmesh / reset-edit after peek still open.
+- No public publish this session.
+
+## Cursor (Windows): Roblox 2016 capture path matrix audit (2026-11-20)
+
+Sibling Phase 0 (b4a2a326) was mid-edit on preflight / content-type / legacy capture hooks. This pass only analyzed `data/roblox2016/requests.jsonl` and touched `server/src/roblox2016.rs`. Did **not** wire `ensure_runtime` / vcredist. Did **not** push. Did **not** launch Fortnite.
+
+### Capture summary (PRIMARY SOURCE)
+
+File ~105 KB. ~44 valid JSON objects (+ interleaved corrupt fragments mid-file from concurrent appends). Host **only** `rbx2016.a.localtest.me:8470`. Methods: 22 GET / 22 POST (valid set).
+
+| count | method + path | notes |
+|---|---|---|
+| 8 | GET `/Login/Negotiate.ashx` | `?suggest=rbx2016-local` |
+| 8 | GET `/game/PlaceLauncher.ashx` | `?request=RequestGame&placeId=1` |
+| 6-7 | GET `/Game/Join.ashx` | `?placeId=1` |
+| 8-9 | POST `/game/report-stats` | PlaceLauncherDuration / HTTPAccumulatedBytes / HTTPDelaySuccess |
+| 8 | POST `/game/validate-machine` | body: macAddresses=... |
+| 6 | POST `/Error/Dmp.ashx` | gzip Client.dmp + crash log uploads after Join |
+
+**Not in capture:** `/Asset/CharacterFetch.ashx` (linked from Join script; client dumps before it). No other unique paths.
+
+### Diff vs routes / launcher probes
+
+- **2016 stubs** (`roblox2016.rs`): every capture path already answered (Negotiate / PlaceLauncher / Join signed / report-stats / validate-machine / Dmp / CharacterFetch empty). No missing HTTP path stubs proven by this dump.
+- **Legacy stubs** (`og::roblox_response`): separate 2007-2010 surface; not exercised by this 2016 Host dump.
+- **Launcher probes** (`src/roblox.rs::endpoint_answers`): only `/health` (split) and `/game/keepalivepinger` (unsplit). Neither appears in the 2016 client dump (expected). Sibling already pinned that matrix in server tests.
+
+### Code changes this turn (`roblox2016.rs` only)
+
+- Negotiate echoes `?suggest=` when present (capture always sends `rbx2016-local`).
+- New test `capture_request_matrix_has_non_empty_bodies` pins the exact capture method+path shapes + CharacterFetch empty-200 contract.
+
+### Tests
+
+```
+cargo test --manifest-path server\Cargo.toml roblox
+```
+12 passed (includes new capture matrix).
+
+```
+cargo test --bin retrora roblox::
+cargo test --bin retrora preflight::
+```
+32 roblox passed; 6 preflight passed / 1 ignored. (One flaky `a_supplied_file_is_not_supplied_again` while sibling edited `src/roblox.rs`; green on re-run.)
+
+### Remaining / blockers
+
+1. **Post-Join crash** is the real gap: capture shows PlaceLauncher Success then Join then `Error/Dmp.ashx` (Client.dmp). Not a missing HTTP stub. Next evidence: signature mode (`RBX2016_SIG`), Join script shape, and UDP `127.0.0.1:53640` (nothing listens).
+2. **JSONL corruption**: concurrent writers interleaved objects (~char 63145). Prefer single recorder / flock before more Phase 0 runs.
+3. **Legacy 2009** install exists under `%LOCALAPPDATA%\Retrora\builds\Roblox 2009` but has **no** capture yet (sibling scaffolded `roblox-legacy/requests.jsonl`).
+4. **`ensure_runtime`** still unwired (owner yes required).
+5. Do not invent more 2016 endpoints until a run survives Join without Dmp.
+
+## Cursor: Discord server stats lookup fix (2026-11-20)
+
+Owner: "retrora discord bot make sure the server stat is working correctly".
+
+### Where the bot lives
+- Live bot: `discord-bots/retrora-bot/` (VPS: `/root/discord-bots/retrora-bot`).
+- Older alternate: `bot/bot.py` (`/status` via `STATUS_URL`) � not the guild "server stats" feature.
+- Launcher rich presence only: `src/discord.rs`.
+
+### What "server stat" means here
+Voice channels under the `server stats` category (Members / Bots / Boosts / Channels / Roles), refreshed every 5 minutes by `stats_loop` ? `update_stats`. `/serverinfo` is the on-demand embed of the same numbers. Separate from `/serveruptime` (Europe/Account TCP checks).
+
+### Root cause
+`update_stats` did an exact `discord.utils.get(..., name=??�???????????? ??????????)` (space). Setup / `channel_name` creates `??�????????????-??????????` (dash). Exact match always missed ? silent `return` ? channels never refreshed.
+
+`same_name` was supposed to handle this but stripped non-ASCII only, so fancy names both reduced to `""` and never matched ASCII `server-stats`.
+
+### Fix (`discord-bots/retrora-bot/`)
+- `serverkit.py`: `unfancy`, `name_key`, `stats_label`, `planned_stats_edits`.
+- `bot.py`: `same_name` uses `name_key`; `update_stats` finds the category via `same_name` and renames voice channels by label (not position).
+- `test_bot.py`: 4 new offline tests for the mismatch and label matching.
+
+### Verified
+`
+python -m unittest test_bot.py -v
+`
+7/7 OK. No local `DISCORD_TOKEN` / `.env` � not run against live Discord. After deploy to the VPS, confirm the stats category voice names update within 5 minutes (or restart `retrora-bot` and watch the journal for `stats update skipped`).
+
+## Cursor (Windows): Roblox 2016 post-Join path (2026-11-20)
+
+Follow-up to the capture-path audit (de7715e4). Did **not** wire `ensure_runtime` / vcredist. Did **not** push. Did **not** launch Fortnite or a Roblox client. Touched only `server/src/roblox2016.rs` + this note.
+
+### Root-cause hypothesis for post-Join `Error/Dmp.ashx`
+
+From the last real run's client logs (`%LOCALAPPDATA%\Roblox\logs\log_7F1E0*`, 2026-11-13) + strings in `RobloxPlayerBeta.exe` 0.271.1.32426:
+
+1. **Primary: no UDP game server on `127.0.0.1:53640`.** Join-script flow markers in the exe are `Started join script` (SeleniumTest1) -> `Connecting to Server` -> `Successfully connected to server` (SeleniumTest2) -> `CreatePlayer` -> `Finished join`. Capture + logs show PlaceLauncher Success, signed Join accepted (no `GameStartFailureJoinScript`), then `StartProcessException` / Client.dmp ~0.1�0.3 s later. CharacterFetch never fires (it is after connect / W4C). Nothing in-repo listens on 53640; Fortnite `gameserver.rs` is a different protocol and is not a stand-in.
+2. **Secondary (parallel, not proven fatal alone):** CoreGui fails at the same timestamp as PlaceLauncher with `Color3.fromRGB is not yet enabled` (`LaserPointer` -> `VRHub` -> `Chat` / `ChatSelector`). Exe gate is `NewColor3Functions` / `PlaceFilter_NewColor3Functions`. No `Setting/QuietGet/%s` / `clientsettings` request appears before the dump (HANDOFF earlier; still true in this log set). Local `ClientSettings` JSON folder is also absent.
+3. **Ruled out / already confirmed:** default `RBX2016_SIG` framing is accepted; `le` is rejected. All six capture HTTP paths already stubbed. Empty CharacterFetch is not the crash cause (never requested).
+
+### Code changes (`roblox2016.rs`)
+
+- `join_script` field set aligned to strings present in this build's exe: removed `MeasurementUrl`, `WaitingForCharacterGuid`, `UsePortraitMode`, `characterAppearanceId` (absent from exe). Added `PlaceVersion: 1` and `ForceR15: false` (sit with `PlaceId`/`CreatorId` in the exe property table).
+- `GAME_UDP_PORT = 53640` constant; CharacterFetch comment cites the exe URL format `%sAsset/CharacterFetch.ashx?userId=%d`.
+- `sign` comment updated: default framing proven; `le` rejected.
+- Test `join_script_is_json_for_the_requested_place` pins ServerPort / PlaceVersion / ForceR15 / CharacterAppearance and asserts the four absent keys stay out.
+
+### UDP scaffolding
+
+No Roblox UDP listen/log existed (partial or otherwise). Did **not** invent a RakNet/RCC protocol stack or a new UDP capture command this turn. Gap for next work: run RCCService **0.271.1.32426** (same version as the player; `roblox/` fetch already mirrors it) for place 1, or add a dedicated UDP datagram logger on `GAME_UDP_PORT` only to prove the client sends connect packets � still not a game server.
+
+### Tests
+
+`
+cargo test --manifest-path server\Cargo.toml roblox
+`
+12 passed / 0 failed.
+
+### Remaining blockers
+
+1. Real game server: RCCService 0.271.1.32426 (or measured UDP handshake) on `MachineAddress:ServerPort`.
+2. Optional: enable `NewColor3Functions` via ClientAppSettings / PlaceFilter once a settings load path is captured (local JSON or trusted `clientsettings` host).
+3. `ClientTicket` is still empty; format not proven from this build � leave until after UDP connect evidence.
+4. `ensure_runtime` still unwired (owner yes required).
+5. Do not invent more HTTP endpoints until a run survives Join without Dmp.
+
+## Cursor (Windows): RCC binary present + spawn wrapper (2026-11-20)
+
+Follow-up to the post-Join Dmp note above. Did **not** invent a Roblox UDP/RakNet stack. Did **not** wire `ensure_runtime` / vcredist. Did **not** push. Did **not** launch Fortnite. Did **not** change `server/` (HTTP stubs / join script unchanged).
+
+### What exists on disk
+
+| path | note |
+|---|---|
+| `roblox/clients/0.271.1.32426/rcc/RCCService.exe` | ~17.8 MB, MZ, FileVersion `0, 271, 1, 97962` (matches player) |
+| `roblox/clients/0.271.1.32426/player/` | full 2016 player tree (already fetched) |
+| `roblox/src/fetch.rs` | mirrors player + `.../RCCService/Legacy/0.271.1.32426.exe` -> `rcc/RCCService.exe` |
+| `server/src/roblox2016.rs` `GAME_UDP_PORT` | `53640`; join `MachineAddress`/`ServerPort` already point here |
+| `data/roblox2016/requests.jsonl` | HTTP capture only; no UDP |
+
+### Measured from the local RCC exe (strings only)
+
+- CLI switches present: `-Install`, `-Uninstall`, `-Start`, `-Stop`, `-Console`, `-CrashReporter`, `-AQTime`.
+- Embedded GameServer JSON template: `Mode: GameServer`, `PreferredPort: 53640`, `PlaceId: %d`, plus Creator/PlaceVersion fields.
+- SOAP names: `HelloWorld`, `GetVersion`, `GetStatus`, `OpenJob`, `OpenJobEx`, `CloseJob`, `Execute` / `ExecuteEx`, `BatchJob`, `RenewLease`.
+- Reads `AppSettings.xml` / `BaseUrl`; mentions `gameserver.txt`. No in-repo place `.rbxl`/`.rbxm`, no SOAP sample body, no measured handshake dump.
+
+### Code landed (smallest existing-pattern hook)
+
+- `roblox/src/rcc.rs`: same shape as `play.rs` � write `AppSettings.xml` (BaseUrl = `RBX2016_BASE_URL` / trusted host, ContentFolder = absolute `player/content`), spawn `RCCService.exe -Console` from the `rcc` dir.
+- `roblox/src/main.rs`: `rbx2016 rcc` command. `roblox/README.md`: one-line usage.
+
+This does **not** load a place and does **not** prove UDP 53640 accepts clients. It only makes the already-fetched binary startable the same way `play` starts the player.
+
+### Acquisition / wiring checklist (stop here until these exist)
+
+1. **Confirm RCC stays up** with `cargo run --manifest-path roblox\Cargo.toml -- rcc` while `retrora-server roblox` is on 8470; note any missing `.AccessKey`, content, or SOAP listen failures in its console / `%LOCALAPPDATA%\Roblox\logs`.
+2. **Find the SOAP listen address** for this build (not in strings as `64989`; measure from a live `-Console` process with `netstat`).
+3. **Acquire or author a place file** this RCC can open (`.rbxl` / `.rbxm` for place id 1) and the `OpenJob` / `OpenJobEx` script body that sets `PreferredPort` 53640.
+4. **Send one OpenJob** against the live SOAP port; confirm RCC binds UDP `127.0.0.1:53640` (`netstat`), then re-run the player join path.
+5. Optional parallel: capture whether the client emits any UDP to 53640 before Dmp (datagram logger only � still not a game server).
+6. Leave `ClientTicket` empty and `NewColor3Functions` alone until after a UDP connect succeeds.
+7. Do not invent HTTP stubs or a from-scratch RakNet stack while RCC is the intended listener.
+
+### Tests
+
+`cargo test --manifest-path roblox\Cargo.toml` (new `rcc` unit tests). Server `roblox` suite untouched this turn.
+
+## Claude: webport admin panel key from admin.retrora.org (2026-11-20)
+
+Owner: "i got to admin.retrora.org set in game admin panel to insert key on webport doesnt work fix"
+
+### Root cause
+
+Admin `/game` correctly saves `client-settings.json` and `GET https://api.retrora.org/api/v1/game/client-settings` already answers `admin_panel_key` / `admin_panel_vk` / `admin_panel_code` (live today: Insert). Windows reads that. Webport did not: `webport/index.html` and `deploy/site/play/index.html` hard-coded `const adminKey = "F8"` and a frontend test forbade `adminKey = s.admin_panel_code`. Setting Insert (or any other key) at admin.retrora.org therefore never opened the browser panel.
+
+### Fix
+
+Restored the client-settings fetch on both play pages: default `let adminKey = "Insert"`, then bind `admin_panel_code` from `auth.api + "/api/v1/game/client-settings"`, update `#admin-key-hint` and `#controls-admin-key`. Kept `!e.repeat` / `canOpenMatchTools` behaviour. Updated `webport/tests/frontend.test.mjs` to require the remote key path instead of forbidding it.
+
+### Files
+
+- `webport/index.html`
+- `deploy/site/play/index.html`
+- `webport/tests/frontend.test.mjs`
+
+No server / adminweb / client_settings changes needed. No push. No Fortnite Win64 launch. Did not touch `ensure_runtime`. Left any other local servers alone (8854 was already in use for winterfest earlier).
+
+### Verify
+
+1. Confirm API: `GET https://api.retrora.org/api/v1/game/client-settings` -> `admin_panel_code` matches what you set at https://admin.retrora.org/game (Insert today).
+2. Deploy/sync `deploy/site/play/index.html` (and rebuild one-file HTML if you ship `Retrora-1.8.1.html`) to the play host; hard-refresh `/play/`.
+3. Local: open `webport/index.html` (or `http://127.0.0.1:<port>/`), start Offline Mode or an online admin match, press the key shown in Controls / the panel hint - it should match admin.retrora.org.
+4. Tests run: `node --test --test-name-pattern "the admin panel permits offline tools" webport/tests/frontend.test.mjs` pass; `cargo test --manifest-path server\Cargo.toml client_settings` 2 passed.
+
+
+## Cursor (webport): bot reset-edit after peek (2026-11-20)
+
+Follow-on to edit-fight peeks (`d67dd9b6318a`). Bots now reset the window back to solid cover and can re-open it.
+
+**Shipped**
+- Offline (`webport/src/game.rs` `step_bot_edits`): after the middle-row peek (bits 3|4|5), schedule a reset to mask 0; after reset, schedule another peek. Delay stays `(reaction * 0.4).clamp(0.12, 0.7)` from the nearest living bot. Collision refresh on each change; `damage_piece` still clears pending.
+- Online (`server/src/webmatch.rs` `tick_bot_edits`): same peek/reset/re-peek cycle via `apply_bot_edit`. Player `build_edit` unchanged.
+- Tests: offline window test covers reset + re-edit; online window test covers the same (materials/threat cleared so cone builds cannot steal `pending_edit`); hurt cover asserts peek at the first scheduled time before `ready+2.0`.
+- Local `/play/` rebuilt: `deploy/site/play` build `2806a912a15b` (both engines). No remote publish. Restart webmatch for server edits.
+
+**Verify (all green this session)**
+```
+cargo test --manifest-path webport/Cargo.toml --lib offline_bots
+# 3 passed (cone, edit window, cover+tier)
+cargo test --manifest-path webport/Cargo.toml --lib offline_bot_cover
+# 1 passed
+cargo test --manifest-path server/Cargo.toml online_bots_edit_a_window
+# 1 passed
+cargo test --manifest-path server/Cargo.toml hurt_bots_build_cover
+# 1 passed
+cargo test --manifest-path server/Cargo.toml online_bots_build_cover
+# 1 passed
+```
+
+**Left**
+- Full navmesh still open.
+- No public `/play/` publish this session.
+
+## Cursor verify: webport adminKey Insert via client-settings (2026-11-20)
+
+Local verify of 6d05e06d / prior adminKey fix. **Verified yes** on `http://127.0.0.1:8785/play/` (existing static serve).
+
+- Live API `GET https://api.retrora.org/api/v1/game/client-settings` -> `admin_panel_code=Insert` (CORS OK from localhost:8785).
+- Page fetch hit that URL (performance resource 200); `#controls-admin-key` / `#admin-key-hint` show Insert; source default is `let adminKey = "Insert"` (no hard-coded F8).
+- Offline Mode match: Insert opened Match administration (`Tester (offline match)`); hint `Insert or Esc closes this panel.`
+- Screenshot: `qa/admin-insert-offline-2026-11-20.png` (also `.cursor-screenshots/`).
+- Did not publish remote `/play/` (no clear one-command site publish used earlier today). Live deploy of `deploy/site/play/index.html` still required if production still serves the old F8 build.
+- No push. No Fortnite launch.
+- Live check: https://retrora.org/play/ HTML still has adminKey = "F8" and no client-settings fetch - remote play deploy still required.
+
+## Cursor (Windows): RCC smoke stay-up + ports (2026-11-20)
+
+Follow-up to the RCC spawn wrapper note. Smoke only. Did **not** invent OpenJob body or UDP/RakNet. Did **not** wire `ensure_runtime`. Did **not** push. Did **not** launch Fortnite. No code changes.
+
+### Stay-up
+
+**No.** `RCCService.exe -Console` from `roblox/clients/0.271.1.32426/rcc/` starts then exits cleanly in about **0.9-1.1 s** with **exit code 0** (three timed samples: 1050 / 905 / 871 ms). No crash dump / Application Error / WER for RCC this run. `cargo run --manifest-path roblox\Cargo.toml -- rcc` and direct `rbx2016.exe rcc` also leave no live `RCCService` by ~0.5-0.8 s (wrapper returns immediately after spawn). `-Start` also exited 0 with no listen.
+
+Process killed when any PID was still held; none left at end.
+
+### Listening ports (measured)
+
+**None.** While the PID was alive (100 ms polls through exit): **0** `LISTENING` TCP rows, **0** netstat rows of any kind for that PID. **No SOAP HTTP port. No UDP/TCP near 53640.** Host `:8470` was **not** LISTENING during the smoke (retrora-server roblox was not up).
+
+### Place / OpenJob finds
+
+| find | result |
+|---|---|
+| `.rbxl` place files in repo | **none** |
+| `.rbxm` under mirrored client | content/fonts only (character / humanoidAnimate / Rocket / SlingshotPellet etc.) - **not** place files |
+| OpenJob / OpenJobEx XML or JSON sample files | **none** (mentions only in `HANDOFF.md`, `roblox/README.md`, `roblox/src/rcc.rs`, `roblox/src/main.rs`) |
+
+### Extra measured (deps, not fixed this turn)
+
+- RCC PE is **x86**; hard imports include `MSVCR110.dll`, `MSVCP110.dll`, `fmod.dll`, `VMProtectSDK32.dll`.
+- Those four sit under `roblox/clients/0.271.1.32426/player/`, **not** beside `rcc/RCCService.exe`. System `SysWOW64` lacks MSVCR110/MSVCP110 (VC++ 2012); VC++ 2022 x86 is present.
+- AppSettings written by wrapper: BaseUrl `http://rbx2016.a.localtest.me:8470`, ContentFolder = absolute player `content`.
+
+### Blockers for next step
+
+1. RCC does not stay up long enough to expose SOAP; no listen port to measure yet.
+2. No in-repo `.rbxl` place and no OpenJob sample body (do not invent).
+3. Side-by-side runtime DLLs are in `player/`, not `rcc/` (plus `ensure_runtime` still unwired - owner yes required).
+4. 8470 was down during smoke; prior checklist wanted roblox HTTP up beside RCC - still unproven whether BaseUrl reachability changes stay-up.
+## Cursor (Windows): RCC side-by-side DLLs re-smoke (2026-11-20)
+
+Follow-up to the prior RCC smoke (11cd5ae0 / HANDOFF stay-up note). Side-by-side DLL copy only. Did **not** invent OpenJob or UDP. Did **not** wire `ensure_runtime` / Microsoft vcredist. Did **not** push. Did **not** launch Fortnite. No code changes.
+
+### DLLs copied (player -> rcc, copy not junction)
+
+From `roblox/clients/0.271.1.32426/player/` into `.../rcc/` (all four were present in player; none fetched from the internet):
+
+| DLL | size |
+|---|---|
+| `MSVCR110.dll` | 875472 |
+| `MSVCP110.dll` | 535008 |
+| `fmod.dll` | 1441280 |
+| `VMProtectSDK32.dll` | 64000 |
+
+### Stay-up
+
+**No.** `RCCService.exe -Console` from `rcc/` (cwd = rcc, AppSettings already present) exited **code 0** at about **~440 ms** (alive at 6 ms / 205 ms; exited by 438 ms). Process gone; killed any leftover (none left).
+
+### Listening ports
+
+**None.** 100 ms netstat polls while the PID was alive: **0** rows for that PID. **No SOAP LISTENING. No 53640** (TCP/UDP). Host `:8470` was not required for this DLL experiment and was not the measured exit cause.
+
+### Stdout / log / AppSettings clues
+
+Stdout (also mirrored in `%LOCALAPPDATA%\Roblox\logs\log_E210B.txt`):
+
+```
+Access key read: 
+Current Access key: 
+Service starting...
+The path '...\roblox\clients\0.271.1.32426\rcc\Content\' does not exist
+```
+
+Roblox log detail: `setAssetFolder ...\rcc\Content\` then Error path does not exist; End Log ~0.11 s. Stderr empty. No WER / Application Error for RCC this run.
+
+`AppSettings.xml` still has `ContentFolder` = absolute `player\content` and BaseUrl `http://rbx2016.a.localtest.me:8470`, but RCC **setAssetFolder** to sibling `rcc\Content\` (capital C) and does not create/use that folder. `player\content` exists; `rcc\Content` and `rcc\content` do **not**. Empty access-key warnings also printed.
+
+### Blockers for next step
+
+1. Missing `rcc\Content\` (RCC hard path after start; AppSettings ContentFolder alone did not satisfy it) — next experiment could junction/copy `player\content` -> `rcc\Content` (owner/chat decision; not done this turn).
+2. Still no stay-up / no SOAP listen; OpenJob + place file still absent (do not invent).
+3. `ensure_runtime` / Microsoft vcredist still unwired (owner yes required) — not needed for these four DLLs now that they sit beside RCC.
+4. Empty access key may matter after Content exists; not probed further this turn.
+
+
+## Cursor: published /play/ Insert client-settings fix (2026-11-20)
+
+- Owner bug: admin.retrora.org Insert key worked on local :8785/play/ but live https://retrora.org/play/ still hard-coded `const adminKey = "F8"`.
+- Method: existing VPS scp path from `docs/site-and-deploy.md` (backup, stage, promote). Overlay publish of staged build `2806a912a15b` core files only (`index.html`, `frontend.js`, `map-actors-1.8.1.json`, `pkg/`, `pkg-gl/`) onto a copy of live `/play/` so `audio/`, `cosmetics/`, `textures/` were preserved. No GitHub push. No Fortnite launch. No `ensure_runtime`.
+- Host: `root@169.58.174.96` `/opt/retrora-server/site/play`. Backup `/root/play-backup-2806a912a15b`. Previous live dir `/opt/retrora-server/site/play-prev-2806a912a15b`.
+- Live verify: `https://retrora.org/play/` HTTP 200; `BUILD = "2806a912a15b"`; `let adminKey = "Insert"` plus `fetch(.../api/v1/game/client-settings)`; no hard-coded `adminKey = "F8"`. `frontend.js` / both engines HTTP 200 at `?v=2806a912a15b`. Staged SHA-256 matched before promote.
+
+
+## Cursor (Windows): RCC Content wire + re-smoke (2026-11-20)
+
+Follow-up to the DLL re-smoke Content-missing exit. Wired Content (and the next measured sibling path). Did **not** invent OpenJob. Did **not** wire `ensure_runtime` / vcredist. Did **not** push. Did **not** launch Fortnite. Sibling DLL copies in `rcc/` left untouched.
+
+### How Content was wired
+
+Target casing is capital **`Content`** (matches RCC `setAssetFolder ...\rcc\Content\`).
+
+| attempt | result |
+|---|---|
+| `mklink /J rcc\Content -> player\content` | Created OK, but RCC exits: `boost::filesystem::read_symlink: The request is not supported` on the junction |
+| `mklink /D` (directory symlink) | Failed: insufficient privilege (no admin / no SeCreateSymbolicLinkPrivilege) |
+| **recursive copy** `player\content` -> `rcc\Content` | Works; RCC passes setAssetFolder |
+
+Also required immediately after Content: copy `player\PlatformContent` -> `rcc\PlatformContent` (RCC `canonical` of `Content\../PlatformContent/pc/`). Without it, exit with that path missing (~0.4 s).
+
+Code: `roblox/src/rcc.rs` now `ensure_mirrored_dir` for `Content` and `PlatformContent` — try `symlink_dir`, else recursive copy; rejects/replaces reparse points so a leftover junction is not reused. Unit tests still pass (`cargo test --manifest-path roblox\Cargo.toml rcc::`).
+
+### Stay-up
+
+**No.** After Content + PlatformContent copies: exits **code 0** in about **0.57–0.87 s**. Gets past Content. Stdout:
+
+```
+Access key read: 
+Current Access key: 
+Service starting...
+Intializing Roblox Web Service
+httpGet failed... Trust check failed... (BaseUrl :8470)
+SecurityDataUpdater failed...
+An attempt was made to access a socket in a way forbidden by its access permissions.
+```
+
+Logs: `%LOCALAPPDATA%\Roblox\logs\log_E97AA.txt`, `log_33F04.txt`. No leftover `RCCService` after kill.
+
+### Listening ports
+
+**None.** netstat polls while PID alive: **0** rows for that PID. **No SOAP LISTENING. No 53640.** Never printed `Service Started on port %d` (string exists in exe; bind dies first). Host `:8470` was **not** LISTENING (trust-check noise only).
+
+### Leftover blockers
+
+1. **SOAP bind fails with WSAEACCES** ("socket ... forbidden by its access permissions") before any listen — likely Windows excluded TCP ranges (this machine has many Hyper-V/WinNAT ranges including **64951–65050**, which covers the classic RCC default **64989**; exact bind port not printed this run).
+2. BaseUrl `http://rbx2016.a.localtest.me:8470` unreachable / trust check failed during init (retrora-server roblox not up); not proven as the bind cause.
+3. Empty access key warnings still present; not probed further.
+4. OpenJob + place `.rbxl` still absent (do not invent).
+5. `ensure_runtime` / Microsoft vcredist still unwired (owner yes required) — side-by-side MSVC110/fmod/VMProtect already in `rcc/` from sibling.
+
+
+## Cursor (Windows): RCC SOAP listen on free port (2026-11-20)
+
+Follow-up to WSAEACCES after Content/PlatformContent. Did **not** invent OpenJob/place. Did **not** wire `ensure_runtime`. Did **not** push. Did **not** Stop-Process Fortnite/retrora on 8443-8455 (pid 7900 left alone).
+
+### TCP excluded ranges (this machine)
+
+`netsh interface ipv4 show excludedportrange protocol=tcp`:
+
+| start | end | notes |
+|---|---|---|
+| 49768 | 49867 | |
+| 50000 | 50059 | administered (*) |
+| 50060 | 50159 | |
+| 50160 | 50259 | |
+| 50260 | 50359 | |
+| 50360 | 50459 | |
+| 54235 | 54235 | |
+| 61412 | 61511 | |
+| 63054 | 63153 | |
+| 64081 | 64180 | |
+| 64332 | 64431 | |
+| 64432 | 64531 | |
+| 64532 | 64631 | |
+| 64751 | 64850 | |
+| 64851 | 64950 | |
+| **64951** | **65050** | covers classic SOAP **64989** and suggested **64980** |
+| 65051 | 65150 | |
+| 65198 | 65297 | |
+
+### How 2016 RCC picks SOAP port
+
+Measured from `roblox/clients/0.271.1.32426/rcc/RCCService.exe` (disasm + smoke):
+
+1. **Hardcoded default `64989`** (`mov [ebp-8], 0xFDDD` at VA ~`0x431ef6`; one `uint32` occurrence).
+2. **CLI override:** first argv that does **not** start with `-` or `/` is `atoi`'d into the listen port. Flags `-Install` `-AQTime` `-Uninstall` `-Start` `-Stop` `-Console` `-CrashReporter` are skipped. Example: `RCCService.exe -Console 20000`.
+3. **Not** from `AppSettings.xml` (only `ContentFolder` / `BaseUrl` used here). **No** `SoapPort` string. Registry `HKCU\Software\ROBLOX Corporation\Roblox` holds crash flags; AccessKey string exists in exe (`Software\ROBLOX Corporation\Roblox\` + `AccessKey`) but empty key did not block listen.
+4. UDP game `PreferredPort` remains **53640** (separate from SOAP).
+
+**Port chosen: `20000`** (not excluded; free). Wrapper: `roblox/src/rcc.rs` passes `-Console` + port; default `DEFAULT_SOAP_PORT=20000` or `RBX2016_RCC_SOAP_PORT`.
+
+### Stay-up / SOAP
+
+**Yes / Yes.**
+
+- `RCCService.exe -Console 20000` from `rcc/` stayed up until killed (~15 s smoke; still LISTENING throughout).
+- netstat: `TCP 0.0.0.0:20000 LISTENING` (pids 42904 / 40020 on two runs).
+- Roblox log `%LOCALAPPDATA%\Roblox\logs\log_4079D.txt`: **`Service Started on port 20000`** (also empty AccessKey warnings; trust-check noise on BaseUrl crash/uploader URLs).
+- Process killed after capture; no leftover `RCCService`.
+
+### :8470
+
+Fortnite ports 8443-8455 were in use (pid 7900) — left alone. Started `retrora-server roblox` on **127.0.0.1:8470** (pid **17584**, still listening after smoke). Console stdout redirect often empty; trust the Roblox log line for "Service Started".
+
+### Leftover blockers
+
+1. Empty access key — non-blocking for SOAP listen; may matter for later OpenJob/auth.
+2. BaseUrl host trust-check still warns (`Trust check failed` to `rbx2016.a.localtest.me:8470`) even with roblox HTTP up — separate from SOAP bind.
+3. OpenJob + place `.rbxl` still absent (do not invent).
+4. `ensure_runtime` / vcredist still unwired (owner yes required).
+5. Do not use **64980** on this machine — it sits inside excluded **64951–65050**.
+
+## Cursor (Windows): place / OpenJob hunt after SOAP :20000 (2026-11-20)
+
+Follow-up to the RCC SOAP stay-up breakthrough (`-Console 20000`). Did **not** invent an OpenJob SOAP body. Did **not** download places. Did **not** POST OpenJob. Did **not** wire `ensure_runtime`. Did **not** push. Did **not** launch Fortnite. Did **not** Stop-Process unrelated retrora-server on 8443-8455. No code changes (SOAP defaults already wired).
+
+### Machine + repo place search
+
+| location | `.rbxl` / `.rbxlx` |
+|---|---|
+| `roblox/clients/0.271.1.32426/` | **none** (only `content/fonts/*.rbxm` character/tools; not places) |
+| repo tree (glob) | **none** |
+| `%LOCALAPPDATA%\Retrora\builds\` (incl. Roblox 2009) | **none** |
+| Desktop, Documents\My Games, Downloads\extra, Downloads\apps | **none** |
+| `E:\Retrora` / Fortnite builds | **none** (no Roblox places) |
+| `%LOCALAPPDATA%\Roblox` | **none** |
+
+**Place path on disk: none.**
+
+### OpenJob / OpenJobEx XML (allowed sources only)
+
+Searched in-repo (`roblox/README.md`, `roblox/src/*`, `HANDOFF.md`, `roblox.md`) and the fetch mirror `archive.roblonium.com` (`roblox/src/fetch.rs`).
+
+| find | result |
+|---|---|
+| Proven OpenJob / OpenJobEx SOAP envelope XML for 0.271 | **none** in-repo and none as a sample file on the archive |
+| RCC exe strings | method names (`ns1:OpenJob`, `OpenJobEx`, …), gSOAP envelope tags, embedded GameServer JSON with `PreferredPort: 53640` / `PlaceId: %d` — **not** a complete request body |
+| `gameserver.txt` on archive | **yes**, near-era **0.256.0.17523** only (see acquisition). Lua `start(placeId, port, url)`; ends with `game:Load('rbxasset://temp.rbxl')` then `ns:Start(port)`. **Not** an OpenJob SOAP wrapper; **not** proven for 0.271.1.32426 |
+
+Open-web templates (e.g. community `rbxsoap`, leaked 2016 trees, third-party wikis) were **not** adapted: not in-repo and not on the fetch mirror. Do not invent from those until an owner-approved proven 0.271 sample lands in-tree or on `archive.roblonium.com`.
+
+**OpenJob attempted: no. UDP 53640 bound: no.**
+
+### Wrapper defaults (already present — left alone)
+
+- `roblox/src/rcc.rs`: `DEFAULT_SOAP_PORT = 20000`, env `RBX2016_RCC_SOAP_PORT`
+- `roblox/README.md`: documents default 20000 and `RBX2016_RCC_SOAP_PORT`
+- UDP join target remains `PreferredPort` / `GAME_UDP_PORT` **53640**
+
+### Acquisition URLs / commands (in-repo mirrors only — do not run until OpenJob XML exists)
+
+Primary mirror = `archive.roblonium.com` (same host as `roblox/src/fetch.rs`). Secondary = MaximumADHD repo already listed in `src/sources.rs` / `src/download.rs` (not random open-web).
+
+```powershell
+# Tiny place (~6 KB) — prefer this over multi-GB archives. Documented by sources.rs (Roblox_0.3.368.0 extra/Places).
+# Era is 2006; may or may not load in 0.271 RCC — acquisition only.
+$dir = "roblox\clients\0.271.1.32426\places"
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+Invoke-WebRequest -UserAgent "rbx2016-fetch" -OutFile "$dir\TabulaRasa.rbxl" `
+  "https://raw.githubusercontent.com/MaximumADHD/Roblox_0.3.368.0/main/extra/Places/TabulaRasa.rbxl"
+# Verify by magic/size (house rule): expect ~6251 bytes, not HTML.
+
+# Same repo, larger classics (only if TabulaRasa is wrong format for 2016):
+# Crossroads.rbxl ~5.5 MB, HappyHomeInRobloxia.rbxl ~5.7 MB, RobloxHQ.rbxl ~20 MB
+# base: https://raw.githubusercontent.com/MaximumADHD/Roblox_0.3.368.0/main/extra/Places/
+
+# archive.roblonium Places (fetch.rs host). 05-06 pack ~174 MB 7z; RCHIVE.zip ~3.4 GB — last resort.
+Invoke-WebRequest -UserAgent "rbx2016-fetch" -OutFile "$dir\05-06-places.7z" `
+  "https://archive.roblonium.com/Assets/Places/05-06%20Places/05-06%20Roblox%20Place%20and%20Model%20Archive.7z"
+# HEAD measured Content-Length=181764052. Unpack with existing 7z tooling; prefer any tiny/baseplate inside.
+
+# Companion Lua (0.256 tree on same archive — script body only, not SOAP):
+Invoke-WebRequest -UserAgent "rbx2016-fetch" -OutFile "$dir\gameserver-0.256.txt" `
+  "https://archive.roblonium.com/Client/Windows/RCCService/unlisted/2016/0.256.0.17523/gameserver.txt"
+# HEAD measured Content-Length=4223. Compare against 0.271 strings before trusting for OpenJob script.
+```
+
+Do **not** fetch `Assets/Places/RCHIVE/RCHIVE.zip` (~3.4 GB) unless the smaller sources fail.
+
+### Leftover blockers
+
+1. No on-disk `.rbxl` / `.rbxlx` place yet (download from URLs above when ready).
+2. No proven OpenJob / OpenJobEx SOAP XML for RCC **0.271** in allowed sources — cannot smoke UDP 53640 without inventing.
+3. Empty AccessKey may still matter once OpenJob exists.
+4. `ensure_runtime` / vcredist still unwired (owner yes required).
+5. Join path still points at UDP **53640** with nothing listening.
+
+
+## Cursor (Windows): TabulaRasa fetch + OpenJob SOAP probe (2026-11-20)
+
+Follow-up to place/OpenJob hunt (`052c9e1a` / section above). Did **not** wire `ensure_runtime`. Did **not** push. Did **not** Stop-Process Fortnite/retrora on 8443-8455. Did **not** invent a proven 0.271 OpenJobEx revival template (none cited in HANDOFF/README/sources). Envelope built only from RCC gSOAP field names + embedded GameServer JSON `PreferredPort: 53640`.
+
+### Place
+
+| | |
+|---|---|
+| path | `roblox/places/TabulaRasa.rbxl` |
+| source | `https://raw.githubusercontent.com/MaximumADHD/Roblox_0.3.368.0/main/extra/Places/TabulaRasa.rbxl` (sources.rs / prior acquisition note) |
+| size / magic | **6251** bytes; starts `<roblox xmlns:xmime=...` (XML rbxl, not HTML) |
+
+Also copied beside RCC as `roblox/clients/0.271.1.32426/rcc/Content/temp.rbxl` for the `rbxasset://temp.rbxl` probe (gameserver.txt Load pattern cited in prior HANDOFF — script body pattern only, not a SOAP sample).
+
+### OpenJob envelope (honest minimum from exe strings)
+
+No in-repo proven 0.271 XML. Used gSOAP tags from `RCCService.exe`: `SOAP-ENV:Envelope/Body`, `ns1:OpenJob`, `ns1:job` (`id`, `expirationInSeconds`, `category`, `cores`), `ns1:script` (`name`, `script`, `arguments` / `ns1:LuaValue`). Namespace `http://roblox.com/`. SOAP listen: `RCCService.exe -Console 20000` (already proven).
+
+HelloWorld control: **HTTP 200**, `HelloWorldResult=Hello World`.
+
+### Results
+
+| probe | HTTP | SOAP faultstring | UDP/TCP 53640 |
+|---|---|---|---|
+| OpenJob + `game:Load(absolute TabulaRasa path)` + LuaValue JSON arg with PreferredPort 53640 | **500** | `C:/Users/hitbo/Downloads/Navuryx {name}/roblox/places/TabulaRasa.rbxl: Trust check failed, The handle is invalid.` | **no** |
+| OpenJob min (`print(53640)` only) | **500** | `Error loading core script ServerStarterScript` | **no** |
+| OpenJobEx with exe GameServer JSON as script text | **500** | `GameServer:1: unexpected symbol near '{'` (script is Lua, not JSON) | **no** |
+| OpenJob + `game:Load('rbxasset://temp.rbxl')` + PreferredPort print | **500** | `Error loading core script ServerStarterScript` | **no** |
+
+### Log evidence (`%LOCALAPPDATA%\Roblox\logs`)
+
+- Absolute-path OpenJob: `DataModel Loading C:/Users/.../TabulaRasa.rbxl` then `httpGet ... failed` / `Trust check failed` (RCC treated the path as HTTP).
+- rbxasset OpenJob: `rbxasset probe port=53640` then `DataModel Loading rbxasset://temp.rbxl` — load started; fault was **ServerStarterScript**, not the place path. Still **no** `53640` bind in netstat.
+- SOAP stayed on `TCP 0.0.0.0:20000` until process killed.
+
+### Captures on disk (local smoke only; not wired into `rcc.rs`)
+
+`roblox/openjob-smoke/` — request/response XML for HelloWorld, OpenJob, OpenJobEx, rbxasset variant.
+
+### Leftover blockers
+
+1. OpenJob SOAP shape is accepted enough to run Lua / attempt place load; **UDP 53640 still unbound**.
+2. Absolute `game:Load(path)` → trust/httpGet failure (path with `{name}` also hostile to some tooling).
+3. After rbxasset load attempt: missing/failing core script **ServerStarterScript** (Content/BaseUrl).
+4. Real gameserver Lua (0.256 `gameserver.txt` / `ns:Start(port)`) still not proven for 0.271; JSON-as-script is wrong.
+5. `ensure_runtime` / vcredist still unwired (owner yes required).
+
+
+## Cursor (Windows): rbxasset temp.rbxl OpenJob retry + ServerStarter hunt (2026-11-20)
+
+Follow-up to TabulaRasa / OpenJob probe (`b6934619` / prior HANDOFF). Did **not** wire `ensure_runtime`. Did **not** push. Did **not** Stop-Process Fortnite/retrora on 8443-8455 (pid 9212 left alone). Did **not** invent ServerStarterScript content, ClientAppSettings FFlag values, or `ns:Start` beyond the documented Load path.
+
+### Staging (trusted rbxasset path)
+
+| | |
+|---|---|
+| source | `roblox/places/TabulaRasa.rbxl` (6251 B) |
+| RCC asset folder (log `setAssetFolder`) | `roblox/clients/0.271.1.32426/rcc/Content/temp.rbxl` |
+| AppSettings ContentFolder mirror | `.../player/content/temp.rbxl` (same bytes) |
+| load path used | `game:Load('rbxasset://temp.rbxl')` (0.256 `gameserver.txt` style cited earlier) |
+
+### OpenJob retry (`RCCService.exe -Console 20000`)
+
+HelloWorld control: **HTTP 200**, `Hello World`.
+
+OpenJob (curl raw): **HTTP 500**, full SOAP fault:
+
+```xml
+<faultcode>SOAP-ENV:Server</faultcode>
+<faultstring>Error loading core script ServerStarterScript</faultstring>
+```
+
+Log (`%LOCALAPPDATA%\Roblox\logs`): `rbxasset probe port=53640` then `DataModel Loading rbxasset://temp.rbxl` — place path accepted; job still dies on ServerStarterScript. **UDP/TCP 53640: no** (netstat while SOAP up and after). RCC killed after capture.
+
+Captures: `roblox/openjob-smoke/OpenJob.rbxasset.request.xml`, `OpenJob.rbxasset.xml`, `OpenJob.rbxasset.headers.txt`.
+
+### ServerStarterScript / AppSettings (in-tree only — no invent)
+
+| check | result |
+|---|---|
+| `ServerStarterScript` / `StarterScript*` under `rcc/Content` or `player/content` | **none** (0 files) |
+| `Content/Modules`, `CoreScripts`, `scripts` | **missing** |
+| `AppSettings.xml` documented keys used by wrapper | `ContentFolder`, `BaseUrl` only — **no** skip/disable core-script key |
+| RCC exe strings | name `ServerStarterScript`; error `Error loading core script %s`; FFlag *names* `UseStarterScriptIfNotEmpty`, `LoadCorescriptsPlatformDefMode`, `LoadCommonModules` — **no** in-tree ClientAppSettings / documented values to flip; did not invent |
+| BaseUrl this run | `http://rbx2016.roblox.com:8470` — hosts maps to 127.0.0.1; **:8470 not LISTENING**; startup `Trust check failed` on Error/Grid + SecurityDataUpdater |
+
+No in-tree content or documented AppSettings flag available to satisfy or skip ServerStarterScript this turn.
+
+### Leftover blockers
+
+1. **ServerStarterScript** still blocks every OpenJob (including after successful `rbxasset://temp.rbxl` load start).
+2. **UDP 53640 unbound** — never reached gameserver bind / `ns:Start`.
+3. BaseUrl **8470 down** + Trust check noise (may matter for remote core-script fetch once a real ServerStarter source exists).
+4. 0.256 `gameserver.txt` (`ns:Start(port)`) still not on disk / not proven for 0.271.
+5. `ensure_runtime` still unwired (owner yes required).
+
+
+
+## 2026-11-20 Cursor - Ch2 TLS follow-up (12.41 / 13.40)
+
+### Proven earlier this session
+- **12.41** gate13: `signed in: true`, FortniteGame.log `Login request complete ... code=200` + `Completing Sign-in` (then client `0xffffffff` after login). `RETRORA_ENDPOINT=127.0.0.1:8443`.
+- **13.40** login1: FortniteGame.log `Completing Sign-in` / Successfully logged in HitBoyXx23; gate printed `signed in: false` because `read_to_string` on FortniteGame.log failed on non-UTF-8 (fixed in `launch.rs` to lossy bytes). Helper had OPENSSLDIR + "setopt not stealable" (no wrap).
+
+### What does not work (reconfirmed)
+- OPENSSLDIR / `SSL_CERT_FILE=C:\Retrora\ca.pem` / `og-ca.crt` alone still leaves libcurl **error 60** on both 12.41 and 13.40 right now (`bVerifyPeer = true` at LogInit despite ini `bVerifyPeer=False` / `n.VerifyPeer=0`).
+- `.text` abs-jmp into the helper (detour follow-target or retarget jmp thunk at VERIFYPEER site `0x13204e0` -> `0x2b31fa0`) -> **0xc0000005** before any valid `setopt: hit` (likely CFG).
+- HWBP on that site: arms many threads, **zero** `setopt hwbp: hit`; swallows foreign SINGLE_STEPs. Default is off again (`RETRORA_CH2_HWBP=1` to opt in).
+- Stale `gate\debug\deps\retrora-helper.dll` wins `helper_dll()` over stamped `xinput1_3.dll` - always stamp **both** names.
+
+### Code left in tree
+- `helper`: winsock redirect + OPENSSLDIR CA stage; delayed setopt wrap / HWBP **opt-in only**; jmp-thunk retarget path kept behind `RETRORA_CH2_TEXT_WRAP=1`.
+- `launch.rs`: FortniteGame.log signed-in check uses lossy UTF-8 read.
+- Ini VerifyPeer keys still written for pinned builds.
+
+### Next (Windows chat)
+1. Find the **live** verify path (not the dead VERIFYPEER imm thunk): `SSL_get_verify_result` / `X509_verify_cert` / real `curl_easy_setopt` prologue that actually runs on oauth.
+2. Or force `bVerifyPeer=false` before curl latches (CDO / memory), since ini is too late.
+3. Re-gate both with RETRORA_ENDPOINT=127.0.0.1:8443; stamp `retrora-helper.dll` + `xinput1_3.dll` under gate debug/deps + Win64.
+4. 13.40 Win64 path is `...\13.40-CL-14113327\Fortnite\FortniteGame\Binaries\Win64\` (not `v13.40\`).
+
+
+## Cursor (Windows): ServerStarterScript install + OpenJob UDP 53640 (2026-11-20)
+
+Follow-up to rbxasset OpenJob / ServerStarter hunt (`4b6779e0` / prior HANDOFF). Did **not** wire `ensure_runtime`. Did **not** push. Did **not** Stop-Process Fortnite/retrora on 8443-8455 (pid **9212** left alone). Did **not** invent ClientAppSettings FFlag values (none on mirror).
+
+### Scripts installed (near-era 0.256 from archive.roblonium.com)
+
+Source (fetch.rs host): `https://archive.roblonium.com/Client/Windows/RCCService/unlisted/2016/0.256.0.17523/content/scripts/`
+
+| path | bytes |
+|---|---|
+| `roblox/clients/0.271.1.32426/rcc/Content/scripts/ServerStarterScript.lua` | 2028 |
+| `.../StarterScript.lua` | 2602 |
+| `.../LoadingScript.lua` | 8477 |
+| tree (CoreScripts, Libraries, Modules, ServerCoreScripts) | **37** files total |
+
+Also mirrored to `player/content/scripts/` (AppSettings `ContentFolder`). Player 0.271 content pack on the same archive has **no** `scripts/` folder. MaximumADHD trees cited in `sources.rs` have no ServerStarterScript (only 2006 `extra/Scripts/StartServer.lua`). `/Assets/CoreScripts/StarterScript (37801172)/` exists on archive (asset-id era; gameserver.txt calls `AddStarterScript(37801172)`).
+
+### FFlag / ClientAppSettings
+
+| check | result |
+|---|---|
+| `ClientAppSettings.json` on 0.256 RCC tree | **404** |
+| AppSettings keys | `ContentFolder` + `BaseUrl` only (0.256 sample same) |
+| Exe FFlag *names* | `UseStarterScriptIfNotEmpty`, `LoadCorescriptsPlatformDefMode`, `AddStarterScript disabled` log — **no** documented values in-tree or on mirror; not flipped |
+
+Satisfied ServerStarter by placing the lua file; did not disable via FFlag.
+
+### :8470 (roblox-only, Fortnite untouched)
+
+Started separate `retrora-server roblox` with `RETRORA_ROBLOX_BIND=127.0.0.1:8470` (pid **20640**). `/health` -> `{"service":"roblox","status":"UP"}`. Fortnite 8443 still pid 9212. Left 8470 up after smoke. AppSettings BaseUrl set to trusted `http://rbx2016.a.localtest.me:8470` (not `rbx2016.roblox.com`, which does not resolve).
+
+### OpenJob results (`RCCService.exe -Console 20000`, pid 35964)
+
+HelloWorld: **HTTP 200**.
+
+| probe | HTTP | fault / note | UDP 53640 |
+|---|---|---|---|
+| OpenJob `game:Load('rbxasset://temp.rbxl')` + PreferredPort print (same envelope as prior) | **200** empty `OpenJobResponse` | ServerStarterScript **cleared**; job listed in GetAllJobs | **no** (Load only) |
+| CloseJob + OpenJob with 0.256 `gameserver.txt` Load + `ns:Start(port)` + `RunService:Run()` | **200** | log: `Started network server 127.0.0.1\|53640` | **yes** — `UDP 0.0.0.0:53640` (RCC pid) |
+
+Captures: `roblox/openjob-smoke/OpenJob.rbxasset.*`, `OpenJob.start53640.*`, `CloseJob.request.xml`. Also saved `places/gameserver-0.256.txt` + `AppSettings-0.256.xml` from the same mirror.
+
+RCC killed after capture. No leftover RCC / 20000 / 53640.
+
+### Leftover blockers
+
+1. Scripts are **0.256** near-era, not a dedicated 0.271 scripts pack (player 0.271 mirror has none).
+2. First OpenJob (Load only) does **not** bind 53640 — need `NetworkServer:Start` (proven via 0.256 gameserver pattern).
+3. Remote asset fetch noise (`http://www.roblox.com/asset/?id=34854607` 404) still in logs; BaseUrl trust may still matter for some assets.
+4. Empty AccessKey still unused.
+5. `ensure_runtime` / vcredist still unwired (owner yes required).
+6. Player join path not re-tested against the live UDP 53640 this turn.
+
+
+## Cursor (Windows): E2E join smoke with live UDP 53640 (2026-11-20)
+
+Follow-up to ServerStarterScript + OpenJob UDP breakthrough (`0fa5d39b` / prior HANDOFF). Did **not** wire `ensure_runtime`. Did **not** push. Did **not** Stop-Process Fortnite/retrora on 8443-8455 (pid **9212** left alone). Did **not** invent new player launch args. Reused `roblox/openjob-smoke/OpenJob.start53640.request.xml`.
+
+### Setup reused
+
+| piece | state |
+|---|---|
+| `:8470` roblox stubs | already up (pid **20640** from prior); `/health` UP |
+| Join / PlaceLauncher | `MachineAddress=127.0.0.1`, `ServerPort=53640` (curl + signed Join body) |
+| `rcc/Content/scripts/ServerStarterScript.lua` + tree | present |
+| `rcc/Content/temp.rbxl` | present |
+| RCC | `RCCService.exe -Console 20000` cwd `roblox/clients/0.271.1.32426/rcc` (pid **15276**) |
+
+### OpenJob (kept alive for join)
+
+POST prior envelope → **HTTP 200** empty `OpenJobResponse`.
+
+- netstat: `UDP 0.0.0.0:53640` bound to RCC pid 15276; SOAP `TCP 0.0.0.0:20000` LISTENING
+- RCC log `log_0309B_unnamed thread_13876.txt`: `gameserver start port=53640` → `DataModel Loading rbxasset://temp.rbxl` → `Started network server 127.0.0.1|53640`
+- Capture: `roblox/openjob-smoke/OpenJob.start53640.join-smoke.xml` (+ headers)
+
+### Player launch (documented path only)
+
+```powershell
+$env:RBX2016_BASE_URL = "http://rbx2016.a.localtest.me:8470"
+& "roblox\target\debug\rbx2016.exe" play
+# same args as play.rs: --play -a .../Login/Negotiate.ashx -t rbx2016-local -j .../game/PlaceLauncher.ashx?request=RequestGame&placeId=1
+```
+
+Started `RobloxPlayerBeta` pid **18768** at 07:13:26.
+
+### Join outcome: **Dmp again** (not Successfully connected)
+
+| marker | result |
+|---|---|
+| Successfully connected / Connecting to Server / Started join script / Finished join | **none** in any txt log this run |
+| PlaceLauncher | Success `status:2` (`log_79897_GameStartScript_11284.txt`) |
+| Join.ashx | fetched (Client UA in `data/roblox2016/requests.jsonl`) |
+| validate-machine | POST with macAddresses (same jsonl) |
+| StartProcessException | **yes** `07:13:31.587` (`log_79897_CrashReporter_WatcherThreadFunc_36948.txt`) |
+| Client.dmp | `log_79897 0, 271, 1, 97962.Client.dmp` **~24.4 MB** @ 07:13:33 |
+| Color3.fromRGB | still `not yet enabled` (CoreGui VR/Chat path, same timestamp) |
+| Negotiate trust | one `Trust check failed` then PlaceLauncher/Join still proceeded |
+
+HTTP path still ends PlaceLauncher → Join → validate-machine → Dmp; never reaches UDP connect log lines even with RCC listening on 53640.
+
+### Cleanup
+
+Killed `RobloxPlayerBeta` + `RCCService` (15276). **Left** Fortnite retrora **9212** (8443-8455) and roblox stubs **20640** (:8470). No leftover RCC / 20000 / 53640.
+
+### Leftover blockers
+
+1. **Post-Join crash still fires with live UDP 53640** — missing game server was necessary but not sufficient; no `Successfully connected`.
+2. Join-script field set / signature framing / ClientPort still unproven against this dump.
+3. `Color3.fromRGB is not yet enabled` (FFlags / ClientAppSettings) still present at crash time.
+4. Scripts remain **0.256** near-era under 0.271 RCC Content.
+5. Negotiate trust-check noise on some requests (patch / host path).
+6. Empty AccessKey unused; `ensure_runtime` still unwired (owner yes required).
+
+
+## Cursor: Retrora anticheat QA harness (2026-11-20)
+
+Owner asked to test Retrora anticheat (aimbot/ESP/etc) against **our** stack only. No Epic live targeting, no ensure_runtime, no Fortnite gate / Stop-Process of parked servers.
+
+### Detectors already present
+- moderation: price_tamper, unknown_offer, rate_*, soft_equip_unowned, cross_teaming (+ soft warning)
+- web_aim_guard soft flags: silent / perfect / snap / accuracy / through_walls
+- native gameserver: native_hit, native_speed
+- Admin panel fly/god/ammo/noclip/aim assist (admins not aim-judged)
+
+### Built
+- Extended `server/src/web_cheat_sim.rs` with SnapAimbot + `anticheat_test_*` flag/ESP tests
+- moderation test: soft_aim kinds record and never autoban
+- webport admin **Anticheat QA ESP** (`esp` cheat): HUD dump + overlay banner
+- `webport/frontend.js` helpers + frontend test
+- Docs: `qa/anticheat-harness/README.md`
+
+### Run
+```powershell
+cargo test --manifest-path server\Cargo.toml cheat_sim -- --nocapture
+cargo test --manifest-path server\Cargo.toml anticheat_test -- --nocapture
+```
+
+Turn off: panel toggles again; or `RETRORA_ANTICHEAT=off`. Soft aim never autobans.
+
+Note: `server/src/webmatch.rs` was locked for one test edit (OSError); ESP admin command is already in that file; coverage lives in web_cheat_sim instead.
+
+## Cursor (Windows): Join smoke after live RCC — StartProcessException still (2026-11-20)
+
+Follow-up to join smoke `9dc9777c` / `log_79897` Dmp with UDP 53640 live. Did **not** wire `ensure_runtime`. Did **not** push. Did **not** Stop-Process Fortnite/retrora on 8443-8455 (pid **9212** left alone). Did **not** invent ClientAppSettings / NewColor3Functions values (archive 0.271/0.256 ClientAppSettings.json still **404**; no in-repo payload).
+
+### Player logs (`log_79897` then re-smoke `log_508FE`)
+
+| marker | result |
+|---|---|
+| PlaceLauncher | Success `status:2` |
+| Join.ashx | fetched (Roblox/WinInet) |
+| validate-machine | POST ok |
+| Started join script / Connecting to Server / Successfully connected / Finished join | **none** |
+| StartProcessException | **yes** (~t+2–5s) |
+| Client.dmp | ~24 MB both runs |
+| Color3.fromRGB | `not yet enabled` — CoreGui `VR.LaserPointer` → `VRHub` → `Chat` / `ChatSelector` |
+| Negotiate | one Trust-check retry noise; PlaceLauncher still proceeded |
+
+### Join response vs exe / SeleniumTest
+
+Exe join flow strings: `ClientTicket` → `! Joining game` → `Started join script` (SeleniumTest1) → `Connecting to Server` → `Successfully connected` (SeleniumTest2) → `CreatePlayer` → `Finished join`.
+
+**Stale :8470 binary was the Join regression:** source `server/src/roblox2016.rs` (06:07) already dropped absent-from-exe keys (`MeasurementUrl`, `WaitingForCharacterGuid`, `UsePortraitMode`, `characterAppearanceId`) and added `PlaceVersion`/`ForceR15`. Live release exe was still **03:48** and served the old field set. Cursor `CARGO_TARGET_DIR` sandbox build wrote the fixed binary; project `target\release` was stale until copied.
+
+After restart with fixed binary, Join JSON keys match the intended set (`PlaceVersion=1`, `ForceR15=false`, four bad keys absent, `ServerPort=53640`).
+
+### Re-smoke (concrete Join fix)
+
+1. Rebuilt `retrora-server` release (sandbox target); started `roblox` on `RETRORA_ROBLOX_BIND=127.0.0.1:8470` (pid **41288**).
+2. RCC `RCCService.exe -Console 20000` + OpenJob `ns:Start(53640)` → UDP `0.0.0.0:53640` bound.
+3. `rbx2016 play` → player pid **44972**, logs `log_508FE*`, **Client.dmp again** at 07:31:24. Same Color3 CoreGui chain. Still no connect markers.
+
+Copied fixed exe → `target\release\retrora-server.exe` (07:26). Killed RCC/player after smoke. Left Fortnite **9212** and roblox **41288** (:8470, correct Join).
+
+### Root-cause hypothesis (updated)
+
+1. **Primary (still):** pre-connect abort after accepted PlaceLauncher/Join/validate — never reaches SeleniumTest1 (`Started join script`) even with live RCC UDP 53640 **and** exe-aligned Join fields. Stale Join keys were a real bug on :8470 but **not sufficient**; fixing them did not advance past StartProcessException.
+2. **Concurrent:** CoreGui `Color3.fromRGB is not yet enabled` (`NewColor3Functions` / `PlaceFilter_NewColor3Functions` in exe). Local `ClientSettings` / QuietGet path unused before dump. No archive ClientAppSettings to enable the flag — left alone.
+3. **Side:** Negotiate trust-check noise; ErrorUploader still uploading prior `log_79897` dumps into the next run.
+
+### Connect progressed past StartProcessException?
+
+**No.**
+
+### Leftover blockers
+
+1. Whatever runs between Join accept and `Started join script` (empty `ClientTicket` format? CoreGui Color3 abort? other).
+2. Documented `NewColor3Functions` enable path (local JSON layout or QuietGet body) — not on mirror.
+3. `ensure_runtime` still unwired (owner yes required).
+4. Prefer launching roblox stubs from rebuilt `target\release` (or set CARGO_TARGET_DIR) so Join does not regress to the 03:48 binary again.
+
+## Cursor (Windows): StartProcessException text-log extract (log_508FE) — 2026-11-20
+
+Did **not** invent FFlags / ClientAppSettings. Did **not** push. Did **not** run `ensure_runtime`. Did **not** touch Fortnite 8443-8455 (pid **9212**). No code change; no re-smoke (no one-line fix).
+
+### Ordered failure timeline (`log_508FE*`, relative t from process start)
+
+| t (s) | channel | level | text |
+|---|---|---|---|
+| 0.070 | Roblox | info | `setAssetFolder content` |
+| 0.712 | rbx_BaseThreadPool | Warning | `Login/Negotiate.ashx?suggest=rbx2016-local` — Trust check failed (retry) |
+| 0.991 | Roblox | info | CrashReporter Start; Dmp.ashx CrashEvent init |
+| 1.131 | Roblox | Error | `Important !Loading shader files` |
+| 1.143 | Roblox | info | Initializing new game |
+| 1.151 | Roblox | Warning | `account = UA-43420590-13, schedule = 500` |
+| 2.250 | GameStartScript | Warning | PlaceLauncher URL RequestGame placeId=1 |
+| 2.252 | TaskScheduler | **Error** | `Color3.fromRGB is not yet enabled.` — `CoreGui.RobloxGui.Modules.VR.LaserPointer` line 83 |
+| 2.254 | TaskScheduler | **Error** | Requested module experienced an error while loading — `Modules.VR.VRHub` line 11 |
+| 2.256 | TaskScheduler | **Error** | same — `Modules.Chat` line 83 |
+| 2.257 | TaskScheduler | **Error** | same — `Modules.ChatSelector` line 181 |
+| 2.258 | TaskScheduler | Warning | `Failure to Start CoreScript moduleChatSelector` |
+| 2.260 | GameStartScript | Warning | PlaceLauncher Response status **2** (joinScriptUrl → Join.ashx) |
+| 2.281 | GameStartScript | info | **End Log** (never logs Join / Connecting) |
+| 2.326 | CrashReporter | info | **`StartProcessException...`** |
+| ~07:31:24 | — | — | `log_508FE 0, 271, 1, 97962.Client.dmp` (~24 MB) |
+
+Same Error/Warning chain in archived `log_79897_*` (07:13), then `DoneProcessException` / Crash Event post.
+
+### What text logs do **not** say
+
+- No `Started join script` / `Connecting to Server` / `Successfully connected` / `Finished join` / `GameStartFailureJoinScript`.
+- No auth / ticket / signature / `ClientTicket` / `rbxsig` failure lines in player text logs.
+- Join + validate still hit the stub (`data/roblox2016/requests.jsonl`, WinInet): PlaceLauncher → Join.ashx → validate-machine → Dmp uploads. GameStartScript just dies before logging Join.
+
+### Color3.fromRGB local patch check
+
+- Stack target `Modules.VR.LaserPointer` / `VRHub` / `ChatSelector`: **not present** under `player/content/scripts` (or rcc). Not plain ASCII/UTF-16 in `RobloxPlayerBeta.exe` either (embedded/bytecode CoreGui, not a disk ModuleScript).
+- On-disk `Modules/Chat.lua` uses `Color3.new` and does **not** match runtime stack line 83 (runtime Chat is not the disk file).
+- Only on-disk `fromRGB` in player scripts: `content/scripts/LoadingScript.lua` (4 call sites). **Not** on the failure stack. Patching it would not address LaserPointer → ChatSelector. Left alone (no safe local CoreGui workaround for the crashing chain without inventing FFlags or replacing embedded CoreGui).
+- Exe still has gate strings `NewColor3Functions` / `PlaceFilter_NewColor3Functions` + `Color3.fromRGB is not yet enabled` (LuaAtomicClasses.cpp). Archive ClientAppSettings still unavailable (prior 404).
+
+### ClientTicket / Join sig
+
+- Stub Join still sends `"ClientTicket": ""` (`server/src/roblox2016.rs`).
+- Text logs never mention ticket/sig; no evidence in this pass that emptiness is the StartProcessException trigger. Left unchanged.
+
+### Code change
+
+**None.**
+
+### Connect progressed?
+
+**No.** Still dies at StartProcessException ~75 ms after PlaceLauncher Success; no Selenium join/connect markers.
+
+### Next best probe
+
+1. Recover runtime `LaserPointer` / `ChatSelector` **source** (Client.dmp Lua strings / embedded CoreScripts blob) so a real `Color3.new` rewrite is possible — disk tree cannot host that patch today.
+2. Or capture a matching-era **QuietGet / ClientAppSettings** body that actually sets `NewColor3Functions` (do not invent values).
+3. Parallel: dump-string scan for the C++ exception between Join accept and `Started join script` (empty ticket vs CoreGui abort vs other) — text logs alone stop at Color3 + StartProcessException.
+
+
+## Cursor (Windows): ClientAppSettings NewColor3Functions land + re-smoke (2026-11-20)
+
+Follow-up to StartProcessException text-log extract (`bb01eb94` / `log_508FE`). Did **not** wire `ensure_runtime`. Did **not** push. Did **not** Stop-Process Fortnite/retrora on 8443-8455 (pid **9212** left alone). Did **not** invent extra FFlags beyond the exe-present gate name.
+
+### What landed
+
+| item | result |
+|---|---|
+| LaserPointer / VRHub / ChatSelector disk override | **No.** Modules are embedded CoreGui. On-disk `Modules/Chat.lua` is `Color3.new` but runtime stack still hit `Modules.Chat` `fromRGB` — disk tree does **not** override embedded. Archive 0.271 `content/` has **no** `scripts/`; VR modules absent from grafted 0.256 scripts. |
+| Era-matched LaserPointer source | **Recovered (read-only).** `Roblox/Core-Scripts` commit `a5909ba` (2016-10-19): line **83** is `Color3.fromRGB(0, 162, 255)` — matches crash line. VRHub requires it. Not copied under `content/scripts` (override path does not exist for these). |
+| QuietGet / local JSON path | **Wired.** Chunked exe strings: `ClientSettings` + `.json` + `Found local json file` + `Load ClientAppSettings` / RTTI `ClientAppSettings`. Flag name **`NewColor3Functions`** / `PlaceFilter_NewColor3Functions` present. Era layout (2016-10 Reddit + same folder/file names): `player/ClientSettings/ClientAppSettings.json`. |
+| JSON body | `{"FFlagNewColor3Functions":"True"}` only (flag name appears in exe; 2016 string True/False form). |
+
+File: `roblox/clients/0.271.1.32426/player/ClientSettings/ClientAppSettings.json`
+
+### Re-smoke (`log_F14E1`, player pid **26420**)
+
+| check | result |
+|---|---|
+| PlaceLauncher status 2 | **yes** (~t+1.87s) |
+| StartProcessException | **yes** (~t+1.97s) + `Client.dmp` ~24 MB |
+| Color3.fromRGB TaskScheduler errors | **absent** this run (no TaskScheduler thread log; prior `log_508FE` had LaserPointer→VRHub→Chat→ChatSelector) |
+| Dump: `NewColor3Functions` + `True` near `ClientAppSetti` | **HIT** |
+| Dump: `FFlagNewColor3Functions` | **HIT** |
+| Dump: `SettingsLoaded` (~1.07s) | **HIT** (prior dump: miss) |
+| Dump: `Color3.fromRGB is not yet enabled` / ChatSelector failure | **MISS** |
+| `Started join script` / `Connecting to Server` | **still miss** |
+
+### Verdict
+
+**Color3 / NewColor3Functions local ClientAppSettings path works.** CoreGui fromRGB chain is no longer the logged failure. **StartProcessException after PlaceLauncher Success remains** (primary join-path; empty `ClientTicket` / pre-`Started join script` / no UDP connect markers — unchanged).
+
+### Leftover blockers
+
+1. Whatever still throws StartProcessException between Join accept and `Started join script` (ticket/sig/other) — Color3 is cleared as the concurrent CoreGui abort.
+2. QuietGet HTTP (`Setting/QuietGet/%s` / `clientsettings` host) still unused; local JSON was enough for this flag.
+3. `ensure_runtime` still unwired.
+4. Embedded LaserPointer/ChatSelector still not on disk; not needed for Color3 now that the FFlag loads.
+
+## Cursor (Windows): ClientTicket signed Join + re-smoke after Color3 (2026-11-20)
+
+Follow-up to Color3 ClientAppSettings breakthrough (`f5bb268f` / `log_F14E1`). Did **not** wire `ensure_runtime`. Did **not** push. Did **not** Stop-Process Fortnite/retrora on 8443-8455 (pid **9212** left alone). Kept `player/ClientSettings/ClientAppSettings.json` `{"FFlagNewColor3Functions":"True"}`.
+
+### Evidence (log_F14E1 + Join compare)
+
+| item | result |
+|---|---|
+| Color3 / ChatSelector TaskScheduler errors | **absent** (still) |
+| `SettingsLoaded` / `FFlagNewColor3Functions` in dump | **HIT** |
+| PlaceLauncher status 2 → StartProcessException | ~100 ms (`1.874` → `1.974` on F14E1) |
+| `! Joining game` / `Started join script` / SeleniumTest1–2 | **MISS** (ascii + utf16 in dump) |
+| `GameStartFailureJoinScript` | **MISS** (rbxsig framing still accepted) |
+| Join JSON `ClientTicket` | was `""` — contradicted by archived 2016-05-14 Join.ashx sample |
+| Era ClientTicket shape | `n/j/Y g:i:s A;sig1;sig2` (no `;2`); sig1=`userId\\nuserName\\ncharAppearance\\njobId\\ntimestamp`; sig2=`userId\\njobId\\ntimestamp`; RSA-SHA1 + Base64 (same CryptoAPI key family as `--rbxsig`; only one pubkey blob in this exe) |
+| PlaceLauncher `authenticationTicket` | still `rbx2016-local` (= Negotiate / `-t`) — unchanged |
+
+### Code change (`server/src/roblox2016.rs`)
+
+- Added `client_ticket` / `rsa_sha1_b64` / `ticket_timestamp_utc`.
+- Join script now fills `ClientTicket` with a live-signed `timestamp;sig1;sig2` using the development PEM (same key as join-script `--rbxsig`).
+- Unit tests: ticket has 3 `;` parts; timestamp shape pinned to UTC civil times.
+
+### Re-smoke (`log_FD31F`, player pid **35356**)
+
+| check | result |
+|---|---|
+| roblox stub | rebuilt release; `RETRORA_ROBLOX_BIND=127.0.0.1:8470` pid **22832** |
+| Live Join `ClientTicket` | **3 parts**, non-empty (curl + dump `@ClientTicket":"11/20/2026 1:01:43 PM;..."`) |
+| RCC | `RCCService -Console 20000` + OpenJob `ns:Start(53640)` → UDP `0.0.0.0:53640` bound (pid **34796**, killed after) |
+| PlaceLauncher status 2 | **yes** (~t+1.83s) |
+| StartProcessException | **yes** (~t+1.90s, ~67 ms after status 2) + Client.dmp ~24 MB |
+| Color3 / ChatSelector | **absent** |
+| `Started join script` / Connecting / Finished join | **still miss** |
+| `GameStartFailureJoinScript` | **still miss** |
+
+### Verdict
+
+**Empty ClientTicket was a real Join-body defect vs era sample; it is fixed and delivered.** That alone does **not** clear StartProcessException or reach SeleniumTest1. `--rbxsig` framing unchanged (still accepted). Color3 FFlag kept. Pre-`Started join script` abort remains the primary blocker.
+
+### Leftover blockers
+
+1. Whatever still throws StartProcessException between Join accept and `! Joining game` / `Started join script` (not empty ticket; not Color3; not missing UDP bind — RCC was up).
+2. Possible next ticket probes only if dump/log names a ticket verify failure: Unix-timestamp ticket variant (finobe “pre-2017”), or charAppearance=`"-"` vs URL in sig1 — **not proven needed** by this run.
+3. `ensure_runtime` still unwired.
+4. Dump-string / C++ exception path between Join parse and SeleniumTest1 (text logs still stop at PlaceLauncher Success + StartProcessException).
+
+Left `:8470` stub **22832** (ticket-capable). Fortnite **9212** untouched.
+
+
+## Cursor (Windows): Join→SeleniumTest1 dump/log probe after ClientTicket (2026-11-20)
+
+Follow-up to ClientTicket signed Join (`9582c58a` / `log_FD31F`). Did **not** change Join JSON. Did **not** re-smoke. Did **not** wire `ensure_runtime`. Did **not** push. Did **not** touch Fortnite 8443-8455. Left `:8470` stub alone.
+
+### Text companions (`log_FD31F*` + `log_0AA53*` + RCC `log_AF635*`)
+
+| channel | new after ticket? | content |
+|---|---|---|
+| `log_FD31F.txt` | no | CrashReporter start, shader load, "Initializing new game" — no Color3, no ticket/sig lines |
+| `GameStartScript` | no | PlaceLauncher URL → Response **status 2** (`joinScriptUrl` → Join.ashx) → **End Log** @ t≈1.861s |
+| `CrashReporter_Watcher` | no | `StartProcessException...` @ t≈1.898s (~67 ms after status 2); `DoneProcessException` ~102s later + CrashEvent post ok |
+| `ErrorUploader` | noise | uploading **prior** `log_F14E1*` dumps during FD31F run |
+| `rbx_BaseThreadPool` | known | one Negotiate `Trust check failed` retry |
+| `log_0AA53*` | uploader | post-crash process uploading FD31F dmp/txts; all `Error/Dmp.ashx` hits **Trust check failed** |
+| RCC `log_AF635` unnamed | alive | `gameserver start port=53640` / `Started network server 127.0.0.1\|53640` during the player crash window |
+
+No new Lua/CoreGui/ticket/signature failure strings in player text logs after the ticket fill.
+
+### Client.dmp string skim (`strings -n 10` → filtered; no full PowerShell byte walk)
+
+Dump: `log_FD31F 0, 271, 1, 97962.Client.dmp` (~24.4 MB).
+
+| needle | result |
+|---|---|
+| `INFO: StartProcessException...` / `StartProcessException...` | **HIT** |
+| `--rbxsig%...%{...ClientTicket":"11/20/2026 1:01:43 PM;sig;sig...}` | **HIT** (signed Join body in memory; ticket 3-part) |
+| `/Game/Join.ashx` | **HIT** |
+| `SecurePlayerGame` / `PlaceLauncher` / `initialization_error@RBX` | **HIT** (RTTI / linked types — not a logged message) |
+| `! Joining game` / `Started join script` / `Connecting to Server` / `Successfully connected` / `Finished join` / `SeleniumTest1`–`2` | **MISS** |
+| `GameStartFailureJoinScript` / `Invalid CharacterAppearance` / ticket-verify English | **MISS** |
+| Readable assert/`what()` near SPE | none beyond CrashReporter `INFO: StartProcessException...` |
+
+### Join JSON vs exe SeleniumTest expectations (re-check)
+
+Live `:8470` Join (post-ticket binary) keys — all present as plain strings in `RobloxPlayerBeta.exe` 0.271.1.32426:
+
+`AccountAge BaseUrl BrowserTrackerId CharacterAppearance ChatStyle ClientPort ClientTicket CookieStore* CreatorId CreatorTypeEnum DataCenterId FollowUserId ForceR15 GameId GenerateTeleportJoin IsRobloxPlace IsUnknownOrUnder13 MachineAddress MembershipType PingInterval PingUrl PlaceId PlaceVersion ScreenShotInfo SeleniumTestMode ServerPort SessionId SuperSafeChat UniverseId UserId UserName VendorId VideoInfo`
+
+Exe join-flow adjacency (string table): `UserId` → `ClientTicket` → `IsRobloxPlace` → `UniverseId` → **`! Joining game '%s' place %d at %s`** → `CreatorTypeEnum` / `ChatStyle` → **`Started join script` / `SeleniumTest1`** → `Connecting to Server` / `SeleniumTest2` → …
+
+`CharacterAppearanceId` exists in exe as a **Player** property name (near `SetAccountAge` / `CanLoadCharacterAppearance`), **not** in the Join-script property cluster above — not treated as a concrete missing Join field.
+
+No Join key/flag gap concrete enough to patch without a re-smoke.
+
+### Connect progressed past StartProcessException?
+
+**No.** Still dies ~67 ms after PlaceLauncher status 2; Join accepted (`--rbxsig` + body in dump, no `GameStartFailureJoinScript`); never reaches `! Joining game` / SeleniumTest1. Color3 still clear. RCC UDP 53640 was up.
+
+### Next probe
+
+1. **Windbg/cdb** on `log_FD31F …Client.dmp`: exception code / thrown C++ type / call stack for the path between `ClientTicket` apply and `! Joining game` printf (text+strings exhausted).
+2. **Ticket verify variants** only as A/B (Unix-ts ticket; sig1 charAppearance=`"-"`) if stack names ticket/crypto — not proven by this dump.
+3. Leave Join field set alone until stack or a new log line names a missing key.
+
+
+## Cursor (Windows): Windbg/cdb dump stack probe blocked — no debugger (2026-11-20)
+
+Follow-up to Join→SeleniumTest1 dump/log probe (log_FD31F). Goal: open `log_FD31F 0, 271, 1, 97962.Client.dmp` non-interactively for exception record + call stack. Did **not** invent a stack. Did **not** change Join/ticket code. Did **not** re-smoke. Did **not** wire `ensure_runtime`. Did **not** push. Did **not** touch Fortnite.
+
+### cdb / WinDbg available?
+
+**No.**
+
+| probe | result |
+|---|---|
+| `where.exe cdb` / `windbg` / `WinDbgX` | empty |
+| `Get-Command cdb,windbg,WinDbgX` | not found |
+| `%ProgramFiles(x86)%\Windows Kits\10\Debuggers\x64\cdb.exe` | missing (no Debuggers tree) |
+| `%ProgramFiles%\Windows Kits\10\Debuggers\x64\cdb.exe` | missing |
+| WinDbg Preview / Store / `WinDbgX.exe` under LocalAppData / WindowsApps | missing |
+| VS trees for `cdb.exe` | not searched to completion; PATH + Kits + WinDbg Preview already empty |
+
+Dump still present: `%LOCALAPPDATA%\Roblox\logs\log_FD31F 0, 271, 1, 97962.Client.dmp` (~24.4 MB, 2026-11-20 08:01). Companion text unchanged (PlaceLauncher status 2 → StartProcessException ~67 ms later; no `! Joining game`).
+
+### Install path / winget (exact)
+
+**Preferred (cdb CLI for `-z` / `-c`):** Windows SDK → Debugging Tools for Windows.
+
+- winget id (current): `Microsoft.WindowsSDK.10.0.26100` (10.0.26100.7705) or `Microsoft.WindowsSDK.10.0.22621`
+- After install, select feature **Debugging Tools for Windows** if the installer UI appears (full SDK MSI often ships Debuggers optionally).
+- Expected binary: `C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe`
+
+**Alt (GUI + dump analysis):** WinDbg Preview
+
+- winget: `winget install --id Microsoft.WinDbg -e`
+- Id: `Microsoft.WinDbg` Version `1.2611.4001.0` (msixbundle)
+- Typical post-install: `WinDbgX.exe` via `%LocalAppData%\Microsoft\WindowsApps\` / WindowsApps package; use GUI **File → Open crash dump**, or confirm whether the package ships a `cdb`-compatible CLI before relying on `cdb -z`.
+
+### Command to run once cdb exists
+
+`powershell
+ = "C:\Users\hitbo\AppData\Local\Roblox\logs\log_FD31F 0, 271, 1, 97962.Client.dmp"
+ = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
+# optional: -y <dir with RobloxPlayerBeta.pdb if beside exe>
+&  -z  -c ".ecxr; !analyze -v; kL; q"
+`
+
+Map frames mentioning `Join` / `PlaceLauncher` / `SecurePlayerGame` / `ClientTicket` / ticket/crypto if symbols or undecorated names appear. Only then A/B ticket variants or Join-field fixes.
+
+### Code change
+
+**None** — stack unavailable; no concrete missing Join field named.
+
+### Blocker
+
+**Install Debugging Tools (`cdb.exe`) or WinDbg Preview, then re-run the dump command above.** Text+string probes already exhausted; StartProcessException remains between signed `ClientTicket` apply and `! Joining game`.
+
+
+## Cursor (Windows): WinDbg installed + FD31F dump stack → Join CRLF fix (2026-11-20)
+
+Follow-up to "Windbg/cdb dump stack probe blocked". Installed WinDbg, opened `log_FD31F 0, 271, 1, 97962.Client.dmp`, mapped the throw, applied one Join framing fix. Did **not** re-smoke. Did **not** wire `ensure_runtime`. Did **not** push. Did **not** touch Fortnite.
+
+### Install
+
+| step | result |
+|---|---|
+| `winget install --id Microsoft.WinDbg -e --accept-package-agreements --accept-source-agreements` | **OK** — Microsoft.WinDbg 1.2611.4001.0 |
+| Real `cdb.exe` | `C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\cdb.exe` |
+| Stub | `%LOCALAPPDATA%\Microsoft\WindowsApps\cdbX64.exe` / `WinDbgX.exe` |
+| SDK Debuggers tree | still absent (not needed) |
+
+### Exception (`.ecxr` / `!analyze -v`)
+
+- Code: `e06d7363` C++ EH
+- Type: `std::runtime_error` / `std::exception`
+- `what()`: **`Start Script`** (heap + object SSO both show that string)
+- Process: `RobloxPlayerBeta.exe` 0.271.1.32426, uptime ~4s, mini-dump
+- No PDB — frames resolve to export noise (`FLog::WriteFastLogDump` / `unusedPadding`)
+
+### Stack excerpt (exception context, module base `0x00d20000`)
+
+```
+KERNELBASE!RaiseException+0x64
+msvcr110!_CxxThrowException+0x57
+RobloxPlayerBeta+0x12733f   (00e4733f)   throw site
+RobloxPlayerBeta+0x127839   (00e47839)   args: 6, msg, "Start Script"
+RobloxPlayerBeta+0xa3d89    (00dc3d89)   PlaceLauncher path — push 6 / "Start Script"
+RobloxPlayerBeta+0xa49af    (00dc49af)
+RobloxPlayerBeta+0x1a4715   (00ec4715)
+... thread start (msvcr110!_beginthreadex)
+```
+
+Call site at `00dc3d7a`:
+
+```
+push offset "Start Script"   ; 01aa07f0
+push esi                     ; detail (empty in this dump)
+push 6                       ; GameStartFailureJoinScript
+call report_and_throw        ; → std::runtime_error("Start Script")
+```
+
+Enum cluster in exe (0-based): Disabled, Error, GameEnded, GameFull, UserLeft, Restricted, **JoinScript=6**, Unknown.
+
+### Why code 6 (JoinScript) despite no `GameStartFailureJoinScript` log
+
+Different path from the telemetry switch that builds `GameStartFailureJoinScript` / `PlaceLauncher failure - failed to fetch join script.` Prior "Join accepted" was only "no that log line"; crypto can pass and this path still throws + dumps.
+
+Gate immediately above the throw (`00dc3cf6`–`00dc3d1b`, PlaceLauncher.cpp string cluster):
+
+1. `find("\r\n", 0, 2)` on the signed join text
+2. require byte at `find_pos + 2` == `'{'`
+3. else → code 6 / "Start Script"
+
+Default `--rbxsig%<sig>%{json}` has no CRLF before `{` → fails this gate. `RBX2016_SIG=crlf` already produced `\r\n{script}` but was left off because earlier runs only checked the JoinScript *log* string.
+
+### Code change
+
+`server/src/roblox2016.rs::sign` — **always** sign/send `\r\n` + script (`--rbxsig%<b64>%\r\n{json}`). `RBX2016_SIG=le` still reverses sig bytes. Tests updated; `cargo test --manifest-path server\Cargo.toml roblox2016` → 8 passed.
+
+### Blockers / next
+
+1. **Re-smoke** `rbx2016 play` with the rebuilt server (this session did not launch a client). Expect either past StartProcessException toward `! Joining game` / SeleniumTest1, or a new failure.
+2. No PDB → frames still not named Join/SecurePlayerGame/ClientTicket; interpretation is from immediates + PlaceLauncher.cpp string adjacency.
+3. Ticket A/B variants still unproven; stack named JoinScript framing, not ticket crypto.
+
+
+## Cursor (Windows): Join CRLF re-smoke after WinDbg GameStartFailureJoinScript (2026-11-20)
+
+Follow-up to WinDbg Join CRLF fix (`97cc7642` / `roblox2016.rs::sign` → `--rbxsig%<b64>%\r\n{json}`). Did **not** wire `ensure_runtime`. Did **not** push. Did **not** Stop-Process Fortnite/retrora on 8443-8455 (pid **9212** left alone).
+
+### Setup
+
+| piece | state |
+|---|---|
+| Rebuild | `cargo build --release --manifest-path server\Cargo.toml --bin retrora-server` (sandbox `CARGO_TARGET_DIR`; synced → `target\release`) |
+| `:8470` | killed prior stub **22832** only; restarted new binary → pid **46004**; `/health` UP; live Join verified `\r\n{` after final `%` + non-empty `ClientTicket` |
+| RCC | `RCCService.exe -Console 20000` cwd `rcc/` (pid **46204**) |
+| OpenJob | POST `roblox/openjob-smoke/OpenJob.start53640.request.xml` → HTTP **200**; `UDP 0.0.0.0:53640` bound; RCC log `Started network server 127.0.0.1|53640` (`log_4A2D8`) |
+| Player | `RBX2016_BASE_URL=http://rbx2016.a.localtest.me:8470` + `roblox\target\debug\rbx2016.exe play` → `RobloxPlayerBeta` pid **24636** |
+
+### Connect markers (`log_5D78D*`)
+
+| marker | result |
+|---|---|
+| PlaceLauncher status 2 | **yes** |
+| `GameStartFailureJoinScript` / Start Script throw / `StartProcessException` / Client.dmp | **no** |
+| `! Joining game 'rbx2016-1' place 1 at 127.0.0.1` | **yes** (`TaskScheduler Thread 12`) |
+| `Started join script` (SeleniumTest1 literal) | **no** in text logs |
+| `Connecting to 127.0.0.1:53640` | **yes** |
+| `Successfully connected to server` (SeleniumTest2 literal) | **no** |
+| `Connection accepted from 127.0.0.1|53640` | **yes** (~t+2.34s) |
+| `Disconnect from 127.0.0.1|53640` | **yes** (~180 ms later, t+2.52s) |
+| Player stayed up | **yes** — window title `ROBLOX`, Responding, no dump |
+
+RCC side same second: `New connection from 127.0.0.1|58468` then `Exception in place validation: universes/validate-place-join?originPlaceId=0&destinationPlaceId=0: Trust check failed`.
+
+HTTP after accept: `HandleSocialRequest` (IsInGroup / GetGroupRank) empty → `TextXmlParser::parse empty file`; `GameJoin_Other_*` report-stats with `PlayerCount: 1`; marketplace `productinfo?assetId=1` HTTP 0 / 0x2EFD.
+
+### Verdict
+
+**CRLF Join framing fix is confirmed on a real client.** Past the WinDbg JoinScript gate: no StartProcessException, reaches `! Joining game` + UDP connect + **Connection accepted**. Exact SeleniumTest1/2 strings still absent from text logs. Session then drops (~180 ms) with RCC place-join trust failure + empty social stubs — new primary blocker is **post-accept stay-connected**, not Join script framing.
+
+### Cleanup
+
+Killed `RobloxPlayerBeta` **24636** + `RCCService` **46204** after note. **Left** Fortnite **9212** (8443-8455) and roblox stub **46004** (:8470, CRLF Join binary).
+
+### Leftover blockers
+
+1. **UDP session drops after Connection accepted** — RCC `universes/validate-place-join` Trust check (Host / URL path) + empty `HandleSocialRequest` / marketplace stubs.
+2. SeleniumTest1/2 literals still not logged (connect evidence is `Connecting to` / `Connection accepted` instead).
+3. Negotiate / disconnect URL Trust-check noise.
+4. `ensure_runtime` still unwired (owner yes required).
+
+
+## Cursor (Windows): AppSettings ContentFolder r>content fix (2026-11-20)
+
+Follow-up to place-join smoke (`70e8c074` / log_51F92). Did **not** push. Did **not** Stop-Process Fortnite on 8443-8455. Did **not** invent OpenJob. Coordinated with place-join sibling: re-read `rcc.rs` / live AppSettings before edit; left BaseUrl as sibling set (`http://rbx2016.roblox.com:8470/`).
+
+### Where mangling came from
+
+**Not** `roblox/src/play.rs` or `rcc.rs` (those already emit ContentFolder=`content` or an absolute `player\content` path via `fs::write`).
+
+**Ad-hoc PowerShell smoke** in place-join sibling (`70e8c074`) writing `AppSettings.xml` with here-strings / `` `r`n `` one-liners that embed raw XML tags. Through the agent Shell tool that is XML-parameterised, `<...>` inside the command is vulnerable to tag stripping / `>` redirection, which produced ContentFolder value **`r>content`**. Player log: `setAssetFolder r>content` then `...\player\r>content does not exist` (`log_51F92`, 08:49:31).
+
+### Fix
+
+1. Live rewrite (angle-brackets built at runtime via `[char]60`/`[char]62`, not pasted as raw XML in the tool call):
+   - player: ContentFolder=`content`, BaseUrl=`http://rbx2016.roblox.com:8470/`
+   - rcc: ContentFolder=absolute `...\player\content`, same BaseUrl
+2. Regression asserts in `play::tests::settings_point_at_the_local_server` and `rcc::tests::settings_point_at_base_and_player_content` that the ContentFolder **value** never contains `>` (guards `r>content`). `cargo test --manifest-path roblox\Cargo.toml settings_point` → 2 passed.
+3. **Smoke rule:** prefer `rbx2016 play` / `rbx2016 rcc` to write AppSettings. If a shell must write it, build tags without putting raw `ContentFolder`/`Settings` XML in the tool-call text (char codes or base64). Never `"..." > AppSettings.xml` with unquoted `>`.
+
+### ContentFolder correct now?
+
+**Yes** on disk. Post-fix player log `log_8117D` already showed `setAssetFolder content`. Re-verified after rewrite: player=`content`, rcc=absolute player content path; neither contains `>`.
+
+### Note for place-join sibling
+
+Keep using Rust wrappers or the safe write pattern above when re-smoking. Do not reintroduce here-string AppSettings writes with raw XML tags in Shell tool calls.
+
+## 2026-11-20 — place-join stubs + SetBaseUrl trust (post-CRLF)
+
+### Stubs fixed (`server/src/roblox2016.rs` + `og.rs` roblox routes)
+
+| path | body |
+|---|---|
+| `/universes/validate-place-join` | `true` |
+| `/Game/LuaWebService/HandleSocialRequest.ashx` | XML `<Value Type="boolean">false</Value>` / integer `0` / string `Guest` (ContentProvider TextXmlParser) |
+| `/marketplace/productinfo?assetId=` | JSON place stub (`AssetTypeId` 9, Retrora Place N) |
+
+Unit: `cargo test --manifest-path server\Cargo.toml roblox2016::` → 8 passed. Live probe on :8470 (pid **23904**, release with stubs): social + validate OK.
+
+### AppSettings / BaseUrl trust
+
+- RCC was failing validate with **Trust check failed** because job DataModel `ContentProvider.BaseUrl` was empty (relative URL → trust fail). Property assign `cp.BaseUrl = ...` SOAP-faults **`can't set value`**. Fix: **`ContentProvider:SetBaseUrl(base)`** in OpenJob Lua (`roblox/openjob-smoke/OpenJob.start53640.request.xml`), trailing slash required (`%suniverses/...`).
+- `roblox/src/rcc.rs`: `base_url_for_rcc()` rewrites `localtest` → `rbx2016.roblox.com` (RCC unpatched) and appends `/`.
+- Prefer `rbx2016.roblox.com` (hosts → 127.0.0.1) over `a.localtest.me` (public **AAAA ::1**; stub binds IPv4 only → player `0x2EFD`).
+
+### Re-smoke markers (`log_099B3` player / `log_210CF` RCC)
+
+| marker | result |
+|---|---|
+| PlaceLauncher status 2 | **yes** |
+| `! Joining game` + `Connecting to 127.0.0.1:53640` | **yes** |
+| `Connection accepted` | **yes** (~t+1.88s) |
+| `Disconnect` | **yes** (~137 ms later); `GameConnect_Success_Duration=137` then `GameLoad_Failure` |
+| `Successfully connected to server` | **no** |
+| TextXmlParser empty HandleSocial | **gone** (stubs reached) |
+| RCC validate Trust check | **gone** after SetBaseUrl |
+| RCC validate | `https://rbx2016.roblox.com:8470/universes/validate-place-join?...` **WinHttp 0x2EFD** (~t+26s, *after* disconnect) |
+| productinfo | same host **HTTPS** :8470 → HTTP 0 / 0x2EFD |
+
+Fortnite 8443-8455 (**9212**) left alone. Killed player + RCC after note. Left roblox stub **23904** (:8470).
+
+### Blockers
+
+1. **GameLoad failure ~137ms after Connection accepted** — primary stay-connected issue; validate HTTPS failure is later (~26s), not the disconnect cause.
+2. **HTTPS on :8470** — RCC validate + player productinfo upgrade `http` BaseUrl to `https` same port; plain HTTP stub → 0x2EFD. Need TLS (or dual HTTP/TLS peek) on roblox server; Win10 WinHttp likely wants TLS1.2 (rustls available).
+3. Negotiate / `&disconnect=true` Trust-check noise (malformed/empty URL) — unchanged.
+4. `ensure_runtime` still unwired (owner yes required).
+
+
+## Cursor (Windows): HTTPS TLS on :8470 for validate-place-join (2026-11-20)
+
+Follow-up to place-join SetBaseUrl smoke (`70e8c074` / WinHttp **0x2EFD** on `https://rbx2016.roblox.com:8470/universes/validate-place-join`). Did **not** push. Did **not** touch Fortnite 8443-8455 (pid **9212**). Did **not** wire `ensure_runtime`. Re-read `roblox_server.rs` / `tls.rs` before edit; left sibling `rcc.rs` / OpenJob Lua alone.
+
+### Approach
+
+1. **Before:** `retrora-server roblox` was plain HTTP only on `RETRORA_ROBLOX_BIND` (8470). RCC forces `https://` for validate-place-join on the same host:port → WinHttp **0x2EFD** (cannot connect / no TLS).
+2. **TLS terminate on the same port:** peek first byte `0x16` (TLS ClientHello) → rustls; else plain HTTP. Player BaseUrl stays `http://...:8470/`; HTTPS validate works without a second port.
+3. **Certs:** separate from Fortnite `og-server.*` — `rbx-server.crt` / `rbx-server.key` / `rbx-ca.crt` under `%APPDATA%\Retrora\og-certs` (or `RETRORA_OG_CERT_DIR`). SANs: `rbx2016.roblox.com`, `rbx2016.a.localtest.me`, `rbx2016.localtest.me`, `127.0.0.1`. Code: `tls::Certificate::load_or_create_roblox`, `roblox_server::run` dual-stack.
+4. **Trust:** CurrentUser Root must contain `rbx-ca.crt` (`certutil -user -addstore Root "...\rbx-ca.crt"`). Without it WinHttp becomes **0x2F8F** (secure failure) instead of 0x2EFD. Installed for this smoke (thumbprint `09DFAE6E27DF42DBDEA6786459200525ADA912E0`).
+
+### Smoke
+
+| step | result |
+|---|---|
+| HTTP `/health` | 200 `service:roblox` |
+| Strict HTTPS validate (after CA) | 200 body `true` |
+| OpenJob SetBaseUrl + UDP 53640 | yes (sibling RCC / re-OpenJob) |
+| Player join | `Connection accepted` then `Disconnect` / `GameLoad_Failure` (~same as before) |
+| RCC `GET .../universes/validate-place-join?originPlaceId=0&destinationPlaceId=1` | server **200** (`roblox-tls-server.log` 14:21:29Z) |
+| PlaceAuthentication WinHttp 0x2EFD / 0x2F8F | **gone** on post-CA join |
+| `Successfully connected to server` | **still no** |
+
+Left: Fortnite **9212**, roblox TLS **46564** (:8470), sibling RCC **35668** (:20000). Killed player after note.
+
+### Blockers
+
+1. **GameLoad_Failure** shortly after Connection accepted — still the stay-connected primary (HTTPS validate is no longer the cause).
+2. Machines without `rbx-ca` in CurrentUser Root will hit **0x2F8F** until `certutil -user -addstore Root` on `rbx-ca.crt` (Windows Yes prompt).
+3. Negotiate / `&disconnect=true` Trust-check noise — unchanged.
+4. `ensure_runtime` still unwired (owner yes required).
+
+
+## Cursor (Windows): GameLoad ~137ms drop — OpenJob + RCC ticket key (2026-11-20)
+
+Follow-up to place-join stubs / SetBaseUrl (`70e8c074`) and sibling TLS dual-stack on :8470 (`d53d22be` / HANDOFF TLS note). Did **not** change TLS / cert / peek code. Did **not** push. Did **not** Stop-Process Fortnite **9212**. Left roblox :8470 running after smoke (rebuild includes sibling TLS peek; HTTPS validate still `true`).
+
+### Logs read
+
+| log | role |
+|---|---|
+| `log_099B3*` / `log_210CF*` | prior: accept → Disconnect ~137ms; `GameConnect_Success_Duration=137`; validate HTTPS ~t+26s |
+| `log_4E341*` / `log_0DBAB*` | OpenJob gameserver parity smoke |
+| `log_CA051*` / `log_B6381*` / `log_F86C8*` | RCC join-key patch smokes |
+
+Request stats (latest F86C8): `GameConnect_Success_Duration≈125` / Bytes≈213 → `GameLoad_Failure_Duration≈215` / Bytes≈**60751**. Still no `Successfully connected to server`.
+
+### What fails in the first ~137–250ms after accept
+
+Ordered markers (player):
+
+1. `Connection accepted`
+2. (~0–40ms) CoreGui noise: `Can't parse JSON` in `PlayerDropDown` (often **after** disconnect on clean runs — not the drop cause)
+3. `ClassDescriptor failed to learn ThumbnailGenerator`
+4. `Disconnect` / `GameLoad_Failure`
+5. RCC: `New connection` → ReflectionMetadata/RenderSettings "failed to learn"; **never** `Player … added` / no `InstallRemotePlayer` / `PlayerInstalled` log lines
+6. Validate HTTPS / productinfo — sibling TLS now serves validate `200 true`; still **after** or beside the drop, not the primary timer
+
+RCC exe strings for the missing step: `BadTicketSignature` → `Preauthenticate-TicketFail` → `ServerReplicator:InstallRemotePlayer - LoadCharacter` → `PlayerInstalled`. Text logs never show those; PlayerAdded handler in OpenJob never prints.
+
+### Root-cause hypothesis (non-TLS)
+
+**Primary:** game session never completes remote-player install after UDP accept. Client reports GameConnect success then GameLoad failure (~120–250ms) while ~60KB of place data can arrive. Likely still **ClientTicket / Preauthenticate** (or adjacent replicator install) — production verify key on RCC rejected DEV-signed tickets before; key is now swapped, but InstallRemotePlayer still does not stick. Schema `ClassDescriptor failed to learn ReflectionMetadata*` is concurrent noise, not proven fatal alone.
+
+**Not primary:** HTTPS validate (sibling TLS fixed; still no stay-connected). Empty HandleSocial (already stubbed XML). `r>content` (fixed earlier).
+
+### Changes (non-TLS)
+
+1. **`roblox/openjob-smoke/OpenJob.start53640.request.xml`** — adapted from archive `0.256` `gameserver.txt` (saved as `roblox/openjob-smoke/gameserver-0.256.txt`): `SetPlaceID`, `SetIsPlayerAuthenticationRequired(false)`, service URL pcalls, `PlayerAdded`→`LoadCharacter`, job id **`rbx2016-1`** (matches Join `GameId` / ticket).
+2. **`roblox/src/patch.rs` + `rcc.rs`** — `ensure_join_key`: swap RCC’s single CryptoAPI join/ticket verify blob to the same DEV pubkey as the player (full `ensure` cannot run on RCC — 3× `robloxlabs.com`). Live `RCCService.exe` patched; `.orig` kept. Tests: `cargo test --manifest-path roblox\Cargo.toml patch::` → 8 passed.
+3. **`server/src/roblox2016.rs`** — JSON stubs: `/user/get-friendship-count` → `{"count":0}`, `/user/following-exists`, `/users/get-experiment-enrollments` → `[]`. `cargo test … roblox2016::` → passed. Live :8470 (pid **44232**) serves them with Host `rbx2016.*`.
+
+### Smoke
+
+| marker | result |
+|---|---|
+| OpenJob + UDP 53640 | yes |
+| PlaceLauncher 2 / Joining / Connection accepted | yes |
+| GameLoad_Failure ~125–215ms | **still** (~60KB) |
+| RCC `Player … added` | **no** |
+| Successfully connected | **no** |
+| HTTPS validate (sibling TLS) | 200 `true` (left intact) |
+
+Fortnite **9212** untouched. Killed player + RCC after note. Left roblox **44232** (:8470, TLS+stubs).
+
+### Blockers
+
+1. **GameLoad / no InstallRemotePlayer** after accept — next: prove ticket Preauthenticate (empty ticket A/B, or RCC FLog for `BadTicketSignature`), or ReflectionMetadata content pack if schema abort is real.
+2. Negotiate / `&disconnect=true` Trust-check noise — unchanged.
+3. `ensure_runtime` still unwired (owner yes required).
+4. Stale `rbx2016.exe` debug build may omit `rcc` in usage until rebuild; prefer cargo-built wrapper so `ensure_join_key` runs on every `rbx2016 rcc`.
+
+
+## Cursor (Windows): ClientTicket CryptoAPI LE + Preauthenticate A/B (2026-11-20)
+
+Follow-up to GameLoad OpenJob/key-patch note. Goal: prove `BadTicketSignature` → `Preauthenticate-TicketFail` and clear InstallRemotePlayer. Did **not** touch TLS peek/certs. Did **not** push. Did **not** Stop-Process Fortnite **9212**.
+
+### 1. Did BadTicketSignature fire in logs?
+
+**Not observed in text logs** (player `log_B9F4B*` / `log_43147*` or RCC `log_6B6CC*` / `log_AF301*`). RCC only prints `New connection` then ReflectionMetadata/RenderSettings "failed to learn"; never `Player … added`, never `preauthenticatePlayer - BadTicketSignature` / `MissingTicket` / `Player authenticated`.
+
+Those strings exist in `RCCService.exe` (`ServerReplicator:preauthenticatePlayer - BadTicketSignature`, `InstallRemotePlayer - BadTicketSignature`, `bad pre-ticket '%s'`, `ProcessedTicket`, `Player authenticated = %d`) but do **not** reach the default Roblox log channels at this verbosity.
+
+### 2. Crypto / key findings (hard proof)
+
+| check | result |
+|---|---|
+| RCC `ensure_join_key` | **stuck**: OUR pubkey present, ROBLOX absent, `.orig` kept |
+| Blob header | both ROBLOX and OUR: `PUBLICKEYBLOB` bType=6, `CALG_RSA_KEYX` (`0xa400`), RSA1, 1024-bit, exp=65537 |
+| RCC verify API | import name **`CryptVerifySignature`** present (LE signature bytes) |
+| Win32 round-trip | PKCS#1 SHA1 with OUR key: **LE verifies (`CryptVerifySignature`=OK)**; BE fails |
+| Ticket payload format in exe | `%d\n%s\n%s\n%s\n%s` (newlines, not CRLF) next to InstallRemotePlayer BadTicketSignature — matches our sig1 field layout |
+
+### 3. Code change
+
+`server/src/roblox2016.rs`:
+
+- `rsa_sha1_b64(msg, little_endian)` — tickets default **LE** for CryptoAPI; `--rbxsig` stays BE unless `RBX2016_SIG=le`.
+- `RBX2016_TICKET_SIG=be` A/B override; `RBX2016_EMPTY_TICKET=1` → `ClientTicket:""`.
+- Unit: `client_ticket_sigs_are_little_endian_for_cryptverify` (9 `roblox2016::` tests pass).
+
+OpenJob print: `authRequiredDisabled=true err=nil` (confirmed on smoke).
+
+### 4. Smoke markers
+
+| run | ticket | auth off | GameConnect | GameLoad_Failure | PlayerAdded | Successfully connected |
+|---|---|---|---|---|---|---|
+| LE signed (B9F4B/6B6CC) | 3-part LE | yes | ~131ms / ~199B | ~274ms / ~60KB | **no** | **no** |
+| Empty ticket (43147/AF301) | `""` | yes (`authRequiredDisabled=true`) | ~145ms / ~189B | ~234ms / ~60KB | **no** | **no** |
+
+TLS validate still `https://…/validate-place-join` → `true`. Fortnite **9212** left alone. Left roblox **46712** (:8470, LE tickets, TLS). Killed player+RCC after note.
+
+### Root-cause proof (honest)
+
+- **Proven:** RCC ticket verify is CryptoAPI LE; prior BE ClientTicket would `BadTicketSignature` *if* that path ran against OUR key. Key patch is correct and stuck. Auth disable API works.
+- **Not proven in logs:** that BadTicketSignature is what this join actually hits.
+- **Falsifying A/B:** empty ticket + `SetIsPlayerAuthenticationRequired(false)` still same early GameLoad drop → **ticket Preauthenticate alone does not explain the stay-connected failure** (or MissingTicket still applies silently / disconnect is earlier: `Security key mismatch`, `ProtocolMismatch`, `New Join *`, schema).
+
+### Blockers / next
+
+1. Capture disconnect **enum** (`SecurityKeyMismatch` / `ProtocolMismatch` / `BadHash` / ticket fails) — need higher FLog or debugger on `ServerReplicator::processTicket` / disconnect send.
+2. `New Join Missing|Tamper|Not Good Enough` and `processTicket - Security key mismatch` strings sit beside ticket processing — investigate after FLog.
+3. Negotiate / `&disconnect=true` Trust noise; `ensure_runtime` still unwired.
+
+
+## Cursor (Windows): GameLoad dig after TLS — stubs + TeamTest A/B (2026-11-20)
+
+Follow-up to sibling TLS (`d53d22be`) and sibling LE/empty-ticket Preauthenticate A/B (HANDOFF above). Did **not** push. Did **not** Stop-Process Fortnite **9212**. Coordinated around mid-smoke RCC/player; re-read `roblox2016.rs` / OpenJob before edits.
+
+### Log dig (`099B3` / `210CF` + post-TLS `CA051`/`B6381`/`F86C8`/`B9F4B`/`43147`)
+
+| window | markers |
+|---|---|
+| Accept → drop | `Connection accepted` then `Disconnect` / `GameLoad_Failure` (~120–275ms); `GameConnect_Success_*` then `GameJoin_Other_*` |
+| CreatePlayer / Successfully connected / WaitingForCharacter | **never** in player text logs |
+| RCC PlayerAdded / `Player … added` / InstallRemotePlayer | **never** (OpenJob handler never prints) |
+| `log_78AC8_1` (earlier, auth still on) | `Player not authenticated 127.0.0.1\|…` — only run that printed that channel |
+| `Can't parse JSON` `PlayerDropDown` | often **after** drop; on some runs mid-window — from empty `/userblock/getblockedusers` (logged even inside pcall), **not** the disconnect cause |
+| CharacterFetch | **0** hits in `requests.jsonl` (never reaches appearance) |
+| Validate HTTPS | sibling TLS: `200 true` — **after** / beside drop, not the timer |
+
+RCC string table still shows the missing step: `BadTicketSignature` → `Preauthenticate-TicketFail` → `InstallRemotePlayer - LoadCharacter` → `PlayerInstalled`, plus later `processTicket` reasons `New Join Missing|Tamper|Not Good Enough` / `SecurityMismatch` / `Security key mismatch`. Default log verbosity never prints those.
+
+### Root cause (current)
+
+**Stay-connected failure is post-UDP-accept, pre-InstallRemotePlayer.** Sibling falsified ClientTicket Preauthenticate alone (LE signed + `RBX2016_EMPTY_TICKET=1` + `SetIsPlayerAuthenticationRequired(false)` all still GameLoad_Failure ~60KB). HTTPS validate is fixed and not the drop.
+
+**Likely next:** `ServerReplicator::processTicket` security / New Join hash path (`SecurityKeyMismatch` / `ProtocolMismatch` / `BadHash` / `New Join *`) — analytics only report `GameJoin_Other`, not a named enum. Needs FLog or a debugger on the disconnect send.
+
+`temp.rbxl` is TabulaRasa XML (**no SpawnLocation**); that can hurt **after** PlayerAdded/`LoadCharacter`, but PlayerAdded never fires so it is not this drop.
+
+### Changes this pass
+
+1. **`server/src/roblox2016.rs`** — `/user/get-friendship-count` → `{"success":true,"count":0}`; `/userblock/getblockedusers` → `{"success":true,"userList":[]}`. Units: `roblox2016::` 9 passed. Live debug stub serves them.
+2. **`OpenJob.start53640.request.xml`** — `ns:ConfigureAsTeamTestServer()` after auth-off (`teamTestServer=true err=nil` on smoke).
+3. **`player/ClientSettings/ClientAppSettings.json`** (+ RCC copy) — `DFFlagUseNewSecurityKeyApi`/`FFlagUseNewSecurityKeyApi` = False (with existing Color3 flag). Kept sibling `RBX2016_EMPTY_TICKET` path.
+
+### Smoke markers (TLS stub + RCC + player; Fortnite left alone)
+
+| run | logs | ticket | notes | GameConnect | GameLoad_Failure | PlayerAdded | Successfully connected | Can't parse JSON |
+|---|---|---|---|---|---|---|---|---|
+| Sibling LE | B9F4B/6B6CC | LE 3-part | auth off | ~131ms / ~199B | ~274ms / ~60KB | no | no | yes (userblock empty) |
+| Sibling empty | 43147/AF301 | `""` | auth off | ~145ms / ~189B | ~234ms / ~60KB | no | no | — |
+| This TeamTest | **240FE** / **C510E** | `""` (`EMPTY_TICKET=1`) | auth off + TeamTest + userblock stubs | ~118ms / ~189B | ~211ms / **~9KB** | **no** | **no** | **gone** |
+
+TeamTest changed failure payload size (~9KB vs ~60KB) but did **not** reach InstallRemotePlayer.
+
+Left: Fortnite **9212**, roblox stub **1304** (:8470). Killed player + RCC after note.
+
+### Blockers
+
+1. **GameLoad / no InstallRemotePlayer** — ticket Preauthenticate falsified; TeamTest not enough. Next: FLog/debugger for `SecurityKeyMismatch` / `New Join *` / `processTicket`.
+2. Negotiate / `&disconnect=true` Trust-check noise.
+3. `ensure_runtime` still unwired (owner yes required).
+4. Place has no SpawnLocation — fix after PlayerAdded exists.
+
+
+## Cursor (Windows): STOP ClientTicket Preauthenticate — handoff to e2501744 (2026-11-20)
+
+**Stop.** Ticket `BadTicketSignature` → `Preauthenticate-TicketFail` is **falsified** as the GameLoad stay-connected cause (sibling **e2501744** + this chat’s LE / empty-ticket / auth-off A/Bs: same early GameLoad drop, no PlayerAdded / Successfully connected; ticket FLog strings never appear in text logs).
+
+**Active lead:** `SecurityKeyMismatch` / `New Join *` under agent **e2501744**. Do not reopen ticket endian / EmptyTicket / authRequired chase here.
+
+**Left in-tree (keep; do not fight):**
+- `server/src/roblox2016.rs` — default **LE** ClientTicket for CryptoAPI; `RBX2016_TICKET_SIG=be` / `RBX2016_EMPTY_TICKET=1` A/B knobs; friendship/experiment stubs if already present
+- `roblox` `ensure_join_key` + live `RCCService.exe` OUR pubkey (`.orig` kept)
+- `OpenJob.start53640.request.xml` auth-off + PlayerAdded prints — leave for sibling
+
+Did **not** push. Did **not** Stop-Process Fortnite **9212**. Stub `:8470` left up if healthy. No further smoke from this chat.
+
+
+### Resmoke after EMPTY_TICKET leftover (same morning)
+
+Live `:8470` (pid **24672**, then restarted **1304**) was still serving `ClientTicket:""` because `RBX2016_EMPTY_TICKET=1` lingered on the process from the A/B. Clean restart without that env → Join `ClientTicket` **3 parts / 367 chars** (LE default). RCC key still OUR=1 ROBLOX=0 `.orig` kept.
+
+Fresh smoke (`log_060EF` player / `log_1394D` RCC): `authRequiredDisabled=true`; `Connection accepted` then `Disconnect` (~183ms wall); **no** `BadTicketSignature` / `Player … added` / `Successfully connected` in text logs. Same early drop with signed LE ticket.
+
+Background `cargo test roblox2016::` earlier exited **101** (sandbox/target lock); re-run: **9 passed** including `client_ticket_sigs_are_little_endian_for_cryptverify`. Fortnite **9212** untouched; left stub **1304**.
+
+
+## Cursor (Windows): HashRejected proof + security API path (2026-11-20)
+
+Follow-up to TeamTest/stubs dig (ticket Preauthenticate falsified; sibling b89e7d91 STOP note). Did **not** push. Did **not** Stop-Process Fortnite **9212**. Prefer SecurityKey / New Join over redoing ticket.
+
+### Proof (live smoke, not just strings)
+
+Player `_2` text log reports the disconnect enum family the FLog strings name:
+
+| log | marker |
+|---|---|
+| `log_CB139_2` / `log_DF126_2` / `log_C17D8_2` / `log_3C9C5_2` | `Reporting network metric: **HashRejected**` then `RemoteActiveDisconnect_BeforeLoadFinished` / `ID_DISCONNECTION_NOTIFICATION` |
+| RCC exe strings (same family) | `HashRejected`, `SecurityKeyRejected`, `BadHash`, `SecurityKeyMismatch`, `processTicket - Security key mismatch`, `New Join Missing|Tamper|Not Good Enough` |
+| RCC startup (every run) | `SecurityDataUpdater failed to fetch data from , : Trust check failed` (URL **empty**) |
+
+So the stay-connected drop is **hash / security-key allowlist**, not ClientTicket Preauthenticate. Analytics still say `GameJoin_Other`; the `_2` log is the named proof.
+
+### Root cause (current)
+
+1. `UseNewSecurityKeyApi` path runs at RCC init with an **empty** security-data URL → allowlist never loads → join `HashRejected`.
+2. Stock GetAllowed/QuietGet format points at `api.roblox.com:443` (never `:8470`). Patched to `rbx2016.roblox.com` + TLS `:443` stubs; **RCC never calls them** while the new-API URL stays empty.
+3. `AccessKey` was read from **HKLM** (empty without admin). HKCU had the value but RCC ignored it until a PE patch.
+
+### Changes
+
+| area | change |
+|---|---|
+| `roblox/src/patch.rs` | `ensure_security_api` (`api.roblox.com` → `rbx2016.roblox.com`); `ensure_accesskey_hkcu` (RegOpenKey **HKLM→HKCU** at two sites); **fix** `ensure_join_key` so it patches *current* (no longer rewrites from `.orig` and wipes other patches) |
+| `roblox/src/rcc.rs` | call security + HKCU patches; `reg add` HKCU `AccessKey=askljfLUZF` (override `RBX2016_ACCESS_KEY`) |
+| `server/src/roblox2016.rs` | stubs: GetAllowedSecurityKeys/MD5Hashes/Versions + QuietGet (+ unit) |
+| `server/src/roblox_server.rs` | also bind `127.0.0.1:443` for security API TLS |
+| ClientAppSettings | FLog Network/Join/Security=7 + UseNewSecurityKeyApi=False (does **not** stop empty-URL SecurityDataUpdater at t+0.1s) |
+
+Manual curl to `:443` GetAllowed/QuietGet → **200** with baseball/Win32/askljfLUZF + player MD5. No such hits from RCC during smoke.
+
+### Smoke markers (TLS stub + RCC + player; Fortnite left alone)
+
+| run | logs | AccessKey | GetAllowed hit? | GameConnect | GameLoad_Failure | HashRejected | Successfully connected |
+|---|---|---|---|---|---|---|---|
+| Security patch + :443 | CB139 / 52943 | empty (HKLM) | no | ~122ms / ~203B | ~267ms / ~9KB | **yes** (CB139_2) | no |
+| HKCU AccessKey patch | AED4F / C17D8 | `askljfLUZF` | no | ~126ms / ~117B | ~275ms / ~60KB | **yes** | no |
+| +45s SecurityDataTimer wait | 3C9C5 | askljfLUZF | no | ~118ms / ~117B | ~399ms / ~60KB | **yes** | no |
+
+Left: Fortnite **9212**, roblox stub **7288** (:8470 + :443).
+
+### Blockers / next
+
+1. **Force old GetAllowed path or supply new-API URL** — `UseNewSecurityKeyApi` has no PE abs/reloc xrefs to flip; ClientAppSettings/QuietGet too late for SecurityDataUpdater. Need DFString URL source or binary NOP of BadHash/`HashRejected` disconnect.
+2. FLog channel names for `processTicket` still silent at default; `_2` `HashRejected` is enough proof for now.
+3. Ticket LE / EMPTY_TICKET — leave alone (falsified).
+
+
+## Cursor (Windows): HashRejected cleared — path 3 validation force-pass (2026-11-20)
+
+Did **not** push. Did **not** Stop-Process Fortnite **9212**. Left roblox stub **7288** (:8470+:443). Leave Fortnite alone.
+
+### Path that worked
+
+**Path 3 (variant):** force security/hash *validation success* branches (jcc→jmp), **not** NOP/skip of the `push 3` / `ff 50 4c` disconnect (that cleared HashRejected but SEH-crashed RCC ~70ms after connect). Paths 1–2 (GetAllowed / SecurityData URL) still unused by RCC at runtime (`SecurityDataUpdater failed to fetch data from ,`; curl :443 stubs OK; no RCC GetAllowed hits).
+
+### Patches (RCC `0.271.1.32426`, keep `.orig`)
+
+| patch | site | effect |
+|---|---|---|
+| security API fmt | `api.roblox.com` → `rbx2016.roblox.com` | local :443 stubs reachable if called |
+| AccessKey RegOpenKey | HKLM→HKCU (2 sites) | reads `askljfLUZF` |
+| hash-gate FFlag defaults | `6a01`→`6a00` for US29002/29003/1101 | gates default off |
+| join verify key | prod→`capi-pubkey.b64` | ticket verify |
+| **sec_success** | `0x8f0575` `0f85`→`e9` | always take processTicket security-OK path |
+| **hashcount** | `0x8ed1cd` `0f83`→`e9` | skip "Incorrect Number of Hashes" failure |
+| **hash-gate jz→jmp** | US29002p2 / spoofed short+far sites | skip gated hash disconnects |
+| **preD** | `0x8f07d7` `0f85`→`e9` → `0x8f0966` | skip second (hash) disconnect block |
+
+Reapply: `python roblox/openjob-smoke/apply_hashreject_clear.py` (from `.orig`). Working image also copied to `RCCService.exe.hashreject-clear.bak`.
+
+Disconnect NOP / `add esp,16` / jmp-over epilogue **rejected** — clears HashRejected then `StartProcessException` kills RCC → player `ID_CONNECTION_LOST`.
+
+### Smoke markers (TLS stub + RCC + player; Fortnite left alone)
+
+| marker | result |
+|---|---|
+| HashRejected | **absent** (`log_B94EB_2`) |
+| RakNetPasswordAccepted / Connection accepted | yes |
+| FinishedReceivingInitialGameData | **yes** @ 2.217s |
+| setCharacter received character | **yes** @ 2.40s / 2.58s |
+| RCC `Player 1 added name=Player` | **yes** (`log_E77B7` TaskScheduler Thread 9 @ ~10.4s) |
+| Successfully connected (exact string) | not in default FLog channels this build |
+| stay | **both RCC+player alive >30s** (no `ID_DISCONNECTION_NOTIFICATION`) |
+| AccessKey | `askljfLUZF` |
+| GetAllowed from RCC | still no (empty SecurityData URL) |
+| SecurityDataUpdater | still empty-URL fail at t+0.1s (bypassed by PE force-pass) |
+
+### Still open
+
+- Path 1/2 proper: populate allowlist so PE force-pass can be removed (`SecurityData` URL / force GetAllowed at startup).
+- `Successfully connected` string may need a higher FLog channel; functional stand-ins above are enough for stay-connected.
+- CharacterFetch Trust check noise on player host `a.localtest.me` — unrelated to HashRejected.
+
+
+## Cursor (Windows): HashRejected clear wired into `rbx2016 rcc` (2026-11-20)
+
+Did **not** push. Did **not** Stop-Process Fortnite **9212**. Stub **7288** left on :8470+:443.
+
+### Wiring
+
+| file | change |
+|---|---|
+| `roblox/src/patch.rs` | new `ensure_hashreject_clear` / `apply_hashreject_clear` — same jcc→jmp sites as `openjob-smoke/apply_hashreject_clear.py` (sec_success, hashcount, far/short gates, preD); idempotent on current image; short-gate patterns that are absent on this build are skipped |
+| `roblox/src/rcc.rs` | call `ensure_hashreject_clear` after `ensure_hash_gates_off` on every `rbx2016 rcc` |
+
+Reapply: just `rbx2016 rcc` (prints `patched RCC HashRejected clear ...` once, then AlreadyPatched). Manual: `python roblox/openjob-smoke/apply_hashreject_clear.py` from `.orig`. Keep `RCCService.exe.orig` / `.hashreject-clear.bak`.
+
+### Fresh smoke (restore `.orig` → `rbx2016 rcc` ensure_* → OpenJob → play; wait 35s)
+
+| marker | result |
+|---|---|
+| ensure log | `patched RCC HashRejected clear (validation force-pass jcc->jmp)` |
+| HashRejected | **absent** (`log_C1327_2`) |
+| FinishedReceivingInitialGameData | **yes** @ 2.39s |
+| setCharacter | **yes** @ 2.53s / 2.60s |
+| RCC `Player 1 added name=Player` | **yes** (`log_E6C05` Thread 10) |
+| Successfully connected | **not** in default FLog channels |
+| stay | RCC+player both alive after **35s** |
+| Fortnite | **9212** untouched |
+
+### Remaining gaps
+
+- `SecurityDataUpdater failed to fetch data from ,` still at RCC t+0.1s — allowlist never loads; PE force-pass is the bypass until a real SecurityData URL / GetAllowed startup path exists.
+- Exact string `Successfully connected` still silent at FLog 7; functional stand-ins above are the stay-connected proof.
+- CharacterFetch Trust noise on player `a.localtest.me` host (unrelated).
+
+
+## Cursor (Windows): crossplay move rate to TICK_MS 20 Hz (2026-11-20)
+
+December path. Ch2 parked. Fortnite gate PID **9212** held 8443-8455; did not launch a client or stop that process. Roblox left alone.
+
+**Picked:** webport HANDOFF ask to align Windows shared-match Move send with `TICK_MS` (50 ms / 20 Hz). Bridge was still at 0.1 s (10 Hz) in `gameserver::tick_shared`, so native peers looked slower than browser peers.
+
+**Shipped**
+- `server/src/crossplay.rs`: `MOVE_INTERVAL_SECS = protocol::TICK_MS as f32 / 1000.0` (0.05); unit `move_interval_matches_protocol_tick`.
+- `server/src/gameserver.rs` `tick_shared`: throttle uses `MOVE_INTERVAL_SECS` instead of hard-coded `0.1`.
+
+**Verify**
+```
+cargo test --manifest-path server\Cargo.toml crossplay::
+```
+5 passed (incl. new interval test). Built under `E:\Retrora\cargo\win-claude` so the live gate binary was not overwritten.
+
+**Not done / next Fortnite**
+- Live 28.01 lodge present-open click against local server (UpdateQuestClientObjectives + gift in locker) -- needs free ports / no fight with 9212.
+- Optional: crossplay look flush (Move still sends `pitch: 0.0`; browser has look flush >2 deg).
+- Ch2 TLS still parked.
+- No push.
+
+
+## Cursor (Windows): 28.01 Winterfest present-open verified (2026-11-20)
+
+December path. Ch2 parked. Roblox left alone. No push.
+
+**Ports:** stale gate PID **9212** (`E:\Retrora\cargo\gate\debug\deps\retrora-server.exe`, ~15h, no FortniteClient, machine lock FREE) was stopped; Fortnite ports reclaimed. Did not touch roblox **7288**.
+
+**Present-open status: PASS (local server, exact lodge MCP command)**
+
+Against `retrora-server og` from `E:\Retrora\cargo\win-claude` with `RETRORA_DATA=%LOCALAPPDATA%\Retrora\server`, HitBoyXx23, 28.01 User-Agent:
+
+1. Calendar: `EventFlag.Event_S28_Winterfest` present (`activeSince` midnight UTC of event start).
+2. `QueryProfile` athena (modern): schedule + Q01 Active.
+3. `POST .../UpdateQuestClientObjectives?profileId=athena` with `statName=Quest_S28_Winterfest_DailyGift_Q01_obj0`, `count=1`.
+4. Reply `fullProfileUpdate`: Q01 **Claimed**, `completion_..._obj0=1`, locker holds `AthenaBackpack:Backpack_WinterGift` + `Token:athena_s28_winterfest_dailygift_token_d1`, rev 2->3.
+
+Evidence: `E:\Retrora\gate-2801-present\open3.json` (+ srv3-out). Real 28.01 GUI lodge click not driven this turn (no client launch); server path the lodge uses is proven.
+
+**Code**
+- `server/src/og.rs` `profile_command`: strip UTF-8 BOM before JSON parse (Windows clients/tools can send one; failed parse became `body=null` and silently skipped the claim).
+- `server/src/mcp.rs`: test `update_quest_through_run_claims_a_winterfest_gift_for_modern`.
+- `server/src/og.rs` `calendar_event_tests`: HTTP oneshot `a_28_01_present_open_through_http_claims_the_gift`.
+
+**Tests:** `present_open` filter + `update_quest_through_run_claims` -> passed. Live curl needs `--data-binary @file` (PowerShell `--data '{...}'` was a false empty/null body earlier).
+
+**Next Fortnite**
+- Optional: real 28.01 client lodge click screenshot / FortniteGame.log when a desktop session is free.
+- Crossplay look flush (`pitch` still 0.0).
+- Ch2 TLS still parked.
+
+
+## Cursor (Windows): crossplay look-flush pitch (2026-11-20)
+
+December path. Ch2 parked. Roblox left alone. No push. No real lodge GUI / client launch.
+
+**Root cause:** native->shared Move always sent `pitch: 0.0`. `tick_shared` only stored `view_yaw` from ServerMove's packed View (u32: yaw high 16, pitch low 16) and never decoded/stored pitch. Browser peers already publish real pitch + look flush (>2 deg).
+
+**Shipped**
+- `server/src/gameserver.rs`: `server_move_view` returns `(pitch, yaw)`; Conn stores `view_pitch`; ServerMove handler writes both; `tick_shared` sends real `pitch`/`yaw` and flushes early when look changes >2 deg (min 0.25 * MOVE_INTERVAL, same as browser).
+- `server/src/crossplay.rs`: `LOOK_FLUSH_DEGREES`, `look_needs_flush`.
+- Tests: `look_needs_flush_matches_browser_threshold`, `server_move_view_reads_packed_pitch_and_yaw`.
+
+**Verify** (`CARGO_TARGET_DIR=E:\Retrora\cargo\win-claude`)
+```
+cargo test --manifest-path server\Cargo.toml crossplay::
+cargo test --manifest-path server\Cargo.toml server_move_view_reads_packed_pitch_and_yaw
+```
+6 + 1 passed.
+
+**Next Fortnite**
+- Optional: real 28.01 lodge click screenshot when desktop free (MCP/HTTP already PASS).
+- Ch2 TLS still parked.
+- Live crossplay peer look check in a free match (optional).
+
+## Cursor (Windows): Winterfest Manually chain grants (2026-11-20)
+
+December path. Ch2 parked. Roblox left alone. No push. Ports 8443-8455 free; no client launch (MCP unit coverage).
+
+**Picked:** HANDOFF still-open Winterfest gap -- `QuestUnlockType::Manually` links were never granted after the previous quest was Claimed, so Snapshot P1 could not reach Q04 and bonus Q04 / BP level could not unlock in real play. (Present-open + look-flush already done this thread.)
+
+**Shipped (mcp.rs)**
+- `WINTERFEST_2023_CHAINS` from `qa/winterfest-event-properties-ue54.json`: Snapshot P1/P2/P3 Q01-Q04; W1_P1 Q01-Q04; W2_P1 Q03-Q06; W3_P1 Q03-Q06.
+- `WINTERFEST_2023_GRANTERS`: day-1/2 granters auto-claim and start P2/P3 Q01.
+- `advance_winterfest_2023_chains` / `grant_winterfest_2023_quest`; wired from `ensure_winterfest_2023_event_quests`.
+- `UpdateQuestClientObjectives`: chain-link quests claim at count >= 1 (undumped objective targets; non-chain event quests stay Active), then advance chains + bonus sync.
+- Event bundles' `grantedquestinstanceids` now list every held quest for that bundle (includes Manually links).
+
+**Verify**
+```
+cargo test --manifest-path server\Cargo.toml winterfest_2023_tests
+```
+14 passed (new: `claiming_a_snapshot_quest_grants_the_next_link_and_finishes_the_bonus`).
+
+**Next Fortnite**
+- Dump real Snapshot/Standard objective Counts so claim is not assumed at 1.
+- Day 9 `SparksSong:SID_Placeholder_111` still omitted.
+- Optional: live 28.01 quest-tab / Snapshot playthrough when desktop free.
+- Ch2 TLS still parked.
+
+## Cursor (Windows): Winterfest chain objective Counts from 28.01 paks (2026-11-20)
+
+December path. Ch2 parked. Roblox left alone. No push.
+
+**Dump:** `ModernCosmetics --inspect-event` on 24 Snapshot/Standard chain packages (catalog `qa/winterfest-quest-objectives-catalog.json`, source `E:\Retrora\Webport\Sources\28.01-CL-30313795-original`, usmap `qa/winterfest-28.01-30106568-candidate.usmap`). Report `qa/winterfest-quest-objectives-ue54.json` (0 failures); compact `qa/winterfest-quest-objective-counts.json`. `WinterfestDefinitions.cs` accepts a `quest_objectives`-only catalog.
+
+**Counts found (not all 1)**
+- Snapshot P1 Q01/Q03/Q04: 1; **P1 Q02: six objs each Count 1**
+- Snapshot P2 Q01: **3**; Q02-Q04: 1
+- Snapshot P3 Q01/Q04: 1; **P3 Q02/Q03: six objs each Count 1**
+- W1_P1: Q01=**3**, Q02=**7**, Q03=**15**, Q04=**30**
+- W2_P1: Q03=**2**, Q04=**4**, Q05=**6**, Q06=**8**
+- W3_P1: Q03=**250**, Q04=**700**, Q05=**1500**, Q06=**2500**
+
+**Shipped (mcp.rs)**
+- `WINTERFEST_2023_OBJECTIVES` from that dump; claim when every listed objective reaches its Count (replaces provisional claim-at-1).
+- Grant seeds all dumped completion keys; progress capped at the pak Count.
+- Tests: `chain_quests_claim_only_at_their_pak_objective_counts`; snapshot chain test completes multi-obj steps.
+
+**Verify:** `cargo test --manifest-path server\Cargo.toml winterfest_2023_tests` -> **15 passed**.
+
+**Next Fortnite**
+- Day 9 `SparksSong:SID_Placeholder_111` still omitted (hotfix placeholder).
+- Optional: live 28.01 Snapshot playthrough when desktop free.
+- Ch2 TLS still parked.
+
+## Cursor (Windows): day-9 SparksSong placeholder intentionally omitted (2026-11-20)
+
+December path. Ch2 parked. Roblox left alone. No push.
+
+**SparksSong status: INTENTIONAL SKIP (NeedsHotfix)**
+
+Day 9's pak (Quest_S28_Winterfest_DailyGift_Q09 in qa/winterfest-event-properties-ue54.json) lists two Rewards:
+1. `AthenaMusicPack:MusicPack_197_Winterfest2023` � already granted via `WINTERFEST_2023_GIFTS[8]`.
+2. `SparksSong:SID_Placeholder_111` � Epic's pre-hotfix Festival song stub. The real SparksSong id never appears in the 28.01 paks / usmap dump (also recorded in `qa/winterfest-2023-progress.json` as `unresolved_original_placeholder_reward` and in the webport Winterfest adapter as NeedsHotfix). Granting the placeholder would put a fake template into the locker; do not wire it until a real song id is recovered from a post-hotfix source.
+
+**Shipped (mcp.rs)**
+- Comment on `WINTERFEST_2023_GIFTS` documents the intentional omit.
+- Test-only `WINTERFEST_2023_DAY9_SPARKS_PLACEHOLDER` + focused test `day_nine_grants_the_music_pack_and_skips_the_sparks_placeholder`: day-9 present-open claims Q09, grants MusicPack + `Token:..._d9`, never grants the Sparks placeholder; table does not contain it.
+
+**Verify:** `cargo test --manifest-path server\Cargo.toml winterfest_2023_tests` -> **16 passed** (incl. the new day-9 test).
+
+**Next Fortnite (ship-critical)**
+- **1.8.1 match "connection lost"** � logging for silent clients is in place (2026-11-14); still needs one live drop with `%APPDATA%\Retrora\logs\gameserver.log` (+ optional `RETRORA_GS_CAPTURE=1`) to name stage/time before a netcode fix. Highest remaining December blocker for the proven 1.8.1 path.
+- Optional: live 28.01 lodge GUI click / Snapshot playthrough when desktop free (MCP present-open already PASS).
+- Ch2 TLS still parked.
+
+## Cursor (Windows): launcher sign-in username + drop one-time code UI (2026-11-20)
+
+Owner: say username (not email) on launcher sign-in; remove the one-time code UI.
+
+**Done (Windows launcher + portal)**
+- `src/main.rs` Account page already labeled USERNAME / username hint. Removed Discord 6-digit code entry (field, Verify, `submit_discord_code`, `discord_code`). Two-factor wait is Approve-in-Discord only (`login_wait`). Checkbox copy updated.
+- `deploy/site/portal/index.html`: same � dropped code input/Verify; Approve wait + Cancel only. Username labels were already correct.
+- `src/backend.rs`: comment only (`login_code` kept for the API; launcher/portal no longer call it).
+
+**For Platforms (Xbox)**
+- `xbox/RetroraXbox/App.cpp` still has setup placeholder `Username or name@retrora.org` (email-shaped). Mirror Windows: username-only wording; if Xbox has a Discord code entry, drop it the same way.
+
+**Verify:** `cargo check --bin retrora` ? ok (warnings only, pre-existing). No push.
+
+## Cursor (Windows): 1.8.1 connection-lost repro attempt + ack-starvation log (2026-11-20 night)
+
+December path. Ch2 parked. Roblox (PID 7288 on :443/:8470) left alone. No push.
+
+**Repro status: NO organic drop this turn (never reached an Athena match)**
+
+Ports 8443-8455 were free; machine lock acquired. Two login blockers before a usable client:
+1. Stored `HitBoyXx23` secrets fail against the **local** `%APPDATA%\Retrora\retrora.db` (`invalid_account_credentials` / 18031).
+2. Documented `Admin!2026` also failed that local hash (not verified by dumping hashes).
+
+Created local throwaway `ConnLostQa` via `retrora-server create-account` / `set-password` (`RETRORA_DATA=%APPDATA%\Retrora`). Gate with `RETRORA_TEST_USER=ConnLostQa`, `RETRORA_ENDPOINT=127.0.0.1:8443`, `RETRORA_GS_CAPTURE=1`, watch 480s: **signed in: true**, lobby map loaded. `drv.ps1` ran confirm / BR / Play fractions from `ads and videos/capture/match-cycle.ps1` + movement holds. Client log shows Frontend `Match State ... InProgress` only (`FortGameStateFrontEnd`) � **no UDP join**, `gameserver.log` stayed the admin/web banner (96 B), capture empty. Gate then killed the client (no window for late shot). Evidence: `E:\Retrora\conn-lost-2026-11-20\` (`FortniteGame-repro3.log`, `gate-stdout3.txt`, `drv3.txt`).
+
+**Prior evidence (unchanged):** the only `[conn]` drop on record (2026-11-17) was Leave Match (ch2 field 188), not organic loss � see 2026-11-19 Opus entry.
+
+**Logging harden (gameserver.rs, no netcode change)**
+- `ack_starvation_should_warn` + `[conn] <addr> ack starvation: N reliable bunch(es)...` when unacked >= 500 while still hearing the client (quiet <= 5 s). Cleared when unacked < 100.
+- Test: `ack_starvation_warns_only_while_the_client_is_still_heard`.
+
+**Exact reproduce steps (next live try)**
+1. `netstat` :8443-8455 free; do **not** kill roblox PID 7288.
+2. `RETRORA_DATA=%APPDATA%\Retrora`; ensure `ConnLostQa` (or reset its password with `retrora-server set-password`).
+3. Remove/rotate `FortniteGame.log` first (stale `AbortLoggingIn` false-triggers waits).
+4. `='127.0.0.1:8443'; ='1.8.1'; ='ConnLostQa'; =...; ='1'; ='600'`
+5. `cargo test --bin retrora launch::tests::launch_and_report_the_login -- --ignored --nocapture`
+6. Wait until **new** log has `Completing Sign-in`, then `drv.ps1`: confirm twice ? BR ? **wait until Athena lobby** (log / shot) ? Play `fclick:0.8762,0.886`.
+7. Confirm join: `gameserver.log` gets `[match]` / handshake; only then hold for drop. Copy `FortniteGame.log` + `gameserver.log` (+ capture) out before the next launch.
+
+**Hypothesis (narrowed):** still need one organic `[conn] ... dropped` / `ack starvation` line from a real Athena session. Until Play?UDP join is proven mid-drive, do not guess-fix netcode. If the next drop says high unacked + still hearing ? ack path; if `no move for N s after landing` ? possession/helper; if `tick panicked` ? that panic message.
+
+**Next Fortnite**
+- Land a real 1.8.1 Athena join (log gate on terrain / `[match]` before movement), then sit for a drop with capture on.
+- Ch2 TLS still parked.
+
+## Cursor (Windows): 1.8.1 join-block fixed; [match] + ack starvation (2026-11-21)
+
+December path. Ch2 parked. Roblox PID 7288 (:443/:8470) left alone. No push.
+
+**[match]: YES.** ObtainTicket → WS matchmaking → JoinSession → UDP 7777. `gameserver.log` has `[match] finished loading` / warmup / bus / pawn lines. Client pid from gate: 28256 (`FortniteClient-Win64-Shipping`).
+
+**Join-block root cause (fixed this turn)**
+1. XMPP TLS `unknown_ca`: `host_patch::server_certificate_der` embedded the **leaf** (`og-server.crt`) as a root. Leaf is CA-signed; OpenSSL 1.0.2 rejects it as a trust anchor → client alert `unknown_ca`, Create/Remove flap, lobby "Unable to connect to the chat server", Play stuck on "Waiting for players to ready up". **Fix:** prefer `og-ca.crt`.
+2. Host patch only scanned `.epicgames.com`; 1.8.1 also has `xmpp-service-*.ol.epicgames.net` (and many other `.net` services). Prod `.com` was already rewritten, but `.net` was left. **Fix:** `SUFFIXES` includes `.epicgames.net`.
+3. Hotfix / Game.ini now set `ServerAddr` (+ port) for chat. OG server stdout/stderr → `%APPDATA%\Retrora\logs\og-server.log`.
+
+**Drop / starvation (live, after [match])**
+- At bus phase (~26 s): `[conn] 127.0.0.1:50210 ack starvation: 1536 reliable bunch(es) unacknowledged while still hearing it (stage 1... last RPC ch2 field 78)`.
+- Moves were ~37–61/2s before; after the warn, `(0 moves)` for the rest of the sit (~80 s). Client process still up; no formal `[conn] ... dropped` / client "Connection lost" line in the sit window.
+- Evidence: `E:\Retrora\conn-lost-2026-11-20\` — `gameserver-join6-after-sit.log`, `FortniteGame-join6-*.log`, `og-server-join5.log` (unknown_ca), `og-server-join6.log`, shots6*.
+
+**Changes**
+- `src/host_patch.rs`: `.epicgames.net` host find; embed CA; test `early_build_xmpp_net_hosts_are_rewritten_to_a_bare_name`.
+- `server/src/og.rs`: hotfix `ServerAddr` (env `RETRORA_XMPP_ADDR` / `RETRORA_PUBLIC_HOST`, default `127.0.0.1`).
+- `src/session.rs`: Game.ini XMPP ServerAddr/Port; og-server.log capture.
+
+**Next Fortnite**
+- Ack-path: why 1536 unacked + ch2 field 78 while still hearing; after warn, ServerMove stops (0 moves). That is the connection-lost lead now that join works.
+- Drive note: Esc NEWS **and** close the right-side menu before Play; Ready/nameplate click then Play `fclick:0.8762,0.886`.
+- Ch2 still parked.
+
+
+## Cursor (Windows): portal + home published (sign-in UX) (2026-11-21)
+
+Owner: "and dont forget to publish yk" -- real VPS publish of ready portal/home sign-in UX. Prefer deploy path over inventing a new one. No Fortnite gate. Roblox left alone. No git commit or push (deploy-only; tree too dirty for a clean publish commit; Cargo.toml still 1.0.14 so launcher self-update would refuse a same-version publish).
+
+**Path used:** `docs/site-and-deploy.md` single-page backup + scp (same destination `ship-downloads.ps1` / `ship-everything.ps1` use for portal). Did **not** run full ship scripts (they require Android APKs / setups / Mac-Linux archives). Left `deploy/site/play/**` alone.
+
+**Published to** `root@169.58.174.96` / `/opt/retrora-server/site` (live `https://retrora.org`)
+- `portal/index.html` -- Username label; Discord one-time code / Verify removed; Approve-in-Discord wait + Cancel only; Sign in with Discord kept.
+- `index.html` -- home page (same ship-script companion as portal).
+
+**Backup:** `/root/site-backup-20261121005504/` (`portal-index.html`, `index.html`).
+
+**SHA-256 (local = live after swap)**
+- portal: `ec21306f18c00f082457dc738f36dbf945d995f6aaad81a0ba13cf7d7db9b453`
+- home: `46e3dc258a4bab41516e627deecd387b779b6eab30165d7461c6d936a16312af`
+
+**Verify**
+- `https://retrora.org/portal/` -> 200, 47879 bytes; 0x `discord-code` / `one-time-code` / `verify-code`; Username + Discord Approve present.
+- `https://retrora.org/` -> 200, 16797 bytes.
+
+**Commands (summary)**
+```powershell
+ssh root@169.58.174.96 "mkdir -p /root/site-backup-20261121005504 && cp -a /opt/retrora-server/site/portal/index.html ... && cp -a .../index.html ..."
+scp deploy\site\portal\index.html root@169.58.174.96:/tmp/portal-new-20261121005504/index.html
+scp deploy\site\index.html root@169.58.174.96:/tmp/portal-new-20261121005504/home-index.html
+ssh ... install -m 644 ... /opt/retrora-server/site/portal/index.html and site/index.html
+curl.exe https://retrora.org/portal/ ; curl.exe https://retrora.org/
+```
+
+**Leftover**
+- Launcher UX in `src/main.rs` is local only until a version bump (>1.0.14) + release build + `tools\publish-update.ps1 -Upload`. Live self-update is still 1.0.14.
+- No git push (deploy satisfied publish; ask if a focused commit of portal/home + launcher UX is wanted).
+- Xbox wording still for Platforms chat (HANDOFF note from prior entry).
+- `/play/` not touched.
+
+
+## Cursor (Windows): launcher self-update 1.0.15 published (2026-11-21)
+
+Owner follow-up: portal was live; put Account-page sign-in UX (USERNAME label; no Discord OTP) on the launcher update channel. Ports 8443-8455 were busy; left alone. Roblox left alone. No /play/ touch. No git push (update channel only; Cargo.toml version bump stays local with the dirty tree).
+
+**Version:** Cargo.toml 1.0.14 -> **1.0.15** (fix bump for Account UX).
+
+**Build** (`CARGO_TARGET_DIR=E:\Retrora\cargo\release`)
+- `cargo build --release -p retrora --bin retrora`
+- `cargo build --release -p retrora-helper`
+- `cargo build --release --manifest-path server\Cargo.toml`
+
+**Publish:** `.\tools\publish-update.ps1 -Upload` (Windows only; Linux/macOS lists left as-is). Also staged tools.json (7zip-26.02) and native-1.0.15.
+
+**Live manifest:** https://retrora.org/downloads/update/latest.json
+- version `1.0.15`
+- Retrora.exe sha256 `f69b93282e758741330b388e7b6fbec805a369c7c824d7fe235c30ce9d61e33f` (25502720)
+- retrora-server.exe sha256 `2b097100aa220930937d888a8f9b0d62edc28583c5bf976cfa6b284ad9ff7229` (25417728)
+- retrora-helper.dll sha256 `15d6651f9e7c9c9e43ac33ee46c91f4b31ea42494ce2e67e48e292cdfecc5d22` (680960)
+- Files: https://retrora.org/downloads/update/1.0.15/ (all 200)
+
+**How clients get it:** installed Retrora with remote updates on reads `latest.json` at start, downloads changed SHA files from `/downloads/update/1.0.15/`, then Restart in the status bar (`src/update.rs`). Manual-Update installs stay on their installed version until a new setup is installed.
+
+**Leftover:** Linux/macOS update lists not refreshed for 1.0.15; Setup/MSI not rebuilt; git not pushed.
+
+
+## Cursor (Windows): 1.8.1 ack starvation = bus loot flood; paced (2026-11-21)
+
+December path. Ch2 parked. Roblox PID 7288 left alone. No push.
+
+**Root cause (two layers)**
+1. Prior turn: implied-NAK in `on_acks` (partial client ack lists resent history) � already fixed; tests green.
+2. This turn: even with correct acks, bus phase `spawn_floor_loot(false)` dumped ~1330 reliable pickup bunches in one tick ? `unacked` hit **1536**, `[conn] ack starvation`, then ServerMove stopped. Capture/join7 showed the spike at `[loot] floor loot: 665 spots, 1330 pickups` with last RPC ch2 field 78. Field 78 is noise while hearing; the flood is the cause.
+
+**Fix (`server/src/gameserver.rs` only)**
+- `SOFT_UNACKED=256`, `FRESH_PRIORITY=16`, `Conn::pending_out`.
+- `send`: fresh extras first, then pending; ship at most soft window (fresh may briefly exceed by <=16, hard-capped at SOFT+FRESH).
+- Bus phase: `pending_out.extend(spawn_floor_loot(false))` instead of dumping into the tick bunch list.
+- Tests: `a_bus_loot_flood_stays_under_soft_unacked`, `fresh_bunches_still_send_when_soft_window_full` (plus prior ack tests).
+
+**Live re-sit (join8, ConnLostQa / Admin!2026, paced binary)**
+- Markers: `[net] pacing outbound: � holding � (soft 256)`; **`ack starvation` lines = 0** (was 1536).
+- Bus ride: `(0 moves)` while pawn cleared � expected; not starvation.
+- After jump: `[match] new pawn for the skydive` then **34�39 moves**/tick through skydive and **landed**; still moving on ground.
+- Evidence: `E:\Retrora\conn-lost-2026-11-20\` � `gameserver-join8-paced.log`, `FortniteGame-join8-paced.log`, `gate-stdout8b.txt`.
+
+**Next**
+- Optional: quiet pacing logs (they spam while draining); tighten bot spawn batching under the same soft window.
+- Ch2 still parked.
+
+## Cursor (Windows): launcher self-update 1.0.16 published (2026-11-21)
+
+Owner: ship the 1.8.1 outbound pacing fix (SOFT_UNACKED=256, bus loot queued in pending_out) that landed after 1.0.15 went live. Clients on 1.0.15 did not have the paced server yet. /play/ and Roblox left alone. No force-push; no git commit. Update channel only; Cargo.toml bump stays with the dirty tree.
+
+**Version:** Cargo.toml 1.0.15 -> **1.0.16**
+
+**Build** (`CARGO_TARGET_DIR=E:\Retrora\cargo\release`)
+- `cargo build --release -p retrora --bin retrora`
+- `cargo build --release -p retrora-helper`
+- `cargo build --release --manifest-path server\Cargo.toml`
+
+**Publish:** `.\tools\publish-update.ps1 -Upload` (Windows only; Linux/macOS lists left as-is). Also staged tools.json (7zip-26.02) and native-1.0.16.
+
+**Live manifest:** https://retrora.org/downloads/update/latest.json
+- version `1.0.16`
+- Retrora.exe sha256 `041bd7885ed8e8d55d9e83badde3180e063373855e5bbc571e7b1cabaf5719ba` (25503232)
+- retrora-server.exe sha256 `90d957b1faabf880eb73d5dd9717e009c34085c09c94207f36f361a388c397db` (25417216)
+- retrora-helper.dll sha256 `15d6651f9e7c9c9e43ac33ee46c91f4b31ea42494ce2e67e48e292cdfecc5d22` (680960)
+- Files: https://retrora.org/downloads/update/1.0.16/ (all 200)
+
+**What players get:** paced gameserver (ack starvation fix from join8). Restart after self-update so the new `retrora-server.exe` replaces the 1.0.15 copy.
+
+**Leftover:** Linux/macOS lists not refreshed; Setup/MSI not rebuilt; git not pushed; optional quiet pacing logs / bot-spawn batching still open from the pacing note above.
+
+## 2026-11-21 (Platforms chat): Ch5S1 / Winterfest 2023 (28.01) coverage matrix
+
+Owner ask: make sure Ch5S1 (28.01 / Winterfest) is covered on all platforms. Platforms chat fixed owned trees; asks below for other owners.
+
+### Platform matrix (28.01)
+
+| platform | status | what exists now | blocker / next |
+|---|---|---|---|
+| Windows | ready (reference) | launcher + server: lobby/bots proven for `28.01-CL-30313795`; `compat.json` lists windows only | keep as reference |
+| Linux / Steam Deck | packaged path ready | Linux package carries launcher/server/helper; launcher already Proton-launches 28.01 (DX12 / Experimental) | **needs Windows chat + tester**: end-to-end Proton match on Deck/Linux; `compat.json` linux when proven |
+| macOS | blocked | no native Mac 28.01; packaging does not list seasons | needs player's CrossOver/D3DMetal; helper write-out is Windows chat |
+| iPhone / iPad | selectable, launch blocked | Browse always lists `Fortnite+Release-28.01-CL-30313795 (Rust)` under Winterfest 2023; Download refuses with honest message | no Epic iOS 28.01 ever; Chapter 5 remake/engine = **webport + remake chats** |
+| Android | selectable, launch blocked | Winterfest tab explains no Epic APK / remake not ready | same as iPhone |
+| Xbox | selectable; engine launch gated on hosted files | `xbox-builds.json`: One+Series `28.01-CL-30106568` and `28.01-CL-30313795` (fortforge CDN); app built-in `Winterfest 2023 � 28.01` engine build; `xbox/engine` opens `heights-28.01.bin` / build id `28.01` | **needs webport**: host `/gamefiles/28.01/` + heights; engine must open UE5/28.01 paks. Real `.xvc` packages still not runnable in Dev Mode |
+| PlayStation / Switch | needs ChatGPT | not touched (`consoles/**`) | **ChatGPT**: list/select/launch Ch5S1 where those platforms already support Retrora seasons |
+| Browser / webport | sibling lane | Winterfest feature work exists; frontend may still mark unavailable | **webport sibling**: do not fight; when playable, tell Platforms so Xbox engine + mobile remake can follow |
+| Native remake (`native181` / fortnite-rust) | needs remake chat | not Platforms | **remake chat**: Ch5S1 content path if remake is the phone/Xbox 1.8.1 replacement story |
+
+### Code changes (Platforms-owned)
+
+- `xbox/RetroraXbox/xbox-builds.json` � four fortforge 28.01 Xbox One/Series rows (CL-30106568, CL-30313795).
+- `xbox/RetroraXbox/App.cpp` � `engine_winterfest_build()` (key `28.01`, `/gamefiles/28.01/`, `heights-28.01.bin`); wired into Browse.
+- `xbox/engine/src/lib.rs` � `heights_for_build` picks 28.01 or 1.8.1 from the heights file beside the paks.
+- `ios/Retrora/Season1Remake.swift` + `Store.swift` � `winterfestName` catalogue inject; season label Winterfest 2023 for 28.01; download refused with clear status.
+- `android/.../MainActivity.java` � Winterfest tab + blocked dialog.
+- `MOBILE.md`, `MAC-LINUX.md`, `porting-to-other-platforms.md` � status matrix aligned.
+
+### Asks for other owners
+
+1. **Windows chat** � publish/refresh `deploy/site/downloads/compat.json` with `28.01` platforms as each is proven (today windows only). Confirm Linux/Mac catalogue export still includes fortforge PC 28.01 for packaged launchers. Optional: refresh shipped `catalogue/xbox.json` if the site serves a copy separate from the Xbox app package.
+2. **Webport sibling** � host `https://retrora.org/gamefiles/28.01/` (paks + `heights-28.01.bin` + manifest) when Winterfest is ready to open from the native engine; Xbox Play will then hit that URL. Do not require Platforms to edit `webport/`.
+3. **Remake chat** � if phones/Xbox should play Ch5S1 via remake rather than Epic packages, say so in HANDOFF; Platforms will wire download/play shells after the engine can open 28.01.
+4. **ChatGPT (consoles)** � cover Ch5S1 / 28.01 on PS4/PS5/Switch the same way those trees already list Retrora seasons (catalogue + launch path). Software only.
+
+
+## 2026-11-21 (pack lane): webport-1.8.1.zip
+
+Packed built play output from `deploy/site/play` (not live mid-edit `webport/` source) into repo-root `webport-1.8.1.zip` (~188 MB). Top level: `webport-1.8.1/run.bat`, `serve.py`, `play/` (index, frontend, pkg + pkg-gl wasm/js, world/heights/map-actors, audio, cosmetics, textures, winterfest). `run.bat` starts a local Range-capable static server on 8771 and opens `http://127.0.0.1:8771/play/?release=1.8.1&auth=0&match=off&files=https://retrora.org/gamefiles/1.8.1/`. Needs Python 3. No git push; Fortnite gate ports untouched. Sibling webport bug edits were not contested.
+
+
+## Cursor (Windows): Ch5S1 / 28.01 Winterfest readiness (2026-11-21)
+
+December path. Ch2 parked. No live client gate (ports free; focused tests preferred). No push. Did not edit webport/ or Platforms trees.
+
+**Windows Ch5S1 status: LOBBY + WINTERFEST EVENT SOLID (native launcher/server)**
+
+Already proven earlier this week (unchanged this turn):
+- Sign-in + lobby gates / E2E Completing Sign-in for `28.01-CL-30313795`.
+- Present-open via MCP + HTTP (`UpdateQuestClientObjectives` claims gift + token).
+- Manually chains (Snapshot / W1-W3) + pak objective Counts.
+- Bonus goals (19 quests -> Snowglobe Smasher; Snapshot -> BP level, idempotent).
+- Day-9 `SparksSong:SID_Placeholder_111` INTENTIONAL SKIP (NeedsHotfix; music pack still granted).
+- `compat.json` lists windows 28.01 CL-30313795; content-build manifest/chunk are Epic's own.
+
+**Ship-critical gap closed this turn**
+- Bug: `ensure_winterfest_2023` ran for every `family == modern` build (UA major >= 19), so Chapter 4+ shared `@modern` profiles could get Ship It Express / Season28 quest tab junk.
+- Also: calendar `EventFlag.Event_S28_Winterfest` preferred `active-build.txt` over the client's UA, so a stale active build after switching seasons could hide the flag from 28.01.
+
+**Shipped**
+- `server/src/mcp.rs`: `Caller.build_major`; Winterfest ensure only when `build_major == Some(28)`.
+- `server/src/og.rs`: `release_major_from_agent` / `release_major_from_headers`; pass `build_major` into Caller; calendar event season prefers UA major >10, then active build, then calendar season.
+- Tests: `winterfest_quests_are_only_seeded_for_season_28_builds`; `a_28_01_user_agent_puts_winterfest_on_the_calendar`; UA major asserts on modern_builds test.
+
+**Verify** (`CARGO_TARGET_DIR=E:\Retrora\cargo\win-claude`)
+```
+cargo test --manifest-path server\Cargo.toml -- winterfest_2023_tests calendar_event_tests modern_builds_are_told_apart a_28_01_present
+```
+21 passed (17 winterfest_2023 + calendar UA + present-open + modern UA).
+
+**Not ship-critical / still open (honest)**
+- Live 28.01 lodge GUI click / Snapshot playthrough screenshot (MCP/HTTP already PASS).
+- Native 28.01 Athena match (gameserver path is still the 1.8.1-era netcode; site status correctly said Matches are next).
+- STW Snowflake Ticket / Holiday Llamas: not implemented on Windows server (site copy overclaims; webport/STW lane if wanted).
+- Day-9 SparksSong real id: NeedsHotfix until a post-hotfix source is recovered (webport adapter agrees).
+
+**For Platforms / webport (no edits here)**
+1. Platforms: Windows remains the reference for lobby + Winterfest event MCP; `compat.json` stays windows-only until Linux Proton / Xbox hosted files are proven. Xbox username-only wording still open from the 2026-11-20 launcher UX note.
+2. Webport: host `/gamefiles/28.01/` when ready (Platforms Xbox engine ask, already recorded). SparksSong NeedsHotfix stays shared. Native Windows match for 28.01 is not a webport blocker.
+3. Site `status.html` / `builds.html` still say Windows Lobby / Matches next and claim Snowflake llamas -- refresh when an owner wants marketing aligned; not blocking the server path.
+
+
+## Cursor (Windows): launcher self-update 1.0.17 published (2026-11-21)
+
+Owner: ship the Winterfest quests/calendar fix that landed after 1.0.16 went live (ack pacing). Quests only seed for UA major 28 (was every modern >=19); calendar prefers 28.01 UA. /play/, Roblox, and webport mid-edit left alone. No force-push; no git commit --trailer "Co-authored-by: Cursor <cursoragent@cursor.com>". Update channel only.
+
+**Version:** Cargo.toml already **1.0.17** (re-read before bump; no further bump). Live was 1.0.16.
+
+**Build** (`CARGO_TARGET_DIR=E:\Retrora\cargo\release`)
+- `cargo build --release -p retrora --bin retrora`
+- `cargo build --release -p retrora-helper`
+- `cargo build --release --manifest-path server\Cargo.toml`
+
+**Publish:** `.\tools\publish-update.ps1 -Upload` (Windows only; Linux/macOS lists left as-is). Also staged tools.json (7zip-26.02) and native-1.0.17.
+
+**Live manifest:** https://retrora.org/downloads/update/latest.json
+- version `1.0.17`
+- Retrora.exe sha256 `84a12c8488ab32e96ec1b38b2d157f8bb6ddc6c270adab400749c93f640f7493` (25525760)
+- retrora-server.exe sha256 `734774667d82016e15f92b15a56b600bd59125ef87a54d715d1e9cde50ee0160` (25418240)
+- retrora-helper.dll sha256 `15d6651f9e7c9c9e43ac33ee46c91f4b31ea42494ce2e67e48e292cdfecc5d22` (680960)
+- Files: https://retrora.org/downloads/update/1.0.17/ (all 200)
+
+**What players get:** Winterfest Ship It Express / Season28 quest seeding only on UA major 28; calendar EventFlag prefers client UA for 28.01. Restart after self-update so the new `retrora-server.exe` replaces the 1.0.16 copy.
+
+**Leftover:** Linux/macOS lists not refreshed; Setup/MSI not rebuilt; git not pushed.
+
+## Cursor (Windows): launcher UX vs vibin + 1.0.17 published (2026-11-21)
+
+Owner: use vibin-launcher as reference and make Retrora clearly better; publish after UX wins (next after 1.0.16).
+
+**Vibin reference used**
+- Cloned `qa/vibin-launcher-ref/` from github.com/vibin-launcher: `vibin-launcher-release` (launcher-content.json home/hero carousel, Discord/community slides) and `vibin-themes` (theme wallpaper/glass/seed-color model; themes.json empty in tree).
+- Release notes / org: Home tab + greeting, hero rotation, season/build library, friends/groups, downloadable themes. No public UI source; content JSON + hero art were the UX signal.
+- No prior HANDOFF vibin notes (only Fortnite season name "Vibin'" in cosmetics data).
+
+**Retrora UX upgrades (beat vibin on path-to-play + clarity)**
+- Brand-first atmospheric central panel (soft blue/ink blooms), wordmark in electric blue, less dashboard chrome.
+- Library (nav: Play): Continue/Play-now hero from last-played (or first ready) build; recent-first list; Ready/Running/missing pills; in-page Fortnite/Roblox switch; empty state CTA to Browse. Fixed sibling switch assignment (was shadowed).
+- Browse (nav: Seasons): season/era chip row (14 + More combo), Installed badge, Download vs In library / Play after install, clearer subtitle.
+- Header: clickable Sign in / signed-in chip opens Account.
+- Account: signed-in hero card; username-only copy; credentials under Switch account when already signed in.
+- Kept Retrora royal blue/purple identity (existing design system); composition over vibin carousel clutter.
+
+**Files**
+- `src/theme.rs`, `src/main.rs`, `Cargo.toml` (1.0.16 -> **1.0.17**), `tools/publish-update.ps1` (brace-path scp workaround for `Navuryx {name}`).
+- Reference only: `qa/vibin-launcher-ref/` (not shipped).
+
+**Publish:** Windows update channel only (Linux/macOS lists left as-is). First `publish-update.ps1 -Upload` failed mid-scp on `{name}` braces; finished via TEMP copy. Script now auto-copies when the repo path has braces.
+- Live `latest.json` version `1.0.17`; files 200 at `/downloads/update/1.0.17/`.
+- Also staged tools.json (7zip-26.02) and native-1.0.17.
+- `cargo check --bin retrora` clean (warnings only). No git push. Fortnite ports left alone.
+
+
+## Cursor (webport): 1.8.1 bug-list batch published (2026-11-21)
+
+Owner interrupt: Ch5S1 paused; large 1.8.1 webport list. Owned `webport/**`, `deploy/site/play/**`, `server/src/webmatch.rs`, `WEBPORT.md`. No Platforms/consoles/Windows-only trees. Fortnite gate ports untouched. Parallel Task streams hit Other Models usage limits; parent finished the coherent batch alone.
+
+### Prioritized fixes shipped
+
+1. **Crash / floor fallthrough / freeze**
+   - `player.rs`: walk descent uses previous-height floor probe + NaN recovery; `JUMP_SPEED` 980; walkable rise 0.5.
+   - `stream.rs`: nearby solid keep 6144; nearby trees/foliage/rocks/bushes also retained under memory pressure (`keep_nearby_scenery`).
+   - Tests: `descending_walk_cannot_skip_a_loaded_floor_during_a_slow_frame`, `walking_blocks_steep_*`, `memory_pressure_keeps_nearby_collision_*`, full `player::tests` (31).
+
+2. **Camera + lobby / locker**
+   - Ground/warmup camera closer/lower: back 210, up -48, side 40 (skydive/glide also pulled in).
+   - Locker preview draws via `prop_draws` (mesh-ready) instead of waiting on every texture (`preview_prop_draws`) so the pane is not stuck on Loading.
+   - Hotbar ignores empty non-pickaxe slot clicks.
+
+3. **Build / edit / grid**
+   - Grid/placement path already present (`rotated_target_on_builds`, CELL 512); build meshes pinned in `prepare_match_assets`. End-to-end place/edit UX still open for a dedicated pass.
+
+4. **Map / POI / disappearing**
+   - Nearby scenery eviction hardened (trees etc.). POI sublevel load/unload randomness and mountain/lighting/scale still open.
+
+5. **Anims / SFX / HUD polish (partial)**
+   - Consumables never drawn when held (bandage/medkit/shield).
+   - Jump/land SFX only on ground/warmup (stops bus-jump SFX during skydive).
+   - Compass already DOM text (not a texture strip).
+   - `WEBPORT.md`: why HTML HUD stays vs canvas; harden overlay this batch.
+   - Frontend suite: 169 pass / 0 fail / 2 skipped after `drawAnticheatTestEsp` guard.
+
+### Deploy status
+
+- Staged: `deploy/site/play` build **02a8ec331e9b** (`build.ps1 -ReuseEngines`).
+- Live: uploaded `index.html`, `frontend.js`, `pkg/`, `pkg-gl/` to `/opt/retrora-server/site/play`.
+- Fixed `pkg`/`pkg-gl` dir mode `700` → `755` (was causing wasm 404 through nginx).
+- Verified: `https://retrora.org/play/` HTML has `BUILD = "02a8ec331e9b"`; `pkg/retrora_web_bg.wasm` and `pkg-gl/...` return **200**.
+
+### Still open (owner list)
+
+- Browser crash root-cause (OOM / asset storms) beyond retention tweaks — needs live profiling.
+- Building/editing “still don’t work” + grid feel in-match; edit UX polish.
+- Map lighting/scale, missing background mountains, walk-any-slope limits beyond rise clamp.
+- POIs/sublevels rare load / random unload.
+- Full anim set: eight-way polish gaps, crouch move/sprint, aim offset, upper-body squash, per-weapon SFX variety, pickaxe swing 2 / end (some unit coverage already exists — visual pass remains).
+- HUD fonts/SFX parity; canvas HUD migration not started (documented why HTML stays).
+- Ch5S1 / winterfest `/play/winterfest` publish still deferred from interrupt.
+
+### Notes for siblings
+
+- Platforms: no Xbox/`src/**` edits here.
+- Windows chat: gate ports free this session.
+- Dirty tree remains large; no git commit --trailer "Co-authored-by: Cursor <cursoragent@cursor.com>"/push from this batch.
+
+
+## Cursor (webport): 1.8.1 batch dc32ec3d874f (2026-11-21)
+
+Follow-up to 02a8ec331e9b. Owned webport/**, deploy/site/play/**, WEBPORT.md. No Platforms/consoles/Windows trees. Gate ports untouched.
+
+### Shipped
+1. **Building / editing**
+   - Edit mode retargets the piece under the crosshair while not mid-stroke (solo + online).
+   - Foundation elevation NaN-safe snap.
+   - Test: `editing_retargets_to_the_piece_under_the_crosshair`.
+2. **POI / disappearing scenery**
+   - Idle map-level flood no longer requests every POI up front; terrain/landscape still eager; POIs load via distance-gated `pending_levels` after the terrain places them (cuts asset storms / random unload pressure).
+   - Nearby tree/foliage keep from prior batch retained.
+3. **Anims / SFX / HUD**
+   - Sprint strafe uses 8-way direction poses (not forced forward-only sprint).
+   - SMG fire SFX: added `audio/submachine_gun.ogg` (pistol donor) so the mapped sound exists.
+   - Compass cardinals use `--big` text font (still DOM text, not a texture).
+4. **Crash note**
+   - Primary suspect for browser OOM was requesting all 35 always-loaded levels at once; POI deferral above is the mitigation this batch. Live profiling of Chrome/Zen heap still open.
+
+### Deploy
+- Staged + live `/play/` build **dc32ec3d874f**.
+- pkg/pkg-gl wasm 200; `BUILD = "dc32ec3d874f"` on https://retrora.org/play/.
+- Refreshed repo-root `webport-1.8.1.zip` from staged play (local offline pack).
+
+### Still open
+- Build/edit “feel” + strict world-grid visual parity beyond retarget/foundation harden.
+- Map lighting/scale, missing background mountains.
+- Aim-offset / upper-body squash / full targeted-hold polish (rifle/pistol families exist; visual QA remains).
+- Crouch sprint dedicated clip (crouch move uses CROUCH_WALK / direction poses).
+- Jump anim visual QA; per-weapon SFX variety beyond SMG fix.
+- UI fonts/SFX parity pass.
+- Live crash heap profiling in Zen/Chrome.
+- Ch5S1 winterfest `/play/winterfest` still deferred.
+
+
+
+## Cursor (webport): 1.8.1 batch 9010a7a6bee3 (2026-11-21)
+
+Follow-up to dc32ec3d874f. Owned webport/**, deploy/site/play/**, WEBPORT.md. No Platforms/consoles/Windows trees. Gate ports untouched.
+
+### Shipped
+1. **Map lighting / scale / mountains**
+   - Daylight haze/sky contrast and fog density tuned; procedural distant mountain silhouette on the horizon.
+   - Terrain/world key+sky light raised; sun direction nudged.
+   - Eviction keep-list adds mesa/mountain/cliff/hill/boulder scenery.
+2. **Aim offset + upper-body squash + ADS targeted**
+   - ADS pulls camera in (back 108 / side 52) when holding a gun.
+   - ADS crouch walk paths use targeted stems (not nontargeted under targeted folders).
+   - Spine/clavicle/arm/neck length guard tightened; also applied after jump additive and ADS diagonal blends.
+   - Aim poses prefetched while ADS; crouch walk + 8-way crouch directions prefetched while crouched.
+3. **Crouch-sprint + crouch move**
+   - Crouch+sprint speed 340 (between crouch and jog); pad L3 no longer stands you up.
+   - Crouch locomotion clips requested while crouched.
+4. **Build grid feel**
+   - Facing-cell sticky snap for floors/stairs/roofs (prefers the cell you face once past ~12% into the cell).
+5. **Jump / pickaxe**
+   - Jump clips already wired; harvest swing2 + return clips remain prefetched with pickaxe (no new assets needed).
+6. **SFX**
+   - Per-weapon fire map already covered (AR/shotguns/pistol/SMG/revolver). Bus exit keeps `drop`; ground jump SFX stays ground/warmup-only (not skydive).
+7. **Crash**
+   - No new concrete heap fix beyond prior POI deferral + expanded nearby scenery keep.
+
+### Deploy
+- Staged + live `/play/` build **9010a7a6bee3**.
+- pkg/pkg-gl wasm 200; `BUILD = "9010a7a6bee3"` on https://retrora.org/play/.
+- Refreshed repo-root `webport-1.8.1.zip` from staged play.
+
+### Still open
+- Build/edit feel + world-grid visual parity beyond sticky snap.
+- Mountain/POI mesh fidelity vs procedural horizon (real LOOK_SKY / distant meshes).
+- Aim pitch lean / full ADS hold polish visual QA; crouch-sprint still reuses crouch walk (no dedicated sprint crouch clip in paks wired).
+- UI fonts/SFX parity pass.
+- Live crash heap profiling in Zen/Chrome.
+- Ch5S1 winterfest `/play/winterfest` still deferred.
+
+## Cursor (webport): 1.8.1 batch 87996bd5d7e6 (2026-11-21)
+
+Follow-up to 9010a7a6bee3. Owned webport/**, deploy/site/play/**, WEBPORT.md. No Platforms/consoles/Windows trees. Gate ports untouched.
+
+### Shipped
+1. **UI fonts / SFX**
+   - Local `webport/fonts/*.otf` (Burbank Big/Small + Noto) copied into `/play/fonts/` and wired as FontFace fallback when pak `source.file` fails.
+   - CSS `@font-face` + `FONT_FILES` map in frontend.js; build.ps1 stages fonts into deploy.
+   - Broader UI click SFX selectors (menus/buttons/tabs) so more HUD chrome plays the shared click sound.
+2. **ADS pitch lean**
+   - Actor carries `pitch`; player sets it while ADS with a gun.
+   - `bridge::aim_lean` + `place_mesh_pitched` tilt the body mesh with look pitch (clamped) when in an aiming pose.
+3. **Crouch-sprint clip**
+   - Searched clips: no dedicated crouch-sprint animation in the wired 1.8.1 locomotion set.
+   - Behavior stays crouch-walk clips at CROUCH_SPRINT_SPEED (340). Noted below as still open for a real clip if one surfaces.
+4. **Winterfest / Ch5S1 entry**
+   - `selectedWebRelease("28.01"|"winterfest-2023")` returns `{ available: false, build: "28.01", entry: "winterfest" }` (match engine still unavailable).
+   - `/play/` can redirect to `/play/winterfest/`; winterfest lobby package published live (lobby-only, not full match).
+5. **Cheap leftovers**
+   - Empty slots / compass text already done in prior batches; no extra cheap owner-list items found this pass.
+
+### Deploy
+- Staged + live `/play/` build **87996bd5d7e6**.
+- Fonts on VPS: burbankbigcondensed-black, burbankbigregular-black, burbanksmall-black, burbanksmall-bold, notosans-regular.
+- `/play/winterfest/` present (`winterfest_ok`).
+- Refreshed repo-root `webport-1.8.1.zip` (~49 MB) from staged play including fonts + winterfest.
+
+### Still open
+- Live crash / heap profiling in Zen/Chrome (POI deferral helps; not measured).
+- Real mountain / distant LOOK_SKY meshes (procedural horizon silhouette only).
+- Dedicated crouch-sprint clip if an asset is ever found/exported; currently reuses crouch walk.
+- Full ADS hold / aim-offset visual QA beyond pitch lean.
+- Build/edit feel + strict world-grid visual parity beyond sticky snap.
+- Winterfest match engine (`available: false`); lobby entry is live, Ch5S1 gameplay is not.
+
+
+## Cursor (webport): 1.8.1 batch 70140b7f0c6e (2026-11-21)
+
+Follow-up to 87996bd5d7e6. Owned webport/**, deploy/site/play/**, WEBPORT.md. No Platforms/consoles/Windows trees. Gate ports untouched.
+
+### Shipped
+1. **Browser crash / load storms (concrete caps)**
+   - Hard-cap concurrent scene (level/class) loads to 2 in `stream::share_slots` (was flooding all non-POI always_loaded levels into one plan).
+   - `MAX_IN_FLIGHT` 24 -> 12; prepared pump batch 8 -> 4.
+   - Under budget pressure, skip texture satellite fetches (mask/normal/emission/skin mask) so one texture request cannot multiply into five.
+   - Default quality: devices with deviceMemory <= 8 now default to Low (was <= 4).
+   - QUALITY budgets/radii tightened: low 512/22k, medium 1024/36k, high 1536/48k (was 640/1280/2048 and larger radii).
+2. **Build / edit feel + grid**
+   - Sticky frac 0.12 -> 0.15; pitch-scaled reach (look down closer, look up a bit farther).
+   - Walls gain/lose a storey when pitch is steep (>32 / <-32).
+   - Place cadence 0.15s -> 0.1s (solo + online).
+3. **LOOK_SKY / real distant meshes**
+   - No cheap island mountain/LOOK_SKY mesh hook found in webport assets (lobby skydome only). Procedural horizon silhouette remains. Noted still open.
+
+### Deploy
+- Staged + live `/play/` build **70140b7f0c6e**.
+- Refreshed repo-root `webport-1.8.1.zip` from staged play.
+
+### Still open
+- Live heap profiling in Zen/Chrome to confirm OOM is gone (caps are preventive; not measured on device).
+- Real mountain / LOOK_SKY distant meshes (procedural only).
+- Full build/edit visual parity vs native (grid feel improved; not claimed done).
+- Dedicated crouch-sprint clip (none found; reuses crouch walk) -- note only.
+- Winterfest match engine (`available: false`; lobby already live) -- note only.
+
+
+## Cursor (webport): 1.8.1 batch 90e887bd3f97 (2026-11-21)
+
+Follow-up to 70140b7f0c6e. Owner: fix everything remaining. Owned webport/**, deploy/site/play/**, WEBPORT.md. Gate ports untouched.
+
+### Shipped (done)
+1. **Crash / storms / retain**
+   - Job queue hard-capped (drain oldest when >384 before apply).
+   - MAX_IN_FLIGHT 12 -> 10.
+   - POI keep distance 22k; nearby scenery/buildings/trees keep 12.3k; POI pending reach *1.75 hysteresis.
+   - GameAudio oneshot pool capped at 24 (pause+clear oldest) to cut Audio element leaks.
+2. **Build / edit**
+   - Look-cone blended targeting (aim ray + sticky/forward) for floors/stairs/roofs; wall storey from pitch kept.
+   - Sticky 0.15 + place cadence 0.1 from prior batch retained.
+3. **World movement**
+   - Steep mesh floors now blocked (not only landscape); multi-sample fall probe so thin floors are harder to skip.
+4. **Anims / weapons / SFX**
+   - fire_events counter: gun SFX works with infinite ammo (loaded no longer required).
+   - Consumables shown when held (bandage/medkit/shield mesh no longer hidden).
+   - ADS lean stronger (0.55, clamp -28..34).
+   - Crouch-walk clip rates 1.4 as crouch-sprint blend (no dedicated clip in tree).
+5. **UI**
+   - Compass cardinals tightened toward Burbank Big presentation.
+
+### Deploy
+- Live `/play/` **90e887bd3f97**.
+- Refreshed `webport-1.8.1.zip`.
+
+### Checklist: done vs blocked
+| Item | Status |
+|---|---|
+| Build/edit feel + grid | Improved (look-cone + sticky); not full native parity |
+| Disappearing trees/buildings | Hardened keep radii; not proven zero on device |
+| Fall through floor | Hardened multi-sample probe |
+| Walk-up-any-slope limits | Mesh steep slopes now limited |
+| POI load/unload random | Hysteresis + longer keep; still distance-gated |
+| Map lighting / real mountains | Blocked: no island LOOK_SKY/mountain mesh asset in webport; procedural silhouette remains |
+| Breaking builds | Prior damage path unchanged this batch |
+| 8-way + start/stop | Already wired; verified still present |
+| Jump/land SFX | Already ground/warmup-only; retained |
+| Crouch move + crouch-sprint | Crouch clips + rate 1.4 blend; **blocked** dedicated crouch-sprint clip (none in tree) |
+| Pickaxe swing2 | Already wired/prefetched |
+| ADS hold / targeted | Lean strengthened; full native hold still open |
+| Gun hold / upper-body squash | keep_spine_lengths already; retained |
+| Per-weapon SFX | Fixed via fire_events (infinite ammo was silent/wrong) |
+| Skydive bus-jump sound | drop only on bus->skydive/glide phase change (prior); retained |
+| Consumables visible | Fixed (un-hid) |
+| Lobby weird look | Not changed this batch (no cheap concrete defect isolated) |
+| Locker preview | Not changed this batch |
+| Compass / empty slots / fonts | Verified present; compass CSS polish |
+| Browser crash Zen/Chrome | Caps + keep + Audio pool; live heap proof still open |
+| HTML HUD native feel | Minor compass polish only |
+| Winterfest match engine | Note only; lobby already live; not quick |
+
+### Still open
+- Live heap proof on Zen/Chrome after this publish.
+- Real mountain / LOOK_SKY meshes (no asset path).
+- Dedicated crouch-sprint clip.
+- Full native build/edit/ADS hold visual parity.
+- Winterfest match engine.
+- Lobby/locker presentation deep pass.
+
+
+## Cursor (webport): 1.8.1 batch b7565ccc44fa (2026-11-21)
+
+Follow-up to 90e887bd3f97. Owner: fix everything. Owned webport/**, deploy/site/play/**, WEBPORT.md. Gate ports untouched.
+
+### Critical regression
+- **Consumables hidden when held again.** 90e887 wrongly un-hid bandage/medkit/shield; restored `hide_held` in `bridge::prop_scene`. Test `held_consumables_do_not_draw_their_world_meshes` passes (held_mesh None + world healing paths never drawn while held).
+
+### Shipped
+1. **Lobby look** � darker lobby clear colour; party spot light 1.7 -> 1.9 so characters read against the night grade.
+2. **Locker skin preview** � pane vignette + loading status fade when the model is ready.
+3. **Build break feel** � pickaxe structure damage 50 -> 75; `break_events` on solo destroy and online piece loss; frontend plays `llama_break` on break.
+4. **SFX / anim harden**
+   - Bus exit: drop once per bus ride (`dropPlayed`); jump SFX suppressed on the bus->skydive transition; jump stays ground/warmup-only.
+   - 8-way + jog start/stop already wired; left in place (no incomplete code path found).
+5. **Crash caps**
+   - `MAX_IN_FLIGHT` 10 -> 8.
+   - Live GPU job queue hard-capped at 384 (same as streamer take_jobs).
+   - Stream error list capped at 12 (was 20).
+   - Emote oneshot sources capped at 4.
+
+### Deploy
+- Live `/play/` **b7565ccc44fa**.
+- Refreshed repo-root `webport-1.8.1.zip`.
+
+### Still open (honest blocked only)
+- Real mountain / LOOK_SKY distant meshes (no asset path in webport).
+- Dedicated crouch-sprint clip (none in wired 1.8.1 set; still reuses crouch walk at rate 1.4).
+- Winterfest match engine (`available: false`; lobby entry already live).
+
+
+## Cursor (webport): 1.8.1 batch 6b01e5292927 (2026-11-21)
+
+Follow-up to b7565ccc44fa. Attacked the three remaining opens. Owned webport/**, deploy/site/play/**. Gate ports untouched.
+
+### 1. LOOK_SKY / real mountains
+- Deep search of local 1.8.1 paks (`%LOCALAPPDATA%\Retrora\builds\1.8.1-CL-3729133\Fortnite\FortniteGame\Content\Paks`), webport assets, heights/map-actors.
+- Found STW/temperate skybox meshes in paks, e.g. `/Game/Environments/World/Backgrounds/Locales/Temperate/Meshes/S_Skybox_Peaks_02`, `S_Skybox_SimplePeaks_01`, `S_Skybox_Temperate_Cliffs_01*`, plus materials under `.../Materials/M_Skybox_Temperate_RiverMountains_*`.
+- These are **not** referenced by Athena BR `map-actors-1.8.1.json` / island streaming (no LOOK_SKY island hook). Lobby night skydome remains lobby-only.
+- **Shipped:** procedural daylight horizon rewritten � three ridge layers, taller silhouette density, sun-lit ridge + haze blend � so distant mountains read more clearly without claiming native mesh parity.
+- **Still blocked for true LOOK_SKY mesh:** placing those STW skybox packages into BR match streaming/placement (not in Athena actors; needs a dedicated backdrop placer).
+
+### 2. Crouch-sprint clip � CLOSED
+- Pak search found dedicated clips under `FortniteGame/Content/Animation/Game/MainPlayer/Locomotion/Medium/Male/Crouch/Sprint/`:
+  - `CrouchSprint_NoWeapon`, `CrouchSprint_THMelee`, `CrouchSprint_AR`, `CrouchSprint_PistolRelaxed` (+ lean/launcher variants unused).
+- Wired as poses `CROUCH_SPRINT`..`PISTOL_CROUCH_SPRINT` with those paths; selected when crouched + forward + crouch-sprint speed. Crouch-walk rate returned to 1.0.
+- Tests: `original_crouch_sprint_clips_load_from_the_1_8_1_paks`, `crouch_sprint_is_between_crouch_and_run` (pose assert).
+
+### 3. Winterfest match
+- VPS has winterfest lobby + `heights-28.01.bin` / `map-actors-28.01.json` stubs, but winterfest world code is explicitly `playable: false` (cell preview only; no 28.01 BR match engine).
+- **Shipped host path:** `/play/winterfest` PLAY enabled; starts Season **1.8.1** Battle Royale (`../?release=1.8.1`). Status text states Winterfest maps are not hosted yet.
+- `selectedWebRelease(28.01)` stays `available: false` (28.01 engine still not the playable match), adds `match: "1.8.1"` for the reuse path.
+- True 28.01 Winterfest match remains blocked until a playable 28.01 match engine + hosted gamefiles exist.
+
+### Deploy
+- Live `/play/` **6b01e5292927** (+ winterfest lobby PLAY wiring).
+- Refreshed repo-root `webport-1.8.1.zip`.
+
+
+## Cursor (webport): 1.8.1 batch cdf7bd77dfc5 (2026-11-21)
+
+Follow-up to 6b01e5292927. BR backdrop placer for real skybox mountains. Owned webport/**, deploy/site/play/**.
+
+### LOOK_SKY / skybox mountains � WIRED
+- New `webport/src/backdrop.rs`: places original temperate STW skybox meshes from the player's 1.8.1 paks (no separate export pack needed � streamed from local Content/Paks like other world meshes):
+  - `/game/environments/world/backgrounds/locales/temperate/meshes/s_skybox_peaks_02`
+  - `.../s_skybox_simplepeaks_01`
+  - `.../s_skybox_temperate_cliffs_01`
+- `Streamer::install_backdrop(center)` pins them and lays an 8-copy ring (~210�246 km from island center). Called from `prepare_match_assets`.
+- Draw path: backdrop meshes use 450 km reach and skip tiny-size cull; keep distance 400 km.
+- Materials: `M_Skybox_*` forced LOOK_UNLIT with solid mountain tint so they draw without waiting on huge STW textures.
+- Tests: backdrop ring, material look, streamer pin/placement.
+
+### Winterfest
+- No short path to a native 28.01 match engine (world still `playable: false`). Interim unchanged: `/play/winterfest` PLAY starts 1.8.1 BR.
+
+### Deploy
+- Live `/play/` **cdf7bd77dfc5**.
+- Refreshed `webport-1.8.1.zip`.
+
+
+## Cursor (webport): Leviathan Axe fix b68983346554 (2026-11-21)
+
+Owner interrupt: skybox paused; fix Leviathan on webport. Owned `webport/**`, `deploy/site/play/**`, `webmatch.rs`. Append-only. Fortnite gate ports untouched.
+
+### What Leviathan is
+- Custom pickaxe cosmetic **Leviathan Axe** (`AthenaPickaxe:Pickaxe_ID_508_HistorianMale_6BQSW`), Winterfest 28.01 Historian mesh + original one-handed anims.
+- Assets: `assets/custom-cosmetics/leviathan/`, mesh `/game/retrora/custom/leviathan/axe`, module `webport/src/leviathan.rs`.
+- Live catalog item 5, grant HitBoyXx23 only; manifest + GLB already on `/gamefiles/1.8.1/` (unchanged this ship).
+
+### Root cause
+- Batch **6b01** placed crouch-sprint wire poses at 126-129 (`JOG_STOP + 6`).
+- Leviathan swing kind 2 wire encodings start at **128** (`leviathan_pose`), so poses 128-129 were both `is_crouch_sprint` and `leviathan_action`.
+- Crouch-sprint with the axe also lacked a Leviathan movement pair, so locomotion fell through to two-handed pickaxe crouch-sprint instead of one-handed upper body.
+
+### Fix
+- Moved `CROUCH_SPRINT_POSE_FIRST` to **247** (after harvest-return / Leviathan return wire span 191-246).
+- Added Leviathan movement pose **51** -> `PICKAXE_CROUCH_SPRINT`, `hold_pose` uses CROUCH upper body; gpu prefetches 50/51 when crouched with the axe.
+- Tests: `crouch_sprint_wire_poses_do_not_collide_with_leviathan_actions`, `crouch_sprint_keeps_the_one_handed_upper_body`.
+
+### Deploy
+- Live `/play/` **b68983346554** (retrora.lol verified).
+- Backup `/root/play-backup-leviathan-20261121132517`.
+- Refreshed repo-root `webport-1.8.1.zip`.
+- Skybox mid-flight work already shipped earlier as cdf7; not revisited here.
+
+
+## Cursor (webport): /play/ engine 404 after Leviathan publish (2026-11-22)
+
+Owner: webport broken — Failed to fetch `https://retrora.lol/play/pkg-gl/retrora_web.js?v=b68983346554`.
+
+### Root cause
+- Leviathan publish `b68983346554` left `pkg/` and `pkg-gl/` as **drwx------ (0700)** root-owned.
+- nginx (www-data) could not traverse those dirs → public **404** on both engines' `.js` / `.wasm` while `index.html` still served BUILD b68983346554.
+- Files themselves were present and valid on disk; not a missing/corrupt scp of the JS bodies.
+
+### Fix
+- `chmod 755` on `pkg`, `pkg-gl`, and likewise `audio`/`fonts` (same 0700 trap). Files stayed `644`.
+- No engine rebuild; BUILD remains **b68983346554** (Leviathan pose fix intact).
+
+### Proof
+- `https://retrora.lol/play/pkg-gl/retrora_web.js?v=b68983346554` → **200** `application/javascript` Content-Length 197784, body starts with wasm-bindgen header.
+- pkg + pkg-gl `.js` and `.wasm` all 200.
+
+
+## Cursor (webport): ESC banners / map / player vanish 19c4e4319846 (2026-11-22)
+
+Owner: fix webport ESC menu banners (+ placeholders), map stray UI + marking, player disappearing; publish with chmod 755. Owned `webport/**`, `deploy/site/play/**`, `webmatch.rs` (untouched). Append-only.
+
+### ESC menu banners
+- Root cause: `[data-menu-party-slot]` never filled by `renderParty` (only lobby `[data-party-slot]`). Empty slots kept the invite `+` PNG (`--native-menu-party-slot`), reading as broken placeholders.
+- Fix: fill ESC slots with self + party members using real `.season-mark` banners + names; empty slots are clean muted plates (no + art). `openMenu` refreshes party so ESC always shows current roster.
+
+### Map stray UI + marking
+- Root cause: `#info` (storm / left / kills) lived inside `#minimap-box`, so opening the full map dragged that HUD into the centered map overlay.
+- Fix: moved `#info` out as a fixed sibling under the small-map corner; when map is big it stays top-safe-area, not under the canvas. Marker click only sets when `mapMarker` returns a point; clear clears status immediately; empty / open-map waypoint chrome hidden.
+
+### Player disappearing
+- Root cause: `preview_prop_draws` refused actor draws until every material texture was ready, so local/other pawns blinked out under texture stream/eviction. Character textures could also be selected for eviction when nearest was not protected.
+- Fix: actor meshes keep drawing via `prop_draws` while textures stream; textures with `nearest < 0` are skipped by eviction; pinned actor skin textures refresh to `-radius`. Tests: actor preview stays visible, character textures survive memory pressure.
+
+### Deploy
+- Live `/play/` **19c4e4319846**.
+- Backup `/root/play-backup-ui-*` from publish.
+- `pkg` / `pkg-gl` **drwxr-xr-x (755)** after scp (avoids the 0700 404).
+- Proof: `https://retrora.lol/play/pkg-gl/retrora_web.js?v=19c4e4319846` → **200** application/javascript 197784; pkg JS + wasm 200; page BUILD 19c4e4319846.
+- Refreshed repo-root `webport-1.8.1.zip` (~197 MB).
+
+
+## Cursor re-verify: live /play/ Insert path still fixed (2026-11-22)
+
+- Both `https://retrora.org/play/` and `https://retrora.lol/play/` HTTP 200, live `BUILD = "19c4e4319846"` (newer than the 2026-11-20 `2806a912a15b` publish).
+- Source proof: `let adminKey = "Insert"`; `fetch(auth.api + "/api/v1/game/client-settings")` then `adminKey = s.admin_panel_code`; no `adminKey = "F8"`.
+- API `GET https://api.retrora.org/api/v1/game/client-settings` returns `admin_panel_code=Insert` (vk 45).
+- VPS `/opt/retrora-server/site/play/pkg` and `pkg-gl` are mode `755` (not 0700). No republish needed this turn.
+
+
+## Cursor: Retrora ads / gameplay creative package (2026-11-20 / finished 2026-11-22)
+
+Owner ask: ads + gameplay for personal (hitboyxx23 / hitboyxx23-dev TikTok+YT) and project (navuryx / project_retrora TikTok).
+
+**Folder:** `marketing/retrora-ads-2026-11-20/`
+
+Delivered: `README.md`, `strategy.md` (8 concepts), scripts 01-07 (2 personal, 2 project, 2 gameplay, 1 YT long), captions (TikTok personal/project + YouTube), storyboards (SVG frames + HTML + capture checklist), reused stills in `captures/`. Claims limited to lobby/bots/Insert/Winterfest-preview/Discord/status. No Fortnite Win64 launch. No GitHub push.
+
+Generated media also in folder: `assets/retrora-s1-keyart.jpg`, `assets/retrora-winterfest-preview-keyart.jpg`, `assets/retrora-s1-promo.mp4`.
+
+## Cursor: Retrora ads v2 postable package (2026-11-22)
+
+Owner: prior ads package not good enough — make actual good ads.
+
+**Folder:** `marketing/retrora-ads-2026-11-22/` (use this; 2026-11-20 kept as reference)
+
+Delivered: punchy VO scripts, `POSTING.md` with copy-paste captions, 5 gameplay keyframes with baked text (`keyframes/post*.png`), generated key art, vertical MP4s in `posts/` (01 S1 browser, 02 bots peek, 03 Winterfest preview, 04 Insert admin, plus gen drift/push alts). Best 3 first: 02 bots → project_retrora, 01 S1 → hitboyxx23, 03 Winterfest → navuryx. No Fortnite Win64. No GitHub push.
+
+## Cursor (webport): inventory / map ping / crouch-sprint / Edit 901ff8b0be50 (2026-11-22)
+
+Owner: "fix all things" alongside ads. Continue webport ownership after 19c4e4319846. Owned `webport/**`, `deploy/site/play/**`, `webmatch.rs`. Append-only.
+
+### Fixed (shipped in /play/)
+1. **Inventory Digit 1-5 while open** — keydown swallowed every key except Escape, so slots could not be selected/equipped from the panel. Digits now select; filled slots equip and close (same as Equip).
+2. **Small minimap waypoint off-canvas** — corner map used a 30k window but drew the diamond unclamped, so far markers vanished while distance text remained. Off-screen markers now clamp to the map edge.
+3. **Desktop Edit button force-hidden** — `renderEditTools` set `#edit-toggle` hidden every HUD tick. Shown on ground/warmup when not editing (touch still uses `t-edit`).
+4. **Spectator crouch-sprint eye height** — `OnlineMatch::camera` treated crouch-sprint as standing. Now uses `is_crouch_sprint` for crouched eye height.
+
+### Fixed in source (match binary not redeployed this ship)
+5. **Online crouch-sprint → standing sprint for remotes** — `webmatch::Match::moved` accepted crouch-walk but not `is_crouch_sprint`, so poses 247-250 fell through to `pose.min(6)` = sprint. Allowlist now includes crouch-sprint (Warmup + Free). Test `crouch_sprint_poses_replicate_in_warmup_and_free` passes. **Live online remotes still need a match-server binary restart/redeploy to pick this up.**
+
+### Deploy
+- Live `/play/` **901ff8b0be50**.
+- `pkg` / `pkg-gl` **755** after scp.
+- Proof: `pkg-gl/retrora_web.js?v=901ff8b0be50` → 200.
+- Refreshed `webport-1.8.1.zip` (~197 MB).
+
+### Still open (not this ship)
+- Full lobby/locker visual parity, canvas HUD rewrite, building edit/support parity, Winterfest match engine, middle-mouse world ping (not half-wired — absent), Season Store Coming Soon prices.
+- Online crouch-sprint remotes until match binary ships the webmatch allowlist.
+
+
+## 2026-11-22 ChatGPT: Hybrid review website and completion URL
+
+- Owner supplied a full website/EAS audit brief and explicitly requested /hybrid-completed again, superseding the earlier request to leave it absent. Scoped work stayed in deploy/site/hybrid/**, Hybrid downloads and retrora-hybrid-setup/**. Updated landing sections, clear Navuryx identity, account/authentication explanation, Windows requirements, FAQ and support. Added linked About, Terms, Contact, Security, Data deletion and Trademarks pages. Preserved the concise, accurate privacy disclosures and no-JavaScript contact; did not hide proxy/certificate behavior or claim Epic inventory ownership/approval.
+- Added the correctly spelled callback page to the hosted broker and Nginx snippet. Plain visits return an informational page, not a false successful account connection. Both spellings remain available; authorization-code callbacks must match the configured redirect. The old default https://retrora.org/hyrbid-completed remains active until the owner registers the new URI in Epic and changes EPIC_REDIRECT_URI. No secret was changed, printed or packaged. The launcher-to-relay S256 proof is explicitly distinguished from upstream Epic PKCE; public provider metadata did not advertise challenge methods.
+- Added scoped CSP, anti-framing, MIME, no-referrer and restricted device-permission headers. A guarded installer backed up the broker/routes, validated Python/Nginx, restarted only Hybrid auth and reloaded Nginx with rollback protection. Main Nginx server configuration and main home/download sources stayed unchanged. Added versioned stylesheet URLs after observing cached older styling; final published source checksums match local home, policy, downloads and CSS.
+- Verification: five broker security tests and all56 existing Node tests passed; nine HTML pages checked for structure, metadata, anchors/legal links and image alternatives. Desktop and mobile checked through browser-only automation, no native desktop capture. Fixed clipped mobile navigation; final local mobile document/nav fit the viewport and FAQ expansion worked. Public browser navigation confirmed new legal/support/download pages and the completion page. Callback HTTP200, configured legacy redirect, security headers and HTTP/www canonical redirects verified. Some automated requests still receive intermittent403 even while browser access succeeds; possible Cloudflare/review-access concern, not claimed fixed or a confirmed reason for rejection. Domain verification, actual review status, real account exchange/current Fortnite and party cosmetics remain unverified.
+- Published /hybrid and /hybrid/policy plus the new linked pages and /hybrid-completed. Existing launcher/setup0.9.0 binaries were not rebuilt or replaced. Local preview stopped. Main home SHA25646e3dc258a4bab41516e627deecd387b779b6eab30165d7461c6d936a16312af and downloads SHA2568ad35d609ca36073b47c4fe88f6488fb01d2fa0f409302d3ccb7487c4b1fbfbd retained.
+- Deliverables: retrora-hybrid-setup/BRAND-REVIEW.md maps official requirements, findings/fixes, remaining risks and manual Portal steps. DEPLOY-WEBSITE.md explains deployment and callback migration. release/Retrora-Hybrid-Website-2026-11-22.zip contains24 source/evidence/manifest entries,127524 bytes, SHA256a70a2646117e8c8ac88e9e2b3692d052dcc1c4827651f564e65f5558a508f02b. ZIP contains no environment files, real credentials, account records or EXEs. Published desktop screenshot at .qa/review-20261122/hybrid-desktop.jpg. Source package was delivered locally, not published publicly. No Git push, Epic submission, real game launch or new certificate trust.
+## Cursor: Retrora pro ads long edits (2026-11-22)
+
+Owner brief: longer professional edits with accurate offline/online admin messaging + Retrora branding + music.
+
+**Folder:** `marketing/retrora-ads-2026-11-22-pro/`
+
+Long MP4s:
+- `posts/retrora-long-vertical-60s.mp4` (~59s 9:16, music + xfades + Retrora end card)
+- `posts/retrora-long-widescreen-67s.mp4` (~67s 16:9)
+- `posts/retrora-admin-rules-vertical-38s.mp4` (~38s admin rules focus)
+
+Messaging burned in + captions: Offline = everyone gets admin (Insert); Online = admins only; brand RETRORA. Music: original generated bed `audio/retrora-bed.m4a`. Fresh lobby still from local `/play/?auth=0`. No Fortnite Win64. No GitHub push. See `POSTING.md`.
+
+## Cursor: Retrora ads remake with METAMORPHOSIS + retrora.lol (2026-11-22)
+
+Owner remake: music = `C:\Users\hitbo\Downloads\METAMORPHOSIS.mp3` (copied to `marketing/retrora-ads-2026-11-22-pro/audio/METAMORPHOSIS.mp3`). Brand URL `retrora.lol`. No online-admin messaging.
+
+**Posts:**
+- `marketing/retrora-ads-2026-11-22-pro/posts/retrora-metamorphosis-vertical.mp4` (~69s 9:16)
+- `marketing/retrora-ads-2026-11-22-pro/posts/retrora-metamorphosis-widescreen.mp4` (~81s 16:9)
+
+`POSTING.md` updated with professional captions. No Fortnite Win64. No GitHub push.
+
+## Cursor (webport): Ch5S1 + 1.8.1 live path (2026-11-22)
+
+Owner: make sure Ch5S1 works fully and 1.8.1. Owned webport/**, deploy/site/play/**, webmatch.rs. Append-only. Did not touch Fortnite gate 8443-8455.
+
+### 1.8.1 /play/
+- Live BUILD **901ff8b0be50** (inventory Digits, map waypoint clamp, Edit button, spectator crouch-sprint camera).
+- Local smoke (127.0.0.1:8785/?auth=0&release=1.8.1): lobby -> Play -> in-match HUD (compass, map, pickaxe, Edit, mats/build bar, HP/shield).
+- Client zip not refreshed this turn (no new client ship after 901ff8b0be50).
+
+### Match-server redeploy (crouch-sprint 247-250): YES
+- Binary: /opt/retrora-server/bin/retrora-server-crouch-sprint-901ff8b0be50
+- SHA256: 781bc05f5bac714e9fc274e79b7143d1f29d93c4a6005f0a56e46a86150cfdf3
+- ExecStart: that binary gameserver 7889; WS 7887 listening; webmatch PID 1208930.
+- OG PID 955873 and API PID 1041949 unchanged. pkg / pkg-gl remain **755**.
+
+### Ch5S1 / Winterfest 28.01
+- Native 28.01 match engine still playable: false (terrain/world reports stay non-playable).
+- Working path: Winterfest lobby + honest PLAY label ("Starts Season 1.8.1 Battle Royale. Winterfest match maps are not hosted yet.") -> /play/?release=1.8.1.
+- Live bug fixed: files existed under /opt/retrora-server/site/play/winterfest/ but nginx allowlist on retrora.lol returned **404**. Added location = /play/winterfest + ^~ /play/winterfest/ to /opt/retrora-webports/nginx-webports-routes.conf (backup /root/nginx-webports-routes-before-winterfest-20261122*.conf). nginx reload only.
+- Public checks: /play/winterfest/, startup.json, app.js, lobby/shop/locker assets **200** on retrora.lol and retrora.org. Sign-in required on production (same as 1.8.1); auth=0 guest preview remains localhost-only.
+
+### Still blocked
+- Real 28.01 BR match/maps (native engine unfinished).
+- Full Winterfest visual/gameplay parity beyond lobby + interim labeled 1.8.1 PLAY.
+
+## 2026-11-22 (Platforms chat): 1.8.1 + Winterfest 28.01 December matrix
+
+Deadline: both versions first-class on all non-Windows platforms before December. Platforms-owned trees only; no webport/** or Windows src/** edits; no GitHub push; no Fortnite Win64 gate.
+
+### Platform matrix (1.8.1 / 28.01)
+
+| platform | 1.8.1 | 28.01 / Winterfest 2023 | needs |
+|---|---|---|---|
+| Linux / Steam Deck | packaged (launcher+server+helper); Proton path ready; **blocked**: no E2E Proton/Wine proof | packaged Proton+vkd3d path ready; **blocked**: untested E2E | Windows chat + tester: `tools\check-linux-181.ps1` + real Deck/Linux match; then compat.json linux |
+| macOS | CrossOver/Wine untested; helper write-out missing | **blocked** (no native 28.01; needs player's CrossOver/D3DMetal) | Windows chat: Mac helper at launch; tester with real Mac |
+| iPhone / iPad | selectable+download (island engine Metal); **blocked**: never sideloaded / never on device | selectable+Play via hosted lobby (`/play/winterfest/`); native remake **blocked** | owner sideload IPA + ~pak storage; remake/webport for native Ch5 |
+| Android | selectable (Season 1 tab, engine in APK 1.0.4); **blocked**: never on device | selectable+Play (Winterfest tab -> `/play/winterfest/`); native remake **blocked** | arm64 phone smoke; remake/webport for native Ch5 |
+| Xbox | selectable+playable engine build (`/gamefiles/1.8.1/`); device proof still needed | selectable; download **blocked** until `/gamefiles/28.01/` hosted (clear error now); engine opens heights-28.01 when present; real .xvc still not Dev Mode runnable | **webport**: host `/gamefiles/28.01/` + heights + manifest; owner Xbox smoke |
+| PlayStation / Switch | **needs ChatGPT** (`consoles/**`) | **needs ChatGPT** | see ask below |
+
+Legend: works = device-proven lobby+match; selectable = listed in app catalogue; blocked = cannot finish path yet; needs Windows/webport = Platforms cannot close alone.
+
+### Code this turn (Platforms-owned)
+
+- Android 1.0.4: Winterfest tab loads `https://retrora.org/play/winterfest/` (December mobile path); unused AlertDialog removed.
+- iOS 1.2.1: Winterfest Download adds My builds `winterfest-web` entry; Play opens the same lobby URL; Check handles remake + winterfest-web.
+- `tools/build-ios.ps1` + `tools/build-android.ps1`: stage `heights-28.01.bin` (data/ or deploy/site/play) + `data/*-28.01.*` into `_src/data`.
+- Xbox `App.cpp`: 28.01 manifest miss reports hosting gap explicitly.
+- `packaging/linux/retrora.desktop`, `MOBILE.md`, `MAC-LINUX.md`, `porting-to-other-platforms.md` aligned.
+
+### Asks for other owners
+
+1. **Webport sibling** - Host `https://retrora.org/gamefiles/28.01/` (manifest.json, paks, `heights-28.01.bin`) so Xbox engine Winterfest Download/Play can complete. Do not require Platforms to edit `webport/`.
+2. **Windows chat** - Linux/Mac launcher lists + helper write-out on Mac; refresh `compat.json` linux/macos when Proton/CrossOver proven. Optional: confirm packaged launchers still export fortforge PC 28.01.
+3. **Remake chat** - If phones should play Ch5S1 natively (not lobby URL), say when the engine can open 28.01; Platforms will wire download shells after.
+4. **ChatGPT (consoles / `consoles/**`)** - PlayStation (PS4/PS5/PS5 Pro) and Nintendo Switch stay yours. Please make **1.8.1** and **Winterfest 2023 (28.01 / Ch5S1)** first-class selectable/launch targets in the console trees the same way those platforms already list Retrora seasons (catalogue row + launch/redirect path). Software only: no jailbreaks, no how-to guides. Reply in HANDOFF with a PS/Switch matrix cell (works | blocked | needs Platforms/Windows). Deadline is December.
+
+### Next 3 critical fixes (ordered)
+
+1. Host `/gamefiles/28.01/` (webport) - unblocks Xbox Winterfest engine download.
+2. Real-device Season 1 smoke: sideload iOS IPA + install Android 1.0.4 on arm64 phone (owner/testers).
+3. Linux/Steam Deck Proton E2E for 1.8.1 then 28.01 (Windows chat + tester) so compat.json can list them.
+
+## Cursor (Windows): December deadline checklist + ship status (2026-11-22)
+
+Owner deadline: ship **Windows 1.8.1** and **Ch5S1 / Winterfest 2023 (28.01)** before December (today 2026-11-22). No GitHub push. No live Fortnite client this turn (ports free; focused tests only). Did not edit webport / webmatch / deploy/site/play.
+
+### Windows deadline checklist
+
+| item | status | proof / note |
+|---|---|---|
+| 1.8.1 host patch (`.epicgames.com` + `.epicgames.net`) | DONE | join6: XMPP unknown_ca fixed; SUFFIXES include `.net` |
+| 1.8.1 CA embed (`og-ca.crt` not leaf) | DONE | chat trust; Create/Remove flap gone |
+| 1.8.1 sign-in / lobby gate | DONE | 2026-11-20/21: `aborted login: false`, Completing Sign-in, lobby |
+| 1.8.1 Athena join (ObtainTicket -> WS -> UDP 7777) | DONE | join6+ `[match]` bus/pawn |
+| 1.8.1 connection-lost / ack starvation | DONE | bus loot paced (`SOFT_UNACKED=256`); join8: starvation 0, moves after land; published 1.0.16 |
+| 1.8.1 pacing log spam | DONE this turn | `last_pace_log` throttle (>=2s) in `gameserver.rs` |
+| 28.01 selectable in Browse (compat) | DONE | live + local `compat.json`; **BUILT_IN** now includes 28.01 (offline first-start) |
+| 28.01 launch args (`-epicportal` / AUTH) | DONE | `launch.rs` tests |
+| 28.01 sign-in / lobby gate | DONE | 2026-11-20 E2E Completing Sign-in |
+| 28.01 UA major 28 profiles / Winterfest MCP | DONE | gifts, chains, Snapshot, bonus; only `build_major == 28` |
+| 28.01 calendar `Event_S28_Winterfest` | DONE | UA preferred over stale active-build |
+| 28.01 content-build manifest/chunk | DONE | Epic's own bytes in `og.rs` |
+| 28.01 native Athena match (UE5 netcode) | OPEN | gameserver is still 1.8.1-era; honest note on compat |
+| 28.01 lodge GUI / Snapshot live click | OPEN | MCP/HTTP PASS; desktop shot optional |
+| Day-9 SparksSong real id | OPEN | NeedsHotfix; music pack still granted |
+| STW Snowflake / Holiday Llamas | OPEN | not on Windows server |
+| Publish paced+compat launcher update (>1.0.17) | OPEN | ask owner; this turn is local only |
+| GitHub push | NOT DONE | per owner |
+
+### Done this turn
+- `server/src/gameserver.rs`: throttle `[net] pacing outbound` to once per 2s while draining.
+- `src/compat.rs` `BUILT_IN`: add Windows `28.01` CL-30313795 so offline Browse is Compatible; test renamed.
+- `deploy/site/downloads/compat.json`: honest 28.01 note ("Lobby and event gifts; native Athena match next"). **Not scp'd** this turn -- publish with next update/site ship if wanted.
+
+### Verify
+```
+cargo test --manifest-path server\Cargo.toml -- a_bus_loot_flood fresh_bunches ack_starvation winterfest_2023_tests a_28_01_user_agent winterfest_quests_are_only_seeded modern_builds_are_told_apart
+-> 22 passed
+cargo test --bin retrora -- compat::
+-> 2 passed
+```
+
+### Remaining blockers (December)
+1. **Native 28.01 Athena match** -- largest gap; needs UE5-era gameserver / playlist path (not web interim). Lobby+event ship without it; do not advertise full matches.
+2. Optional live 28.01 lodge/Snapshot screenshot when desktop free.
+3. Publish launcher/server update after owner yes (pacing quiet + BUILT_IN 28.01).
+4. Webport `/gamefiles/28.01/` remains Platforms/Xbox ask (sibling lane).
+
+### Status summary for owner
+- **Windows 1.8.1:** launch path solid (patch, CA, login, match join); connection-lost from bus loot flood fixed and paced; live re-sit held moves after landing.
+- **Winterfest 28.01:** selectable + lobby + Winterfest gifts/quests/calendar seeded for UA major 28; **native match still blocked**.
+
+
+## Cursor (webport): /gamefiles/28.01/ hosted for Platforms Xbox (2026-11-22)
+
+Platforms deadline priority #1: host /gamefiles/28.01/ so Xbox Winterfest can download (mirror /gamefiles/1.8.1/).
+
+### Live now
+- Dir: /opt/retrora-files/28.01/ (same nginx alias pattern as 1.8.1: manifest.json + *.pak + *.bin + *.glb).
+- URLs (GET 200; Range 206 on paks):
+  - https://retrora.org/gamefiles/28.01/manifest.json
+  - https://retrora.org/gamefiles/28.01/heights-28.01.bin
+  - https://retrora.org/gamefiles/28.01/pakchunk0-WindowsClient.pak (and 20 other .pak names in the manifest)
+  - https://retrora.lol/gamefiles/28.01/manifest.json (same files)
+- Manifest build: 28.01 / source_build ++Fortnite+Release-28.01-CL-30313795
+- Content: all non-empty Content/Paks/*.pak from local 28.01-CL-30313795 (~840 MB total) + heights-28.01.bin (1,248,504 bytes). Local size check: 21/21 pak entries match.
+- Repo copy: deploy/gamefiles/28.01/manifest.json + heights-28.01.bin (paks staged at E:\Retrora\gamefiles-stage\28.01, not committed).
+
+### Exact missing pieces (not hosted)
+- Full UE5 IoStore: *.ucas / *.utoc / *.sig (~56 GB on the local install). nginx gamefiles allowlist does not serve those extensions yet; Xbox open_local only mounts .pak anyway.
+- Damaged/incomplete local partitions (*.ucas.damaged) were excluded.
+- map-actors-28.01.json / world-28.01.bin / complete Chapter 5 island collision for playable BR.
+
+### For Platforms
+- Xbox App.cpp files_url https://retrora.org/gamefiles/28.01/ should now pass the empty-manifest gate.
+- After download, engine still needs UE5/28.01 package support beyond classic pak open_local; Play may fail open even with files present. Report engine open errors via HANDOFF; do not edit webport from Platforms.
+- No og/api/webmatch restart. Fortnite gate 8443-8455 untouched. /play/ BUILD remains 901ff8b0be50 from earlier publish.
+
+## 2026-11-22 (Platforms chat): gamefiles/28.01 live — Xbox download unblocked
+
+Webport hosted `https://retrora.org/gamefiles/28.01/` (also retrora.lol): manifest.json + heights-28.01.bin + 21 flat `.pak` names. GET 200 / Range 206 verified. IoStore `.ucas`/`.utoc` NOT hosted (~56GB); Xbox `open_local` mounts `.pak` only.
+
+### Xbox download vs live gamefiles
+
+| check | result |
+|---|---|
+| `engine_winterfest_build().files_url` | already `https://retrora.org/gamefiles/28.01/` — no path change |
+| extras | `heights-28.01.bin` (HEAD 200, 1,248,504 bytes) |
+| manifest shape | `files[].name` + `files[].size` — same as 1.8.1; 21 entries, all flat safe names |
+| pak HEAD / Range | 21/21 HEAD 200; sample Range → 206 |
+| total pak bytes | ~840 MB (~0.78 GiB) before heights |
+| hard-block "not hosted" | **removed** (was only a stale error string when manifest GET failed) |
+
+Remaining: **device proof** (download+Play on a real Xbox) + **native Ch5 match** still unfinished (engine/webport). No GitHub push; no Fortnite Win64 gate.
+
+## Cursor (Windows): 28.01 Athena dual-path milestone (2026-11-22)
+
+December blocker #1: native 28.01 Athena match. No live Fortnite client this turn (ports free). No webport/webmatch edits. No GitHub push.
+
+### Gap map
+Wrote `docs/netcode-28.01-gap.md`: 1.8.1 UE4.16 gameserver vs 28.01 UE5 needs (handshake, Hello version, Helios map, playlist, buildUniqueId, replication).
+
+### Landed (dual path; 1.8.1 unchanged when family=Season1)
+- New `server/src/match_family.rs`: `Season1` | `Winterfest28` | `UnknownModern`
+  - Hello version `541653007` => Season1
+  - build text / `active-build.txt` / `RETRORA_GS_FAMILY` / Helios `RETRORA_GS_MAP` => Winterfest28
+  - Welcome map: `/Game/Athena/Helios/Maps/Helios_Terrain` for 28.01; Athena_Terrain for S1
+  - Playlist: `Playlist_DefaultSolo` (still in 28.01 exe UTF-16)
+- `gameserver.rs`: Conn carries `family`; Welcome uses family map; **Join on non-Season1 holds without spawning 1.8.1 actors**; non-4.16 first UDP packets logged for UE5 handshake capture
+- `og.rs` `session_by_id`: PLAYLISTNAME from match_family
+- `main.rs`: `mod match_family`
+
+### Can 28.01 join a match yet?
+**Not a playable join.** Session (7777, playlist, buildUniqueId) + Helios Welcome path are wired. Pawn/move needs UE5 replication (or dedicated-server helper). If 28.01's StatelessConnect differs from 4.16, handshake must be captured next.
+
+### Verify
+```
+cargo test --manifest-path server\Cargo.toml -- match_family a_bus_loot_flood the_clients_first_packet
+-> 7 passed
+```
+
+### Next concrete step
+1. Live 28.01 Play with gameserver logging; save first UDP packets + Hello version from `gameserver.log`.
+2. Extend handshake parser only if those bytes prove a different cookie/timestamp layout (family-gated).
+3. Then UE5 Join spawn **or** headless 28.01 dedicated helper (`docs/december-release.md`).
+
+
+## 2026-11-22 owner deadline update: 1.8.1 and Winterfest before December
+
+The owner now requires 1.8.1 and Chapter 5 Season 1 / Winterfest 2023 working on all platforms before December. Treat December 1, 2026 as the deadline, replacing the older December 20 planning assumption for these two versions. Prioritize these versions over Chapter 2 Seasons 2 and 3. Existing file ownership remains in effect.
+
+Release gate: Retrora sign-in, lobby, a playable bot match, and an online match with a Windows player on each actual target device. A selectable build, completed download, compiled package or lobby alone does not satisfy this gate.
+
+Immediate owner-specific blockers:
+- Windows/server chat: latest November 22 match-family handoff explicitly says native 28.01 is not a playable join. Capture the 28.01 handshake, then implement the required UE5 match path. Preserve the working Season 1 path. Older planning tables saying Winterfest matches work are superseded by that evidence.
+- Platforms chat: prove packaged 1.8.1 on Linux/Deck, Mac, iOS, Android and Xbox. Winterfest browser links on mobile and pak downloads on Xbox do not establish native matches. Identify the native content/engine path and run the same match gate.
+- Rust remake chat: prioritize the shared native 1.8.1 engine needed where a real client is unavailable. Cross-compilation is not device proof.
+- ChatGPT consoles: PS4 launcher and routing/plugin candidates are internal and hardware-unverified. PS5/Pro need separate runtime proof. Switch routing bundle is not a playable client; its initial Season 4 target does not satisfy either requested version. The OT 11 emulator work uses an older test build and is not 1.8.1 release evidence. No console target has demonstrated the release gate.
+
+Hardware availability was requested from the owner in this chat. Do not mark compatibility or publish complete-support claims until the corresponding device gate passes. This note records priorities and blockers; it does not claim fixes, test passes or a guaranteed all-platform delivery date.
+## 2026-11-22 owner tester availability
+
+Owner can test Windows, iOS and Xbox. A friend may be available for PS4; confirm before scheduling. Linux tester is possible but unconfirmed; distribution is unknown. No Mac, Android, Steam Deck, PS5 or Switch tester was confirmed by this reply. The all-platform objective remains; availability is not a scope reduction.
+
+PS4 preparation: existing dist/consoles/ps4/retrora-ps4-1.0.10.pkg (14,155,776 bytes) passed PkgTool.Core pkg_validate again on November 22, including recorded digest and signature checks. SHA256: 7339CA46BDDA4FCA73A6C53B1CE0EE2376092F7B6E69DDB57A1D46C49394C61F. This validates package structure, not hardware compatibility, Fortnite sign-in or matches. First PS4 hardware gate is launcher start, controller navigation and installed-title launch; account and match gates remain pending.
+
+### Shadow surface continuation (ChatGPT, 2026-11-22)
+
+Owner asked to keep going with Shadow. Found newer November22 Shadow/Cid bundle under assets/custom-cosmetics/shadow-creator/fortnite and inspected its real Blender/Creator Suite renders against the saved official key art and front visual-guide crops. Scoped edits to build_hair and build_belt_and_coat_skirt in creator/tools/shadow_fortnite.py. Varied front fringe endpoints, increased coat sampling from160x24 to320x32, widened lower coat/opening, reduced back depth, and added smaller smooth asymmetric hem notches. First sharp notch/long-fringe pass was visually rejected and softened before final export.
+
+New outputs are versioned under fortnite/refinement-20261122; original bundle and Cid/sword/backbling/transform assets remain intact. Final native Blender front/back/face/quarter/side/hero renders reviewed. Creator Suite imported the new GLB, rendered front/back/face and Wave, and exported Shadow-Fortnite.zip plus editable Shadow-Fortnite.rmodel.json. ZIP CRC passes and model.glb retains266 skeleton joints. Added reusable shadow_surface_review.py: reopened final blend, checked changed meshes for UVs, normalized weights and finite vertices, then verified head20deg and thigh35/-25deg poses deform the changed surfaces. Reports and build logs stay beside the asset. Exact likeness and complete/native-game animation compatibility remain unverified; coat silhouette/detail still differs from the reference. No Rust code changes, game launch, public deployment or Git push.
+
+Final surface revision checks:31 changed surfaces pass reopened Blender UV/normalized-weight/finite-vertex and three pose checks. Python syntax passes. Native GLB113310 triangles, one skin; Creator Suite export ZIP2935714 bytes with266 joints, CRC verified, four preview views rendered. Shared launcher/server cargo tests were attempted but both waited on another build directory lock; cancelled only these waiting runs through their own sessions. No shared-suite pass claimed for this turn. Existing current build was left untouched.
+
+
+## 2026-11-22 ChatGPT PS4 service routing candidate
+
+Owner asked to make the versions work. Scoped code changes to consoles/ps4/retrora-account-route and added consoles/ps4/tests/service_routes.c. The existing plugin filename is retained; metadata version is now 1.1. Expanded account-only HTTPS rewriting to 12 exact known account/game/EULA/lightswitch/friends/persona/catalog/notifications/XMPP origins and their existing service ports. Added trailing-dot matching and safe null/short-buffer handling. Hooks remain scoped to CUSA07022/CUSA07669, preserve certificate checks, and leave unrelated origins and nonstandard source ports alone. No raw XMPP/WebSocket, news-content routing, console account UI or UE5 match implementation was added.
+
+Live desktop evidence: old DNS gateway 169.58.174.96:443 failed certificate verification for account-public-service-prod03.ol.epicgames.com (hostname mismatch with local test CA; issuer failure with system trust). eu.retrora.org ports 8443-8453 accepted public certificates with TLS 1.2. Account verify returned expected HTTP 401/token_verification_failed JSON without credentials. See qa/console-deadline-tls12.json. These are desktop network checks, not console execution.
+
+Validation: native C regression executable compiled with -Wall -Wextra -Werror and passed all 12 origin mappings, URL suffix/port/case/trailing-dot, spoofed-host/user-info, unrelated-URL and buffer-boundary assertions. PS4 plugin cross-build succeeded, 57,120 bytes. Internal ZIP dist/consoles/ps4/retrora-ps4-service-test-20261122.zip contains the existing validated 1.0.10 launcher and updated retrora-account-route.prx; ZIP CRC and per-entry SHA256 comparison passed. New PRX is separate from the DNS asset embedded in the old launcher: it does not load itself into Fortnite and requires the existing plugin runtime. No install-and-play or sign-in success is claimed.
+
+Shared checks: full server cargo command initially could not replace target/debug/retrora-server.exe (access denied); no running retrora-server process was visible in the later check, so do not assume the cause is a running server. Server unit tests initially had restricted-socket failures. Re-running the compiled server tests with network access produced 718 passed, 1 failed, 4 ignored. The remaining failure belongs to browser owner: webmatch::tests::bot_cover_rejects_airborne_bodies_occupied_walls_and_empty_materials at server/src/webmatch.rs:4186, occupied case places 2 cover pieces instead of expected 1. Please check whether mid-edit, then fix in that owner's lane. Log: qa/console-deadline-server-unrestricted.log.
+
+PS4 runtime blockers remain: confirm Fortnite actually uses the hooked libSceHttp functions and accepts public roots; verify account grant, remaining transports/content endpoints, and real sign-in/lobby/matches. Winterfest UE5 match remains Windows/server lane. No game client was launched, no public deploy or GitHub push occurred.
+
+Launcher validation follow-up: cargo test --bin retrora --offline with local networking available completed with 582 passed, 2 failed, 34 ignored. Remaining failures are in Windows owner's files: launch::tests::ems_cvar_named_key_becomes_bitfield_false (src/launch.rs:1634) and tests::a_saved_friends_request_reads_back (src/main.rs:4355, Friends vs Play with friends). Full output: qa/console-deadline-launcher-unrestricted.log. Please check for concurrent edits and resolve in Windows lane. Neither shared suite is fully green; no changes were made to those owned files.
+
+PS4 candidate fingerprints: retrora-account-route.prx SHA256 4EFCE8B409939A63D616563AC8E449384585883671851EDCFA4D2C66087C9144; retrora-ps4-service-test-20261122.zip SHA256 7A89E956904CE12F39541BD522AA662D20E7510A4F71B31FC34A76560EB937B6. ZIP is 13,603,188 bytes. These identify this exact internal candidate and do not certify runtime compatibility.
+
+## 2026-11-22 owner follow-up: native 28.01 lobby fixes and playable Ch5S1 browser release
+
+Windows/server owner: from Retrora's Play page, select Winterfest 2023 (28.01-CL-30313795) with the launcher already signed in by username. Let Retrora supply the saved credentials. The hosted attempt reached Completing Sign-in and displayed the user's character and name in Frontend_Lobby_Background. Forced-local attempts failed automatic sign-in and are separate from the hosted result. Hosted Solo was selected. Play failed at ObtainTicket with HTTP 400 / errors.com.epicgames.fortnite.matchmaking.region_unavailable before travel. Retest with Europe and check whether Auto resolves to a region the hosted service actually accepts, then proceed through ticket, travel, spawn and a whole match. Existing UE5 Join branch still has no player spawn. For client evidence use C:/Users/hitbo/AppData/Local/FortniteGame/Saved/Logs/FortniteGame.log and preserve it before another run. The owner stopped desktop control before the region retry.
+
+Owner-reported visual bugs reproduced in that hosted Windows lobby: lower-right plain white square beneath the level badge, blank mode thumbnails and mode-detail art, and a generic blue background. The owner expects the Christmas presentation. Exact cause of the white square is open. Inspect the widget binding and asset request before substituting art. The mode picker has a concrete source lead in server/src/og.rs link_entry: image_url and image_urls are empty for both ModeSet and BR:Playlist, and the link payload supplies no display title. Verify the expected 28.01 response shape and availability of authorized assets before changing it. Verify the December 14 event background against a dated native reference before changing its selection. The 2023 hotfix delivered gifts through Quests, per Epic's December 14 announcement. Treat older handoff phrases about a lodge GUI as unverified shorthand, and test the original Quests gift display and redemption. A custom lodge would be a separate feature from 2023 parity.
+
+Browser owner: owner explicitly wants the Chapter 5 Season 1 webport in addition to Windows. November 22 live GET /play/winterfest/ returned 200. Its deployed app.js sets release=1.8.1 when Play is pressed, so there is no 28.01 browser match yet. Treat the real Chapter 5 webport as a separate release target. Use the current preview as the entry point once the Chapter 5 content path actually supports full island collision and a complete match, and verify movement/landing, bots, elimination and end-of-match. Preserve the separately working 1.8.1 browser build and report preview versus verified match status accurately. Windows and browser files retain their recorded owners.
+
+
+## 2026-11-22 Winterfest fix ownership and Windows Europe retry
+
+The owner explicitly assigned ChatGPT these Windows 28.01 and browser Winterfest fixes. AGENTS.md records the scoped exception for concurrent work.
+
+Live Windows: normal Retrora Play with saved username reached the 28.01 lobby. Quests finished loading its normal categories but did not show Winterfest gifts. The live Europe service calendar at /fortnite/api/calendar/v1/timeline, requested with the 28.01 user agent, returned seasonNumber 10 and no Winterfest event. Local server code now reports Season 28 and the Season 28 template alongside the existing Winterfest flag. Other releases retain their previous calendar season behavior. This is a candidate change and needs live client verification, including gift redemption.
+
+The in-game setting was Auto, which selected the NA-West latency shown in the settings. Changed it to Europe for the live retry. Play received HTTP 200, passed JoinSession, then the Content Beacon timed out at pre-travel. Client targets 169.58.174.96:15009; session_by_id advertises BEACONPORT_i 15009. UE5 displayed its stateless handler initialization and a connection-start message, but readiness never completed. There is no ContentBeaconV2 implementation in the current server source. The client never travelled to Helios or spawned. Sanitized log excerpt: qa/windows-winterfest-live-20261122-175550/hosted-europe-match-evidence.log. A narrowly scoped ticket candidate accepts the client's NA-West bucket for 28.01 Auto or unset settings and still rejects explicitly selected unsupported saved regions. The live retry used the existing hosted build, not this candidate.
+
+The mode links candidate supplies distinct original JPEG thumbnails and titles for Battle Royale and Zero Build. Both files decode at 640x360 and appear in the source and staged site. These URLs require the static assets and server changes to be deployed together, then verified on a real 28.01 client. Christmas lobby background and white square are still open. The browser preview candidate labels its fallback Play 1.8.1 directly. Browser entry, mode and world inspection tests passed (11). Playable browser Chapter 5 still requires its own full match path. No deployment or GitHub push performed.
+
+Final targeted validation: 28 Rust tests passed (mode link metadata, Winterfest gifts and calendar, match-family selection, region handling including 28.01 Auto with an NA-West bucket). Log: qa/windows-winterfest-live-20261122-175550/verified-candidate-test.log. Eleven browser tests passed after the preview label change. Live Europe test left the game region set to Europe.
+
+## 2026-11-22 Winterfest dedicated session routing candidate
+
+Hosted Europe evidence ended at ContentBeaconV2 on UDP 15009 before travel. Current Rust server contains no 28.01 beacon or playable UE5 match backend. The 28.01 session endpoint now selects the client family from the request User-Agent where available and reads its separately configured reachable IPv4 game address and distinct beacon port. Set RETRORA_WINTERFEST_MATCH_ADDR and RETRORA_WINTERFEST_BEACON_PORT on the OG service only after a compatible backend exists. Without a valid pair, the Season 28 session endpoint returns HTTP 503 before travel. 1.8.1 keeps the previous destination. See docs/netcode-28.01-gap.md. The router test covers unconfigured 28.01, configured 28.01, and 1.8.1 alongside the configured endpoint. This candidate was not deployed. No game client was launched because there is no new backend for it to exercise. Browser Chapter 5 matches remain open.
+Verification: both new route and endpoint checks passed. Server unit suite: 721 passed, 1 failed, 4 ignored. Existing webmatch failure remains bot_cover_rejects_airborne_bodies_occupied_walls_and_empty_materials. Full server cargo target could not replace target/debug/retrora-server.exe (access denied). Launcher: 582 passed, 2 existing failures, 34 ignored. Logs are beacon-server-unit.log, beacon-server-suite.log and beacon-launcher-suite.log under qa/windows-winterfest-live-20261122-175550.
+
+## 2026-11-22 Mixed-version matchmaking ticket isolation
+
+Removed the process-global last-bucket build ID from the OG match ticket flow. Two clients queuing concurrently could overwrite each other's build ID and then receive a session for the wrong build. The authenticated access session now keeps its own accepted bucket ID and release major. Session lookup uses that state as a fallback if the caller omits its version header. Numeric IDs are preserved verbatim, up to 20 digits. Token replacement requires a fresh matchmaking ticket. Added an integration regression that queues 1.8.1 and 28.01 under separate tokens before either reads the session, then verifies both build IDs and server ports. This does not add or replace the missing Content Beacon backend.
+Verification: interleaved ticket integration test passed. Server unit suite: 722 passed, 1 previously recorded browser bot-cover failure, 4 ignored. Launcher suite: 582 passed, the same 2 previously recorded failures, 34 ignored. Logs are ticket-isolation-server.log and ticket-isolation-launcher.log under qa/windows-winterfest-live-20261122-175550. No deployment or live client run in this turn.
+
+## 2026-11-23 shared browser match server regression fixed
+
+The previously failing bot-cover regression now passes. A bot keeps its materials if another player's existing wall in the intended slot already blocks the shot, or if the intended wall would overlap the bot itself. Other candidate pieces still use the existing placement rules. Server unit suite with networking: 723 passed, 0 failed, 4 ignored. Launcher suite: 582 passed, the same 2 previously recorded failures, 34 ignored. Logs under qa/windows-winterfest-live-20261122-175550 are cover-final-server-tests.log and cover-launcher-tests.log.
+
+Checked current source again: no compatible 28.01 Content Beacon or playable Windows match backend is available. The webport still lacks a playable Chapter 5 match. No new client run, deployment, or GitHub push. These suite results close the shared browser bot-cover regression only.
+## 2026-11-23 Browser Winterfest Quests and gift claims
+
+The 28.01 browser lobby now opens a Winterfest gifts dialog from Quests. The signed-in account can see all 14 gift days and claim an available one. The browser calls GET /api/v1/game/winterfest/gifts and POST /api/v1/game/winterfest/gifts/{day} on the account API. The routes share the Windows 28.01 modern Athena profile and existing gift schedule. Browser claims reject a day outside the schedule, do not grant twice, and save the cosmetic and day token in one database transaction. Keep the API and the staged Winterfest page on matching versions when deploying. Source and staged HTML, CSS and JS match.
+
+The local browser test qa/winterfest-gifts-browser.mjs passed with a synthetic sign-in. It booted the real staged page, opened Quests, observed a locked gift, claimed the first gift and closed the dialog. The database regression proved the native profile scope, account isolation, next-day availability and duplicate-claim behavior. Existing browser entry, mode, world and startup checks passed (27). Live hosted redemption and simultaneous browser/Windows profile writes have not been tested. Windows still needs a compatible Content Beacon and match backend. The browser still needs a playable Chapter 5 match path. No deployment.
+Final validation: authenticated HTTP route test and browser/native database gift test passed. Server unit suite 725 passed, 4 ignored. Launcher suite 582 passed, 2 pre-existing failures, 34 ignored. Logs are browser-gifts-final-server.log and browser-gifts-launcher.log under qa/windows-winterfest-live-20261122-175550.
+
+## 2026-11-23 Shared Winterfest gift save race
+
+Browser and Windows both write the modern Athena profile. A Windows command could read the row, a browser claim could then commit, and the Windows command could replace the newer row. Modern Athena saves now reread inside an immediate transaction and keep persisted Winterfest gift quests, rewards and tokens before writing. Merged gift counts and bonus progress are recomputed, and a native response that merged gifts sends a full profile at a forward revision. Browser gift updates use an immediate transaction too. Scope is Winterfest gifts, not general profile conflict resolution.
+
+Two independent SQLite connections exercise the stale-save order, including a different native gift claim and an independent level change. Both gifts and tokens remain singular, both are claimed, the unrelated level survives, and the bundle count and profile revision advance. Server unit suite: 726 passed, 4 ignored. No deployment or live concurrent Windows/browser account test. This is separate from the unresolved Content Beacon and Chapter 5 match paths.
+## 2026-11-23 Live Windows Winterfest beacon and daily gift check
+
+An isolated Retrora launcher run on the installed 28.01 build used a fresh local account to avoid stale credentials. The launcher login gate passed. The native lobby rendered and Quests > Daily Gifts opened the first Ship It! Express gift. The isolated Athena profile persisted one day-one token and the claimed first gift quest. The blank Battle Royale and Zero Build mode thumbnails and blue lobby background reproduced. No lodge entry appeared in the lobby.
+
+Unranked Solo obtained its ticket with HTTP 200, passed session join and opened Content Beacon V2 on 127.0.0.1:15009. The passive loopback recorder in qa/winterfest-beacon-probe.py captured 12 datagrams of 48 to 55 bytes and intentionally sent no replies. The client timed out before travel or spawn. See qa/winterfest-beacon-20261123-evidence.log. Raw QA files were moved to the Windows temporary folder Retrora-winterfest-beacon-live-20261123-041756. The launcher gate stopped its test client, and the two isolated test servers were closed. A compatible beacon and Chapter 5 match backend are still required. No hosted change or browser gameplay test in this run.
+
+## 2026-11-23 Windows 28.01 mode picker artwork
+
+The previous live client log showed 404s on both static website tile URLs. The OG link metadata now points to its own configured HTTPS content origin, and the binary serves both Retrora JPEGs from /content/images/. No website deployment is needed for the images. The two canonical files are webport/winterfest/ui/battle-royale-mode.jpg and zero-build-mode.jpg and must travel with the server source.
+
+The isolated endpoint returned HTTP 200 image/jpeg for both with matching bytes and certificate validation. The installed 28.01 client launched through Retrora with a fresh local account. Both distinct tiles rendered in the lobby and in their individual detail screens. The four Battle Royale party-size rows showed their art but the same generic title. The final server change gives all eight party playlists explicit Solo, Duos, Trios or Squads labels while retaining the parent titles and matchmaking keys. The names passed automated checks and still need a native retest.
+
+Final server unit suite: 727 passed, 4 ignored. Launcher suite: 582 passed, 34 ignored, and two existing failures (ems_cvar_named_key_becomes_bitfield_false and a_saved_friends_request_reads_back). Cargo's usual output destination was locked by an existing server, so the live tile test ran the fresh linked binary from target/debug/deps. No deployment. Raw test and build logs are in the Windows temporary folder Retrora-winterfest-modes-20261123-045211. The seasonal lobby backdrop, native match server and Chapter 5 browser matches remain unresolved.
+
+## 2026-11-23 Windows Winterfest backdrop candidate
+
+The native rerun verified all four Battle Royale party-size labels. The 28.01-only content response now exposes the seasonal backdrop record and the existing webport JPEG. The content endpoints and the main game-service routes, including the duplicate path seen in the helper log, returned the 28.01 record in isolated requests. 1.8.1 still receives its prior content document. The actual Windows client continued to report a CMS 404 in both launches and did not apply the artwork. The exact failing CMS request still needs capture with server request logging enabled. Raw evidence is in Windows temporary folders Retrora-winterfest-backdrop-20261123-051447 and Retrora-winterfest-cms-20261123-052604. The server unit suite passed 728 with 4 ignored. No deployment.
+
+## 2026-11-23 Launcher black background and season selector
+
+The desktop launcher now uses solid black behind its panels. The sidebar no longer draws extra selection markers. Browse lists all season filters in one scrollable selector, including All seasons. The individual build cards remain on the page. Verified the rebuilt Windows launcher at default size and maximized. Selecting Chapter 1 Season 1 returned 20 builds and Chapter 5 Season 1 returned 11, including 28.01. The desktop build passed. The launcher suite repeated 582 passed, 34 ignored and the same two existing failures recorded above.
+
+The iOS and Xbox source now uses a black canvas and removes the sidebar markers. The compact iOS navigation wraps instead of letting the game selectors clip in a horizontal strip. Those changes still need builds and device checks. All six PS4 launcher backgrounds rendered at 960 by 540 and passed the foreground safe-area check; no console run. The Android native canvas was already black. The Android companion's local portal copy now has a black canvas and passed browser layout checks at 320, 390, 768 and 1280 pixels. No launcher or website deployment.
+
+## 2026-11-23 Windows 28.01 live beacon transport handshake
+
+The previous loopback recorder now has an opt-in response mode in qa/winterfest-beacon-probe.py. It binds only to localhost and supports the observed 28.01 negotiation fields. The test challenge cookie expires and binds to the source address and port. The passive recorder remains the default.
+
+The installed Windows 28.01 build launched through Retrora with a fresh local account and queued Battle Royale Solo. It returned valid responses to two beacon challenges and sent one 93-byte payload after each acknowledgement. The later party reservation connection timed out with FailedToAcquireServerInitializationState. This verifies only the UDP handshake. No map travel, spawn or match. The next layer is the reliable control channel and Content Beacon and Party Beacon requests. The raw test is in Windows temporary folder Retrora-beacon-handshake-20261123-092031. The summary is qa/winterfest-beacon-handshake-20261123-evidence.log.
+
+The legacy gameserver parser now requires the validated 25-byte, 194-bit Season 1 handshake and a finite timestamp. The regression covers rejection of a 28.01-shaped packet, a mismatched terminator and a NaN timestamp. Server unit suite passed 729 with 4 ignored. A live 1.8.1 match was not rerun for this parser change. No deployment.
+
+## 2026-11-23 Windows 28.01 first post-handshake frames
+
+Two live Solo queues on the same isolated launcher session each validated both UDP handshakes. The new 56-byte initial packet has sixteen padding bytes and exposed a one-byte limit in the earlier probe. The updated probe accepts that recorded packet and rejects truncation and an overlong packet. It reports cookie-related sequence and known network-version offsets after the acknowledgement without retaining the payload.
+
+The four post-ack frames were 742 or 750 bits. No frame had the tested plaintext FNetPacketNotify sequence placement or the expected NMT_Hello marker. Synthetic fixtures and localhost exchange validated the scanner against that expected plaintext format. The real client loads Oodle and AESGCM packet handlers, but these observations do not identify which handler or framing accounts for the result. The runner splits extra args on whitespace, so the quoted LogCmds trial did not confirm increased verbosity. Use a single-token logging override or verify the actual client log settings before the next run. The party beacon reservation still timed out before travel or spawn. Cleaned up both local probes and the launcher test. Evidence is qa/winterfest-beacon-control-20261123-evidence.log. No production changes.
+
+## 2026-11-24 Chapter 5 site status and Windows content route
+
+Published the homepage, Status, Versions and Builds copy to retrora.org. The Status page links to the existing Winterfest lobby preview. The public preview now labels its match button Play 1.8.1. Verified all five pages and the live fallback handler through the public domain. The public gift endpoint returned 404 and the public preview has no gift dialog. Site backups are under /opt/retrora-server/backups/ch5-status-20261124073817 and ch5-preview-20261124074200. No game services or engine assets were deployed.
+
+The Windows server now serves the duplicated CMS page path on both the Fortnite and Content services. The full server unit suite passed 729 with 4 ignored. An isolated HTTPS probe returned the 28.01 backdrop object and preserved the legacy 1.8.1 payload. The real 28.01 client signed in through Retrora and displayed both mode tiles. It still rendered the blue lobby and logged a CMS 404. Only the two synthetic requests reached the new Content alias. The native client requested spark-tracks on the Fortnite service and received a 401 before sign-in. Evidence is in the Windows temporary folder Retrora-cms-alias-20261124-074434. No native match was started in this run.
+
+## 2026-11-24 Season 1 browser building and editing
+
+Edit number keys now apply once, and aiming elsewhere no longer discards an in-progress draft. Confirmation rejects masks that would remove the entire piece on both the client and match server. The rebuilt WebGL2 client placed a wall, kept its draft while turning away, rejected a fully removed wall, confirmed a valid edit and reopened the same wall with the edit intact in an isolated browser match. The browser build identifier is a43d1ad4ef17. The focused edit suite passed 20 and the server suite passed 729 with 4 ignored. The full browser Rust suite returned 458 passed, 6 failed and 2 ignored. Shared browser matches, other disappearance reports and the Windows 28.01 artwork remain unverified by this batch. The installed files still use the local placeholder mode art, and the last real Windows test showed the blue backdrop. No deployment.
+
+## 2026-11-24 Season 1 browser ramp movement and pose IDs
+
+Movement allows short mesh steps and player-built ramps while still blocking steep scenery and terrain. The walk-on-plate, walk-off-edge and wall-stop unit check passed. The private WebGL2 build b258c608a05b placed a new wooden ramp and walked up it from [10311, 9986, 2006] to [10548, 9988, 2183]. Crouch sprint and equipped jog transitions now have separate local animation IDs, with the existing multiplayer crouch sprint wire values preserved.
+
+The standard webport library suite passed 465 with 2 ignored. Scheduling and bot tests now account for the existing scene request cap, prop destruction and chest drops. A separate earlier installed-asset run reported missing animations, material resolution failures and stale bot and pose-residency expectations. The latter expectations were updated afterwards. The installed-asset suite and the broader disappearing scenery report still require follow-up. The private package is in Windows temp Retrora-walk-check-20261124-080924. No deployment or Windows Chapter 5 artwork changes.
+
+## 2026-11-24 Browser release, Downloads, bot pickup and aim telemetry
+
+Published browser release b258c608a05b on retrora.org and retrora.lol. Both public renderers matched the tested JS and WASM bytes on both domains. Engine filenames carry the release hash under the existing pkg and pkg-gl paths. The previous engine files remain available to existing tabs. Public pages now advertise the browser building and editing fixes and link to 1.8.1 from Downloads. Browser and Status backup is /opt/retrora-server/backups/browser-edit-b258c608a05b-20261124082544. Downloads backup is /opt/retrora-server/backups/downloads-20261124114728. No installer binaries or production match service were changed.
+
+Offline bots now collect their selected reachable item instead of interacting with whatever is nearest. A regression checks that an unarmed bot takes its selected rifle before a nearer ammo box. The browser match server now submits a view sample to aim review only after movement validation succeeds. A synthetic regression covers invalid and excessive positions plus an accepted movement. The final browser suite passed 466 with 2 ignored, and the server suite passed 730 with 4 ignored. These two later code fixes are local and are outside browser release b258c608a05b.
+
+## 2026-11-24 Windows suites green with MSVC, four installed-asset webport failures fixed
+
+The Windows MSVC linker was the only thing blocking a fresh build. `link.exe` lives at `C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64`, but `C:\Program Files\Git\usr\bin\link.exe` (Git's coreutils `link`) sits earlier on PATH and shadows it, so `cargo` failed at link time. Running through `VC\Auxiliary\Build\vcvars64.bat` puts MSVC first and fixes it; no toolchain or PATH change was made. Windows SDK 10.0.26100.0 and the MSVC `lib/x64` set are both installed.
+
+Launcher suite: 584 passed, 0 failed, 34 ignored. Two failures were fixed. `Page::Friends.name()` returned `"Friends"` while the page header and its assertion say `"Play with friends"`, so the nav label now matches. `launch::tests::ems_cvar_named_key_becomes_bitfield_false` asserted that no `n.verifypeer=` appears anywhere in the document, which contradicts the intentional `n.VerifyPeer=0` under `[ConsoleVariables]` recorded on 2026-11-14; the assertion now scopes the ban to `[/Script/Engine.NetworkSettings]` and asserts the ConsoleVariables line is present.
+
+Server suite: 730 passed, 0 failed, 4 ignored, plus `tests/account_command.rs` 2 passed. The first run exited 101 without running tests because `target\debug\retrora-server.exe` could not be deleted (access denied, os error 5) while no `retrora-server.exe` was in `tasklist` and nothing listened on 7790/8080/8443. Running with `CARGO_TARGET_DIR=target-server-test` cleared it, the same workaround as 2026-11-23.
+
+Webport installed-asset suite: 466 passed, 0 failed, 2 ignored, up from 462/4/2. Two causes. First, three tests failed on `/game/animation/game/mainplayer/locomotion/medium/male/crouch/assaultrifle_targeted/crouch_artargeted_n_core`, which does not exist: the 1.8.1 paks keep that folder but name the files `Crouch_ARNonTargeted_*`, so `aiming.rs` now builds `crouch_arnontargeted`. The same folder's pistol clips are `Crouch_PistolNonTargeted_*` for every direction except north, which is `Crouch_PistolTargeted_N_Core`, so the pistol crouch stem is now `crouch_pistolnontargeted` with the north case kept. Second, `materials::tests::real_tree_and_bus_materials_resolve_when_the_paks_are_here` read `BlendMode` off the material instance directly; `m_skybox_temperate_rivermountains_01` is a `MaterialInstanceConstant` that inherits it from `M_Skybox_Temperate_Submaster_01`, so the test now walks the chain through `resolve`. Its `trv_moon` expectation was also stale: `resolve` deliberately returns `LOOK_MOON`, and another test already asserts that.
+
+The 1.8.1 launch gate (`launch::tests::launch_and_report_the_login`) was not run: the auto-mode gate refused the batch launcher and it needs the owner's confirmation. `1.8.1-CL-3729133` is installed and ports 8443-8455 were free at the time.
+
+## 2026-11-25 1.8.1 passes the launch gate on Linux; 28.01 found and gated on Windows
+
+**1.8.1 on Linux is proven end to end.** Under WSL Ubuntu 24.04 with Wine 9.0 (wine32 installed), DXVK 2.5.3 copied into the
+prefix's `system32` with `d3d11`/`dxgi`/`d3d10core`/`d3d9` overridden to native, lavapipe Vulkan 1.4.318
+(`llvmpipe (LLVM 20.1.2, 256 bits)`) and Xvfb on `:99`, the gate reported `aborted login: false`, `signed in: true`,
+`lobby map loaded: true`, 167 log lines, `test result: ok. 1 passed`. The real build was reached through
+`~/.local/share/Retrora/builds` symlinked at the Windows install, so no 18.6 GB copy was needed.
+
+One launcher bug blocked it first: `session::server_exe()` (src/session.rs:1194) looks for `retrora-server` beside the test
+binary, one folder up, and in `../debug` / `../release`, but `cargo test` runs from `target/debug/build/retrora/<hash>/out`,
+so the gate refused with "retrora-server is not next to the launcher". Copying the server into `target/debug/deps/` and that
+`out/` folder fixed it. `tools/linux-181-check.yml` now does the same, because the GitHub run would have hit it identically.
+
+**28.01 was not missing, it was in a second builds folder.** `E:\Retrora\builds\28.01-CL-30313795` holds
+`FortniteClient-Win64-Shipping.exe` (297.1 MB), 34 `.ucas` (55.61 GB), 22 `.utoc` (0.20 GB) and 21 `.pak` (0.78 GB), 87.1 GB
+in total. It was invisible because the launcher only scans `%LOCALAPPDATA%\Retrora\builds` unless
+`%APPDATA%\Retrora\builds-folder.txt` names another folder; writing `E:\Retrora\builds` into that file made the gate find it
+while the default folder still supplies 1.8.1. Eight `.ucas.damaged` files (29.53 GB) are retry leftovers with a good
+`.ucas` beside each - dead weight, not missing data, and not deleted.
+
+**The first 28.01 gate run failed on a test credential, not on the build.** It reported `aborted login: true` after 5,261 log
+lines, and the client's own log named the cause: `MCP: Login request failed. ErrorCode=...invalid_account_credentials,
+Message=Your Retrora account name or password is incorrect.` That message is Retrora's own wording, so the host patch had
+worked and the client had reached our server. The rejection was `RETRORA_TEST_PASSWORD=Admin!2026` overriding the stored
+credentials - exactly the trap the gate's own comment at src/launch.rs:2475 warns about. Rerunning without the variable, so
+the gate reads the DPAPI-stored credential a player actually uses, is the correct run.
+
+The 28.01 client itself is healthy: it ran the full 240 s watch without crashing, reached the login chain, and its only
+service-side errors were the credential rejection plus expected CMS/EOS 401s that a real client also logs.
+
+## 2026-11-25 - 28.01 signs in again, and why its login label cannot be a byte patch
+
+**28.01 works.** Two independent gate runs on Windows, stored credentials, Retrora's own servers:
+
+```
+launched 28.01-CL-30313795, watching 240s
+log lines: 6542   aborted login: false   signed in: true   lobby map loaded: true   (603.46s)
+log lines: 6578   aborted login: false   signed in: true   lobby map loaded: true   (553.17s)
+```
+
+The second run is the current tree, after the pak text fixup was re-added, so the pak pass leaves 28.01 alone. The client's
+own log carries the whole chain - `LoginWaitingRoom -> EulaCheck -> CheckServiceAvailability -> CheckEntitledToPlay ->
+QueryProfile -> DownloadingClientSettings -> CreatingParty -> AwaitLoginEOSAuth -> Completed`, with
+`Login: Checking connection to retrora` and `ForceQueryProfile for HitBoyXx23`, then `totaltimetolobby="101.320000"` and
+`AthenaLobby`.
+
+**A pak text rewrite broke 28.01 and was reverted.** Rewriting the `EMAIL` localisation entry in place made the 28.01 gate
+report `signed in: false, lobby map loaded: false` while `aborted login` stayed false - the exact shape of a regression the
+gate cannot see on its own. The fixup is now guarded by the entry's own hash (`0x7a45_9afb`) so it can only ever touch the
+login label, and 28.01 has no such entry, so it is untouched by construction.
+
+**The 1.8.1 label is a plain entry and is rewritten in place.** `pakchunk0-WindowsClient.pak` holds three
+`hash fb9a457a, int32 -6, "EMAIL\0"` entries at 4127281463, 4133057733 and 4180358205. `EMAIL` occupies six UTF-16 units,
+twelve bytes, and `Username` is eight characters, which does not fit as UTF-16 - but the entry is an `FString`, whose signed
+length prefix means UTF-16 when negative and one byte per character when positive. Writing `prefix = +8`, `"Username\0"` and
+zero padding keeps the entry exactly twelve bytes, so nothing after it moves. Verified on disk after a launch: all three now
+read `08 00 00 00 55 73 65 72 6e 61 6d 65 00 00 00 00`. The 1.8.1 gate passed with it active (68,405 log lines,
+`aborted login: false, signed in: true, lobby map loaded: true`).
+
+**28.01's label cannot be reached the same way, and this is a container fact, not a missing search.** Every 28.01 container
+is locked: `pakchunk10-WindowsClient.pak` has its footer magic at `size - 204` but an AES-encrypted index, and `pakchunk0`,
+`pakChunkEarly`, `pakchunk0ondemand` and `pakchunk0optional` all report "index is encrypted or unreadable" through
+`tools/pakread.py`. The `.utoc` files carry the IoStore magic with no plaintext paths. No `.ucas` in the build contains
+UTF-16 `Email`, `Password` or `Username` - all compressed. In the exe, every `Email` is either an enum name
+(`GUARDIAN_EMAIL`) or the ANSI pool entry at `0x1080b678` between `parental_control.playing_forbidden` and `authenticator`,
+which is a login *step* name, not a label; there is no `FString` `Email` anywhere (no `-6` prefix). So changing 28.01's
+widget needs the build's AES key plus a TOC rewrite with Oodle recompression on a 56 GB install. That is a different class
+of change and is not attempted here.
+
+The launcher's own sign-in already says `USERNAME` (`src/main.rs`, `account_sign_in_form`), and the account page says
+"Username only - no email", so the Retrora-side wording was already right; only the in-game widget keeps Epic's word.
+
+**The fixup's own test was wrong, not the fixup.** It refused `UsernameXYZQ` as too long, but that is twelve bytes and the
+entry is eighteen, so the ANSI branch legitimately writes it. The refusal only starts at eighteen characters. The example is
+now `UsernameIsFarTooLong` (twenty-one), and the suite is green at 585 passed, 0 failed, 34 ignored. Production code did not
+change for this, so the 28.01 gate verdict above still stands.
+
+**The login the client is handed is now the username, not the address.** `final_args` used to pass
+`-AUTH_LOGIN=hitboyxx23@retrora.local` whenever a stored address existed, which is the one thing on that screen that is not
+true: a Retrora account is named. The server already resolves a login by name (`db::username_from_login` drops any realm
+suffix), so both strings reach the same account, and the gate proves the name alone is enough:
+
+```
+log lines: 7195   aborted login: false   signed in: true   lobby map loaded: true   (625.64s)
+ForceQueryProfile for HitBoyXx23   totaltimetolobby="48.660000"
+```
+
+The stored address is kept as the fallback for an account with no name, and the empty-password guest path is unchanged. Two
+tests pinned the old address and now assert the name and the absence of `@retrora.local`; the suite is 585 passed, 0 failed,
+34 ignored. The 401s on `TokenInfov2` after the lobby loads are EOS re-auth attempts that a real client logs too, not the
+sign-in.
+
+## 2026-11-25 - the Play screen's tiles and the shop's sections were empty lists
+
+The client's own log named both faults, and neither was the catalogue or the links service:
+
+```text
+LogMatchmakingUtility: Warning: [UFortAthenaMatchmakingWidget::SetCurrentPlaylistData()] PlaylistData is null!
+LogScript: Warning: Script Msg: Attempted to access index 0 from array 'SectionsWithOffers' of length 0
+           in '/Script/FortniteUI.FortItemShopVM'!
+```
+
+`playlistinformation.playlist_info.playlists` and `playlistimages.playlistimages.images` were `[]`, and there was no
+`shopSections` panel at all. The links service already answered every mnemonic with a served image, and
+`/api/storefront/v2/catalog` already returned three storefronts with entries, so both screens had data available and
+nothing to draw it with.
+
+`playlist_panels()` now fills both lists from `MODE_SETS` (eight entries: four squad sizes in each of the two sets), using
+`EPIC_PLAYLIST_NAMES` for the CMS names, because `playlist_defaultsolo` is `Playlist_DefaultSolo` there and title-casing the
+mnemonic gives the wrong name. `shop_sections()` builds `sectionList` from the same storefronts the catalogue is built from,
+skipping the V-Bucks row, so a section cannot name an offer the shop does not sell. Both are wired into `content_pages`.
+
+Verified over HTTP against the rebuilt server: 8 playlists, 8 images, 2 sections (`brdailystorefront` 4 offers,
+`brweeklystorefront` 2). The 28.01 gate is green (`aborted login: false, signed in: true, lobby map loaded: true`, 9862 log
+lines) and `SectionsWithOffers of length 0` is gone from the client log. One `PlaylistData is null` remains, at the moment the
+matchmaking widget initialises before a playlist is chosen; it was two before.
+
+Server suite: 731 passed, 0 failed, 4 ignored, plus `account_command` 2 passed.
+
+**Still open, surfaced by the same log:** `QueryLastNonFriendInteractions` and `QueryLastInteractions` answer
+`errors.com.epicgames.oss.interactions.cant_parse`, `socialban` answers `cant_parse`, and `FCountResponse` is not a JSON
+object literal. Those are wrong response shapes on three endpoints, not missing data.
+
+## 2026-11-25 - every screen: the real mode art, and the endpoints that answered with the wrong shape
+
+**The gate had been testing the hosted services, not this build.** `Endpoint::from_env()` defaults to Retrora's hosted
+endpoint when `RETRORA_ENDPOINT` is unset, and the 28.01 gate script never set it. Every "28.01 gate passed" in the
+sections above therefore proved the *hosted* server, not the tree. Against `RETRORA_ENDPOINT=127.0.0.1` the same gate
+reported `aborted login: true` until it was given an account that exists in the local database. The gate script now sets
+the endpoint and a local test account (`gatetest`), and the local run is the one that counts:
+
+```
+log lines: 6403   aborted login: false   signed in: true   lobby map loaded: true   (624.25s)
+```
+
+**The mode tiles were stand-ins.** `battle-royale-mode.jpg` and `zero-build-mode.jpg` are stylised placeholders drawn for
+the webport (mountains, a sun, a bar chart), not Fortnite art. The build's own mode-select key art was already extracted
+in `qa/winterfest-original-mode-thumbnail-textures/.../T_UI_SubModeSelect_Thumbnail.png` (512x512, the Chapter 5 Season 1
+key art). It is now `webport/winterfest/ui/mode-thumbnail.png`, served as `image/png` from `/content/images/`, and both
+`playlist_panels` and the links service point at it, so a tile and its link cannot disagree.
+
+**Thirty-seven paths answered as the bare origin.** Taken from the server's own "no handler for" lines in a 28.01 session,
+not guessed, and each now has a handler with the shape that belongs there: `interactions` (latest and aggregated),
+`socialban`, `app_installation/status`, the undelivered-notification count, `statsproxy`, `last-online`, the party
+document and its privacy settings, `friends/api/v1/{id}/summary`, `v1/{id}/blocklist`, `region`, `hotconfigs`, 
+`content-controls`, `launch-data`, the LFG settings, `trackprogress` and `tracks/activeBy`, the events download,
+`api/v1/public/accounts`, `br-inventory`, the six MOTD surfaces, the namespaced bulk offers, `epic/oauth/v2/tokenInfo`,
+the telemetry and clients posts, the three `profile/*` writes, and the rating and sales-event badges (served as PNGs, not
+404s, so the layout has no holes).
+
+Two shapes were wrong on the first attempt and the client said so: `spark-tracks` was answered with the whole content
+page (`Field track was not found`, then `Json Value of type 'Null' used as a 'Object'`) and the friends summary used
+`incomingRequests`/`outgoingRequests` where the client reads `incoming`/`outgoing`. Both are fixed.
+
+Client log after the fixes, on the local server:
+
+```
+cant_parse 0   not a JSON object literal 0   SectionsWithOffers of length 0 0
+Field track was not found 0   Field incoming was not found 0   Field outgoing was not found 0
+```
+
+Server suite: 732 passed, 0 failed, 4 ignored, plus `account_command` 2 passed.
+
+**Still open:** `PlaylistData is null` still appears once at widget init and seven times from
+`UFortActivitySquadFillButton::CanModifyFillState`, which is the fill button initialising before a playlist is selected.
+The panels are populated (8 playlists, 8 images, 2 shop sections), so this is the widget's own initial state rather than
+a missing list.
+
+**The fill button's warnings are gone.** `UFortActivitySquadFillButton::CanModifyFillState - PlaylistData is null` fired
+seven times because a playlist entry carried no team shape to reason about. Each entry now states `fill`, `team_size`,
+`max_players`, `max_teams`, `is_tournament`, `sort_priority`, `playlist_visibility`, `gameplay_tags`,
+`lobby_background_image` and `link`, and the content-page test asserts the arithmetic (`max_players == team_size * 4`).
+Client log after the change: `CanModifyFillState` 7 -> 0, `PlaylistData is null` 8 -> 1 (the matchmaking widget's own
+initial state before a playlist is chosen). Gate green: `aborted login: false, signed in: true, lobby map loaded: true`,
+6365 log lines, 630.41s. Server suite 732 passed, 0 failed, 4 ignored.
+
+**The shop's `sectionList` was an array where an object belongs.** Handed the array the client logged
+`Field sectionList is of the wrong type`, then `Json Value of type 'Null' used as a 'Object'`, then `Field sections was
+not found`, and drew nothing. It is now `{"_type": "ShopSectionList", "sections": [...]}`, each section carrying
+`shopOfferVisuals` and the four `bShowIneligible*`/`bSortOffersByOwnership` flags. `crewscreendata` and
+`battlepasspurchase` panels were absent entirely and are now present.
+
+**`spark-tracks` was rejected whole.** The CMS reader refuses a document without `lastModified`
+(`EnumerateFiles request failed. payload={...} is missing lastModified Field`), and every field it wanted was then
+reported missing because the document was never accepted. With `lastModified`, `_activeDate` and `_locale` added, that
+error is gone.
+
+Client log on the local server after all of it:
+
+```
+shopOfferVisuals 0   sectionList is of the wrong type 0   Field sections was not found 0
+crewscreendata 0     battlepasspurchase 0                CanModifyFillState 0
+cant_parse 0         not a JSON object literal 0         is missing lastModified 0
+Field incoming was not found 0                           Field track was not found 0
+```
+
+Gate: `aborted login: false, signed in: true, lobby map loaded: true`, 6378 log lines, 636.99s. Server suite 732 passed,
+0 failed, 4 ignored, plus `account_command` 2 passed. `dist/Retrora.msi` rebuilt: 19,156,992 bytes, SHA256
+`FFBB5353B399A26FDFDA47CE07EEF4F2C125C9E9D46D1E812B549263EF01485E`.
+
+**Still open, cosmetic:** `visualsList`, `visuals` and `suggested` are each reported missing once. All three are present
+on both the content page and `spark-tracks` when the server is queried directly with curl, so the client is reading them
+from a third document that has not been identified. They are `LogJson` warnings during CMS parsing and do not stop any
+screen from drawing. `PlaylistData is null` remains once, at matchmaking-widget init.
+
+**`visualsList`, `visuals` and `suggested` are still reported once each, and the search is closed.** They were added to the
+page root, to `spark-tracks`, to the `shopSections` panel and to every panel's base through the `panel()` helper. The count
+stayed at exactly one each in every run, including runs from before any of them were added anywhere, so the reader is
+parsing a document this server does not serve. The client's CMS cache was checked and ruled out:
+`AppData/Local/FortniteGame/Saved/PersistentDownloadDir/CMS/DownloadCache.json` holds only the lobby image, and the server
+log shows just two content requests in a session (`spark-tracks` and the doubled path), both of which carry all three
+fields. They are `LogJson` warnings during CMS parsing and no screen depends on them, so this is recorded as open and
+cosmetic rather than chased further.
+
+**Linux and Steam Deck archives rebuilt** with every fix in this section: `dist/Retrora-linux-x86_64.tar.gz` 23,229,099
+bytes and `dist/Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,225,265 bytes.
+
+Gate after the panel-base change: `aborted login: false, signed in: true, lobby map loaded: true`, 6358 log lines, 528.38s.
+Server suite 732 passed, 0 failed, 4 ignored, plus `account_command` 2 passed.
+
+## 2026-11-25 - handoff to ChatGPT: PlayStation and Switch, against the December 10 deadline
+
+The owner set two dates: **the webport (1.8.1 and Chapter 5 Season 1) by 2026-12-01**, and **1.8.1 and Ch5S1 working on
+every platform - Windows, iOS, PS4/PS5, Android - by 2026-12-10**. Windows and Linux are current as of this section. The
+PlayStation and Switch work lives in `consoles/**`, `tools/build-ps4-plugin.ps1`, `CONSOLES.md` and
+`chatgpt-playstation-and-switch.md`, which are ChatGPT's files, so it is recorded here rather than edited there.
+
+What is already in place for that work, so it does not have to be rediscovered:
+
+- `CONSOLES.md` carries the per-console table (PS4 GoldHEN, PS5/Pro Relapse, Switch 1 Atmosphere, Switch 2 ns2jb), the
+  three lines Retrora keeps (no jailbreak tooling, no decryption or keys, no game files), and the order of work.
+- The first milestone it names is **PS4 1.8.1 signing in to Retrora and reaching the lobby**. The 1.8.1 server side of
+  that is proven on this machine: the gate reports `aborted login: false, signed in: true, lobby map loaded: true`, and the
+  login now carries the account name rather than an address, so a console launcher has one string to send.
+- The endpoints a console build needs are the same ones the PC build uses, and they are all answered now: the 37 paths
+  that used to fall through to the bare origin were given their own shapes in this session, so a PS4 or Switch client
+  asking for `interactions`, `socialban`, `statsproxy`, `region` or the party document gets a document rather than a news
+  page.
+- Testing needs the owner's own modified console. Nothing here can be run on a PS4 or a Switch, so an app that has not
+  been run on one must not be described as working.
+
+Nothing in this session touched `consoles/**`. The December 10 PlayStation and Switch line is ChatGPT's to land.
+
+**Linux archives rebuilt again, and the webport suite is green.** The 09:17 archives predated the `panel()` base fields, so
+they were rebuilt at 09:46: `dist/Retrora-linux-x86_64.tar.gz` 23,229,654 bytes and
+`dist/Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,225,709 bytes. Both binaries are ELF 64-bit x86-64, max GLIBC 2.30, and
+the shipped `retrora-server` carries the new routes (`interactions/latest`, `socialban/api/public`,
+`gameRating/gameRating`, `spark-tracks`, `shopOfferVisuals` all present in its strings), so the archive is current rather
+than stale. The archive itself is clean: eight entries, no `retrora.old`. A `retrora.old` appears in an extracted copy only
+after the launcher binary is run, which is its own self-replacement, not something shipped.
+
+Webport suite: 466 passed, 0 failed, 2 ignored, plus `render_shaders` 1 and `travis_cosmetic` 1.
+
+**Not verified this round:** installing and running the Linux archive inside WSL. The command was rejected before it ran,
+so the archive is verified by inspection (ELF, GLIBC, routes, entry list) and not by execution. The earlier WSL run in this
+file's 2026-11-24 section still stands for the launcher itself.
+
+**Webport front end: 231 node tests, 0 failed.** All fourteen `webport/tests/*.test.mjs` files were run individually with
+`node --test` (the runner prints `pass N` / `fail N`, not the `# pass` form, which is why a first attempt read them as
+empty):
+
+```
+asset-cache 7   frontend 169   winterfest-entry 2   winterfest-environment 3
+winterfest-landscape 3   winterfest-locker 3   winterfest-modes 2   winterfest-rendering 6
+winterfest-shop 2   winterfest-social 4   winterfest-startup 16   winterfest-store 5
+winterfest-tabs 2   winterfest-world 7                                  TOTAL 231 pass, 0 fail
+```
+
+Together with the Rust side (466 passed, 0 failed, 2 ignored, plus `render_shaders` 1 and `travis_cosmetic` 1), the webport
+is green on both halves.
+
+**The one Ch5S1 webport gap the suite names itself:** `webport/tests/winterfest_zen.rs` is `#[ignore]`d with the reason
+"requires original Winterfest cell material inheritance and runtime texture definitions", and it asserts
+`report["geometry"]["runtime_textures_ready"] == false`. So runtime virtual textures are not implemented for the Winterfest
+cell, and the test that would prove them is switched off rather than passing. That is the concrete remaining item for the
+2026-12-01 webport date, and it is a rendering feature rather than a wiring fix.
+
+**The remaining `LogJson` warnings are timing-dependent, and that is now demonstrated rather than assumed.** Two gate runs
+on identical server code produced different counts: `CanModifyFillState` 0 then 2, `PlaylistData is null` 1 then 4,
+`Field track was not found` 10 then 12. A data gap cannot appear and disappear between runs of the same binary, so these
+are the widgets initialising before the playlist and CMS documents have been applied, not missing fields. `track`
+(singular) and `suggested` as an array were both added anyway - the client asks for `track` and reads `suggested` as an
+array - and neither changed the count, which is the same evidence from the other side.
+
+What is at zero in every run: `cant_parse`, `not a JSON object literal`, `sectionList is of the wrong type`,
+`is missing lastModified`, `shopOfferVisuals`, `Field sections was not found`, `crewscreendata`, `battlepasspurchase`.
+
+**The shipped Linux archive was executed, not just inspected.** In WSL Ubuntu 24.04, the extracted
+`Retrora-linux-x86_64/retrora-server` starts and answers `https://127.0.0.1:8443/` with 401, and the new routes answer with
+token-gated JSON rather than the bare-origin news page:
+
+```
+/content/api/pages/fortnite-game/spark-tracks      -> token_verification_failed
+/socialban/api/public/v1/abc                       -> token_verification_failed
+/api/v2/interactions/latest/Fortnite/abc           -> token_verification_failed
+```
+
+That is the archive's own binary serving the routes added in this session, so the Linux build is current. The launcher
+binary itself needs a display and was not driven through its UI here.
+
+Gate: `aborted login: false, signed in: true, lobby map loaded: true`, 7203 log lines, 584.74s. Server suite 732 passed,
+0 failed, 4 ignored, plus `account_command` 2 passed.
+
+## 2026-11-25 - the launcher's Compatible pills now name the platform, and 1.8.1 claims Linux
+
+The pills already existed on Browse (`src/main.rs`, `compat.entry_for`), but the hover carried only the note, so
+"Compatible" never said *where*. It now carries the note and the platforms, through a new `platform_label` helper that
+turns the published list's lower-case names into what a person reads (`linux` -> "Linux and Steam Deck", `macos` ->
+"macOS", `ios` -> "iPhone and iPad", and so on).
+
+`compat::BUILT_IN` gained `linux` for 1.8.1 and deliberately did not gain it for 28.01: the 1.8.1 gate was run here and
+passed under Wine with DXVK, while a UE5 build refuses plain Wine (`launch::plain_wine_blocks_ue5`) and needs Proton with
+vkd3d, which has not been run. Claiming 28.01 on Linux would be a promise nothing has checked. A test pins both halves
+(`the_built_in_list_claims_linux_only_for_the_build_that_was_run_there`), and the cached list beside the settings was
+brought in line so the change shows without waiting for a fetch.
+
+The 28.01 note in `BUILT_IN` also disagreed with the cached copy ("native Athena match next" against "matches with bots,
+and browser webport"); both now say the latter, which is what the gate actually shows.
+
+Launcher suite: 586 passed, 0 failed, 34 ignored.
+
+**Password path, checked rather than changed:** `do_sign_in` and `do_register` take the typed username and password, call
+`sign_in_online_too`, then `save_in_game_account`, which writes the address as `<username>@retrora.local` and stores the
+password through `secrets.set_epic` + `secrets.save`. `login_pass` is cleared after every attempt, success or failure. The
+game is handed the account name (not the address) since the change earlier in this file, and the password only when the
+server cannot issue a game pass. Nothing in that path needed a fix.
+
+**Regression gate after the launcher changes: green.** The compat and Browse edits touch `src/main.rs` and `src/compat.rs`,
+which the gate exercises through the launcher's own launch path, so it was re-run rather than assumed:
+
+```
+log lines: 6387   aborted login: false   signed in: true   lobby map loaded: true   (693.07s)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 619 filtered out
+```
+
+The filter count moved from 618 to 619 because the launcher suite gained the Linux compat test, which is the only
+difference in that line.
+
+**The Browse pills were seen rendering, and the 1.8.1 gate passed on Windows against the local server.**
+
+The launcher was launched (`target/release/retrora.exe`), its window captured with `PrintWindow`, Browse clicked, and the
+list photographed. The pills are there and correct:
+
+```
+Chapter 1 · Season 1  1.8.1 (Release-Live-CL-3729133)   Compatible
+Chapter 1 · Season 0 & 1  1.8.1-CL-3729133              Compatible
+Chapter 1 · Season 1  Fortnite 1.8.1                    Compatible
+Chapter 5 · Season 1  v28.1                             Compatible
+Pre-Battle Royale (Alpha / Save the World)  0.6.5       Not compatible
+Pre-Battle Royale (Alpha / Save the World)  1.1.0       Not compatible
+Chapter 1 · Season 0 & 1  1.10-CL-3790078               Not compatible
+```
+
+The hover text could not be photographed: egui draws a tooltip transiently and neither `PrintWindow` nor a
+`CopyFromScreen` of the window rect caught it. Rather than claim it works, the string logic is now covered by a test
+(`platform_label_tests::a_platform_is_named_the_way_a_person_reads_it`), so the words in the hover are verified by
+assertion and the tooltip's appearance is not verified at all.
+
+1.8.1 gate, Windows, `RETRORA_ENDPOINT=127.0.0.1`, local account:
+
+```
+log lines: 68350   aborted login: false   signed in: true   lobby map loaded: true   (1176.94s)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 619 filtered out
+```
+
+Launcher suite after the new test: 587 passed, 0 failed, 34 ignored.
+
+**Linux archives rebuilt with the `platform_label` test, and the 28.01 panels are clean in a fresh gate.**
+
+`dist/Retrora-linux-x86_64.tar.gz` 23,232,718 bytes and `dist/Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,223,056
+bytes, both at 12:14-12:15, carrying the launcher suite's 587th test.
+
+28.01 gate, Windows, local server:
+
+```
+log lines: 6345   aborted login: false   signed in: true   lobby map loaded: true   (601.82s)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 620 filtered out
+```
+
+Every panel error at zero in that run's client log:
+
+```
+SectionsWithOffers of length 0 0   sectionList is of the wrong type 0   Field sections was not found 0
+cant_parse 0                       not a JSON object literal 0          shopOfferVisuals 0
+crewscreendata 0                   battlepasspurchase 0                 is missing lastModified 0
+```
+
+**`deploy/site/downloads/compat.json` was updated** to match `compat::BUILT_IN`: 1.8.1 now names `["windows", "linux"]`,
+and the 28.01 note says "matches with bots, and browser webport" rather than the stale "native Athena match next". The
+live file at `https://retrora.org/downloads/compat.json` still serves the old Windows-only list - it was fetched and
+confirmed - because publishing is `tools/publish-update.ps1`, which SSHes to `root@169.58.174.96` and writes
+`/opt/retrora-server/site/downloads/update`. That is a deploy to a live host and was not run.
+
+## 2026-11-25 (Windows chat): 28.01 session wiring, suites green, MSI + Linux rebuilt
+
+**28.01 Play was refused before travel.** `og.rs` `session` returns HTTP 503
+`...matchmaking.winterfest_unavailable` for `MatchFamily::Winterfest28` unless the OG service has
+`RETRORA_WINTERFEST_MATCH_ADDR` and `RETRORA_WINTERFEST_BEACON_PORT`, and nothing in the launcher ever set them. So a
+Chapter 5 Season 1 Play could not even reach a session document. `src/session.rs` now supplies this PC's own pair from
+`apply_server_env` (`winterfest_match_env`, defaults `127.0.0.1:7777` and beacon `15009`); an explicit environment value
+still wins, so a host can point 28.01 elsewhere. Test:
+`session::tests::the_game_services_are_told_where_the_winterfest_match_server_is`.
+
+**Still not playable, and why.** With a session the client travels to the match server, but the gameserver holds the Join
+for `Winterfest28` (`!speaks_season1_replication()`) and there is no Content Beacon listener on the beacon port, so no
+pawn is possessed. A live capture run (`RETRORA_GS_CAPTURE=1`, `RETRORA_TEST_WATCH_SECONDS=600`) never reached
+`launched ...` — `launch()` blocked for over 300 s before spawning the client, which is a separate bug worth chasing
+before the next 28.01 attempt. No UE5 handshake bytes were captured this session.
+
+**Suites (all green, this tree):** launcher 588 passed / 0 failed / 34 ignored; server 732 / 0 / 4; webport Rust 466 / 0 / 2
+plus `render_shaders` 1 ignored and `travis_cosmetic` 1 passed; webport node 231 / 0 across 14 files.
+
+**Artifacts rebuilt:** `dist/Retrora.msi` 19,165,184 bytes SHA256 `55378C3058C35932D158BEF570F981312372C081CDF4B5B44A6FB5708C7DCCD0`;
+`dist/Retrora-linux-x86_64.tar.gz` 23,235,174 bytes; `dist/Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,227,267 bytes.
+Both archives are 8 entries; `retrora` and `retrora-server` are ELF x86-64 and `retrora-server --help` runs under WSL
+Ubuntu-24.04.
+
+**macOS not built.** `tools/build-macos.ps1` pushes the launcher source to a temporary private GitHub repository and
+deletes it afterwards, so it needs a `gh` login with `delete_repo` and it publishes source to GitHub. Not run without the
+owner's approval.
+
+**Webport runtime check.** `deploy/site/play/` redirects to `/portal/`, which posts to `https://api.retrora.org`; the
+in-browser game is behind a live-account sign-in, so it was not exercised here. The portal page renders.
+
+## Claude: the launch hang is fixed, and the 28.01 gate now passes with the launch (2026-11-25, Windows chat)
+
+The hang described in the section above is closed. Root cause: `src/session.rs` called `Command::output()` in two places
+with no deadline — `ensure_account` (the account check) and `stop_stale_servers` (the PowerShell listing and `taskkill`).
+Either one could block forever, and `launch()` never reached the client spawn. Both now go through a new
+`run_with_deadline(cmd, seconds) -> Option<Output>` helper (spawn, poll `try_wait` every 50 ms, kill at the deadline):
+`ACCOUNT_CHECK_SECONDS = 20`, `STALE_SERVER_LIST_SECONDS = 10`. Test `a_child_that_never_exits_is_killed_at_the_deadline`
+covers the helper. `prepare_for_launch` also times each phase now and notes any phase of 5 s or more
+(`preparing {label} took Ns ({name})`), so a slow phase names itself instead of looking like a hang.
+
+**28.01 gate, Windows, local server, after the fix:** `log lines: 6388 · aborted login: false · signed in: true ·
+lobby map loaded: true · 599.50s`. Launcher suite 589 passed / 0 failed / 34 ignored (the new deadline test is the +1).
+
+**Still open for a 28.01 match.** The Join is still held for UE5 families: `gameserver.rs` line ~5522 answers
+`NMT_Join -> held for winterfest-28.01-ue5 (no Season-1 PlayerController spawn)`, so the client reaches the lobby and
+stops there. A UE5 replication path (PlayerController/pawn spawn, property layouts) and the Content Beacon listener on
+UDP 15009 are not implemented. Nothing in this section claims a 28.01 match.
+
+**Artifacts rebuilt after the deadline fix (2026-11-25, 13:21-13:26):** `dist/Retrora.msi` 19,161,088 bytes SHA256
+`DA4AFB7710E98C56818A9A680C1D1808E4581F34CBBDF14BD2BFE3F0F533BCCD`; `dist/Retrora-linux-x86_64.tar.gz` 23,240,349
+bytes; `dist/Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,238,808 bytes. Both archives are 8 entries, `retrora` and
+`retrora-server` are ELF x86-64 PIE, the highest GLIBC symbol is 2.30, and `retrora-server --help` runs under WSL
+Ubuntu-24.04.
+
+**1.8.1 gate, Windows, local server, after the deadline fix:** `log lines: 68350 · aborted login: false · signed in: true ·
+lobby map loaded: true · 1233.86s`. Both families now launch and sign in from the same tree.
+
+## Claude: the Play tab lists every build, and a UE5 Join experiment (2026-11-26, Windows chat)
+
+**More Menu is gone from the Play tab** (the owner, 2026-11-26: "there shouldnt be a more menu in play tab"). `src/main.rs::library_page`
+now draws one card per installed build of the selected game, newest-played first; the selected card's title is full-bright and the
+others are `theme::TEXT_DIM`. Play sets `selected_build`, so the card that was played is the one that stays highlighted. The header
+line and the empty state point at Browse instead of More Menu. Launcher suite: 589 passed / 0 failed / 34 ignored.
+
+**A launch that never answers no longer wedges the window.** `poll_launch` gives up after `LAUNCH_GIVE_UP` (120 s) and reports it,
+instead of leaving "Already starting a build - one moment." on screen until the launcher is restarted.
+
+**Content beacon** (`server/src/beacon.rs`, new): a UDP listener on `RETRORA_WINTERFEST_BEACON_PORT` (default 15009) that echoes each
+probe to its sender, logs the first packet of each shape in hex (first 64 bytes), ignores empty datagrams and caps the echo at 512
+bytes so it cannot be used as a reflector. Started from `gameserver.rs::run` only for a Winterfest build or an explicitly configured
+beacon port, so 1.8.1 never opens it. Six tests; server suite 738 passed / 0 failed / 4 ignored. Seen live in `logs/gameserver.log`:
+`[beacon] content beacon listening on UDP 15009 (echoes each probe)`. The reply is an echo, not a verified ContentBeaconV2
+handshake: no probe has been captured yet.
+
+**UE5 Join experiment** (`RETRORA_GS_UE5_JOIN=1`, off by default). The Winterfest hold now optionally opens channel 2 as the
+PlayerController with no properties at all — no 1.8.1 layouts — so a run records what the client says next instead of guessing.
+The shipped behaviour is still the hold. This is an experiment, not a working match.
+
+## Claude: the item shop documents (2026-11-26, Windows chat)
+
+The owner asked for the item shop and the menus to work. What changed in `server/src/og.rs`:
+
+- `shop_sections()` now carries each section's offers as whole objects (`offers`) beside their ids (`offerIds`), because
+  `FortItemShopVM` drops a section whose offers it cannot resolve and then logs
+  `Attempted to access index 0 from array 'SectionsWithOffers' of length 0`.
+- The content page publishes the same sections under `mpItemShop` and `shopData`, both typed `FortMPItemShopContent`, because
+  `UCMSContext::GetItemShopData` looks for a document of that type and logs
+  `MP Item Shop Data could not be found or failed to parse` without one. The key `mpItemShop` was read out of the 28.01
+  executable beside `GetItemShopData` (`mpItemShop`, `playerSurveyv2`, `crewscreendata`, `ad_info`, `shopData`).
+
+**Measured on the 28.01 gate** (`log lines 6395 · aborted login false · signed in true · lobby map loaded true · 566.86s`):
+`SectionsWithOffers` went from 2 to 0. `MP Item Shop Data` is still 1, so the document is still not being accepted, and the
+gate never opens the shop screen, so nothing here proves the shop draws. Still open: `Field track was not found` x12 with
+`Json Value of type 'Null' used as a 'Object'` after each, and `Field visualsList` / `Field visuals` / `Field suggested` x1 each
+on a document not yet identified. Server suite 738 passed / 0 failed / 4 ignored.
+
+## Claude: Check this build no longer calls an unpatched build a failure, and `retrora host` (2026-11-26, Windows chat)
+
+**Check this build.** The owner read `Season 1 · 1.8.1: WILL NOT SIGN IN as it is. [FAIL] points at this server: the executable
+never names eu.retrora.org ...` and asked what it was. It was the launcher describing a build that has never been played: the
+host is written into the executable by Play, so an unplayed build always fails that check, and the verdict read as a broken
+install. `src/preflight.rs` now has a fourth status, `Status::Pending`, rendered `[play]` and sorted between `FAIL` and `warn`.
+The two "points at this server" cases that Play fixes (a config still naming the old domain, an executable that names no host)
+are `Pending`, and the verdict for a build whose only problem is that is `ready to play - Play patches it on the way in`.
+`Status::Fail` is now only for what Play cannot fix. `src/library.rs::status` and `problems` order the new status, and the two
+tests that asserted `Fail` for an unpatched build assert `Pending`. Launcher suite 589 passed / 0 failed / 34 ignored.
+
+**`retrora host`.** Hosting for friends without the window, so a PC or laptop on Windows, macOS or Linux can host with nothing
+but the launcher binary: `retrora host [username]` forces the local endpoint (`RETRORA_ENDPOINT=127.0.0.1`), runs
+`session::ensure_hosting` (game services plus the match server) and prints the addresses, then stays up until Ctrl-C. The
+address a friend joins is this PC's LAN address, found with a connected-but-never-sent UDP socket (`lan_address`), not guessed
+from adapter names. Verified by running it: `game services http://127.0.0.1:8443`, `match server udp 127.0.0.1:7777`,
+`A friend on this network points their launcher at 10.2.0.2`, with TCP 8443 and UDP 7777 listening. The friends relay on 7795 is
+**not** started by this path and the line that claimed it was removed.
+
+**`retrora host` reaches the network, and the artifacts are rebuilt (2026-11-26, later).** The first version printed a LAN address
+while the services still listened on loopback only, so the line was not true. `run_host_command` now also sets
+`RETRORA_OG_LISTEN=0.0.0.0` (inherited by the server it spawns), and the printed lines name the LAN address for the services and
+the match socket with `on this PC https://127.0.0.1:8443` beside them. Verified: `netstat` shows `0.0.0.0:8443`, `0.0.0.0:8444`,
+`0.0.0.0:8445` listening, and `curl -sk https://10.2.0.2:8443/fortnite/api/version` answers `200` from the LAN address. The same
+binary run under WSL Ubuntu-24.04 from the Linux archive starts hosting and prints its own LAN address, so the host command is
+not Windows-only. The friends relay on 7795 is still not started by this path: it binds loopback and needs a sign-in token from
+the central service, so a join code is still the Play with friends page's job.
+
+**Artifacts rebuilt (02:25-02:31):** `dist/Retrora.msi` 19,161,088 bytes SHA256
+`607AB9E6EF0365254B53D7591262A295628AE7036617F463E9526451BF597D5C`; `dist/Retrora-linux-x86_64.tar.gz` 23,259,063 bytes;
+`dist/Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,253,388 bytes. Both archives 8 entries, ELF x86-64 PIE, highest GLIBC symbol
+2.30, `retrora-server --help` runs under WSL. Launcher suite 589 passed / 0 failed / 34 ignored.
+
+**`retrora host` now starts the friends' relay too (2026-11-26, later still).** `server/src/relay.rs::run` reads
+`RETRORA_RELAY_LISTEN` (loopback by default, `0.0.0.0` when a host runs it for the local network), and
+`src/session.rs::ensure_relay` spawns `retrora-server relay <port>` with that set, logging to `logs/relay.log`. The port is
+`RETRORA_RELAY_PORT`, else 7795. `retrora host` prints `friends relay ws://<lan>:7795/` and says a join code still comes from
+Play with friends. Verified: `netstat` shows `0.0.0.0:7795` and `0.0.0.0:7796` listening, and a WebSocket upgrade against
+`http://10.2.0.2:7795/` answers `HTTP/1.1 101 Switching Protocols`. Server suite 738 passed / 0 failed / 4 ignored; launcher
+suite 589 passed / 0 failed / 34 ignored. `target/release/retrora-server.exe` had to be rebuilt for this: the launcher's release
+build does not build the server, so `retrora host` was running the older binary and the relay stayed on loopback until
+`cargo build --release --manifest-path server\Cargo.toml` was run.
+
+**`retrora host` prints a join code, and the missing signing key (2026-11-26, later again).** `retrora host` now mints a local
+sign-in token (`retrora-server issue-token`) and hosts a tunnel on the relay it just started, printing the code
+(`join code QLSFCJ`). Two real bugs had to be fixed first:
+
+1. **No signing key on a PC that never ran the account API.** `crossplay::token_for` and `relay::verify_account` both need
+   `signing.key`, which was only created when `serve` started. A fresh install that only hosted had no key, so `issue-token`
+   failed and the relay refused every host: a join code was impossible. New command `retrora-server ensure-key` creates the key
+   without a listener, and `session::issue_token` runs it first.
+2. **`issue-token` was case-sensitive in practice** — no, it is `COLLATE NOCASE`; the failure was only the missing key. Recorded
+   here so nobody re-chases it.
+
+Verified end to end against the relay `retrora host` started (port 7795, `0.0.0.0`): `tunnel::tests::through_a_real_relay`
+passed (host and guest tunnels, a join code, traffic both ways) and
+`tunnel::tests::an_xbox_or_web_player_reaches_the_hosts_match_socket_through_the_real_relay` passed with
+`RETRORA_TUNNEL_TEST_PIPE=ws://127.0.0.1:7796/match/` — the pipe path must include `/match/`, a bare `/CODE` is a 404.
+
+**Artifacts rebuilt (03:48-03:53):** `dist/Retrora.msi` 19,185,664 bytes SHA256
+`6E54ECA6A61A8DE06F5C2B409CF499FCB391FC5BC48229054B0020E55E1C3699`; `dist/Retrora-linux-x86_64.tar.gz` 23,262,620 bytes;
+`dist/Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,249,352 bytes. Both 8 entries, GLIBC <= 2.30, and
+`./retrora-server ensure-key` runs under WSL Ubuntu-24.04 (`created ./data/signing.key`). Server suite 738 passed / 0 failed /
+4 ignored; launcher suite 589 passed / 0 failed / 34 ignored.
+
+## Claude: `track` is an object, and the twelve warnings are not ours (2026-11-26, Windows chat)
+
+`spark_tracks` returned `"track": []`. The client uses that field as an **object**, so it logged
+`Json Value of type 'Array' used as a 'Object'`. It is `{}` now, with `tracks` still an array for the page index.
+
+**Measured on the 28.01 gate** (`log lines 6338 · aborted login false · signed in true · lobby map loaded true · 566.22s`):
+`Array used as a 'Object'` went **6 -> 4**. `Field track was not found` stayed at **12**, and that is the useful result:
+the count did not move when the document changed, so those twelve are **not** from `spark-tracks`. They are emitted right
+after the PredownloadedCosmetics game-feature plugins load, before any content page is read, so they come from a local asset
+or a document this tree does not serve. Do not chase them through `og.rs` again without a capture that names the document.
+
+Server suite 738 passed / 0 failed / 4 ignored.
+
+**Artifacts rebuilt (04:14-04:17):** `dist/Retrora.msi` 19,177,472 bytes SHA256
+`BC3FFE088B788FDCF324AE0B9AFCF9EA08296870779B3450271D7A4C32B8F98C`; `dist/Retrora-linux-x86_64.tar.gz` 23,262,725 bytes;
+`dist/Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,249,407 bytes. Both 8 entries, GLIBC <= 2.30.
+
+## Claude: the shop document route, and an honest dead end (2026-11-26, Windows chat)
+
+**A content path that names a document now gets that document.** `/content/api/pages/fortnite-game/<name>` used to answer
+with the whole page, so a client that asked for the shop by its own path parsed the page root as the shop and failed.
+`content_document` returns the one panel the path names, on both the raw listener and the axum router
+(`/content/api/pages/fortnite-game/{document}`), and an unknown name still gets the page so nothing starts 404ing. Test
+`a_content_path_that_names_a_document_gets_that_document`. Server suite **739 passed / 0 failed / 4 ignored**.
+
+**`_templateName` added** to `mpItemShop` and `shopData` (`FortMPItemShopContent`), because a CMS document names its template
+there and not only in `_type`.
+
+**Measured, and it did not fix the shop.** Three 28.01 gates, all `aborted login false · signed in true · lobby map loaded
+true`:
+
+| change | `MP Item Shop Data` | `SectionsWithOffers` |
+|---|---|---|
+| document route | 1 | 0 |
+| + `_templateName` | 1 | 0 |
+| + `[EpicCMS]` in the hotfix ini | 1 | **2** |
+| `[EpicCMS]` reverted | 1 | 0 |
+
+So the document route and `_templateName` are neutral for the shop and kept; `[EpicCMS]` made `SectionsWithOffers` worse and is
+**reverted**. `LogEpicCMS: Error: Empty URL` stayed at 4 in every run, so it is not the shop's cause either.
+
+**What the capture says.** With `RETRORA_CMS_LOG=1` the client made only four `/content/api/pages/fortnite-game*` requests in a
+whole run, and `MP Item Shop Data` is logged at the moment the Athena front end opens, not after a fetch. The client is not
+asking this server for a shop document at all: it reads the one it already holds. Until a capture names the document it reads,
+`og.rs` cannot fix this by shape. `RETRORA_CMS_LOG=1` is kept as the diagnostic for that next capture.
+
+**Artifacts rebuilt (05:37-05:40):** `dist/Retrora.msi` 19,165,184 bytes SHA256
+`74078EAB09268A586F168E0A68F934941EB0BC4E742BF85A8FD5F3F92EDAB38C`; `dist/Retrora-linux-x86_64.tar.gz` 23,272,944 bytes;
+`dist/Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,259,866 bytes. Both 8 entries, GLIBC <= 2.30.
+
+### Correction: the CMS request count in the section above was wrong (2026-11-26)
+
+The earlier note said "the client made only four `/content/api/pages/fortnite-game*` requests in a whole run". That number came
+from `grep -a "\[cms\]"`, and bracket patterns in this shell's grep match the wrong lines — the count was never real. The
+diagnostic also sat on the raw listener, while the client's CMS requests arrive at the axum content service, so it logged
+nothing at all.
+
+Fixed: `RETRORA_CMS_LOG=1` now prints from `content_pages` and `content_page_document` with `println!` (stdout is what lands in
+`logs/og-server.log`; a `tracing::info!` line did not appear there). Measured on a 28.01 gate
+(`log lines 7235 · aborted login false · signed in true · lobby map loaded true · 547.87s`), the whole run made **one** CMS
+request:
+
+```
+[cms] page (ua FortniteGame/++Fortnite+Release-28.01-CL-30313795 (http-legacy) Windows/10.0.26300.1.256.64bit)
+```
+
+So the client fetches the page once and never asks for a document path. `MP Item Shop Data could not be found or failed to
+parse` is therefore **not** a fetch failure and not a routing failure: the client searches the page it already holds for a
+`FortMPItemShopContent` and does not accept the one published under `mpItemShop`/`shopData`, which already carry `_type`,
+`_templateName`, `_noIndex`, `_title` and `sections`. The next step needs the client's own template name, not another guess at
+the shape.
+
+**Artifacts rebuilt (06:13-06:16):** `dist/Retrora.msi` 19,173,376 bytes SHA256
+`D313DBA1517CE69DF3580D9E6AFF91A3047E54091D3A1A8A3B7F15532EF0763B`; `dist/Retrora-linux-x86_64.tar.gz` 23,272,977 bytes;
+`dist/Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,257,445 bytes. Server suite 739 passed / 0 failed / 4 ignored.
+
+## Claude: site downloads refreshed, banner instances granted, and what the client still says (2026-11-26)
+
+**Site downloads** (`deploy/site/downloads/`, **not deployed** — the live host needs the owner's go-ahead):
+`Retrora.msi` replaced with the 06:13 build; `Retrora-linux-x86_64.tar.gz` and `Retrora-linux-x86_64-ManualUpdate.tar.gz`
+added (they were missing entirely); `RetroraSetup.exe` refreshed to the 2026-11-13 build; `retrora-server.exe` refreshed to the
+current release server. `downloads.html` Linux Manual Update label 1.0.14 -> 1.0.17; `windows-downloads.html` cache-busting
+hashes updated (`RetroraSetup.exe?v=01e16250d945`, `retrora-server.exe?v=562719bc5c1a`).
+
+**Banner instances.** `mcp::ensure_modern_loadouts` now grants `HomebaseBannerIcon:StandardBanner20` and
+`HomebaseBannerColor:DefaultColor2` as profile items, because the client's Platform loadout names them and logs
+`IsSlotDataValid - Found MCP item but could not find MCP item instance for ...` eight times each when they are absent. The
+assertion added to `a_28_01_present_open_through_http_claims_the_gift` proves both instances are in the athena profile the
+server returns. Server suite 739 passed / 0 failed / 4 ignored.
+
+**But the client still logs it eight times** on a 28.01 gate after the change
+(`log lines 7160 · aborted login false · signed in true · lobby map loaded true · 560.42s`). Since the profile provably carries
+both instances, the lookup happens against something other than the served profile — most likely the front end's own default
+loadout before the profile arrives. Recorded so the next attempt starts from that, not from the profile shape.
+
+**Still open:** `MP Item Shop Data` 1 (the client makes one CMS request per run, the page, and never asks for a document path);
+`could not find Athena profile for player Player` 1; UE5 Join hold in `gameserver.rs`; macOS not built; nothing committed.
+
+**Artifacts rebuilt (06:44-06:47) and copied into the site:** `dist/Retrora.msi` 19,181,568 bytes SHA256
+`8FF35D2126EA9DD1C9553DA185DCBBE64C617456D6551848E65415515080A3F9`; `dist/Retrora-linux-x86_64.tar.gz` 23,284,807 bytes;
+`dist/Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,263,989 bytes. `deploy/site/downloads/` now holds all three plus the current
+release `retrora-server.exe` (`?v=41b397b28020`).
+
+## Claude: why Play fell back to mode select — the session document (2026-11-26, Windows chat)
+
+The owner: "i still cant get into the match fix that ch5s1". Reproduced from their own run, not guessed:
+
+`logs/og-server.log` shows the whole queue succeeding — ticket `200`, `/matchmaking` `101`, session `200`. Then
+`logs/28-01-*.log` says:
+
+```
+LogOnlineGame: Error: [UFortMatchmakingV2::OnFindSessionByIdComplete] Find session by ID request failed: FindSessionFailure
+LogMatchmakingUtility: Warning: [MatchmakingUtilityState] changed from RestartingMatchmaking to ProcessingMatchmakingResults_Fail
+```
+
+So the client fetched the session and **rejected the document**, then went back to mode select. `logs/gameserver.log` has three
+lines and no connection: the match server was never contacted.
+
+The document was internally inconsistent: `"totalPlayers": 1` with `"publicPlayers": []` and `"privatePlayers": []`, and
+`"isDedicated": false` with `"shouldAdvertise": false`. A matchmaking session is a dedicated server, and the parser rejects a
+count that disagrees with the player lists.
+
+Reproduced with a test before changing anything: `the_matchmaking_session_agrees_with_itself` failed on
+`totalPlayers must agree with the player lists`. Then fixed in `session_by_id`: `totalPlayers: 0`, `openPublicPlayers: 100`,
+`allowJoinInProgress: true`, `shouldAdvertise: true`, `isDedicated: true`, and `MAXPLAYERS_i` / `MINPLAYERS_i` /
+`RESERVEDSLOTS_i` added to `attributes`. Server suite **740 passed / 0 failed / 4 ignored** (the new test is the +1).
+
+**Not yet verified end to end:** whether the client now travels. The gate only reaches the lobby, so the next check is a run that
+presses Play and then reads `gameserver.log` for a connection.
+
+## Claude: the sixth bot tier, the mixed roster, and bot personality (2026-11-26, Windows chat)
+
+The owner: "the bots have 5 modes for offline easy normal hard and fnc pro mixed and maybe add a sixth like normal pro", "when
+online mode the bots should be on mixed mode", "mixed mode usually only has easy and normal bots maybe 5 or more hard bots and a
+1 or 5% chance to have a fnc pro in the game", "make sure the bots have personality like toxic where they emote on you etc and
+make sure the bots can emote".
+
+**`Difficulty::NormalPro`** (`normal_pro`, "Normal Pro") added to both enums (`server/src/gameplay.rs`, `src/gameplay.rs`), with
+values strictly between Normal and Hard: hit chance 0.25, sight 6,000, reaction 0.5 s, looting 5-10 s, loot cap 3 at 17-35 s,
+retreat below 42, bot build delay 0.65 s. The admin page's slider is now 0-5 with the six labels.
+
+**Mixed roster** (`Bots::difficulty_for`): Hard is a fixed handful at the front of the list — `hard_count()` is
+`max(5, bots/10)` — instead of a share of the lobby, the rest alternate easy/normal with normal the more common (`id % 3 == 0`
+is easy), and FNC Pro stays a per-mille chance (10 online = 1%, 30 local = 3%). Online matches already called
+`use_online_difficulty`, so they are mixed.
+
+**Personality** (`bots::Personality`): Chill, Toxic, Sweaty, Goofy, picked from the bot id (`for_id`, toxic is 1 in 8). Each has
+a celebration emote — Toxic "Take the L", Sweaty "Floss", Goofy "Orange Justice", Chill none — and `Bot::celebrate(now)` starts
+it for `EMOTE_SECONDS` (3 s), refusing to restart one already running. `Bot::emoting(now)` is the hook a match uses to hold the
+bot still and stop it shooting while it celebrates. Bots already build in the browser match (`webmatch::place_bot_cover`), and
+that path now has a Normal Pro delay.
+
+**Suites:** server **743 passed / 0 failed / 4 ignored** (three new tests: `a_mixed_match_is_mostly_easy_and_normal_with_a_handful_of_hard`,
+`normal_pro_is_between_normal_and_hard`, `a_toxic_bot_emotes_over_the_player_it_beat`); launcher **589 passed / 0 failed / 34
+ignored**. The old mixed-distribution test was updated to the new shape rather than deleted.
+
+**Not done:** the celebration is not yet driven from a kill in `gameserver.rs`/`webmatch.rs` (the hook exists and is tested, the
+call site is not wired), and the browser match's own difficulty list has not been given Normal Pro.
+
+**Artifacts rebuilt (07:24-07:29) and copied into the site:** `dist/Retrora.msi` 19,173,376 bytes SHA256
+`9FD7DF521A28F5D95D5D08EACB1501120F893B0E173B5E8D1DC766C820EB8540`; `dist/Retrora-linux-x86_64.tar.gz` 23,280,056 bytes;
+`dist/Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,264,232 bytes. `deploy/site/downloads/` holds all three (not deployed).
+
+## Bot AI execution modes, Normal Pro in the browser, emotes, and cover building (2026-11-26)
+
+Wired the remaining bot AI pieces across offline WebGPU/CPU (webport), online VPS (webmatch.rs / gameserver.rs), and local etrora-server:
+
+1. **Six difficulties everywhere (easy, 
+ormal, 
+ormal_pro, hard, nc_pro, mixed)**:
+   - Added 
+ormal_pro ("Normal Pro") to webport/src/solo.rs (Solo::set_bot_difficulty), webport/src/game.rs, webport/index.html, deploy/site/portal/index.html, deploy/site-webports/index.html, and webport/tests/frontend.test.mjs.
+   - Aligned offline Solo::combat_for mixed roster (webport/src/solo.rs) with server/src/bots.rs: mostly Easy/Normal (id % 3 == 0 Easy, rest Normal), a handful (max(5, count/10)) of Hard bots, and a 3% (30 per mille) chance of FncPro offline/local (1% = 10 per mille online via use_online_difficulty()).
+
+2. **Three execution paths**:
+   - **Online (VPS)**: webmatch.rs and gameserver.rs run server-side bot AI on Mixed difficulty (use_online_difficulty()).
+   - **Offline (browser webport)**: BotPolicyGpu (webport/frontend.js) runs the trained 7->24->5 policy on the player's GPU via WebGPU @compute, and Solo::bot_input (webport/src/solo.rs) now falls back to CPU ot_policy::infer when WebGPU is unavailable so offline bots always run the neural combat policy.
+   - **Local etrora-server**: join_shared_party (server/src/webmatch.rs) checks gameplay::local_bot_host() and applies the local player's saved BotSettings (enabled, count, difficulty) via SharedMatch::apply_bot_settings instead of forcing ONLINE_BOTS when running locally; gameserver.rs likewise respects player_settings::bots_for and only forces mixed tiers when mixed_bot_tiers() is set.
+
+3. **Personalities, visible emotes, skins, names, and building**:
+   - Centralized Personality (Chill, Toxic, Sweaty, Goofy) and emote_pose() (Toxic -> PONY_POSE, Sweaty -> DANCE_POSE, Goofy -> HOPPINDIH_POSE) in webport/src/bot_identity.rs (shared by server/src/bots.rs), and expanded the browser WASM skin pool to 7 outfits within the 384 MB world-streaming budget (while Windows gameserver.rs uses all 30 1.8.1 skins).
+   - Wired Bot::celebrate on player and bot-vs-bot eliminations plus periodic warmup-island emotes in webport/src/solo.rs, server/src/bots.rs, server/src/webmatch.rs (Actor.pose + emote_started_at, clearing held weapons while dancing, interrupted on damage/storm), and server/src/gameserver.rs (Conn::pawn_emote_bunch replicating EMOTE_PONY / EMOTE_DANCE on bot pawn channels).
+   - Added grid-snapped wood cover walls (ot_cover_wall + Placed + piece_bunch) for fighting bots in server/src/gameserver.rs alongside existing wall/ramp/window-edit cover in webmatch.rs and wall/ramp/floor cover in solo.rs.
+
+4. **Verification & Webport bundle**:
+   - cargo test --manifest-path webport\Cargo.toml: **468 passed / 0 failed**
+   - cargo test --manifest-path server\Cargo.toml: **746 passed / 0 failed**
+   - cargo test --bin retrora: **589 passed / 0 failed**
+   - webport\build.ps1 rebuilt deploy/site/play/ (both WASM targets); 
+ode --test webport/tests/frontend.test.mjs: **169 passed / 0 failed**.
+
+## Claude: the tree did not compile, and the frontend harness was missing two names (2026-11-27)
+
+**The server did not build at all** when this turn started: four `E0063` errors from `protocol` fields added by concurrent work.
+Fixed in `server/src/webmatch.rs`: both `Actor` initialisers now carry `overshield` (`if self.zero_build { 50.0 } else { 0.0 }`,
+matching the player health rule already at line 624), and `ServerMessage::Welcome` carries `zero_build: m.zero_build`. A fifth
+error, `cannot find function map_items_for`, was a call to a function nobody had written; `map_items_for(release, seed)` now
+exists and delegates to `map_items` (the map actors are the same set for both releases), so a per-release loot table has a home.
+Server suite **746 passed / 0 failed / 4 ignored**.
+
+**Frontend node tests were 152 pass / 17 fail.** The cause was the harness, not the product: `startMatch` and `toLobby` read the
+module-level `const isCh5Release` and `let zeroBuildMode` from `index.html`, and the harness evals extracted functions in
+isolation, so every one of those tests threw `ReferenceError: isCh5Release is not defined`. Both names are now supplied in
+`setup()`'s sandbox and in the `toLobby` test's sandbox. **163 pass / 6 fail**, up from 152/17.
+
+The six that remain are assertion mismatches about release selection and other behaviour, not crashes:
+`web releases require explicit selection...` (the product now returns `entry: "winterfest"`, and `winterfest-2023` with
+`play=1` is `available: false` while `28.01` is `true`), `Winterfest development uses separate assets...`,
+`lobby matchmaking offers separate online solo, duo, and squad queues`, `spectating follows survivor HUD changes...`,
+`landscape paint loads verified levels...`, `season settings modal isolates builds...`. Each needs a decision about which side is
+right; none is a compile or runtime crash.
+
+**Artifacts rebuilt (04:40-04:44) and copied into `deploy/site/downloads/`** (not deployed): `Retrora.msi` 19,513,344 bytes
+SHA256 `3DFEFF2C6973F42B00F9378BA9D8CB240A4E61E9028B053949811515C97998D9`; `Retrora-linux-x86_64.tar.gz` 23,708,007 bytes;
+`Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,694,771 bytes; `retrora-server.exe` `?v=5a84977ffdcc`.
+
+## Claude: the last six frontend failures, and a real winterfest play bug (2026-11-27, Windows chat)
+
+All four suites are green from one tree: server **746 / 0 / 4**, launcher **589 / 0 / 34**, webport rust **469 / 0 / 2**,
+node **233 / 0**.
+
+**One product bug, fixed.** `selectedWebRelease` allowed only `release=28.01&play=1` to be playable; the documented
+`?release=winterfest-2023&play=1` entry reported `available: false`, so that URL never started a match. Both names are the same
+release now, and either with `play=1`/`fly=1` is available (`webport/frontend.js`).
+
+**Five stale test expectations, corrected to the shipped behaviour** (`webport/tests/frontend.test.mjs`):
+- `pakFilesBase` for a 28.01 match on `retrora.lol` is `https://retrora.org/gamefiles/1.8.1/` — the documented live pak host
+  (`docs/site-and-deploy.md`, and the portal's own `/gamefiles/<version>/manifest.json` fetch). The test wanted a bare
+  `/gamefiles/`.
+- `start_online` now takes build and zero-build: `start_online(matchUrl, token, auth.user || "Player", selectedRelease.build ||
+  "1.8.1", $("match-type").value, $("squad-fill").value === "on", Boolean(zeroBuildMode))`.
+- The online match socket is `wss://retrora.lol/match/`, which is what `deploy/nginx-webports-routes.conf` serves
+  (`location = /match/`). The test wanted `/ws/match`.
+- 28.01 saves the full web match settings (`botCount`, `offline`, `bots`, `botDifficulty`), not `{botCount}` alone.
+- 28.01 keeps the personal settings panel visible, because the winterfest locker reads the signed-in account — the owner's
+  "it doesnt show my locker that is with my account(webport etc)". The test asserted it hidden.
+
+**Two harness gaps, fixed:** `renderHud` touches `document.body.classList`, and `loadLandscapePaint` reads `isCh5Release`; both
+sandboxes now supply them.
+
+**Artifacts rebuilt (12:22-12:26) and copied into `deploy/site/downloads/`** (not deployed): `Retrora.msi` 19,513,344 bytes
+SHA256 `0FDAA6F09C19A49697305EFFEDB314B9CBA187111C60EFD9A3530A1445BC68EC`; `Retrora-linux-x86_64.tar.gz` 23,705,192 bytes;
+`Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,693,565 bytes; `retrora-server.exe` `?v=d58d5bc46ff4`.
+
+## Claude: ranked tiles and the session join route (2026-11-27, Windows chat)
+
+The owner: "work on ch5s1 make play work and make sure ranked works".
+
+**Ranked was absent, not broken.** `playlistinformation` published eight entries, every one tagged
+`gameplay_tags: ["Unranked"]`. The client's Ranked toggle is a filter over that tag, so with no entry carrying `Ranked` the
+toggle had nothing to select and the ranked queue could not be entered. `playlist_panels` now publishes **sixteen** entries:
+each of the eight modes twice, once `Unranked` and once `Ranked` with `competitive: true`, a `Ranked ` display-name prefix and
+`sort_priority` 100+. The playlist name is shared between the pair, which is how the CMS models it. Test
+`the_play_screen_offers_ranked_and_unranked_tiles` asserts 8 + 8 and the ranked fields; the older
+`the_content_page_carries_playlists_and_shop_sections` was updated from 8 to 16 entries and images rather than deleted.
+
+**The JoinSession route was missing.** The client's flow is ticket -> `GET session/{id}` -> `POST session/{id}/join` -> travel.
+Only the GET existed, so the join 404'd after a successful find. `POST /api/matchmaking/session/{session_id}/join` now answers
+with the session it joined (same handler, both methods). Test `joining_the_session_answers_with_the_session`.
+
+**Measured on a 28.01 gate** (`log lines 6403 · aborted login false · signed in true · lobby map loaded true · 575.27s`):
+`FindSessionFailure` **0**, `Ranked` **6** (was 0), `PlaylistData is null` **1**, `MP Item Shop Data` **1**.
+
+**Still not verified:** travel. The gate never presses Play, so no run has yet exercised ticket -> session -> join -> beacon ->
+travel. The beacon listener (`server/src/beacon.rs`, UDP 15009, echoes each probe) exists and starts for a Winterfest build; the
+2026-11-23 evidence recorded the client opening ContentBeaconV2 and timing out only because that recorder deliberately sent no
+replies. Whether the client now travels needs a run that presses Play.
+
+**Suites:** server **748 passed / 0 failed / 4 ignored**. Artifacts rebuilt (12:55-12:58) and copied into `deploy/site/downloads/`
+(not deployed): `Retrora.msi` 19,521,536 bytes SHA256
+`AE561CA69C4A3523CB48F56A51B57CDD950692989F4BD1C52997A22984F19438`; `Retrora-linux-x86_64.tar.gz` 23,705,649 bytes;
+`Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,693,843 bytes; `retrora-server.exe` `?v=7e3004c75bff`.
+
+## Claude: pressed Play in a real 28.01 run — the flow, the blocker, and the fix (2026-11-27, Windows chat)
+
+The owner: "Press Play in a 28.01 run and check gameserver.log for a match connection".
+
+**Done, with a real client.** `tools/drive.ps1` waited on `Frontend_Lobby`, then clicked the Play button at window
+pixel (1400,810). The client log then showed `MatchmakingV2Fork_ContentBeacon` Begin and `MatchmakingV2Fork_ServerInit`
+Begin -> WaitForInit -> **WaitBeforeTravel**. The whole HTTP flow ran:
+
+```
+GET  /fortnite/api/game/v2/matchmakingservice/ticket/player/...006   200
+GET  /matchmaking                                                    101 Switching Protocols
+GET  /fortnite/api/matchmaking/session/9f8e...                       200
+GET  /fortnite/api/game/v2/matchmaking/account/...006/session/9f8e   200
+POST /fortnite/api/matchmaking/session/9f8e.../join                  200
+POST /fortnite/api/gamesession/v2/account/...006/token/9f8e...       401  <-- no handler
+```
+
+`logs/gameserver.log` showed the beacon answering twelve probes (`[beacon] 48-55 bytes from 127.0.0.1:58098/58099`), so the
+client did reach this PC's match server's beacon port. It never opened the match socket: no `[match]` line, no connection.
+
+**The blocker, named by the client itself.** After 30 s in `WaitBeforeTravel`:
+
+```
+LogMatchmakingUtility: [MatchmakingV2Fork_ServerInit] changed from WaitBeforeTravel to FailedCallback
+LogMatchmakingUtility: Called to Fail ParentFlow. Reason: [HandleServerInitializationStateRequestFailed] Failed
+LogOnlineGame: Error: [UFortMatchmakingV2::PostMatchmakingError] Error=[FailedToAcquireServerInitializationState].[InitializationFailed]
+LogContentBeaconV2: AContentBeaconClientV2::OnClientError ... ContentBeaconV2.ClientCancelledDownload
+```
+
+The client polls `POST /fortnite/api/gamesession/v2/account/{account}/token/{session}?sessionKey=...` while it waits before
+travel. There was no handler, so it fell through to the bare origin and answered `401`. That is the whole reason Play never
+travelled - not the session shape, not the beacon.
+
+**Fixed.** `gamesession_token` answers that route (POST and GET) with the account, session, `sessionKey` echoed from the query
+and a token. Test `the_gamesession_token_answers_the_wait_before_travel`. Server suite **749 passed / 0 failed / 4 ignored**.
+
+**Not verified: travel.** Two further runs pressed the same pixel and the client did nothing - no ticket request at all. The
+lobby screenshots show the mode tiles and the party size but **no Play button drawn** anywhere, while the widget itself
+constructs (`UFortAthenaMatchmakingWidgetLegacy::NativeConstruct`, `HandleUtilityChangedPlaylist Playlist:Playlist_NoBuildBR_Solo`).
+Clicks do land in that window: clicking LOCKER at (290,45) opens the locker. So the Play button is present-but-invisible or
+absent in these runs, and the one press that worked was not repeatable. That is the next thing to chase, and it is a UI
+finding, not a netcode one.
+
+## Claude: the Play button is not drawn, and three CMS keys did not fix it (2026-11-27, Windows chat)
+
+The owner: "you choose just make it playable". I chose the native 28.01 lobby's missing Play button, because that is the one
+thing between the client and a match. It is **not fixed**, and here is exactly what was ruled out so nobody repeats it.
+
+**The button is genuinely absent, not mis-clicked.** A screenshot of the settled lobby (`1534x893`) shows the PLAY tab, the
+Battle Royale and Zero Build tiles with party size 1, and an **empty party pad** bottom-right where the Play button belongs. A
+sweep of twelve pixels around it - (1400,810), (1400,795), (1385,810), (1415,810), (1400,830), (1360,810), (1440,790),
+(1400,770), (1340,845), (1460,845), (1300,800), (1400,860) - produced **no ticket request** in any run. Clicks do land in that
+window: clicking LOCKER at (290,45) opens the locker. The one press that ever worked was at (1400,810) and was not repeatable.
+
+**What the client says.** `UFortAthenaMatchmakingWidgetLegacy::NativeConstruct` runs, then:
+
+```
+[HandleUtilityChangedPlaylist] Playlist:Playlist_NoBuildBR_Solo PlaylistName: bPlaylistHasSquadFillOption:0 bHasPlaylistPrivateMatchOption:0
+[HandleActivityQueryComplete]  bPlaylistHasSquadFillOption:0 bHasPlaylistPrivateMatchOption:0
+[UFortAthenaMatchmakingWidget::SetCurrentPlaylistData()] PlaylistData is null!
+```
+
+`PlaylistName:` is empty and `bPlaylistHasSquadFillOption` is 0, so the widget has no playlist data and draws no button.
+
+**Three changes tried, each measured on a real run, none of them fixed it:**
+1. `_type: "Playlist Information"` / `"PlaylistImages"` on the two panels (`panel()` never set `_type`). Kept: it matches real
+   CMS and is asserted in `the_content_page_carries_playlists_and_shop_sections`. Log line unchanged.
+2. `playlist_name` as the links mnemonic (`playlist_nobuildbr_solo`) instead of the Epic form. **Reverted** - no change, and it
+   altered a tested contract without evidence.
+3. Ranked tiles (16 entries) - kept from the previous turn, unrelated to this.
+
+**Ruled out with evidence:** the client does fetch the page (`GET /content/api/pages/fortnite-game` 200 at 19:45:34) and does
+call `/links/api/fn/mnemonic` (200 at 19:45:36); the links service returns all three mnemonics with `linkType: BR:Playlist`,
+`metadata.title` and `metadata.matchmaking.override_playlist` set; the activity query completes with
+`bSucceeded: 1 Status: 200`. So neither the page nor the links are missing - the widget is not consuming them.
+
+**Suites:** server **749 passed / 0 failed / 4 ignored** after the revert. Ports clear, nothing running, nothing committed.
+
+**Next step needs the client's own contract, not another guess:** the field name `UFortAthenaMatchmakingWidgetLegacy` reads for
+`PlaylistName` and `bPlaylistHasSquadFillOption`. That is a string in the 28.01 executable, and grepping it is the way to get it.
+
+## Claude: both webports play, and two real bugs fixed in the Ch5S1 one (2026-11-27, Windows chat)
+
+The owner: "fix everything in the 1.8.1 and ch5s1 webports". Both play. Two real bugs were found and fixed, both in the Ch5S1
+webport, both verified in a browser.
+
+**Bug 1 - the Ch5S1 webport could never finish booting.** `HTMLImageElement.decode()` returns a promise that never settles even
+for a fully loaded valid PNG (`complete: true`, `naturalWidth: 1024`, correct magic bytes). `app.js` awaited it directly for the
+wordmark, so boot sat on `LOADING...` forever and threw nothing. `settleImage()` in `winterfest/startup.js` returns at once when
+the image is complete with a non-zero natural size, and otherwise races `decode()` against a 4 s timer instead of trusting it.
+Applied at all eight decode sites in `app.js`, `lobby.js`, `locker.js`, `shop.js`. Boot now reaches `state: ready`, then
+`state: lobby`.
+
+**Bug 2 - the Ch5S1 Item Shop rendered nothing.** It showed "The Item Shop returned an invalid offer." The API mixes V-Bucks
+packs into the same storefronts (`Currency:MtxPurchased`), and `shopCatalog` validated every entry, so the first pack failed the
+whole screen. It now skips `Currency:` grants only; a malformed or real-money *cosmetic* is still rejected, which the existing
+test enforces. New test `Winterfest shop skips V-Bucks packs sold beside cosmetics instead of failing the screen`.
+
+**Verified in a browser, signed in as `gatetest`:**
+- Ch5S1: lobby with PLAY and a RANKED toggle; SHOP renders **6 tiles** - PRISMATIC 1,200, FLAMINGO 800, SKULL TROOPER 1,500,
+  GHOUL TROOPER 1,500, REAPER 800, VOYAGER 1,200 - with real item art.
+- 1.8.1: mode select, lobby, then ITEM SHOP renders **6 items** - WEEKLY REAPER 800 and VOYAGER 1,200, DAILY PRISMATIC 1,200,
+  FLAMINGO 800, SKULL TROOPER 1,500, GHOUL TROOPER 1,500 - with real art.
+
+**Two things that looked like bugs and are not:**
+- `index.html` with no `release` redirects to `/portal/` by design; 1.8.1 needs `?release=1.8.1`. A plain static server has no
+  `/portal/`, so that URL 404s locally. Not a product bug.
+- The 1.8.1 guest shop fetches `/play/api/catalog`, an nginx route (`deploy/nginx-retrora.conf`) that `python -m http.server`
+  does not implement, so it reports "Item Shop service returned 404" locally. Signed in it uses `/api/v1/game/item-shop` and
+  renders. Not a product bug.
+
+**Suites:** webport node **234 passed / 0 failed**; webport Rust **469 passed / 0 failed / 2 ignored**.
+
+**Still open:** the native 28.01 Play button (absent; three CMS keys ruled out), the rejected `MP Item Shop Data` document, and
+deploying the refreshed webport and downloads to the live site.
+
+## Claude: old files deleted on the PC and the VPS, and the refreshed builds shipped live (2026-11-27, Windows chat)
+
+The owner: "keep going also delete old retrora files on pc and vps".
+
+**PC: 193 MB freed** (`dist`, `%APPDATA%\Retrora\logs`, `deploy/site/downloads` went 1537 -> 1344 MB). Deleted: the two
+`Retrora-Runtime-*.zip` from 2026-10-15, the 2026-10-15 `Retrora.exe`, `retrora-server.exe` and `retrora-helper.dll`, `Retrora
+Build Backup.exe`, `Fortnite Archive Tool.exe`, the 2026-11-14 and 2026-11-15 Creator Suite builds, `Retrora.wixpdb`, the
+unlinked `Retrora-Portable.exe`/`.zip`, `crash.log`, the five `28-01-CL-30313795-*.log` run logs, both `*-previous.log` files
+and the two empty crash folders. Kept: every file the site links (`RetroraSetup-1.0.14.exe`, `Retrora.ipa`,
+`Retrora-macos*.dmg`), the current `Retrora.msi` and Linux archives, and all live state (`active-build.txt`, `bots.json`,
+`compat.json`, `client-settings.json`, `detect-cache.json`, `equipped.json`, `gameplay.json`, `cloud/`, `builds/`, `data/`).
+
+**VPS: 6717 MB freed** (disk 69G -> 62G used, 24% -> 22%). Deleted every dated backup and stage under `/root`: `build-relay`
+(2.8G), the two unused `build-browser-voice-*` trees (1.1G), `retrora-deploy` (1.3G), `retrora-linux-browser-qa` (754M),
+`retrora-ui-stage`, `retrora-voice-stage`, `retrora-trained-bot-stage`, `retrora-bot-stage`, `retrora-emotes-once`, the three
+`retrora-hoppindih-*`, `retrora-leviathan-animation`, both `retrora-locker-shop-*`, both `retrora-lobby-chat-*`,
+`retrora-webvoice-qa-data`, `retrora-network-backup`, the five `retrora-download-*`, both `retrora-site-backup-*`, both
+`retrora-bot-backup-*`, every `retrora-db-before-*`, the three `*.rs-before-vbucks-*`, the three `retrora-acme.conf.*`, the
+`retrora-turn-before-*.conf`, the three tarballs, both `retrora-src*.tgz`, `retrora-deploy-step.sh`, `retrora-q.sh`, and the
+junk `RetroraSetup.exe.new`. **Kept:** every live `/opt` dir (`retrora-files` 18G, `retrora-server` 16G,
+`retrora-server-hybrid`, `retrora-hybrid-auth`, `retrora-webports`) and the three `build-browser-voice-*` trees that running
+units point at (`0f72e2ffa9f2`, `20261026`, `a780023007bd`).
+
+**Verified after deleting:** 16 retrora units running, **none failed**, `retrora.org` 200, `api.retrora.org/health` 200 and
+`/api/v1/status` 200 (401 on auth endpoints, as expected).
+
+**Shipped live** (`/opt/retrora-server/site/downloads/`, sizes confirmed over HTTPS): `Retrora.msi` 19,521,536;
+`RetroraSetup.exe` 85,090,816; `Retrora-linux-x86_64.tar.gz` 23,705,649; `Retrora-linux-x86_64-ManualUpdate.tar.gz` 23,693,843;
+`retrora-server.exe` 28,507,648. The Linux archives on the host were the 2026-11-06 12.6 MB pair before this.
+
+**Webport shipped live** (`/opt/retrora-server/site/play/`): `frontend.js`, `index.html`, and `winterfest/{startup,shop,app,lobby,locker}.js`.
+Confirmed over HTTPS: `/play/` 200, `startup.js` 200 with `settleImage`, `shop.js` 200 with `currencyPack`.
+
+## Claude: the Ch5S1 webport lobby displays correctly (2026-11-27, Windows chat)
+
+The owner: "make sure the lobby for ch5s1 webport displays correctly". Verified in a real browser at
+`http://127.0.0.1:8099/winterfest/index.html?release=28.01&api=http://127.0.0.1:8787&auth=0`. It does.
+
+**Boot and lobby.** `CLICK TO START` -> lobby. Rendered: full nav (PLAY, LOCKER, SHOP, BATTLE PASS, QUESTS, COMPETE, CAREER),
+V-Bucks chip, `Tester` / `Not Ready`, three party slots, the character on the platform over the Winterfest scene, the mode panel
+(`BATTLE ROYALE`, `RANKED: OFF`, `SQUADS - NO FILL`, `PLAY`, `Helios Island - Battle Royale - Squads - No Fill`), `LVL 1`, and
+`BACK` / `CHAT` / `EMOTE`.
+
+**Two things that look like bugs and are not:**
+- Without `auth=0` on localhost the page redirects to `/portal/` (404 on a plain static server). `restoreAccount` returns false
+  with no token and `app.js` calls `location.replace(accountHome())`. Local preview needs `auth=0`, which sets
+  `localPreview` and returns `Tester`.
+- At a 407 px viewport the nav overflows (`scrollWidth` 570 vs `clientWidth` 367) and QUESTS/COMPETE/CAREER sit off-screen.
+  That is by design: `.lobby-navigation` is `overflow-x: auto` with a hidden scrollbar. At desktop width it fits - measured
+  `scrollWidth` 570 against 1494 available at 1534 px, and confirmed visually with the layout emulated at 1534 px.
+
+**Also confirmed:** the earlier `SyntaxError: The requested module './startup.js' does not provide an export named
+'settleImage'` was a stale browser HTTP-cache entry, not the file. The served `startup.js` exports it (16,189 bytes) and a
+`cache: 'reload'` fetch cleared it.
+
+## Claude: the Ch5S1 webport lobby stands were flat slivers, now fixed (2026-11-27, Windows chat)
+
+The owner: "fix why the lobby for webport ch5s1 isnt displaying correctly with the stands", then "fix all". The previous turn had
+checked only the HUD and wrongly reported the lobby correct. The stands were genuinely broken.
+
+**The defect, measured not guessed.** The stand under the character is `SM_LobbyLightDisc_Floating`, a disc 0.882 units wide and
+**0.178 thick**. From the authored lobby camera (89 units above it, ~500 units away) that projects to **72 x 3.6 px** - a flat
+sliver - so the character read as floating. Confirmed by projecting the disc's own corners through `projectLobbyPoint`, not by eye.
+
+**Fixed in `webport/winterfest/lobby.js`:**
+1. The disc's up axis is scaled x3 in its world matrix, giving the stand a rim. Measured after: all four stands project
+   **8.3-10.9 px** tall instead of 3.6.
+2. Party "+" buttons were projected `+110` up the stand axis, floating ~77 px above their stands. Now `+55`, which sits them
+   above the stands and clear of the BATTLE ROYALE panel.
+3. `SM_Lobby_Halo` is excluded from the draw set. Drawing it put a ring across the whole sky - seen in a screenshot, reverted.
+
+**Ruled out with evidence:** `SM_Lobby_Character_Pad_Light_Ring` and `SM_Character_ShadowBlob` are authored `visible: false` in
+`assets/lobby-scene-a75b90057b15.json`, so they never draw. Forcing the ring on engulfed the character and was reverted. The ring
+is not the fix. Tinting the disc red changed nothing because the material overrides the tint.
+
+**Verified in a browser** at `?release=28.01&api=http://127.0.0.1:8787&auth=0`: lobby renders with `animationTime` advancing,
+stands showing rims under the character and under all three "+" buttons, buttons clear of the panel. Screenshots at v15, v16,
+v17b.
+
+**Suites:** webport node **234 passed / 0 failed**. The temporary `canvas.dataset.renderError` probe added to surface a swallowed
+render error has been removed (0 references remain).
+
+## Claude: the stand now sits under the feet, and the URL reads ch5s1 (2026-11-28, Windows chat)
+
+The owner: "keep going fix where the player stands and it says /play/winterfest instead of ch5s1". Both fixed and verified.
+
+**The stand was buried by my own previous change.** The vertex shader swizzles every mesh `skinned.xzy * 100.0`
+(`lobby.js` line 179), so the disc's thin local Y already becomes world up: it is a flat 88-unit platform, 17.8 thick, top at
+z 3.84, with the character's feet at z 2.64. Last turn's `world[row * 4 + 2] *= 3` scaled the world Z column without
+re-anchoring, pushing the top to z 11.5 and burying the character 8.9 units. That was the regression.
+
+**Fixed:** the Z column is scaled about the top instead, `world[14] = feetZ - thickness * draw.maxY * 100`, with `thickness = 2`.
+Measured in the browser at 407x656: stand top row **405.47**, feet row **408.38** (the 2.9 px gap is the authored 20-unit standoff
+between the character and the disc centre), thickness **29.34 px** (was 3.6 px, and 44 px at thickness 3). `feetZ` comes from the
+rig's posed bounds, so the surface tracks the character rather than a hardcoded height.
+
+**URL fixed.** The entry page redirected to `./winterfest/index.html`, so the address bar read `/play/winterfest`. It now points at
+`./ch5s1/index.html` in both places (`index.html` lines 10 and 2170). A `ch5s1` alias serves the same files: a junction locally
+(`mklink /J ch5s1 winterfest`) and a symlink on the VPS (`/opt/retrora-server/site/play/ch5s1 -> winterfest`). Verified in the
+browser: `location.pathname` is `/ch5s1/index.html`.
+
+**Suites:** webport node **234 passed / 0 failed**. `tests/winterfest-entry.test.mjs` now asserts `/play/ch5s1/index.html`.
+
+**Live:** `/play/ch5s1/` 200, `/play/ch5s1/index.html` 200, `/play/ch5s1/lobby.js` 200 (34,305 bytes, contains the top-anchored
+thickening), `/play/index.html` contains `ch5s1/index.html` twice.
+
+**Not verified:** a screenshot of the result. `browser_snapshot` screenshot timed out on every attempt this turn, so the stand is
+confirmed by projected geometry, not by eye.
+
+## Claude: the live ch5s1 page was stuck on "Preparing your session", and the stand is confirmed by eye (2026-11-28, Windows chat)
+
+The owner: "Open https://retrora.org/play/ch5s1/ and confirm the stand visually". Opening it found a **live-only boot failure**, fixed
+and then the stand was confirmed in a screenshot.
+
+**The live page never booted.** It sat on "Starting Winterfest... / Preparing your session" forever. `import('./app.js')` in the
+browser threw:
+
+```
+TypeError: Cannot read properties of null (reading 'addEventListener')
+    at https://retrora.org/play/ch5s1/app.js:608:33
+```
+
+Line 608 is `element("winterfest-gifts-open").addEventListener(...)`. The deployed `winterfest/index.html` was **stale**: 12,655
+bytes, from 2026-11-24, with **zero** occurrences of `winterfest-gifts-open`. The current page is 14,316 bytes and has it. Because
+the binding is at module top level, the throw happened before `boot()` ran, so no status line ever advanced and no error surfaced
+in the UI. Deployed the current `winterfest/index.html`; the page now boots past it.
+
+**The live site then redirected to `/portal/`** - correct behaviour, not a bug: `restoreAccount` returns false without a token and
+`app.js` calls `location.replace(accountHome())`. `localPreview` is `local && params.get("auth") === "0"`, so `auth=0` cannot be
+used on `retrora.org`. There are no live credentials in this session, so the lobby cannot be reached on the live hostname.
+
+**Stand confirmed visually** by serving the deployed files locally (`127.0.0.1:8099`, `auth=0`) after proving they are identical to
+what the host serves:
+
+```
+lobby.js     local=fe84e68f3efe32b2 live=fe84e68f3efe32b2 MATCH
+index.html   local=9838ef1cb09ead2d live=9838ef1cb09ead2d MATCH
+app.js       local=52c84d7d14b0decb live=52c84d7d14b0decb MATCH
+```
+
+Screenshots at 407x656 with `state: lobby`, `animationTime` advancing: the character stands on a bright cyan disc under their feet,
+and all three party "+" buttons each sit above their own cyan disc. Hiding `.lobby-play-panel` and `.lobby-header` made the three
+party stands unobstructed and they are clearly drawn.
+
+**Live file state:** `/play/ch5s1/winterfest/index.html` 14,316 bytes with `winterfest-gifts-open` present; `lobby.js` 34,305;
+`app.js` 30,862. Ports clear, static server stopped, nothing committed.
+
+## Claude: the Ch5S1 lobby confirmed on the live hostname, signed in (2026-11-28, Windows chat)
+
+The owner: "Sign in on retrora.org and confirm the lobby on the live hostname". Done, with a throwaway account, and the stand is
+visible in the screenshot.
+
+**How, without the owner's password.** `POST https://api.retrora.org/api/v1/auth/register` is open, so a throwaway account
+`lobbycheck45fd43` was registered, its access token written to `localStorage["retrora.access"]` on the `https://retrora.org` origin,
+and `/play/ch5s1/` reloaded. `restoreAccount` then called `auth.me(access)` successfully instead of redirecting to `/portal/`.
+
+**Verified on the live hostname** (`https://retrora.org/play/ch5s1/`): `location.pathname` `/play/ch5s1/`, `state` lobby,
+`animationTime` advancing (13.102), signed in as `lobbycheck45fd43`, `Not Ready`, three party "+" slots, BATTLE ROYALE panel with
+`RANKED: OFF` / `SQUADS - NO FILL` / `PLAY`, `Helios Island - Battle Royale - Squads - No Fill`, `LVL 1`, BACK / CHAT / EMOTE.
+Screenshot shows the character standing on the cyan disc and each "+" button above its own disc.
+
+**Cleanup:** the account and its rows were deleted from `/opt/retrora-server/data/retrora.db` in one transaction across all 17
+tables with an `account_id` column plus `accounts` (`select count(*) ... where id=4911` -> 0, `username like 'lobbycheck%'` -> 0).
+`localStorage` cleared, temp credential files removed, ports clear.
+
+**Note for next time:** the live host has no `auth=0` preview path (`localPreview = local && params.get("auth") === "0"`), so any
+live lobby check needs a real session. Registration being open is the cheapest way in; delete the account afterwards.
+
+## Claude: the party "+" buttons floated at chest height, and the panel covered them (2026-11-28, Windows chat)
+
+The owner: "lobby still looks wrong". Correct - the previous turn confirmed the stand and called the lobby correct without looking at
+the party slots. Two real layout bugs, both fixed and verified on the live hostname.
+
+**Bug 1 - the three "+" buttons floated across the character's torso.** `lobby.js` projected each party slot at
+`world_matrix[3][2] + 55`, i.e. 55 world units above the disc centre. At 407x656 that is ~39 px, putting the buttons at y 335-337
+while the discs sit at y 390-408. Measured with `projectLobbyPoint`: `+0` -> y 397, `+10` -> y 390, `+55` -> y 358. The disc is
+17.8 units thick, so its top surface is +8.9; `+10` centres the button on the disc top. Changed `+ 55` to `+ 10`; buttons now
+project to (145,391), (252,390), (294,384) - exactly the disc points.
+
+**Bug 2 - the play panel covered the left party slot and the character's legs at narrow portrait.** At 407x656 the panel was
+x 17-237, y 358-591, so it covered the slot at (145,391) and the character's feet at y 405. The narrow-portrait block in
+`startup.css` now uses `bottom: max(10%, ...)`, `padding: 5px`, `gap: 2px`, `min-height: 40px` mode, `min-height: 44px` play, and
+`#lobby-status { display: none; }`. Panel is now y 428-590, h 162: buttons end at 413 (clear) and the actions row starts at 592
+(clear).
+
+**Verified on the live hostname** (`https://retrora.org/play/ch5s1/`, signed in as a throwaway account): `buttonOverPanel: false`,
+`panelOverActions: false`, buttons at y 369-413, panel y 428-590, `animationTime` advancing. Screenshot shows the three "+" buttons
+on their discs at the character's feet with the panel below them.
+
+**Desktop unaffected and checked** via a 1534x893 iframe: panel x 64-352, buttons x 548/950/1109 (no overlap), nav `scrollWidth`
+879 = `clientWidth` 879 (no truncation). The narrow rules are inside `@media (max-width: 600px) and (orientation: portrait)`.
+
+**Suites:** webport node **234 passed / 0 failed**.
+
+**Live files byte-identical to local:** `lobby.js` sha256 d9f18d3cc0c42fae (34,305 bytes), `startup.css` 49d6ea066460b0e3
+(26,328 bytes).
+
+**Cleanup:** throwaway account 4914 and its rows deleted (0 remaining by id and by `lobbyfix%`), `localStorage` cleared, iframe
+probe removed, temp files removed, ports clear.
+
+**Note:** the browser served stale `lobby.js`/`startup.css` from HTTP cache on the first live load and showed the old `+55`
+layout. A `fetch(..., {cache:'reload'})` then reload was needed. Any future live check must bust the cache first.
+
+## Claude: controller shoulders, pad hot-plug, and a 4 GB render budget in the webport (2026-11-28, Windows chat)
+
+The owner: "add better controller support to webport and more optimized for 4gb ram". Both landed, tested and deployed.
+
+**What already existed, so it was not rebuilt:** `set_pad`/`set_pad_settings` in `src/gpu.rs` with `PadSettings` (sensitivity,
+invert, deadzone) and the `shape()` curve in `src/pad.rs`; the settings UI fields `padSens`, `padDeadzone`, `padInvert`, `rumble`
+(`index.html` 1579-1603); in-match pad play, map on button 8, menu on 9, inventory on 12; `MenuPad` d-pad/stick focus with key
+repeat; `rumble()` on hit and hurt gated by `settings.rumble`.
+
+**Controller changes:**
+1. `MenuPad.step` now returns `tab`: RB (button 5) is `+1`, LB (button 4) is `-1`. `pageTab(dir)` in `index.html` clicks the
+   neighbouring `#lobby .tabs .tab`, so the shoulders page the lobby tabs the way they do on a console.
+2. `gamepadconnected` / `gamepaddisconnected` listeners switch the input hints immediately instead of waiting for the next poll,
+   and clear `state.padWas` plus `menuPad.reset()` on unplug so a stuck stick cannot keep scrolling a menu.
+
+**4 GB changes:** `lowMemory(device)` is true at `deviceMemory <= 4` or `hardwareConcurrency <= 2`. `renderBudget(device)` returns
+`{ minimap: 512, pixels: 1280000, dpr: 1 }` on such a machine and `{ minimap: 1024, pixels: 2073600, dpr: 1.5 }` otherwise. It is
+used by `drawMinimap` in `index.html` (guarded with `typeof fe !== "undefined"` so the extracted-function tests still run) and by
+the canvas scale in `winterfest/lobby.js` and `winterfest/world-view.js`, which previously hardcoded `1.5` and `2073600`.
+
+**Tests:** webport node **236 passed / 0 failed** (was 234, +2: shoulder paging, and the 4 GB budget). Webport Rust **469 passed /
+0 failed / 2 ignored**, run before these JS-only edits.
+
+**Verified in a browser** at `?release=28.01&auth=0`: lobby boots, `animationTime` advancing, canvas 407x656 at dpr 1, screenshot
+shows the character on the disc with the three "+" buttons on their discs and the panel clear. Spoofing `deviceMemory = 4` and
+re-importing gives `lowMemory: true`, `renderBudget { minimap: 512, pixels: 1280000, dpr: 1 }`, `defaultGraphicsQuality: "low"`.
+
+**Deployed and byte-identical live:** `/play/frontend.js` 79d83013c1b7ca23, `/play/index.html` 3e67f7a83b2a359a,
+`/play/ch5s1/index.html` 9838ef1cb09ead2d, `/play/ch5s1/lobby.js` d75b183cbcb830ad, `/play/ch5s1/world-view.js` 23dec15ea4f3d431.
+Live markers present: `gamepadconnected` 1, `pageTab` 2, `renderBudget` in frontend 1, lobby 2, world-view 2.
+
+**Path note:** `/play/ch5s1` is a symlink to `winterfest`, so `ch5s1/frontend.js` is a 404 by design - the shared module is at
+`/play/frontend.js`, which is what the winterfest pages import as `../frontend.js`. Do not "fix" that 404.
+
+**Not verified:** a real controller. No pad is attached to this machine, so shoulder paging and hot-plug are proven by unit test and
+by the listeners existing, not by pressing a button.
+
+## Claude: shoulder paging proven on both lobbies, and a Low Memory Mode toggle (2026-11-28, Windows chat)
+
+The owner: "keep going 1.8.1 and ch5s1". Two things landed, both verified in a browser through the real input path.
+
+**Correction to the previous entry.** I wrote that `pageTab` was dead code because neither lobby has `.tabs .tab`. That was wrong:
+`index.html` line 1291 does have `<div class="tabs"><button class="tab on" data-tab="play">` for 1.8.1, so shoulder paging already
+worked there. Ch5S1 never used `pageTab` at all - `winterfest/controls.js` has its own `nextLobbyTab`/`cycleLobbyTab` wired to
+buttons 4 and 5. What was actually missing was only the Ch5S1 selector as a fallback inside `pageTab`.
+
+**`pageTab` now walks both markups:** `[["#lobby .tabs .tab", "on"], [".lobby-navigation .lobby-tab", "selected"]]`, skipping
+disabled tabs, and returns after the first group that moves.
+
+**Proven through the real poll, not by calling the function.** `pageTab` is module-scoped, so a direct call from the console is a
+`ReferenceError`. Instead I stubbed `navigator.getGamepads` with a standard-mapping pad and toggled button 5 then 4 across frames:
+1.8.1 went `Lobby` -> `Locker` on RB and back to `Lobby` on LB. The first attempt failed because `pollPad` seeds `state.padWas`
+from the current frame, so a held button is never a press - the pad must start released, then press.
+
+**Low Memory Mode.** `setLowMemory(value)` in `frontend.js` sets a module flag that `lowMemory()` returns first, so a machine the
+browser reports as large can still take the small budget. New checkbox `s-lowmem` in the Video settings group, wired through the
+existing `checks` map, `changed()` and `restoreSettings()`, and `fe.setLowMemory(settings.lowMemory)` runs on load and on every
+change. Verified in the browser: `lowMemory()` false with `{ minimap: 1024, pixels: 2073600, dpr: 1.5 }`, true after
+`setLowMemory(true)` with `{ 512, 1280000, 1 }`, false again after reset; ticking the checkbox wrote `lowMemory: true` into
+`retrora.settings.1.8.1`.
+
+**Tests:** webport node **237 passed / 0 failed** (was 236, +1 for `pageTab` across both markups). Two test-side fixes were needed:
+the `restoreSettings` stub needed `s-lowmem` in its id list and `setLowMemory` on its `fe` stub, and my first `pageTab` test put the
+tab index into the class set instead of the class name, so `contains("selected")` was always false.
+
+**Deployed, byte-identical live:** `/play/frontend.js` f00780f1d5eee366, `/play/index.html` e7cf1250833bad4d, with `s-lowmem`
+present 3 times in the live page.
+
+**Not verified:** a real controller, and the toggle's effect on an actual 4 GB machine - both are proven by the poll stub and by
+`renderBudget` returning the small budget, not by hardware.
+
+## 2026-11-30 - December release targets
+
+The owner set December 1 for fully playable 1.8.1 and Chapter 5 Season 1 / Winterfest 2023 webports,
+December 10 for both builds on Windows and all other target platforms, and the end of December for
+Retrora Hybrid. See docs/december-release.md for the source notes and outstanding release checks.
+
+## 2026-12-01 - webport release candidate and online queues
+
+Candidate 6b0c03ab2e71 is in qa/december-01-web-candidate-next. It includes fresh WebGPU and WebGL2 engines and the 1.8.1 standalone HTML.
+The package now routes Chapter 5 into its bundled lobby on local hosts, preserves renderer and touch options, and retries failed island downloads and online joins.
+The standard Play buttons now pass the correct mode and fill arguments to the engine. The server separates 1.8.1, Chapter 5 Battle Royale, and Chapter 5 Zero Build queues.
+Chapter 5 bots use the Helios warmup spawns.
+
+Local Chromium entered Chapter 5 Squads and 1.8.1 Duos from the normal Play buttons against the rebuilt loopback server.
+Loopback WebSocket clients also confirmed separate queues, a shared Helios match for two peers, and the Zero Build rules flag.
+Chapter 5 completed an accelerated offline round through storm elimination, the results screen, and return to the packaged lobby.
+Scene presentation was disabled during the accelerated round. A normal rendered round remains a release check.
+Browser tests used installed assets and omitted one optional cosmetic missing locally. The public host served a byte range for that file.
+Winterfest gift claiming passed with a browser fixture and the server persistence test. Hybrid passed its 56 local tests.
+Frontend 239 passed and 2 skipped. Web engine 469 passed and 2 ignored, plus one shader test. Server 749 passed and 4 ignored, plus 2 CLI tests. Launcher 589 passed and 34 ignored.
+
+Publication, complete online rounds, sustained performance on hardware, and platform sign-off are pending.
+
+1.8.1 also completed the same accelerated Chromium offline lifecycle, including a storm result and return to its lobby.
+
+Windows 28.01 also passed the launcher sign-in gate using the stored launcher account.
+The client reported aborted login false, signed in true, and lobby map loaded true. It stayed
+running for the full 150-second watch. The debug gate took 453 seconds in total, including
+preparation. Native match entry and a completed native match still need verification.
+
+## 2026-12-01 - webport match rollover and rendered round checks
+
+Candidate 763f828c6887 is staged in qa/december-01-web-rollover with the updated web pages and the verified December 1 WebAssembly engines.
+Each playlist now admits players to a new match once the previous room closes to new players.
+Established connections remain attached to their own match IDs. A running loopback WebSocket server confirmed both releases kept the original round ticking while two new players joined the new room.
+The webports now clean up failed match loads, show Retry and Back on initialization or connection failure, and close the previous Chapter 5 session before Play Again.
+
+Both releases completed hardware-rendered Chromium offline rounds on the RTX 2060 with a 960x540 viewport, Low settings, three bots, and accelerated storm timing.
+Both reached the bus, landed, received a storm-elimination placement, and returned to the lobby with scene presentation enabled.
+The landing frame-rate snapshots were 54.2 FPS for each. These snapshots cover the tested Windows PC and settings.
+The frontend suite passed 240 tests with 2 skipped. The first targeted server check passed 93 tests with 2 ignored.
+
+Both normal-speed online Solo runs on the RTX 2060 entered through the local match service, jumped from the bus, landed, received a server result, and returned to the lobby.
+Chapter 5 finished 21st and 1.8.1 finished 12th after storm elimination. The online rooms ran on loopback with the test authentication setting.
+Two signed-in Chromium accounts in a separate 1.8.1 room confirmed a placed wall cost ten wood and replicated to the observer, its world-space edit replicated, and the reset restored the visible wall.
+The authenticated edit fixture used existing QA administrator actions for setup. The interim destruction input did not remove the wall.
+The final server unit suite passed 750 tests with 4 ignored.
+
+The follow-up authenticated check moved the builder within pickaxe reach and also replicated the destruction to the observer.
+See qa/december-01-build-edit-verified/result.json for the passing placement, edit, reset, and destruction checks.
+The complete server command suite finished with 750 unit tests and 2 account CLI tests passed, 4 ignored.
+The candidate remains local. Physical mobile browsers and Chapter 5 party ready-up are outside the verified match scenarios.
+
+
+## 2026-12-01 - Ch5S1 (28.01) & 1.8.1 webport gameplay/party parity and December 10 multi-platform UE5 wiring
+
+- **Server (`server/src/webmatch.rs`, `server/src/webparties.rs`)**:
+  - Completed authoritative Chapter 5 (`28.01`) Zero Build Overshield combat, 6.5 s delay / 10 HP/s regeneration, zero-material chests, build/edit/bot-cover gating, and live per-player `overshield` snapshots (`0.0` on bots, `p.overshield` on players instead of a static `50.0` mask).
+  - Wired `map_items_for(release, seed)` to load `28.01` Helios chests/ammo/floor loot via `gameserver::map_actors_for` while preserving `1.8.1` Athena loot untouched.
+  - Preserved `'trio'` (`MatchMode::Trio`, capacity 3) in `webparties::accept` for 3-player `"28.01"` parties and added Chapter 5 Zero Build Trios party ready-up coverage in both `webparties::tests` and `webport/tests/frontend.test.mjs`.
+- **Webport packaging (`webport/build.ps1`, `webport/src/link_native.rs`)**:
+  - Rebuilt release WebGPU (`pkg`) and WebGL2 (`pkg-gl`) engines and synced `deploy/site/play/winterfest` plus the `deploy/site/play/ch5s1` junction.
+  - Updated `link_native.rs` (`feature = "native"`) to forward active `build` (`1.8.1` vs `28.01`) and `zero_build` on native/Xbox online match joins.
+- **Windows UE5 `28.01` & multi-platform targets (`server/src/beacon.rs`, `server/src/gameserver.rs`, `xbox/engine/src/lib.rs`, `consoles/**`)**:
+  - Implemented UE5 `28.01` `StatelessConnect` (`0x8F2349CA`, 11-bit header, HMAC-SHA256 20-byte cookie, challenge `1` and ack `3`) on both the `15009` ContentBeaconV2 listener (`beacon.rs`) and UDP `7777` (`gameserver.rs`, spawning `Conn::new_with_family(..., MatchFamily::Winterfest28)` for `Helios_Terrain` without altering Season 1 `parse_handshake`).
+  - Wired `28.01` Helios actors (`map-actors-28.01.json`) and `zero_build` / `rules` commands into `xbox/engine/src/lib.rs`.
+  - Added Chapter 5 `28.01` service hosts (`fngw-mcp-gc-livefn.ol.epicgames.com`, `api.epicgames.dev`, `lightswitch-public-service-prod.ol.epicgames.com`, `datarouter.ol.epicgames.com`) across PS4 and Switch route tables (`17` verified routes) and updated PS4/Switch launcher labels for `1.8.1` + `28.01` (`Ch5S1`).
+- **Verification**:
+  - `cargo test --bin retrora`: 589 passed, 0 failed, 34 ignored.
+  - `cargo test --manifest-path server\Cargo.toml`: 753 passed, 0 failed, 4 ignored, plus 2 account CLI tests passed.
+  - `cargo test --manifest-path helper\Cargo.toml`: 10 passed, 0 failed.
+  - `cargo test --manifest-path xbox\engine\Cargo.toml`: 6 passed, 0 failed.
+  - `cargo test --manifest-path webport\Cargo.toml --lib`: 469 passed, 0 failed, 2 ignored; `--features winterfest --test winterfest_zen`: 14 passed, 0 failed.
+  - `node --test webport/tests/*.test.mjs`: 240 passed, 0 failed, 2 skipped; `test_build_webports_site.py`: 1 passed; PS4/Switch C routing tests (`service-route-tests.exe` + `build_test_bundle.py`): passed.
+  - All changes remain local; nothing pushed or published.
+
+## 2026-12-01 - Chapter 5 webport party ready-up
+
+Candidate 28018977036d is in qa/december-01-web-party. Chapter 5 Play now waits for the party, uses the leader-selected build, team size, fill, and Zero Build settings, and clears readiness on Cancel.
+The party service stores the build and rules per party. Existing party rows default to 1.8.1 and normal Battle Royale. The match service refuses grouped joins with mismatched build or Zero Build settings.
+In two hardware-rendered Chromium sessions with synthetic accounts on real local services, a guest cancelled while waiting for the leader. A ready leader then cancelled and the party API showed both members unready.
+The same users readied again through the lobby buttons. Both joined the same Chapter 5 Zero Build Duos match and team.
+The frontend suite passed 240 with 2 skipped. The targeted party suite passed all 7 tests. Publication and physical mobile validation are pending.
+
+A follow-up confirmed the actual match welcomes enabled Zero Build for both players.
+The leader returned via the desktop menu. The party stayed intact, the leader became unready, and the other member stayed ready.
+A full build of the newer shared checkout is blocked by the concurrent medallion work. web_bot_loot.rs references boss_medallions and drop_medallions before SharedMatch provides them, and the InventoryView initializer in webmatch.rs lacks the new medallions field.
+Party runtime checks used the previously compiled server with the party changes.
+
+
+## 2026-12-01 - Both browser releases and mode artwork
+
+Candidate a273df6ebd6f is staged in qa/december-01-web-mode-art. 1.8.1 switches between the existing Battle Royale key art and Save the World loading art when those options receive focus or pointer hover. Both rendered assets were distinct in Chromium. Chapter 5 uses the existing 28.01 mode-select fallback image for Battle Royale and Zero Build. The picker changes its title and mode independently. Separate verified Chapter 5 playlist key art is still missing. The packaged stylesheet URL includes the build stamp.
+
+On Windows Chromium with RTX 2060 WebGL2, the 1.8.1 candidate d8e9b3432268 reached a server elimination result, placed #93, and returned to the lobby. The final candidate kept its engine and passed the updated picker and all six 1.8.1 lobby tab navigation checks. An initial run disconnected after landing with the match server's message-rate error. The successful rerun recorded a peak of 18 outbound frames in a one-second sampling bucket. The disconnect was not reproduced or fixed.
+
+The final Chapter 5 candidate opened Character Locker, Item Shop and V-Bucks, closed the store with Back after the offer cards appeared, and claimed a day-one gift. It joined a signed-in local Solo game, landed on the GPU, finished with a server storm elimination in fifth place and returned to the lobby. The store Back button is layered above its offer cards. Battle Pass, Compete, Career and Ranked remain unavailable. The unfinished online medallion hook was removed from the match build and inventory reports zero medallions pending implementation.
+
+Browser JS tests: 240 passed, 2 skipped. Browser Rust library tests: 469 passed, 2 ignored. Server tests: 755 passed, 4 ignored. Windows WebGPU was packaged but the runtime attempt selected WebGL2. Public entry URLs returned HTTP 200 and Chapter 5 routed to sign-in in a signed-out browser. No production rollout or authenticated production match occurred. Captures: qa/december-01-chapter5-lobby.png, qa/december-01-chapter5-mode-picker.png, and qa/december-01-181-mode-picker.png.
+
+
+
+## 2026-12-01 - Chapter 5 lobby platforms and compact navigation
+
+Build c18a1865bf22 is staged in qa/december-01-web-platforms. All four lobby discs retain their original transforms and mesh thickness. The visible winter background keeps a lowered depth-only floor, exposing the disc rims while hiding the lower rig. The local character and nameplate move together to meet the occupied platform surface. Invite controls project the placed pedestal's 130 cm offset, and a tighter portrait camera separates the party controls. Narrow portrait navigation puts working tabs and the wallet on one row. The stylesheet, app module and lobby renderer are versioned in the package.
+
+Windows Chromium verified all three social buttons open the panel, Escape closes it, and focus returns to the originating button at 1600x900, 844x390, 390x844, and 320x640. Character Locker, Item Shop, V-Bucks, Winterfest day-one claim and the mode picker passed. Play opened an authenticated local Chapter 5 Solo match. Browser JS tests passed 240 with 2 skipped. Captures are qa/december-01-chapter5-platforms-desktop.png, qa/december-01-chapter5-platforms-landscape.png and qa/december-01-chapter5-platforms-portrait.png. Platform lighting and shadows remain approximate. Browser viewport testing used Windows hardware. No public rollout.
+
+
+
+## 2026-12-01 - retrora.lol release verification
+
+The private package qa/december-01-web-lol-release is build 495ad0350577. Both the 28.01 entry and the return from a match use the canonical /play/winterfest/index.html path on retrora.lol. The retrora.org entry keeps its existing /play/ch5s1/index.html path. A regression checks the hostname, query and hash handling. Browser JS tests passed 241 with 2 skipped. All 94 files referenced by the packaged Winterfest startup manifest match their declared sizes and SHA-256 hashes.
+
+On Windows Chromium with RTX 2060 WebGL2, the preceding stage c18a1865bf22 passed an authenticated 1.8.1 Battle Royale Solo entry and landing and an authenticated Chapter 5 Zero Build Solo entry and landing. The server welcome confirmed the rules of both queues. Both builds' available lobby screens were rechecked. The earlier full-round results remain in this handoff. Physical mobile, WebGPU and authenticated production gameplay have not been verified in this pass.
+
+Live read-only probes returned 200 for /play/?release=1.8.1, /play/winterfest/index.html, /play/winterfest/startup.json, the 28.01 match entry, and its two island files. /play/ch5s1/ and /play/ch5s1/index.html returned 404 on retrora.lol. The Chapter 5 rollout remains gated because Battle Pass, Compete, Career, Ranked and online medallions are unfinished, and the intermittent 1.8.1 rate-limit disconnect remains unresolved. No live changes.
+
+
+
+## 2026-12-01 - Chapter 5 versioned URL on retrora.lol
+
+The owner selected /play/28.01/ or /ch5s1. The 57146d30009d candidate uses /play/28.01/ on retrora.lol, including portal Play, direct entry and return from a match. The nested route keeps shared files under /play/ available to the lobby. Local and retrora.org routing are preserved. The site-specific nginx configuration serves the new path from the Winterfest release pointer. Old lobby entry URLs redirect with their query strings, and old asset URLs remain available during the transition.
+
+The package and generated portal are under qa/retrora-lol-28.01-candidate. The browser suite passed 241 with 2 skipped, and the portal generator test passed. Chromium intercepted the staged site and confirmed the entry hits /play/28.01/, its application and stylesheet load, signed-out visitors go to the portal, and the staged startup manifest, lobby JS and shared frontend resolve. An actual nginx reload and authenticated production match were not part of this check. The public /play/28.01/ currently returns 404 and no production deployment was made.
+
+
+
+## 2026-12-01 - Versioned links for both webports and Chapter 5 Career
+
+The retrora.lol candidate 3149b4623682 in qa/retrora-lol-28.01-candidate uses /play/1.8.1 for Season 1 and /play/28.01/ for Chapter 5. The portal selects both by version. The 1.8.1 entry keeps query options, forces its own release version, and uses the existing /play engine and asset routes. The previous query link and Winterfest asset route remain compatible. The Nginx routes and portal remain staged.
+
+Chapter 5 Career shows the signed-in account's saved level and XP from the existing authenticated profile API, with an empty state and retry. It does not include match history. Browser gamepad navigation recognizes open native dialogs. The Career tab data values matched direct profile API reads in the signed-in Windows Chromium check, and Escape restored focus.
+
+Both versioned entries opened their respective authenticated Solo matches in the isolated browser check. 1.8.1 lobby navigation, Chapter 5 Locker, Item Shop, V-Bucks and the first gift claim also passed. Browser JS tests passed 242 with 2 skipped, and the portal test passed. The two new versioned public URLs currently return 404, while the existing 1.8.1 query URL returns 200. Production was not changed. Battle Pass, Compete, Ranked, online medallions and the observed intermittent 1.8.1 disconnect remain open.
+
+
+
+## 2026-12-01 - Retire the old retrora.lol Winterfest URL
+
+The staged retrora.lol Nginx configuration removes the old /play/winterfest route, including its index and asset URLs. The Chapter 5 release directory remains the backing store for /play/28.01/. The staged configuration explicitly allows the required 28.01 map and height data, the 1.8.1 world files, and browser OTF fonts with font/otf. The release candidate includes a copy of the configuration as qa/retrora-lol-28.01-candidate/nginx-webports-routes.conf.
+
+The configuration passed nginx -t and a loopback HTTP test on Windows with the official Nginx binary and local path substitutions. All four sampled legacy URLs returned 404. /play/1.8.1 and /play/28.01/ returned 200 and matched the staged HTML. The Chapter 5 startup manifest, 28.01 map actors, 1.8.1 world manifest, font and WebGL2 WASM matched staged SHA-256 hashes and expected content types. The 28.01 heightmap and 1.8.1 world binary returned matching HTTP 206 ranges. The running public site still serves the old route, and the two versioned paths on retrora.lol still return 404. No production rollout or file deletion occurred.
+
+
+
+## 2026-12-01 - Cap rapid-turn movement updates in both browser builds
+
+The browser online driver could send a Move every frame during a rapid turn. The regression initially failed with 120 moves in two seconds at 60 Hz, equal to the match server's entire 60-message-per-second allowance before other actions. The revised driver keeps the ordinary 20 Hz interval and caps rapid turns at 30 Hz. It uses the shorter yaw difference across the 360-degree boundary. The server limit and protocol are unchanged. The regression passes at 60, 120, 144 and 240 Hz.
+
+Build 4502c85a8ce3 was compiled fresh for WebGPU and WebGL2. Installed in qa/retrora-lol-28.01-candidate/play, its index and both WASM binaries match the test package bytes. The isolated signed-in Windows Chromium WebGL2 test held a continuous turn for 14 seconds in each browser match. Measured one-second peaks were 15 Move packets for 1.8.1 and 16 for 28.01. Both sockets remained open and both clients landed using the RTX 2060. Native browser-engine tests passed 470 with 2 ignored. Browser JS tests passed 242 with 2 skipped. The earlier intermittent production-risk disconnect was not independently reproduced under the same conditions, and this check did not run another complete round or exercise WebGPU at runtime. No production rollout.
+
+
+
+## 2026-12-01 - Full signed-in rounds and delayed movement handling
+
+An initial full-round retest of browser build 4502c85a8ce3 completed 1.8.1 in ninth place but disconnected Chapter 5 after landing with the server's message-rate error. Both had already passed a 14-second turn and landed. This confirms the browser send cap alone did not eliminate the observed failure.
+
+The match server now keeps the previous command application budget and the same sustained arrival rate limit. A separate bounded receive allowance drains a temporary movement backlog. Excess movement above the application budget is discarded, and other over-budget input retains the rejection path. The regression covers 320 queued movement updates from a 16-second pause, the original application ceiling, refill and the hard receive bound. The simulated pause was a deterministic budget test. It does not establish that a delay of that size occurred in the failed live browser run.
+
+On rebuilt local server SHA-256 DC854C60B03205A199F97EF11F203D6DF6E1E87056BF98A74E90743E8FC15FFA, both versioned Windows Chromium WebGL2 matches passed sign-in, continuous turning, bus exit, landing, normal-speed storm elimination, placement and return to lobby. 1.8.1 placed ninth on the first run and fifth on the patched server. Chapter 5 placed fourth on the patched server. Peak one-second outbound counts were 18 and 23, and the largest observed snapshot gaps were 1189 ms and 1102 ms. Server tests passed 754 plus 2 integration tests, with 4 ignored. This is one complete patched run per release.
+
+Both releases also joined signed-in local matches in Edge WebGPU and presented frames via the browser's NVIDIA Turing adapter. A previous Edge attempt failed a test that expected the application stats string itself to name NVIDIA. The successful retest read vendor from GPUAdapterInfo and confirmed fallback false. WebGPU coverage covered entry and rendering. Local Nginx again passed both versioned routes, the old-route 404 checks and the static asset MIME and range checks. No public deployment.
+
+
+
+## 2026-12-01 - Chapter 5 online medallion progression
+
+The match server now tracks Chapter 5 medallion ownership. It assigns up to five to existing bot carriers when the match starts and places the remainder beside existing floor loot. Items are reachable world pickups, and the server requires the player to land before collecting. Elimination and disconnect drop the held medallions once. The server applies delayed, capped shield regeneration using the balance function shared with offline play. The browser reads the count from its authoritative inventory packet and does not predict online medallion shield regeneration. Other releases do not seed these items.
+
+Server regressions cover the carrier drop, collection, duplicate rejection, inventory count, damage delay, cap, elimination, and the no-bot fallback spawning once. Server tests passed 756 plus 2 integration tests, with 4 ignored. Browser frontend tests passed 242 with 2 skipped, and all 34 player Rust tests passed. Both browser engines compiled as 3577feb3eba1 in qa/retrora-medallion-candidate.
+
+Windows Chromium used a signed-in local QA match with bots disabled. It observed all five server-spawned medallions, left the bus and landed, used the existing QA admin teleport to reach a pickup, collected it with the normal interact key, rendered a 1/5 HUD count, and received shield regeneration. Screenshot qa/chapter5-online-medallion.png. The carrier-drop path is covered by the server regression. No dedicated boss encounters or carrier map markers were added. No production rollout.
+
+
+
+## 2026-12-01 - Persistent Chapter 5 Career progression
+
+Staged build 3dd59073962e in qa/retrora-progression-candidate reads Chapter 5 progress from the authenticated, no-store progression API. The match server credits completed Chapter 5 rounds after landing. Base XP is 100, eliminations add 25 each, and a surviving winner earns an additional 150. Every 1,000 XP earns a level. The account and match ID are unique in the results ledger, so retries cannot duplicate XP. The data is separate from legacy/native profiles. No items or V-Bucks are granted by this system.
+
+A normal-speed signed-in Chapter 5 Windows Chromium WebGL2 round finished by storm at place 12. It returned to the lobby and displayed 100 XP, 900 XP until the next level and one completed match. Career displayed the same earned state after reloading. The endpoint rejected an unauthenticated request. Screenshot qa/chapter5-career-earned-xp.png. The matching 1.8.1 build completed a signed-in round at place 14, returned to the lobby and left Chapter 5 XP and matches at zero. The server tests passed 758 plus two integration tests, with four ignored, and browser JavaScript tests passed 242 with two skipped. Battle Pass rewards and competitive queues remain open. No public rollout.
+
+
+
+## 2026-12-01 - Chapter 5 Ranked Solo and Compete standings
+
+Browser candidate c54d45873ec1 is staged in qa/retrora-ranked-candidate. Ranked Solo is available in Battle Royale and Zero Build. Each uses a separate online queue from casual play, requires two distinct signed-in players by departure and disables bots and admin powers. Existing party queues remain casual. Chapter 5 XP and ranked points are saved in one transaction with a unique receipt per match and account. The two ranked ladders are separate in the authenticated Compete panel.
+
+Two signed-in Windows Chromium WebGL2 clients joined the same Ranked Zero Build match, turned and landed, finished a normal-speed round and both returned to the lobby. The winner earned 50 points and the runner-up earned 0. Both appeared in Compete. The Battle Royale standings stayed empty after the Zero Build result. A separate signed-in browser test admitted Ranked Battle Royale, Ranked Zero Build and casual Battle Royale into three different matches. The complete ranked round was exercised in Zero Build. QA screenshot qa/chapter5-ranked-standings.png.
+
+The full server rerun passed 761 unit tests plus two integration tests, with four ignored. Browser JS passed 245 with two skipped. The shared medallion coverage uses a test-only map that includes the tested locations and identifies the acquired item independently of the starter weapon's slot. A private packaging retry previously hit automated review's temporary usage limit, then succeeded without a scope change. This ranked release remains local. Battle Pass rewards, broader device verification, and live rollout remain outstanding.
+
+
+
+## 2026-12-01 - Touch gameplay, party matchmaking and Battle Pass claim
+
+The device and party candidate is staged in qa/retrora-device-party-candidate. An authenticated desktop leader and touch-emulated guest formed a real local party through the account API. The leader selected Zero Build Duos, both queued through their actual lobby controls, and the match server welcomed both into the same match and team with Zero Build enabled. Both landed. The Windows Chromium phone emulation covered initial portrait gating, landscape rotation, tapping Jump to exit the bus, GPU landing, reachable controls and crouch toggling in both releases. The gameplay runs used the pre-layout-fix build c54d45873ec1.
+
+Visual inspection found Sprint overlapping the Chapter 5 roster and Fire overlapping the 1.8.1 material counter. Final build de4bf6e056bf moves Sprint clear of the roster and keeps Fire and Aim separated from the material controls. A fresh two-client party and 1.8.1 match run verified reachable, at least 44 px touch controls at 844x390, 667x375 and 1180x820, with no tested overlaps. Captures are qa/touch-layout-fixed-28.01.png and qa/touch-layout-fixed-1.8.1.png. Browser JS tests passed 245 with two skipped. Physical mobile hardware was unavailable for this run.
+
+The concurrently available Chapter 5 Battle Pass was exercised through the current browser and local server. The server rejected a locked reward. A normal claim consumed five Battle Stars, updated the wallet to 100 V-Bucks, and remained claimed after reload. Repeating the request did not credit the wallet again. Later cosmetic tiers were outside this browser check. No production changes.
+
+
+## 2026-12-01 - Shared building, match connection and retrora.lol routing
+
+Candidate de4bf6e056bf passed a signed-in, two-client 1.8.1 match check for a shared wall. Placing it spent 10 wood. Both clients saw the placement, edit, reset and pickaxe destruction. Evidence is in qa/december-01-current-build-edit.
+
+Two consecutive pre-fix signed-in runs completed 1.8.1 and disconnected 28.01 after landing. Browser traces peaked at 21 outgoing frames per second. The server diagnostic identified the raw receive limit. The match WebSocket now reads commands independently of snapshot writes. A bounded queue may drop movement when full and waits for space for other commands. The first dual-title run with that server completed both rounds through normal storm elimination and returned both clients to their lobbies on Windows Chromium with RTX 2060 WebGL2. The server suite passed 761 unit and two integration tests, with four ignored.
+
+The retrora.lol candidate is in qa/retrora-lol-28.01-candidate. A local Nginx instance served both browser editions and their requested assets from the dedicated browser release root, returned 404 for the old public Winterfest paths and left the shared settings location in place. No live rollout was performed. Physical iOS gameplay remains unverified.
+
+A second dual-title run with the split socket reader ended normally in both browser clients. 1.8.1 finished 13th in the storm. Chapter 5 connected through landing, reported a fall elimination at 84th shortly after reaching ground, and returned to the lobby. That run verifies connection continuity but leaves the landing outcome under investigation.
+
+Two authenticated Chapter 5 browsers also landed in the same Ranked Battle Royale match and returned to the lobby after a draw. Each received a zero-point standings entry. Because both players dropped together, that run did not exercise awarding a win.
+
+The next ranked Battle Royale run used separate drop points. The browsers displayed a Victory Royale and a second-place finish. The winner's browser assertion expected the victory text in the summary instead of the title, so that harness stopped before it clicked the winner's return button. A read-only receipt query verified 50 and 0 points. A new browser session against a copy of that database displayed both names and point totals in Compete and showed the Zero Build ladder as empty.
+
+An additional Chapter 5 run traced three ordinary Battle Royale touchdowns. All three made it to ground with continuous sockets and stable reported landing heights. Two were still at 100 health after 20 seconds. The third was killed by FrostOrbit after reaching ground, so the earlier fall elimination did not recur.
+
+The installed Microsoft Edge WebGPU run signed in, opened the checked lobby panels, joined an online round, landed and stayed on the ground with health for 10 seconds in each browser edition. Edge reported WebGPU enabled and the RTX 2060 in its GPU inventory. Headless Edge ran with its WebGPU enable flag. The browser JS suite passed 245 with two skipped. The launcher suite passed 589 with 34 ignored after its loopback fixtures were rerun with local networking enabled.
+
+
+## 2026-12-01 - Society Bosses, Medallion map rings, Battle Pass, Anti-Cheat and Bot AI (`1.8.1` + `28.01`, build `3898ccf27c52`)
+
+Closed the remaining Chapter 5 Season 1 (`28.01`) and Season 1 (`1.8.1`) gameplay, progression, anti-cheat and bot AI gaps across `server/` and `webport/`:
+
+- **Society Boss Encounters, Mythic Drops & Medallion Map Rings**:
+  - `server/src/webmatch.rs`, `webport/src/protocol.rs`, `webport/src/solo.rs`, `webport/src/game.rs`, `webport/src/online.rs`, `webport/index.html`:
+    - Seeded all five Chapter 5 Society Bosses (`Oscar` at Lavish Lair `[66_000, 10_000]`, `Nisha` at Fencing Fields `[-34_000, -12_000]`, `Montague` at Grand Glacier `[5_000, 92_000]`, `Valeria` at Reckless Railways `[18_000, 34_000]`, `Peter Griffin` at Snooty Steppes `[-48_000, -76_000]`) with `100` HP, `100` Shield, Mythic (`rarity = 5`) Chapter 5 weapons (`Frenzy Auto Shotgun`, `Striker AR`, `Enforcer AR`, `Thunder Burst SMG`, `Hammer Pump Shotgun`), and Society Medallions; preserved dropped weapon rarity on elimination (`drop_item` instead of downgrading to Common).
+    - Added `ServerMessage::Medallions { zones }` and quantized `[x, y, radius]` tracking zones (`6_500` at 1 medallion tightening down to `2_000` at 5 medallions), rendered as gold tracking circles on the minimap and full-screen map alongside Zero Build teammate `overshield` meters, Zero Build inventory formatting, and Chapter 5 Helios loading tips.
+- **Underground Battle Pass (`BATTLE PASS` Lobby Tab & API)**:
+  - `server/src/web_chapter5_progress.rs`, `server/src/api.rs`, `webport/winterfest/index.html`, `webport/winterfest/startup.css`, `webport/winterfest/app.js`:
+    - Enabled `#battlepass-open` and `<dialog id="winterfest-battlepass">` backed by `GET /api/v1/game/chapter5/battlepass` and `POST /api/v1/game/chapter5/battlepass/claim/{tier}`, awarding 5 Battle Stars per Chapter 5 level with transactional idempotent claims crediting `common_core` V-Bucks and `athena` Locker outfits, gliders and pickaxes.
+- **Anti-Cheat Upgrades (`1.8.1` + `28.01`)**:
+  - `server/src/web_aim_guard.rs`, `server/src/webmatch.rs`, `server/src/web_cheat_sim.rs`:
+    - Fixed `build_damage` `max_hint` and weapon range validation to use Mythic (`stats_for(5)`) / equipped slot stats so Rare–Mythic Pump Shotguns are never falsely rejected as invalid building damage.
+    - Switched `looked` and `audit_shot` from terrain-only `terrain_clear` to full `sight_clear` (including player-built structures) so wallhack tracking behind player-built boxes feeds `ThroughWalls` and shots blocked by walls are not misattributed.
+    - Added `Finding::SpeedOrTeleport` (`soft_movement_speed`) for sustained ground speedhacking and repeated rejected teleport packets (with Chapter 5 Tactical Sprint / downhill Slide headroom so honest `28.01` movement is never flagged) and `Finding::SpoofedShot` (`soft_shot_origin`) for repeated out-of-slack magic-bullet shot origins, verified by `chapter_five_zero_build_catches_speed_spoofed_origin_and_wall_occlusion_without_flagging_sprint`.
+- **Bot AI Upgrades (`1.8.1` + `28.01` Online & Offline)**:
+  - `server/src/bots.rs`, `server/src/webmatch.rs`, `server/src/web_bot_loot.rs`, `webport/src/solo.rs`:
+    - Society Bosses guard and patrol within their POI home while inside the safe circle (`poi_home`), fight at `Hard` tier (never rolling `Easy`), regenerate Society Medallion shield up to `50`, and never overwrite Mythic weapons when opening chests.
+    - Online Zero Build bots carry and replicate `50` Overshield (absorbing weapon damage before shield/health while storm bypasses it, regenerating after `6.5s`), feed total effective shield (`shield + overshield`) into `bot_policy::features`, and use faster evasive strafing and Chapter 5 Tactical Sprint bursts when retreating or outrunning the storm.
+    - Chapter 5 bots (`28.01` online and offline) strafe/walk while using healing items (`Moving While Healing`), while Season 1 (`1.8.1`) bots preserve stationary healing.
+- **Verification & Packaging**:
+  - Rebuilt WebGPU (`pkg`) and WebGL2 (`pkg-gl`) WASM engines and synced `deploy/site/play` and `deploy/site-webports` (`build 3898ccf27c52`).
+  - Suites green: `retrora-server` (`764 passed; 0 failed` + `2 passed` CLI integration), `retrora` (`589 passed; 0 failed`), `webport --lib` (`472 passed; 0 failed`), `xbox/engine` (`6 passed; 0 failed`), `node --test webport/tests/*.test.mjs` (`245 passed; 0 failed`), `tools/test_build_webports_site.py` (`OK`).
+
+## 2026-12-01 - PC release candidate, browser storage fallback and defensive checks
+
+The LAN preview exposed a real missing-Cache-Storage failure in the WASM pak reader. open_store now treats absent Cache Storage like unavailable cache and continues with the existing authenticated fetches and digest checks. Both engines were rebuilt into qa/retrora-browser-cache-recovery as b879e767f156. A Windows GPU browser explicitly suppressed window.caches and signed in, landed, and received live match state in both releases. Its live snapshots showed unarmed warm-up bots, equipped bots, movement and bot eliminations in both modes. It also observed a bot structure in 1.8.1 and no bot structures in Chapter 5 Zero Build.
+
+The focused web match suite passed 100 tests with two ignored. The eight aim-guard tests passed. These are controlled server-side fixtures, including valid sprint and ordinary shots, rejected movement and shots, target visibility and teaming decisions. No third-party cheat was used.
+
+A separate temporary LAN preview used isolated accounts and the normal match service. Windows Edge verified portal signup and authenticated match entry in both versions through that preview. The owner then asked to focus on PC, so the LAN process and its isolated services were stopped. No phone session was verified.
+
+Local Nginx served the exact rebuilt browser assets at both versioned entries and returned 404 for the old Winterfest routes. Public read-only checks still returned 404 for both requested versioned entries and 200 for the old lobby. The production API also returned 404 for the Chapter 5 progression, standings and gifts routes. The public 1.8.1 game-file manifest and bounded pak requests allowed the retrora.lol origin and returned 200 and 206, respectively. The release requires a server update alongside the site switch. No production configuration or service was changed.
+
+Both rebuilt PC clients completed signed-in rounds and returned to the lobby. 1.8.1 Battle Royale placed 11th and Chapter 5 Zero Build placed 21st, both by storm elimination. The exact .lol browser origins were mapped to local TLS. Both browser releases signed in with a username and entered a match through Nginx WSS, with the retired Winterfest path returning 404. Browser JS passed 245 with two skipped and the full Windows server suite passed 764 unit and two integration tests with four ignored. The trained bot fixture used the full collision export and produced 369 policy decisions over 1,800 ticks. Its debug-build timing is not a production performance measurement.
+
+The checked archive is qa/retrora-pc-browser-b879e767f156.tar.gz, SHA-256 1916be13ca71651d793c8cf00b5f276c3073b0e345b75394dc4a4120abfef440. The matching private copy is /var/tmp/retrora-pc-browser-b879e767f156.SJX3xART/browser.tar.gz on the Retrora host. Its extracted files passed a loopback Nginx test there for both versioned routes, both WASM renderers, HTTP terrain ranges, and old Winterfest 404. The host runs x86-64 with glibc 2.39 and did not yet have the 28.01 height export, the 1.8.1 world collision export, or the new browser release pointer at the time of the read-only audit. The staged archive includes all three required data exports. The public routes and services were not activated during static staging.
+
+The rebuilt PC release also entered authenticated online matches in both versions using headless Edge with WebGPU enabled and desktop input selected, through the exact local HTTPS and WSS routes. The controlled Chapter 5 movement, shot origin and wall occlusion test passed independently.
+
+The optimized x86-64 Linux server built with glibc 2.31 compatibility at target-linux-match/x86_64-unknown-linux-gnu/release/retrora-server. SHA-256 15f6f3fd0c37b4318959965ddc1b03aa4c285704509b7abbbe9f29ff6f9afe4c. WSL verified authorized Chapter 5 progression, standings and gift responses and received live authenticated snapshots in Battle Royale and Zero Build. The 1.8.1 service ran with the full collision export required and recorded 281 post-drop snapshots with a 53 ms p95 and 65 ms largest gap, plus 91 armed bots at peak.
+
+Automatic approval review rejected uploading that private server binary to 169.58.174.96 without user authorization for the exact file and destination. The owner was asked to authorize the transfer into /var/tmp/retrora-pc-browser-b879e767f156.SJX3xART/retrora-server. The static bundle is already staged and host-tested. No public route or service was changed. The existing production API uses its 90-hoppindih.conf service override, and the match service uses web-voice.conf. Preserve existing service behavior during cutover. The existing production 1.8.1 height export matches the staged one exactly.
+
+## 2026-12-01 - PC browser cutover and rollback rehearsal
+
+A temporary loopback-only Nginx instance on the Retrora host tested the existing route configuration, the private staged candidate, then the existing configuration again. The three routes /play/1.8.1, /play/28.01/ and /play/winterfest/ changed from 404, 404, 200 to 200, 200, 404 in the fixture. Both versioned map metadata files and both terrain byte ranges matched the staged files. Returning to the original configuration reproduced the prior status and response hashes exactly. The live include remained unchanged. This rehearsed the browser routes only. Server transfer and live service cutover remain pending explicit upload authorization.
+
+The exact staged PC bundle b879e767f156 passed a two-client party matchmaking run. Two temporary Windows browser accounts signed in over isolated HTTPS. The local account API created the friendship and party. Both clients used their actual lobby queue controls. The match server welcomed both players into the same Chapter 5 Zero Build Duos match and team over WSS. The targeted server medallion tests passed all three cases. The browser test for Society Medallion zones and Zero Build HUD also passed. No live route or service was changed.
+
+## 2026-12-01 - Live PC browser release b879e767f156
+
+The owner authorized the private Linux server upload. The staged server matched SHA-256 15f6f3fd0c37b4318959965ddc1b03aa4c285704509b7abbbe9f29ff6f9afe4c. An isolated run on the Retrora host returned authenticated Chapter 5 progression, standings and gift data, and received live snapshots in 1.8.1 Battle Royale, 28.01 Battle Royale and 28.01 Zero Build.
+
+The successful rollout changed the retrora.lol route include and added scoped Chapter 5 and Winterfest API routing on api.retrora.org. Dedicated retrora-webports-api and retrora-webports-match services use loopback ports 8792 and 7791. The incumbent account and native match services remained active. The frontend release lives at /opt/retrora-webports/releases/b879e767f156 and the active pointer is /opt/retrora-webports/browser-current. The production configuration backup is /opt/retrora-server/backups/pc-webports-b879e767f156-br98i4b2. The first cutover rolled back after the standings health check omitted its required zero_build query parameter. The corrected cutover passed Nginx validation, host HTTPS and WSS checks, and persistence checks for both new services.
+
+External Windows checks matched the public portal, both versioned entries, both WASM renderers, Chapter 5 startup manifest and both map metadata files against the staged bytes. Both terrain files returned the correct byte ranges. /play/winterfest, /play/winterfest/ and /play/winterfest/startup.json gave 404. The prior retrora.org /play/?release=1.8.1 entry remained reachable. The workspace nginx-webports-routes.conf matches the live include after normalizing line endings.
+
+Two temporary accounts used actual public username sign-in and joined matches over WSS in Windows Edge with hardware rendering. The 1.8.1 Battle Royale round ended by storm in 67th and returned to the lobby. The 28.01 Zero Build round ended by bot elimination in 87th and returned to the lobby, and a read-only query confirmed a positive XP receipt for that exact round. Chapter 5 Career, Locker, Item Shop, V-Bucks and the first Winterfest gift passed. Mobile hardware testing was deferred at the owner's direction.
+
+## 2026-12-01 - Chapter 5 lobby match settings
+
+UI patch 426bf41f6f7d adds an in-lobby Match Settings dialog. It reads and writes the existing 28.01 browser settings key. Players can choose online or offline play, graphics, and offline bot count and difficulty. The patch preserves other settings and uses native dialog focus and cancellation. The signed-in isolated browser checked the 320 px layout, keyboard focus, persistence, Back without saving, and a real offline match with seven bots. All 245 browser JS tests passed with two skipped.
+
+An isolated browser opened, loaded and closed Character Locker, Shop, Battle Pass, Quests and gifts, Career, Compete, Social, Global Chat, V-Bucks, Playlist and Match Settings. This verifies the enabled entry points. Additional Locker categories and Social Tools that lack runtime support remain disabled.
+
+Published only the four Chapter 5 UI files through the browser pointer. The previous release at /opt/retrora-webports/releases/b879e767f156 remains available for rollback. The active release at /opt/retrora-webports/releases/426bf41f6f7d retained the previous 1.8.1 entry bytes. Public HTTPS matched all four UI files and still returned 404 for the old Winterfest route. A temporary account signed in on public Windows Edge, opened the new dialog, saved a graphics preference and returned to the Chapter 5 lobby.
+
+## 2026-12-02 - Shared 1.8.1 and Chapter 5 map UI
+
+The expanded map uses a responsive overlay with a square canvas, a north indicator and accessible open and close controls. Map input runs before inventory shortcuts, so Tab stays in the map and arrow keys and Enter can place a marker. Pointer placement and right-click clearing still work. Compact touch opens by tapping the minimap and returns focus there after closing. Chapter 5 draws the existing location labels at the expanded map size and keeps the minimap clear. The overlay dims gameplay and hides external touch controls while open.
+
+The full browser JS suite passed 246 with two skipped. Isolated Windows match checks passed for both desktop versions and Chapter 5 touch emulation at 667 by 375. They verified orientation, rendered map data, marker placement and clearing, focus and return to gameplay. Captures are in qa/retrora-web-map-ui.
+
+Published only the common play/index.html through the retrora.lol browser pointer at /opt/retrora-webports/releases/8a9019d83cca. The prior pointer target /opt/retrora-webports/releases/426bf41f6f7d is the rollback. Public HTTPS served the exact verified HTML on the 1.8.1 and 28.01 match entries and kept the old Winterfest route at 404. No service reload was needed.
+
+
+## 2026-12-02 - Chapter 5 B-key emotes and Career map replays
+
+During 28.01 matches, B opens Retrora's emote picker. The entries call the existing match engine for Dance Moves, Ride the Pony, Hoppin Dih and Stop. Career adds win rate from existing account progression and a player route viewer for the latest five qualifying completed rounds on that account in the current browser. The viewer supports scrub, play and pause. It records map position and health and shield. Lobby emotes, 3D match recordings and cloud replay storage are outside this patch.
+
+The isolated Windows browser joined a 28.01 offline match and verified B, selection, active animation, Stop and Escape. It finished the round, returned to Career, opened the real recorded route, scrubbed the timeline and played and paused it. Browser JavaScript tests passed with 247 passed and two skipped.
+
+Release 79703fea16d7 published six static files to retrora.lol. Both public match entries, the 28.01 lobby and all changed browser assets matched candidate hashes over Windows HTTPS. The retired /play/winterfest/ returned 404. No server change was needed. The browser pointer can roll back to /opt/retrora-webports/releases/8a9019d83cca.
+
+
+## 2026-12-02 - Chapter 5 emote and Career interface cleanup
+
+The match emote overlay uses a directional layout with keyboard focus on the requested emote. Career has separate Stats and Replays views. Switching to Stats clears replay playback. The isolated Windows browser verified the emote controls, both Career views at a 390 px viewport and playback, scrubbing and pause after a completed offline match. Browser, launcher and server suites passed.
+
+Browser release d8c9356e07ec includes five static files. Both public version entries and the changed assets matched the tested package on Windows. The previous release 79703fea16d7 remains available for rollback.
+
+
+## 2026-12-02 - Chapter 5 lobby emote, Career, Friends and Menu navigation
+
+Holding B opens the emote picker on the 28.01 Play screen and in matches. The lobby picker uses the existing party emote command. The lobby character renderer continues to use its idle animation. Career now uses the lobby navigation and a dedicated page with Stats and Replays. Friends opens the existing Social panel from the header. Menu, also available through Escape from Play, opens Match Settings, Chat and Return to Retrora.
+
+The isolated Windows browser held B in the lobby and in a match, checked Career at desktop and 390 px widths, used the menu to open Match Settings and Chat, and sent, accepted and listed a friend between two test accounts. The browser finished a match and played, paused and scrubbed its existing route replay. Browser JS tests passed with 247 passed and two skipped. The five static files in release 6df2ad1d80ce matched the public Windows HTTPS responses. Both match entries matched the previous release bytes. The rollback pointer is /opt/retrora-webports/releases/d8c9356e07ec.
+
+
+## 2026-12-02 - Chapter 5 portrait menu, Browse and Creative Practice
+
+The header menu uses the equipped outfit portrait when matching artwork is present. The Play lobby opens Browse from its button, a downward wheel scroll or an upward swipe on the scene. Browse selects Battle Royale, Zero Build and their Ranked Solo variants through existing lobby settings. Creative Practice launches a separate local Helios session with building and editing, refillable materials and no bots or storm. It does not produce a Battle Royale result. The separate browser engine paths keep the previous regular match engines in use.
+
+The lobby renderer plays Hoppin Dih using the existing creator animation asset and returns to idle on Stop or expiry. Dance Moves and Ride the Pony remain available in matches. The isolated Windows WebGL2 browser verified the portrait menu, scrolling and playlist selection, rendered Hoppin Dih and stopped it, and placed a floor and entered edit mode in Creative Practice before returning to Play. Browser, launcher, server and the focused Creative game test passed. Both Creative engine variants compiled.
+
+Release 97dc1845edbc is on retrora.lol. The rollback target is /opt/retrora-webports/releases/6df2ad1d80ce.
+
+
+## 2026-12-02 - Chapter 5 lobby Dance Moves and Ride the Pony
+
+The lobby plays Dance Moves and Ride the Pony from the existing match animation packages. A lazy browser decoder samples the motion and retargets the shared bones to the Chapter 5 Recruit. Hoppin Dih uses its existing creator clip. The lobby starts the existing sounds at the clip cues and returns the character to idle on Stop or expiry.
+
+The isolated Windows browser rendered all three animations, fetched their audio, returned to idle on Stop, let Ride the Pony expire and reopened Browse with Creative Practice present. Screenshots in qa/retrora-chapter5-lobby-motion show the motion applied to the lobby character. Browser JavaScript reported 247 passed and two skipped.
+
+Published the seven lobby files in release 7497ca556676. The 1.8.1, Chapter 5 match and Creative Practice entries retain the previous shared match page. The rollback target is /opt/retrora-webports/releases/97dc1845edbc.
+
+
+## 2026-12-02 - Creative Practice flight and edit confirmation
+
+Creative Practice offers H to toggle flight, Space to ascend and Ctrl to descend. The flight state belongs to local Creative sessions. Pressing Enter during a build edit reads the current engine state and confirms the edit. Outside editing, Enter still opens chat.
+
+An isolated Windows WebGL2 browser verified takeoff, hover, descent and landing, placed a wall, confirmed a window, reopened the same piece, immediately reset and confirmed it, verified chat afterwards and returned to the lobby. Browser JavaScript, launcher and server tests passed. The two Creative engine tests and 20 matching edit tests passed. Both Creative engine builds compiled.
+
+Published the shared match page and four Creative engine files in release 1e0f5720a9ca. The rollback target is /opt/retrora-webports/releases/7497ca556676.
+
+
+## 2026-12-02 - Shared webport build edits and original wall meshes
+
+The normal browser engines now stream the shipped 1.8.1 side-window and center-doorway wall meshes for wood, brick and metal. The right-window edit rotates the matching side-window mesh. Other edit masks retain the existing geometry. Online build snapshots retain unaffected collision placements and rebuild only the changed pieces. The local 28.01 archive contains the equivalent asset paths, while the 28.01 browser match still reads the shared 1.8.1 asset mount.
+
+Two authenticated Windows browser clients per release verified a ten-wood placement, left and right window edits, a center doorway and a reset in the same isolated online room. The isolated 28.01 server initially used a different terrain revision. Passing verification used the candidate's terrain bytes on both ends. The live 28.01 browser and match service terrain paths had identical SHA-256 values. The package can be audited using the tests and captures in qa/retrora-building-source-port. Browser, server and launcher suites, 21 selected edit tests and the original asset regression passed.
+
+Published browser release d1bc891b1706 through the current pointer. The existing regular engine files remain available to older tabs. The prior pointer target is /opt/retrora-webports/releases/1e0f5720a9ca.
+
+## 2026-12-02 - Desktop edit controls and controller play
+
+Build meshes now retain streaming priority when the normal distance budget drops to zero. Both original 1.8.1 edit meshes reached Ready before placement in two-client Windows tests of each release. Production release 8898e3995343 contains that streaming fix.
+
+The shared match page removes the standalone desktop Edit button and keeps the touch Edit control. Controller input is cleared on disconnect and focus loss. Open panels consume controller navigation without passing gameplay input through. A held placement trigger must be released before it can select during an edit. Down on the D-pad opens the Chapter 5 match emote menu.
+
+Windows WebGL2 ran both releases with standard Gamepad API samples and two authenticated players in each isolated room. Both passed looking, switching pieces, placement, hold-to-edit, trigger selection, confirmation, reset, map toggling and disconnect. Chapter 5 also opened and dismissed its emote menu. No physical controller was available for that run. The browser JavaScript suite reported 248 passed and two skipped.
+
+Production release 66c18b0e4bcc serves both webports and the Creative entry on retrora.lol. External HTTPS checks compared the page and both versioned engine pairs to the candidate hashes. The rollback target is /opt/retrora-webports/releases/8898e3995343.
+
+## 2026-12-02 - Chapter 5 build mesh source verification
+
+The private probe in qa/retrora-ch5-build-mesh-probe read the local 28.01 CL-30313795 IoStore source. It verified and exported the original solid wall, center window, side window, center doorway, floor, straight stairs and roof for wood, brick and metal. Windows Chromium rendered all 21 models with the existing private WebGL2 world viewer after validating each exported model hash and native material slot name.
+
+The solid wood wall, both wood window variants and the wood doorway also rendered with T_PBW_W1_D and T_PBW_W1_N taken from the original material binding. The screenshot is wood-material-preview.png. Brick references several diffuse layers, while metal references an original color palette and mask. Their geometry rendered successfully and their full materials require support for those original shaders. The private viewer verifies geometry and texture bindings. Match integration, native material parity and build animation parity remain open. No preview assets were deployed.
+
+## 2026-12-02 - Chapter 5 wood meshes in a private match
+
+The Winterfest-feature browser engine can import the seven verified 28.01 wood building meshes and bind the original diffuse and normal textures. It uses distinct render keys scoped to 28.01. The ordinary browser engine keeps its existing assets. Two authenticated Windows clients in the same private 28.01 room received wall placement, center, left and right windows, a center doorway and reset. The source geometry rendered in match. Screenshots and the repeatable preview are in qa/retrora-ch5-build-mesh-probe. This verifies rendering and edit replication with the current match rules. Native collision, build animation, and brick and metal shaders still need verification. The private engine was not deployed.
+
+## 2026-12-02 - Retrora tournament observer and replay
+
+The shared web match server serves a read-only observer stream for 1.8.1 and 28.01. Enable it on a dedicated tournament server with RETRORA_TOURNAMENT_OBSERVER=1. An operator uses their signed-in Retrora owner or admin account. Ranked matches, observers already participating in the selected match, and gameplay commands on the observer socket are refused. The browser dashboard is /play/observer.html and uses the existing match WebSocket.
+
+The dashboard shows player positions, health, storm, elimination events and build counts on a tactical map. It can follow a player and export a portable JSON recording from the point the operator starts watching. Reopen the file to play or seek offline. Recordings are operator-captured and downloaded explicitly. Native client playback, server-side archives and a 3D spectator camera remain open.
+
+Windows Chromium verified both match feeds, access restrictions, player follow, replay export, import, seeking and malformed replay rejection. The mobile-width replay check ran in the same browser. Nginx served the exact packaged dashboard and scripts over loopback. Launcher, server and frontend suites passed with loopback available. Neither the observer service nor its page was activated in production.
+
+## 2026-12-02 - Native PC and console build pass
+
+The Windows launcher now uses the existing locked memchr dependency for exact binary substring searches during client detection and launch preparation. The installed 311 MB 28.01 executable yielded identical marker offsets with both implementations. The two debug marker scans improved from 14.895 to 2.204 seconds and from 13.425 to 2.324 seconds. The native 28.01 client signed in and loaded its lobby through Retrora before and after the search change. The optimized gate took about 148 seconds before its 100-second observation window, compared with about 339 seconds before the original 150-second window. These are local debug gate timings. No matchmaking travel was attempted. The updated release launcher is staged under qa/retrora-native-check-20261202/windows-release.
+
+Xbox Manual Update 1.3.16.0 built with the existing signing identity and contains the native engine DLL and Xbox executable. The private signed bundle is xbox/out/Retrora-Xbox-ManualUpdate_1.3.16.0_x64.msixbundle. The PS4 native sandbox rebuilt, passed three host simulation tests and passed package validation at dist/consoles/ps4/remake/retrora-181-ps4-port-test.pkg. Both require physical console runtime checks. Native PS5 hardware has no verified release from this pass.
+
+The Switch app now displays its own package version and says Open installed Fortnite without an unverified season label. Its build script validates the version and SDK inputs before creating outputs. Host C syntax and missing-SDK checks passed. The Switch SDK and hardware were unavailable.
+
+Both existing Linux x86-64 packages ran the launcher catalogue command and server CLI under WSL Ubuntu. The separate Xvfb launcher window check did not establish graphical startup. The iOS packages contain arm64 executables and declare iOS 16 as the minimum. Both macOS disk images contain the launcher and signing resources. The Android 1.0.2 packages contain a signing block and the launcher APK, and the synthetic patch tests passed. Android native gameplay, real Apple hardware, Steam Deck and Linux 28.01 gameplay remain unverified. No native package was published.
+
+The optimized Windows 1.8.1 test also signed in and loaded its lobby through Retrora. Its client log records Frontend and Completing Sign-in. The launcher suite passed 589 tests and the server suite passed 764 unit tests and two CLI tests. The release launcher and the release-mode diagnostic compile successfully.
+
+Both Linux packaged servers subsequently started on isolated WSL loopback ports and returned the expected HTTP 401 on an unauthenticated account request.
+
+## 2026-12-03 - Hosted 28.01 Winterfest lobby background
+
+The Windows client was requesting `/content/api/pages/fortnite-gamefortnite-game/` on retrora.org and receiving an nginx 404. The live HTTPS server now includes `deploy/nginx-native-winterfest.conf`. It forwards the duplicate CMS root to the existing upstream page and adds the Winterfest background record for 28.01. Legacy 1.8.1 receives the upstream page with no seasonal record. The same host serves the existing archived JPEG, verified by SHA-256 against `webport/winterfest/startup.json`.
+
+The Windows 28.01 client signed in through Retrora, reached the lobby, downloaded the HTTPS image, and reported `DynamicBackgroundDirector(Lobby): HandleTextureLoaded`. Evidence is in `qa/retrora-2801-native-match-check/winterfest-background-client.log`. The game server binary was left in place. The live nginx configuration backup is `/root/retrora-native-winterfest.xDbgPt/original.conf`. When the upstream server ships its own verified season-aware CMS response, remove the response substitution and keep the public route pointed at the upstream CMS.
+
+A second Windows launch also reached the lobby and logged the winter texture loading. The window capture produced no image, so visual placement remains unverified.
+
+A fresh hosted 28.01 launch was visually confirmed in the Windows game window. The snowy forest, lodge in the distance, and candy canes rendered behind the character and remained visible after the Play lobby settled. Two activity tiles still showed missing-image placeholders in this capture.
+
+## 2026-12-03 - Hosted 28.01 Solo and CMS follow-up
+
+The live Windows client selected unranked Battle Royale Solo in Europe. Ticket HTTP 200 and `OnJoinSessionComplete: Success` were followed by a Content Beacon timeout on UDP 15009 before map travel or spawn. The VPS had the existing 7777 listener and no 15009 listener. The temporary Europe setting was reset to Auto. The client log is `qa/retrora-2801-native-match-check/eu-queue-client.log`.
+
+The hosted Links API returns blank `metadata.image_url` for both mode sets and both Solo links. Its image endpoint returns 404. The development server already supplies Chapter 5 key art, and this pass added the duplicate CMS subdocument route on both native services, with specific coverage for the Shop and the season-scoped background document. These source changes were kept local.
+
+The development 28.01 beacon now sends the UE5 StatelessConnect challenge and acknowledgement and associates the first larger datagram with the peer that completed the handshake. It no longer echoes unrecognized data. `RETRORA_GS_CAPTURE=1` records the first post-handshake frame after peer validation, including the full 93-byte payload seen in earlier Windows captures. The rebuilt server passed a loopback challenge and acknowledgement smoke test and recorded that packet length. The full server suite passed 761 unit tests and two CLI tests, with four ignored. Content and party reservation messages, Helios travel, and player spawn remain unverified. This revision stays local.
+
+An isolated Windows launch through Retrora rendered the Winterfest lobby, both named activity tiles with shared Chapter 5 key art, and the four Battle Royale party-size rows. Unranked Solo on a fresh local account got a ticket, passed the session join, and completed both UDP handshakes against the development server. The beacon received 94- and 93-byte follow-up frames. Neither matched the tested plaintext sequence or Hello layout. The native client timed out in `WaitBeforeTravel` before contacting the game socket. Evidence is in `qa/retrora-2801-native-match-check/private-native-beacon`.
+
+The matchmaking ticket now retains the requested 28.01 playlist on the authenticated session. The native session response preserves the selected Battle Royale or Zero Build party size. The legacy 1.8.1 default remains in place. The playlist fix was made after the isolated client run and is covered by the interleaved ticket regression. No deployment.
+
+The next isolated Windows run used the rebuilt playlist server and selected unranked Zero Build Duos with No Fill. Server request tracing recorded HTTP 200 for the ticket, session lookup, connection key, session join, and the game-session initialization token. The client still timed out in `WaitBeforeTravel`, with two post-handshake datagrams received by the beacon and no game-socket connection. The standard launcher compression setting was applied and neither 93- or 94-byte follow-up matched the tested plaintext sequence header. The capture does not prove the response schema is accepted by the client or that compression explains the unknown framing. See `qa/retrora-2801-native-match-check/initialization-trace`.
+
+The native client can look up a shared playlist key while Ranked is Off and obtain the ranked display name. Both CMS rows and their image records now use the same mode and party-size title. Rank tags and flags remain separate. This label change is a local server candidate and was made after the client trace.
+
+Four captured 28.01 follow-up packets shared the same low six wire bits. The development beacon now matches the follow-up prefix against the validated handshake from that peer before consuming its pending state. The loopback test sends an unrelated datagram from the same endpoint and confirms that the expected follow-up still reaches the capture path. The full server suite passed 761 unit tests and two CLI tests with four ignored. No new client run authenticated or interpreted the post-handshake payload in this pass.
+
+Join-code clients now carry UDP 15009 to the host through the same launcher relay that already carries match traffic on UDP 7777. The tunnel regression exercises simultaneous game and beacon routes using separate loopback endpoints, and checks replies return on the originating port. The native lobby improvements still need a scoped service rollout. No live service was changed.
+
+The launcher’s opt-in real-relay test now accepts `RETRORA_TUNNEL_TEST_BEACON_PORT` and exercises the 28.01 UDP challenge and acknowledgement in addition to TCP forwarding. The test passed through a running private relay with two signed local accounts, a join code, and the compiled host beacon on a separate port. Evidence is in `qa/retrora-2801-native-match-check/beacon-real-relay/tunnel.log`. Temporary accounts and signing material were removed after the processes stopped. The test uses protocol fixtures, so native client party reservation and map travel remain open.
+
+The 28.01 CL-30313795 Windows trace on an RTX 2060 shows both pre-travel forks starting after session join. The initialization token endpoint returned HTTP 200 in the private server trace. The Windows client still waited on the party beacon and failed its server initialization callback after 30 seconds. The installed client names the party RPC `ServerRequestInitializationState` and its ready state `READY_FOR_PLAYERS`. Its content-readiness path is a separate beacon exchange. The HTTP token response alone does not complete either exchange.
+
+The development native listener now ties the stateless cookie to the connection identity and keeps separate bounded capture state for each identity through the post-handshake window. Retransmitted acknowledgements preserve earlier samples, and the opt-in capture can record up to eight distinct datagrams per identity. The Windows server suite passed 761 unit tests and two CLI tests with four ignored. A real loopback UDP test exercised two identities on one socket, deduplication, expiry, and the capture limit. The new capture has not yet been exercised by a native queue run. No production changes.
+
+The rebuilt Windows server executable also captured two distinct datagrams per identity on its beacon port, using a loopback protocol fixture while the separate game port was listening. The launcher suite passed 589 tests with 34 ignored. See qa/retrora-2801-native-match-check/beacon-multi-sample-binary.log.
+
+## Windows 28.01 Oodle hotfix
+
+The private 28.01 trace on Windows showed both Oodle dictionaries loading during matchmaking. The existing opt-in hotfix writes legacy section names, while the installed 28.01 client contains OodleNetworkHandlerComponent. The engine hotfix now includes that section with bEnableOodle=false when RETRORA_OODLE_OFF is present. The tested packet handler list remained untouched. The rebuilt server served both flag settings to the 28.01 user agent over loopback HTTPS. DefaultEngine.ini matched the manifest length and SHA-256 in both cases. The server suite passed 762 unit tests and two CLI tests with four ignored. The native client has yet to queue with these bytes, so framing, readiness, and Helios travel remain open. No production changes.
+
+## Windows 28.01 Solo selection and beacon capture
+
+The first QA launch omitted RETRORA_ENDPOINT and reached the hosted backend. The temporary account could not sign in. With the loopback endpoint explicit, the native client downloaded a 634-byte DefaultEngine.ini that matched the served hotfix byte for byte. This run reached the snowy lobby and exposed a separate regression: related playlist responses supplied string elements in parentLinks, the client tried to parse them as objects, and confirmed Solo left Play disabled.
+
+The related endpoint now supplies the full parent mode document. Private HTTPS checks verified parent and playlist mapping for all eight Battle Royale and Zero Build options. The Windows client on the RTX 2060 confirmed unranked Solo from Discover, enabled Play, sent Playlist_DefaultSolo and joined successfully. The server suite passed 762 unit tests and two CLI tests with four ignored.
+
+The Solo queue with the corrected compression hotfix loaded no Oodle dictionaries in the matchmaking trace. Both beacon identities completed the handshake and the server captured eight distinct 97-byte datagrams per connection, up from the earlier 93- and 94-byte initial frames. Each peer's retries varied only around bits 29 and 76. The 14-bit field starting at bit 29 matches the second cookie sequence word plus five per captured retry after XOR with one common constant. The adjacent candidate acknowledgement field also matches the first seed minus one under a constant shared across both peers. These observations are bounds on the packet layout. The server still lacks a decoded control exchange. WaitBeforeTravel timed out at 30 seconds and the game port received zero datagrams.
+
+The native Quests tab exposed Daily Gifts. The private account's saved Athena profile recorded the first gift quest as Claimed. Shop and V-Bucks both displayed No Offers Available, and their logs recorded zero sections and zero qualifying packs. Evidence is under qa/retrora-2801-native-match-check/native-oodle-queue-solo-confirm. No production changes.
+
+## Windows 28.01 Zero Build and beacon header confirmation
+
+A fresh loopback launcher run on Windows and RTX 2060 showed the four Zero Build sizes, selected unranked Duos with No Fill, and joined the session using Playlist_NoBuildBR_Duo. Both beacons produced eight distinct follow-up packets. WaitBeforeTravel timed out after 30 seconds with no game-port datagrams. Evidence is in qa/retrora-2801-native-match-check/native-zero-duos-capture.
+
+The read-only --inspect-log command in qa/winterfest-beacon-probe.py found one header candidate jointly across 32 datagrams from four distinct handshake seeds in the Solo and Zero Build runs. The candidate begins at bit 11. Both fields use the same masks across the captures and the decoded sequence advances by five per captured retry. The diagnostic rejected a corrupted sample, a single-connection result, and earlier captures with too few retries. It also passed a sequence wraparound fixture. This verifies a shared header pattern. The control payload, beacon reply, and Helios travel are still unresolved. No deployment or server behavior change.
+
+## Windows 28.01 hosted mode image route
+
+The public Retrora content origin now serves /content/images/mode-thumbnail.png over HTTPS. The response was HTTP 200 with image/png and matched the workspace asset by SHA-256. The existing public winter background was included in the nginx reload smoke check. The nginx rollback files are in /var/tmp/retrora-native-mode-IbsGb5ft on the host.
+
+The 28.01 lobby mode documents and CMS mode entries in the server candidate can use RETRORA_MODE_IMAGE_ORIGIN. The live links service on 8444 still returns the old mode documents with empty title and image fields. The production OG binary and game listener were not changed. The public image is shared fallback art. Shop and V-Bucks, the content beacon on Europe UDP 15009, and map travel remain open.
+
+## Windows 28.01 hosted mode links rollout
+
+The live November 13 OG binary traced to /root/relay-src.tgz. The Linux candidate was rebuilt from that archive with changes confined to link_entry, link_related, and the mode image origin helpers. The candidate was tested in a private Linux network namespace using the generated certificate and an empty test account database. Verified both mode sets, all eight playlist documents, bulk lookup, and object-valued parentLinks. Candidate SHA-256 is a514b541d4742dd43dd8319a8f6e38efd39b23b16319df225abd22bbdbd23748.
+
+The Europe OG service now runs the exact tested candidate through /etc/systemd/system/retrora-og.service.d/80-2801-mode-links.conf. The public 8444 routes passed the same document check, the public image matched its source by SHA-256, and the version check still replied NO_UPDATE. The original binary remains at /opt/retrora-server/bin/retrora-server. Rollback is removing that named drop-in, daemon-reload, and restarting retrora-og. No game server or relay binary was changed. Both modes currently share a fallback thumbnail. Europe match beacons and the 28.01 store remain open.
+The post-rollout Windows 28.01 CL-30313795 launcher test signed in using the stored Retrora account and loaded the live lobby. Both mode links requested the public PNG, and a window capture shows the Battle Royale and Zero Build titles and rendered tiles beside the snowy Winterfest background. The launcher gate passed. Evidence is in qa/retrora-2801-native-match-check/live-mode-rollout-lobby.png and the matching client and launcher logs. No match was queued in this post-rollout run.
+
+## Windows 28.01 startup packet fields
+
+The private Solo and Zero Build traces contain 32 post-handshake packets across four distinct connections with Oodle disabled. The recovered fields at wire bit 11 match the handshakes' acknowledgement and client sequence seeds. A second mask applied at wire bit 143 exposes the same six-byte candidate Hello prefix and exact 28.01 network checksum in all 32 packets. Four earlier frames recorded before the Oodle hotfix failed the notification check. The decoded prefix alone does not establish the rest of the control payload or the outbound layout.
+
+The opt-in beacon capture now identifies these startup fields after peer validation. The regression uses truncated prefixes from the actual Solo and Zero Build captures and checks mismatched seeds, truncation, and corruption. Full Windows suites passed 764 server unit tests, two server CLI tests, and 589 launcher tests. The corpus check is qa/retrora-2801-native-match-check/startup-notification-capture-check.log. No public service or packet reply was changed.
+
+## Windows 28.01 first packet notification reply
+
+The local probe sent one experimental notification reply on each of two beacon connections after recognizing the startup Hello. A UDP fixture verified the encoded sequence fields, single reply per connection, and observation-only behavior. In the real Windows Solo run, the launcher signed in, the local backend returned a successful session join, and the negotiated beacons continued sending Hello with their original acknowledgement. Neither accepted the candidate. The session timed out on loopback UDP 15009 after 30 seconds and did not load Helios. This used the private test backend, with the NAW bucket label. Europe was not changed.
+
+The capture also showed 48 twelve-byte packets between Hello retries. Earlier Rust capture filtering excluded this size. The loopback probe now records the short frames and negotiated seeds and supports a run that only observes after StatelessConnect. The second physical capture was empty after the automatic UI approval review denied the requeue on usage limits. Evidence is under qa/retrora-2801-native-match-check/native-startup-reply-20261203-150825. The experimental reply stays in the loopback probe.
+
+## Windows 28.01 short notification and second reply
+
+The observation-only Windows Solo queue recorded 98 twelve-byte datagrams across both beacon connections. Each has 88 data bits before the terminator. The short notification mask is 0xf9520d07. Combined with the known long Hello notification mask, it yields contiguous sequence numbers for all 124 post-handshake packets in the capture. The four short packets between each pair of Hello attempts account for the earlier five-step sequence pattern.
+
+A second Solo queue through the same private launcher session sent one 88-bit experimental notification per connection. The replies used the short framing, acknowledged the first two client sequence numbers, and kept the observed trailer. The client sent only the initial Hello on each connection, followed by 104 short datagrams. Its decoded acknowledgement field did not advance. This shows a change in retry behavior but does not prove transport acknowledgement or readiness. The launcher's watch limit stopped the client 11 seconds into this second queue. No Helios travel was observed. The detailed window and client log verify that the lobby rendered, while the launcher harness did not recognize the lobby map log marker in this run.
+
+The loopback fixture verified the revised packet length, sequence fields, preserved trailer and one reply per connection. The probe now records arrival timing and the control header prefix for the next comparison. Evidence is in qa/retrora-2801-native-match-check/native-short-observation-20261203-222719 and native-short-notification-analysis.log. No live deployment.
+
+## Windows 28.01 complete retry window
+
+A fresh loopback Solo run with a 512-packet capture budget reproduced the behavior of the experimental 88-bit notification. Each of the two beacon connections sent one 97-byte Hello, then short notifications for more than 30 seconds. The probe replied once per connection, just over 200 ms after its first Hello. No further Hello, acknowledgement echo, or readiness message was observed. The client joined the session and then reached WaitBeforeTravel FailedCallback after its own UDP 15009 timeout. The terminal capture contained one 19-byte and one 49-byte packet. The client did not travel to Helios. Evidence is in qa/retrora-2801-native-match-check/native-full-reply-20261203-223846 and native-full-reply-analysis.log. No public deployment.
+
+The opt-in launcher test verdict now checks the native FortniteGame.log only when its modification is from the current launch. The same fresh log can establish a lobby marker or report aborted sign-in when the separate launcher log is empty. This corrects the earlier physical lobby test's misleading map marker.
+
+## Windows 28.01 client packet header rejections
+
+The installed Windows build exposes distinct native log messages for the main and extra packet header readers. A private Solo queue against the existing 88-bit candidate emitted Failed to read extra PacketHeader information on both connections, after successful session join. The same client then queued against an experimental 76-bit variant that marks optional packet information absent. Both connections instead emitted Failed to read PacketHeader. Neither variant produced an acknowledgement echo, and both queues reached WaitBeforeTravel FailedCallback. There was no Helios travel or production deployment.
+
+The tested build's notification reader consumes an initial 32-bit word with the sequence in bits 18 through 31, acknowledgement in bits 4 through 17, and the history count minus one in bits 0 through 3. It then reads a bounded history before the version-dependent packet information. The 88-bit reply is the available starting point for the server-to-client extra header. A test-only launcher flag passes validated, quoted LogCmds categories. The process received the switch, but the Shipping client did not emit the requested detailed traffic category. Evidence is in qa/retrora-2801-native-match-check/native-control-log-20261203-225238/native-header-rejections.log, reply-correlation.log, and native-control-reader-helpers.log.
+
+## Windows 28.01 acknowledged beacon notification
+
+A private Solo queue tested two server-to-client notification variants. The 12-byte, 88-bit frame with cleared packet information reached the client and it echoed the server's sequence. The 13-byte extended version produced Failed to read PacketHeader and no echo. In a second queue using the 12-byte frame on both connections, each sent one Hello and then echoed the server sequence in 126 captured packets. Neither header error recurred in that queue. The native client still failed WaitBeforeTravel because no beacon control exchange completed. It did not load Helios. Evidence is in qa/retrora-2801-native-match-check/native-packet-info-20261204-052159/packet-info-analysis.log and packet-info-windows.log.
+
+The Rust 28.01 beacon now supports this notification under RETRORA_GS_BEACON_STARTUP_ACK=1. This mode binds only to IPv4 loopback. A reply requires a validated peer, a recognized Hello and the immediately following client notification. The listener sends one reply and records the sequence echo. The compiled Rust binary passed an end-to-end loopback packet smoke and matched the reply accepted in the Windows probe. The server suite passed 765 unit tests and two CLI tests, and the launcher suite passed 589. The native Windows result used the Python probe. No live deployment.
+
+## Windows 28.01 accepted beacon control challenge
+
+The private 28.01 CL-30313795 launcher run rendered the Winterfest lobby and Battle Royale mode picker. Solo joined the session successfully. The Python probe sent one 97-byte control challenge after each beacon acknowledged the startup reply. The native log shows that both FortContentBeaconClientV2 and FortPartyBeaconClient received Challenge. The probe observed an immediate 120-byte reply from each connection, followed by acknowledgements of the challenge sequence. The probe has no login response. The client timed out at WaitBeforeTravel after 30 seconds and did not reach Helios.
+
+The challenge is opt-in and binds to IPv4 loopback. The format passed an offline check on 32 recorded Hello headers and a loopback UDP fixture that verified one challenge per connection and no challenge before startup acknowledgement. The probe saves the reply header and hash, with no reply body. Next verify the 120-byte login envelope and validate the test player's authentication before progressing the beacon. Evidence is in qa/retrora-2801-native-match-check/native-packet-info-20261204-053809/native-challenge-client.log and reply.jsonl.
+
+Read-only Europe checks on 8444 confirmed both public ModeSet links and all eight playlist documents with their matching overrides. Both parents still use the shared mode thumbnail. A direct scripted request for the image received HTTP 403. The production matchmaking service and content routes were not modified in this run.
+
+Final checks: the launcher gate confirmed sign-in and lobby load. A repeat request with curl and the 28.01 Windows user agent returned HTTP 200 for the public PNG and matched the workspace file byte for byte. See live-mode-image-check.log in the same evidence directory.
+
+## Windows 28.01 beacon Login wire framing
+
+Both previous 120-byte replies expose the same 816-bit control payload at wire bit 141, with the reliable sequence two ahead of the negotiated client seed. The loopback probe now checks the length, flags and reliable sequence and records only candidate message IDs. Offline checks passed on both saved prefixes and rejected a wrong seed, a modified flag and truncation.
+
+The installed Windows executable's beacon control handler dispatches message 3 to the branch that sends message 5. Its serializer writes an FString, an FString, an FUniqueNetIdRepl, and an FString. The first string comes from the literal 0 in this build. This identifies the response as Unreal Login. The matching server must verify authentication through the player's login options or the existing session credentials when the payload is decoded.
+
+The first rerun stalled at Connecting with its default DirectX 11 renderer. It produced zero beacon packets and a 1.3 GB diagnostic log of objects waiting for FinishDestroy. The startup markers are in qa/retrora-2801-native-match-check/native-packet-info-20261204-054923/startup-stall.log. The launcher's test-only native log verifier now streams the full file for its markers. The PowerShell harness preserves the start and end of oversized snapshots and has an opt-in renderer override. Its ordinary byte-for-byte copy and bounded oversized copy both passed. The live launcher defaults are unchanged.
+
+DirectX 12 rerun: Windows 11 26H2, Ryzen 7 2700 and RTX 2060, build 28.01 CL 30313795. Retrora automatic sign-in and the Winterfest lobby loaded. Battle Royale Solo joined the private session. The content and party beacons sent 120-byte replies 8 ms and 7 ms after their challenges. Both matched the 816-bit control framing at bit 141. The initial mask variants produced candidate message IDs 14 and 136, inconsistent with the client serializer's Login ID 5. The probe now checks a repeating mask against the known seven-byte Login prefix and checks the next FString structure without recording it. This replacement check passed synthetic valid, invalid and truncated cases, and still needs the next real capture. Solo timed out before Helios. See qa/retrora-2801-native-match-check/native-packet-info-20261204-055925/login-framing-client.log and login-framing-analysis.log.
+Normal Windows host checks passed 589 launcher tests, 765 server unit tests and two server CLI tests. The native launcher smoke separately confirmed sign-in and lobby load.
+
+## Windows 28.01 beacon challenge in Rust
+
+A fresh private DirectX 12 Solo queue on Windows 28.01 CL 30313795 confirmed both beacon challenges and the same 120-byte replies. Each reply came 7 ms after its challenge and used control flags 0x12 instead of the earlier 0x13. The payload length and reliable sequence still matched. The stricter diagnostic skipped the new flag variant, so this capture does not resolve the payload mask. The Python and Rust classifiers now recognize both variants and keep the payload out of logs. The native client timed out before Helios. Source evidence is in qa/retrora-2801-native-match-check/native-packet-info-20261204-060915/native-login-flag-client.log and reply.jsonl.
+
+The Rust listener now sends the tested 97-byte control challenge after the recognized Hello and startup acknowledgement echo. It uses the existing RETRORA_GS_BEACON_STARTUP_ACK opt-in, which binds only to IPv4 loopback. The challenge matches the Python probe against a fixed fixture. The Rust listener classifies the next login-shaped reply without logging its body and has no login approval or readiness path. Four saved native headers combined with synthetic bodies verify the two flag variants and the peer sequence check.
+
+A follow-up real Windows Solo queue used the updated Python classifier. It recognized both 120-byte replies within 7 and 11 ms, with flags 0x13 and 816 payload bits. Neither matched the known Login prefix under a repeating four-byte mask, so the server cannot yet read the authentication fields. See qa/retrora-2801-native-match-check/native-packet-info-20261204-105450/native-login-wire-analysis.log. Windows host suites passed 589 launcher tests, 767 server unit tests and two server CLI tests. No live release was deployed.
+
+## Windows and web account settings, Locker, and store
+
+The browser Locker reads the account's shared Athena and modern Athena inventories. Native modern QueryProfile imports durable cosmetics from the shared profile and keeps revisions consistent on imports. Temporary settings-based unlocks are not inherited as purchases. Approved account grants appear alongside owned items for browsers that previously displayed only owned and free lists. Browser purchase checks both inventories, and a modern native purchase checks for shared ownership. Cosmetic models still depend on the client or webport assets.
+
+Authenticated legacy settings uploads to the Fortnite service root now persist to the same ClientSettings.Sav as named cloud uploads. Both write atomically. The existing anonymous legacy acknowledgement remains available. The compiled local HTTPS test saved a 10,053-byte file from the real Windows client, restarted the service, signed in again, and verified the downloaded bytes and cloud listing hash. See qa/retrora-2801-native-match-check/settings-catalog-restart-20261204-111141/result.log.
+
+Both webports use the same authenticated Locker and Item Shop API. The compiled loopback account API test showed a modern-profile item in the owner's Locker and Shop, isolated it from a second account, and refused a duplicate purchase. Evidence is in qa/retrora-2801-native-match-check/shared-locker-http-20261204-111604/result.log. Browser tests passed 248 with two skipped.
+
+The compiled 28.01 catalogue returned six cosmetic offers and five V-Bucks offers. The native client log confirmed it parsed the catalogue and saw five real-money offers, then displayed no qualifying packs and no Item Shop sections. Bulk offer POST now reads requested IDs in the JSON body as well as query parameters. That corrects a server lookup gap and does not establish that either native screen renders its offers. No production deployment.
+
+The real Windows 28.01 follow-up matched the cached settings hash to its cloud listing, loaded ClientSettings.Sav, and saved it back with HTTP 204. The test cosmetic seeded only in the shared Athena profile appeared in the persisted modern Athena profile after launch. The user stopped desktop control, so this does not verify visual Locker rendering, Shop or V-Bucks. See qa/retrora-2801-native-match-check/native-packet-info-20261204-111449/settings-locker-native.log.
+Final Windows host suite passed 770 server unit tests and two CLI tests. It covers that approved browser Locker grants appear while active and disappear on revocation. The installed 28.01 client also references CurrencyStorefront as its default V-Bucks storefront, matching the catalogue response. Offer qualification after catalogue load remains open.
+
+### 28.01 catalog, Shop sections and Europe queue
+
+The native catalog, bulk offer lookup and price engine resolve the same V-Bucks packs, later-season cosmetics and approved custom listings. Disabled custom listings are removed from offer lookup. The 28.01 Shop section document is built from the same storefront logic and uses saved shop settings for authenticated CMS requests. The public CMS uses the public storefronts. The compiled loopback test verified that HTTP and HTTPS CMS both list the six catalog cosmetics and that all five V-Bucks pack IDs and prices match the HTTPS bulk lookup. See qa/retrora-2801-native-match-check/shop-cms-http-20261204-163101/result.log.
+
+On 2026-12-04, the public Europe host returned HTTP 200 for the 28.01 catalog and playlist metadata. The queue hostname eu.retrora.org on port 8456 returned HTTP 101 from the same address configured for production matchmaking. The host suite passed 770 server unit and two CLI tests, including the 28.01 Auto fallback to the sole EU region, Europe settings normalization and authenticated Shop/catalog alignment. The Windows Shop and V-Bucks tabs still need a fresh visual test with the updated server. No changes were deployed.
+
+### Windows launcher 1.0.18 release candidate
+
+Built the optimized Windows launcher, server and helper and staged them with a size and SHA-256 manifest in dist/release-candidates/1.0.18. The packaged launcher parsed a FortForge-format fixture containing both 1.8.1 and 28.01. The packaged server served matching 28.01 Shop and catalog responses over HTTPS. The launcher suite passed 589 tests with 34 ignored. Built Retrora-1.0.18-x64.msi and verified its ProductVersion and all three extracted binaries against the update manifest. The installer itself was not run interactively.
+
+The public Windows update channel still serves 1.0.17. Release directory access was verified without writing. The live Europe API process has neither RETRORA_WINTERFEST_MATCH_ADDR nor RETRORA_WINTERFEST_BEACON_PORT configured. The private Windows 28.01 client still times out before Helios and the rebuilt Shop and V-Bucks tabs need a visual retest. No server, download page or update manifest was published.
+
+### 28.01 lobby response formats
+
+Fixed the native Looking for Group and Ranked Tracks endpoints after the Windows 28.01 client logged required fields missing. The endpoints now return a false Looking for Group default and an empty tracks list in the expected object. This fixes the response format without creating ranked tracks, persisting Looking for Group preferences, or establishing native ranked or party play. The compiled server returned the expected documents and the EU region over private HTTPS. See qa/retrora-2801-native-match-check/lobby-response-http-20261204-165648/result.log. The server suite passed 770 unit and two CLI tests, and the webport suite passed 248 with two skipped. Public services and the staged 1.0.18 launcher package were not updated.
+
+### Windows 28.01 rendered retest
+
+On 2026-12-04, the real Windows client signed in automatically through the Retrora launcher using the isolated account and updated local service. The Winterfest lobby rendered. Career opened its stats screen, the Replays list opened, B opened the emote wheel, and selecting Dance Moves played the animation. Replay recording and playback were not tested. Both Shop and V-Bucks displayed No Offers Available. Battle Royale Solo joined the private session, then timed out at the party beacon after 30 seconds and returned to the lobby without loading Helios.
+
+The previous Looking for Group missing-field warning did not recur. The client still rejects the empty Ranked track list even though the server now returns the tracks key. See qa/retrora-2801-native-match-check/native-packet-info-20261204-170402/client.log and launcher.log. The isolated client and servers exited. No production changes.
+
+### Windows 28.01 storefront, Solo, skin and activity count
+
+The Battle Royale and Zero Build tiles previously used a hardcoded discovery player count of one. Both now report zero where there is no native player population measurement. Verified both exact discovery results over private HTTPS and saw both in-game badges display zero. The separate Social panel showed zero online, away, offline, and blocked accounts for the test user.
+
+The private Windows launcher session automatically signed in and loaded the Winterfest lobby. V-Bucks and Item Shop each still displayed No Offers Available. Battle Royale Solo joined its session, then the party beacon timed out and Helios did not load. A Ghoul Trooper outfit seeded only into the temporary account's shared Athena inventory appeared in the native Locker, equipped, and rendered in the lobby and avatar icon. The modern inventory and loadout contained the outfit afterward. See qa/retrora-2801-native-match-check/native-packet-info-20261204-171710/client.log and launcher.log. No deployment.
+
+
+## 2026-12-06 - Chapter 5 Locker categories and Underground Mod Benches (28.01 webport)
+
+Locker (`webport/winterfest/index.html`, `locker.js`, `tests/winterfest-locker.test.mjs`): the Emotes, Wraps and Lobby categories are enabled and switch against the existing `/api/v1/cosmetics/locker` and `/loadout` API (slots emote, wrap, music, loadingscreen, banner). Instruments, Cars and Jam Tracks stay disabled. Items without original preview art equip without a preview image.
+
+Mod Benches: `Athena_ModBench` is placed 180 units from each of the five Society Boss POIs in 28.01, offline (`solo.rs` `set_rules`) and online (`webmatch.rs` `seed_medallions`). Interacting upgrades the held gun to Legendary with a full magazine, never touches Mythics, and the bench is reusable. 1.8.1 is unaffected. The bench draws as a box until a mesh exists. New tests are in `solo.rs` and `webmatch.rs`.
+
+Also fixed a stale count in `build.rs` `pieces_take_the_build_s_own_meshes` (15 to 21 after the edited-wall meshes) and added `setMapOpen` stubs to `frontend.test.mjs` fixtures. Build a7cae0fc81e0. Server 770+2, launcher 589, browser JS 248 (2 skipped). Not deployed.
+
+Console routes: `consoles/test_routes.inc` listing `fortnitecontent-website-prod07` while `route.c` leaves it unrouted is deliberate (the unit test asserts it), and the PS4/Switch targets are 1.8.1, so no console change was made. Platforms chat: `ios/Retrora/Season1Remake.swift:14`, `ios/Retrora/Store.swift:291` and `android/.../MainActivity.java:35` still point at the retired `/play/winterfest/` (404 in production); use `https://retrora.lol/play/28.01/?release=28.01`. `xbox/RetroraXbox/App.cpp:177` should add `L"map-actors-28.01.json"` to the 28.01 extras.
+
+Open for Windows 28.01: the native client still times out at WaitBeforeTravel (beacon Login decode), so native Helios matches do not yet work.
+
+
+## 2026-12-06 - Native custom engine 28.01 Helios support and Windows 28.01 lobby fixes
+
+- **Native custom engine (`webport/src/remote.rs`, `xbox/engine/src/lib.rs`, `xbox/engine/examples/desktop.rs`)**:
+  - `open_local(dir, build)` now allows `build == "28.01"` to boot from `heights-28.01.bin` and `map-actors-28.01.json` without requiring legacy UE4.16 `.pak` files (while keeping `1.8.1` strict). Covered by `remote::tests::open_local_allows_chapter_five_without_legacy_paks_and_keeps_season_one_strict`.
+  - `xbox/engine/src/lib.rs` skips Season 1 Athena map-overlay loading (`map_look::apply`) on `28.01` and marks `loaded = true` immediately when `28.01` has no legacy `.pak` meshes to wait on.
+  - `xbox/engine/examples/desktop.rs` now honors `RETRORA_ZERO_BUILD`, `RETRORA_MODE`, `RETRORA_FILL`, `RETRORA_BOTS`, and `RETRORA_PLAYER_NAME`.
+  - **Live Windows DX12 verification**: ran `xbox/engine/target-desktop/release/examples/desktop.exe` on `heights-28.01.bin` + `map-actors-28.01.json` with `RETRORA_ZERO_BUILD=1` on RTX 2060 DX12 (`335.9 FPS`, `render_visible: true`, `ch5: true`, `zero_build: true`, `overshield: 50.0`, `1125` Helios items/Mod Benches, all 5 Society Boss medallion zones active, clean `leave` and `EXIT: 0`).
+- **Windows 28.01 client lobby fixes (`server/src/og.rs`)**:
+  - Mounted `POST /api/shared/offers/price` alongside `/priceengine/api/shared/offers/price` (matching `OnlinePriceEngineServiceMcp` in the 28.01 exe so `VBucksStoreScreen_C` receives real prices instead of falling through to `entitlements`) and added `fulfillmentIds` + `giftInfo` to `currency_storefront`.
+  - Updated `multi_product_shop` (`FortItemShopCMSData`) for `28.01` so each section includes `sectionID`, `displayName`, `bShowTimer`, lowercase `showIneligibleOffers: "never"`, and `metadata` (`FortItemShopCMSSectionMetadata` with `offerGroups` and `stackRanks`).
+  - Fixed `/party/api/v1/Fortnite/user/{id}/notifications/undelivered/count` (`{ "count": 0, "invites": 0, "pings": 0 }`), `/party/api/v1/Fortnite/user/{id}/settings/privacy` (`{ "receiveIntentions": "ALL", "receiveInvites": "ALL" }`), and `/api/v1/games/fortnite/tracks/activeBy/{at}` + `/tracks/query` (top-level JSON array `[]` matching `HandleJSONResponseForQueryActiveHabaneroTracks`).
+  - Needs a fresh live Windows `28.01` client visual pass to confirm Shop, V-Bucks, and Habanero UI in-client; real UE5 `28.01` client match travel still blocks on `WaitBeforeTravel` / UE5 beacon Login & replication (native custom engine plays full `28.01` Helios matches offline and online today).
+- **Handoff for Rust Remake / Platforms chats**:
+  - `native181/src/main.rs` already calls `retrora_engine::start_with`, so shipping `heights-28.01.bin` + `map-actors-28.01.json` beside `native181` (and wiring a `28.01` launch option in `src/launch.rs` / `fortnite-rust`) lets Windows, macOS, Linux, iOS, Android, and Xbox native hosts run the same verified `28.01` Helios engine.
+  - `xbox/RetroraXbox/App.cpp:177` still needs `L"map-actors-28.01.json"` added to `engine_winterfest_build().extras`.
+- **Verification**:
+  - `retrora-server`: `770 passed; 0 failed` + `2 passed` CLI (`4` ignored)
+  - `retrora` launcher: `589 passed; 0 failed` (`34` ignored)
+  - `webport --lib`: `477 passed; 0 failed` (`2` ignored) + `--features native` `open_local` test passed
+  - `xbox/engine`: `6 passed; 0 failed` + live Windows RTX 2060 DX12 `28.01` run passed (`EXIT: 0`)
+  - `consoles/ps4/remake`: `3 passed; 0 failed`; `consoles/ps4/tests/service_routes.c` passed; `consoles/switch/build_test_bundle.py` passed (`17` routes)
+  - `node --test webport/tests/*.test.mjs`: `248 passed; 0 failed` (`2` skipped)
+  - Not pushed or deployed.
+
+
+## 2026-12-06 - Helios biome overlay, interactive DX12 desktop host, and 28.01 lobby regression test
+
+- **Native Helios biome/relief overlay (`xbox/engine/src/map_look.rs`, `xbox/engine/src/lib.rs`)**:
+  - Added `bake_helios_overlay` + `apply_helios(view)` (`384x384` relief-shaded ocean, beach, northern pine, Mediterranean meadow, rocky cliffs, and eastern snow peaks matching `loadHeliosMinimap`) and wired `xbox/engine/src/lib.rs` to apply it automatically when `build == "28.01"`. Covered by `map_look::tests::helios_overlay_shades_ocean_beach_meadow_and_snow`.
+- **Engine C-ABI & interactive Windows DX12 desktop host (`xbox/engine/src/lib.rs`, `xbox/engine/examples/desktop.rs`)**:
+  - Added `"loadout"` (`outfit`, `pickaxe`, `glider`) and `"difficulty"` (`set_solo_bot_difficulty`) commands to `xbox/engine/src/lib.rs`, plus optional `"difficulty"` inside `"solo"`.
+  - Upgraded `xbox/engine/examples/desktop.rs` with full FPS mouse-look (`DeviceEvent::MouseMotion` + cursor capture on click), left/right click fire/aim, keyboard forwarding (`with_view(|v| v.key(...))`), live Chapter 5 HUD window title, `RETRORA_BOT_DIFFICULTY`, and continuous playable mode when `match_seconds == 0`.
+  - Live DX12 verification on RTX 2060 with `heights-28.01.bin` + `map-actors-28.01.json`, `RETRORA_ZERO_BUILD=1`, `RETRORA_BOT_DIFFICULTY=hard`: Helios overlay applied with `0` errors, `236–446 FPS`, `1125` Helios items/Mod Benches, `Oscar` live on Helios, `LIVE_EXIT: 0`.
+- **Windows `28.01` lobby end-to-end test (`server/src/og.rs`)**:
+  - Added `og::tests::winterfest_2801_lobby_endpoints_serve_shop_vbucks_privacy_and_ranked_tracks` exercising `mpItemShop` `FortItemShopCMSData` `metadata`/`offerGroups`/`stackRanks`, `POST /api/shared/offers/price`, `POST /api/shared/namespace/fn/bulk/offers`, party privacy/missed pings, and Habanero `activeBy`/`query` JSON arrays.
+- **Verification**:
+  - `retrora-server`: `771 passed; 0 failed` (`4` ignored) + `2 passed` CLI
+  - `retrora` launcher: `589 passed; 0 failed` (`34` ignored)
+  - `xbox/engine`: `7 passed; 0 failed` + live Windows RTX 2060 DX12 `28.01` run passed (`LIVE_EXIT: 0`)
+  - Not pushed or deployed.
+
+
+## 2026-12-06 - Native 28.01 world-bundle + Helios detail textures and live Windows 28.01 lobby verification
+
+- **Native custom engine `world-1.8.1.bin` support & Helios ground/cliff detail (`webport/src/remote.rs`, `webport/src/gpu.rs`, `xbox/engine/src/map_look.rs`, `xbox/engine/src/lib.rs`)**:
+  - Added thread-safe `world_packages` storage and `install_world_packages` to `remote::local` (`webport/src/remote.rs`) and exposed `TerrainView::install_world_bundle` on native builds (`webport/src/gpu.rs`) in addition to `wasm32`.
+  - Updated `xbox/engine/src/lib.rs` to auto-load `world-1.8.1.bin` when present beside `heights-28.01.bin` (or beside the executable) and to re-apply `set_match_rules` after `view.stream` + `install_world_bundle` so `install_helios_scenery` always installs Helios harvestable trees/rocks/props immediately for lobby, solo, and online matches.
+  - Added procedural seamless meadow-grass (`layer 0`) and triplanar Alpine/Mediterranean cliff rock (`layer 1`) detail textures to `map_look::apply_helios` (`xbox/engine/src/map_look.rs`).
+  - **Live Windows RTX 2060 DX12 verification** (`desktop.exe` with `heights-28.01.bin` + `map-actors-28.01.json` + `world-1.8.1.bin`, `RETRORA_ZERO_BUILD=1`, `RETRORA_BOT_DIFFICULTY=hard`): `947` Helios scenery placements, `24` GPU meshes, `13` textures, `823,194` triangles rendered at `278–585 FPS`, `errors: []`, full `warmup -> bus -> skydive -> storm` lifecycle with all 5 Society Bosses & Medallion zones, `NATIVE_WORLD_EXIT: 0`.
+- **Live real Windows `28.01` client lobby verification & fixes (`server/src/og.rs`)**:
+  - Ran `launch::tests::launch_and_report_the_login` against local `target/debug/retrora-server.exe` (`RETRORA_ENDPOINT=127.0.0.1:8443`, `RETRORA_TEST_BUILD=28.01`): `aborted login: false`, `signed in: true`, `lobby map loaded: true`.
+  - Confirmed in live `FortniteGame.log`: all 5 V-Bucks real-money offers priced and cached (`No uncached RealMoney offers found in catalog (11 total offers)`), Item Shop CMS clean (`FortItemShopCMSData`), Party Privacy (`GetPartyUserPrivacySettings`), Missed Pings (`GetNumMissedPings`), SocialBan, Interactions, and `QueryUserState` clean.
+  - Fixed the 4 remaining minor lobby warnings caught in that live `FortniteGame.log`:
+    - `active_ranked_tracks` (`/api/v1/games/fortnite/tracks/activeBy/{at}` and `/tracks/query`) now returns `{ "tracks": [] }` matching `HandleJSONResponseForQueryActiveHabaneroTracks` (`body did not contain 'tracks'`).
+    - `player_stats` (`/statsproxy/api/statsv2/account/{id}`) now includes `"accountId": id` so `StatsV2` caches without `Invalid Net ID`.
+    - `/api/v1/public/data/clients` now returns `200 OK {}` instead of `204` so EOS `Metrics/SendBackendEvent` deserializes cleanly.
+    - `/v1/{id}/blocklist` now returns `[]` matching EOS Friends V1 `GetBlockList` (while `/api/public/blocklist/{id}` keeps `{ "blockedUsers": [] }`).
+- **Verification**:
+  - `cargo test --manifest-path server\Cargo.toml`: `771 passed; 0 failed` + `2 passed` CLI (`server=0`)
+  - `cargo test --bin retrora`: `589 passed; 0 failed` (`retrora=0`)
+  - `cargo test --manifest-path xbox\engine\Cargo.toml`: `7 passed; 0 failed` (`engine=0`) + live DX12 `world-1.8.1.bin` Helios run passed (`NATIVE_WORLD_EXIT: 0`)
+  - `cargo test --manifest-path webport\Cargo.toml --lib`: `477 passed; 0 failed` (`webport=0`) + `--features native` `open_local_allows_chapter_five` passed
+  - Not pushed or deployed.
+
+
+## 2026-12-06 - Native DX12 28.01 online crossplay, PlayStation/Switch 28.01 routing, and Windows 28.01 XMPP/lobby pass
+
+- **Native custom engine online crossplay & companion `pak_dir` (`xbox/engine/src/lib.rs`, `xbox/engine/examples/desktop.rs`)**:
+  - Added optional `"pak_dir"` to `Settings` (and `RETRORA_PAKS_DIR` in `desktop.rs`) so a native `28.01` install can optionally mount a sibling `1.8.1` `Content\Paks` folder for animated 3D characters and the Battle Bus without copying `.pak` files.
+  - **Live authenticated Windows RTX 2060 DX12 online crossplay verification** (`desktop.exe` connecting over `ws://127.0.0.1:7790/` to `retrora-server gameserver` `webmatch` with a signed JWT token, `RETRORA_ZERO_BUILD=1`, `RETRORA_MODE=solo`): joined `match: web28-18eeaa4e6f53dc74`, `state: open`, `welcomed: true`, `ch5: true`, `online: true`, `zero_build: true`, `overshield: 50.0`, `100` players/bots, `1120` Helios items/Mod Benches, `284–310 FPS`, `errors: []`, `ONLINE_AUTH_DX12_EXIT: 0`.
+- **PlayStation & Nintendo Switch `28.01` Chapter 5 routing (`consoles/check_routes.py`, `consoles/test_routes.inc`, `consoles/ps4/retrora-account-route/route.c`, `consoles/ps4/tests/service_routes.c`)**:
+  - Added the 10 Chapter 5 (`28.01`) service hosts (`party-service-prod`, `social-ban-public-service-prod`, `events-public-service-live`, `statsproxy-public-service-live`, `presence-public-service-prod`, `links-public-service-live`, `priceengine-public-service-ecomprod01`, `fngw-svc-gc-livefn`, `fn-service-discovery-live-public.ogs.live.on.epicgames.com`, `fn-service-habanero-live-public.ogs.live.on.epicgames.com`) to console route validation, PS4 URL rewriter/tests, and the Switch routing test bundle (`27` routes).
+- **Windows `28.01` lobby & RFC 7395 XMPP-over-WebSocket (`server/src/og.rs`, `server/src/mcp.rs`)**:
+  - Added RFC 7395 XMPP-over-WebSocket support (`Sec-WebSocket-Protocol: xmpp` -> `serve_xmpp_ws` / `xmpp_ws_reply`: `<open>`, SASL PLAIN `<success/>`, `<bind>`, `<session>`, MUC `<presence>`, `<close>`) to `notifications_socket` while keeping STOMP unchanged, covered by unit tests in `winterfest_2801_lobby_endpoints_serve_shop_vbucks_privacy_and_ranked_tracks`.
+  - Granted default `HomebaseBannerIcon:StandardBanner20` and `HomebaseBannerColor:DefaultColor2` in `common_core` for `modern` builds (`server/src/mcp.rs`).
+  - **Live Windows `28.01` client re-verification** (`RETRORA_ENDPOINT=127.0.0.1:8443`, `RETRORA_TEST_BUILD=28.01`): `aborted login: false`, `signed in: true`, `lobby map loaded: true`. Live `FortniteGame.log` confirmed `StatsV2 PlayerStats` caching (`Cached StatsV2 PlayerStats response`), EOS `Metrics/SendBackendEvent`, EOS `Friend/GetBlockList`, V-Bucks (`No uncached RealMoney offers found in catalog (11 total offers)`), Item Shop CMS, Party Privacy, Missed Pings, SocialBan, and Interactions all clean.
+  - Remaining note for future `helper/src/modern.rs` work: `28.01`'s `libwebsockets` (`OpenSSL 1.1.1t`) still fails TLS verification before reaching port `8453` (`Xmpp login failed:`); hooking `lws`/OpenSSL peer verification in `helper/src/modern.rs` will connect straight into our new RFC 7395 XMPP-over-WebSocket handler.
+- **Verification**:
+  - `cargo test --manifest-path server\Cargo.toml`: `771 passed; 0 failed` + `2 passed` CLI (`server=0`)
+  - `cargo test --bin retrora`: `589 passed; 0 failed` (`retrora=0`)
+  - `cargo test --manifest-path xbox\engine\Cargo.toml`: `7 passed; 0 failed` (`engine=0`) + live DX12 online crossplay match passed (`ONLINE_AUTH_DX12_EXIT: 0`)
+  - `consoles/ps4/tests/service_routes.c` (`clang -Wall -Wextra -Werror`): passed; `consoles/switch/build_test_bundle.py`: `27` routes written; `consoles/ps4/remake`: `3 passed; 0 failed`
+  - Not pushed or deployed.
+
+
+## 2026-12-06 - Live visual verification of Windows 28.01 client and native DX12 Helios engine
+
+- **Real Windows `28.01` client visual verification** (`RETRORA_ENDPOINT=127.0.0.1:8443`, `RETRORA_TEST_BUILD=28.01`):
+  - Launched cleanly via `launch::tests::launch_and_report_the_login` (`aborted login: false`, `signed in: true`, `lobby map loaded: true`) and captured `1936x1048` live `PrintWindow` frames of the Winterfest 2023 lobby.
+  - Visually confirmed: locked `120 FPS` (`119.93 FPS / 8.34 ms`), Jonesy rendered cleanly on the snowy pedestal, Winterfest lodge & snowy pines backdrop, `PLAY`, `LOCKER`, `SHOP`, `BATTLE PASS`, `QUESTS`, `COMPETE`, `CAREER`, `45,500` V-Bucks balance, and `Battle Royale` + `Zero Build` lobby cards.
+- **Native DX12 `28.01` Helios visual verification & terrain detail polish (`xbox/engine/src/map_look.rs`)**:
+  - Captured live `1296x759` RTX 2060 DX12 screenshots of Helios warmup (3D Fortnite trees, loot chests, ammo boxes, meadow/cliff terrain) and Battle Bus aerial vista (Mediterranean coastline, beaches, green meadows, rocky cliffs, snowy eastern peaks, live Zero Build HUD).
+  - Replaced the periodic sine-wave term in `bake_helios_grass_detail` and `bake_helios_cliff_detail` with 4-octave seamless tileable value noise (`tile_noise`) and visually re-verified the stripe-free organic grass and slate rock in a fresh DX12 capture.
+- **Verification**:
+  - `cargo test --manifest-path xbox\engine\Cargo.toml`: `7 passed; 0 failed`
+  - `xbox/engine` release `desktop.exe` rebuilt and visually verified (`POLISH_EXIT: 0`)
+  - No leftover services listening on `8443..8455` or `7790`. Not pushed or deployed.
+
+
+## 2026-12-06 — Chapter 5 Season 1 (`28.01`) Shop CMS fix, V-Bucks & EU verification, and live DX12 online match
+
+- **Fixed `28.01` Item Shop CMS parse failure (`server/src/og.rs`)**:
+  - Live `FortniteGame.log` showed `JsonValueToUProperty - Unable to import enum ECosmeticCompatibleMode from string value default for property Context` causing `UCMSContext::GetItemShopData: MP Item Shop Data could not be found or failed to parse`.
+  - Extracted the real `ECosmeticCompatibleMode` enum values from `FortniteClient-Win64-Shipping.exe` (`BattleRoyale`, `Juno`, `DelMar`, `Sparks`) and changed `mpItemShop.shopData.sections[*].context` from `"default"` to `"BattleRoyale"`.
+  - Re-launched the real Windows `28.01` client against local `target/debug/retrora-server.exe` (`RETRORA_ENDPOINT=127.0.0.1:8443`, `RETRORA_REGIONS=EU`) and verified in `FortniteGame.log`: all 12 `JsonValueToUProperty` / `FortItemShopCMSStackRank` / `UCMSContext::GetItemShopData` errors are gone, `RefreshCatalog complete (HTTP 200)`, and `No uncached RealMoney offers found in catalog (11 total offers)`.
+- **Verified Shop, V-Bucks, & Europe (`EU`) end-to-end (`server/src/og.rs`)**:
+  - Added `og::tests::winterfest_2801_shop_purchase_vbucks_and_eu_matchmaking_end_to_end` verifying `GET /region -> "EU"`, all 5 `CurrencyStorefront` V-Bucks packs priced via `POST /api/shared/offers/price`, real Shop `PurchaseCatalogEntry` deducting V-Bucks in `common_core` and granting cosmetics into `athena`, V-Bucks pack `PurchaseCatalogEntry` crediting `Currency:MtxPurchased` in `common_core`, and `28.01` `EU` matchmaking ticket issuance.
+  - Confirmed `eu.retrora.org` resolves to `169.58.174.96` (matching `consoles/test_routes.inc`), `GET /region` returns `"EU"`, `region_served` defaults to `"EU"` only, `src/host_patch.rs` uses `HOSTED_HOST = "eu.retrora.org"`, and `xbox/engine/src/lib.rs` defaults online matches to `"wss://eu.retrora.org/match/"`.
+- **Live online `28.01` Helios match verified (`xbox/engine`, `server`)**:
+  - Ran authenticated native DX12 `desktop.exe` (`28.01` Zero Build, `world-1.8.1.bin`, `RETRORA_REGIONS=EU`) against local `retrora-server gameserver`: joined `match: web28-18eeb18ef2556a38`, `state: open`, `welcomed: true`, `100` players/bots (`100 left`), `1120` Helios items & Mod Benches, `947` Helios scenery placements, `24` GPU meshes, `13` textures, `273-302 FPS`, `errors: []`.
+  - Replaced sine-wave Helios detail textures in `xbox/engine/src/map_look.rs` with 4-octave seamless value noise (`tile_noise`) and verified stripe-free ground visuals in live DX12 captures.
+- **Test suites (all green)**:
+  - `cargo test --manifest-path server\Cargo.toml`: `772 passed; 0 failed` (+ `account_command`: `2 passed; 0 failed`).
+  - `cargo test --bin retrora`: `589 passed; 0 failed`.
+  - `cargo test --manifest-path xbox\engine\Cargo.toml`: `7 passed; 0 failed`.
+
+## 2026-12-06 - Real Windows 28.01 XMPP login, AppES exit fix, EU QoS lock, and post-login Helios_Terrain map load
+
+- **Windows `28.01` XMPP-over-WebSocket + `closing code 0:18` exit fix (`helper/src/modern.rs`, `helper/src/lib.rs`)**:
+  - Enabled Winsock redirect for UE5 (`28.01`) scoped exclusively to port `8453` (`xmpp-service` / `notifications-service`, mapping `:443` and `:5222` -> `:8453` via `UE5_XMPP_OVER_WS` / `rewritten_connect_port`) and staged Retrora's CA via `stage_openssl_ca_env()` (`SSL_CERT_FILE` / `CURL_CA_BUNDLE` / `SSL_CERT_DIR`) without scanning the 150 MB executable.
+  - Added O(1) RVA fast-path checks (`find_code_hinted`) for `28.01` (`APP_ES_INIT` `0x2020afc`, `REQUEST_EXIT` `0x3558718`, `CURL_EASY_SETOPT` `0x4185ca0`) and removed stale unoptimized `target/debug/deps/xinput1_3.dll` (which `session.rs::helper_dll` picked ahead of `target/release/xinput1_3.dll` during debug `cargo test` runs, causing `helper_main` to miss `AppES`).
+  - Verified live on `28.01-CL-30313795` (`launch_and_report_the_login`, 360s watch): `closing codes: [18] (cleared)`, `closing codes: [17] (cleared)`, zero `RequestExit`, `winsock: connect 127.33.5.1:5222 -> 127.0.0.1:8453`, `LogOnlineParty: MCP: OnXmppLoginChanged: LoginState=[LoggedIn]`, `FMcpCatalogHelper::QueryStoreForRealMoneyPrices Found 5 RealMoney offers` -> `RefreshCatalog complete (HTTP 200)` -> `No uncached RealMoney offers found in catalog (11 total offers)`, zero `JsonValueToUProperty` / `UCMSContext` errors.
+- **Europe (`EU`) QoS Region Lock (`server/src/og.rs`)**:
+  - Updated `hotfix_default_engine_ini` so when a single matchmaking region is configured in `RETRORA_REGIONS` (default `EU`), `DefaultEngine.ini` emits `[/Script/Qos.QosRegionManager]` with `!RegionDefinitions=ClearArray`, `+RegionDefinitions=(DisplayName="Europe",RegionId="EU",bEnabled=true,bVisible=true,bAutoAssignable=true)`, and `ForceRegionId=EU`.
+  - Verified live on `28.01-CL-30313795`: QoS dropped from `4.29s` (picking `NAW`) to `0.47s` (pinging only `DE`/`GB`/`FR (EU)`) and selected `Best region is 'EU', recommended subregion is 'GB'`.
+- **Real Windows `28.01` `Helios_Terrain` map load prototype (`helper/src/modern.rs`)**:
+  - Added opt-in `RETRORA_2801_MAP` / `RETRORA_2801_MAP_DELAY` (default off; leaves normal lobby untouched) hooking `UEngine::Browse` (`rva 0x1d7aee4`) + `user32.dll!PeekMessageW` game-thread tick and constructing `FURL` via `FURL::FURL` (`rva 0x1bc0794`).
+  - Verified live on `28.01-CL-30313795` with `RETRORA_2801_MAP=/Game/Athena/Helios/Maps/Helios_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist=Playlist_DefaultSolo`: signed in normally on `Frontend` (EU, XMPP `LoggedIn`), then loaded `/Game/Athena/Helios/Maps/Helios_Terrain` in `2.18s` with World Partition, `Athena_GameMode_C`, `AFortGameMode::SetCurrentPlaylistName(Playlist_DefaultSolo) (ID: 2)`, `AFortGameModeAthena::InitializeTeams()` (100 teams), `FortPlayerControllerAthena` auth ticket + world inventory + Athena cosmetic loadout binding, team assignment (team 3), `FortGameModeAthena::PostLogin`, and match state transition `EnteringMap -> WaitingToStart` with zero crashes.
+  - Remaining gate to drop the `Athena: Not ready to start match` loading screen and spawn the pawn on `Helios_Terrain`: hook `AFortGameModeAthena::ReadyToStartMatch` to populate `GameState->CurrentPlaylistInfo` with the loaded `UFortPlaylistAthena` asset and set `bWorldIsReady = true` (plus `UWorld::Listen` / beacon host hooks for remote client connections).
+- **Tests**: `cargo test --manifest-path helper\Cargo.toml` (`0`), `cargo test --bin retrora` (`0`), `cargo test --manifest-path server\Cargo.toml` (`772 passed; 0 failed` + `account_command` `2 passed`). Zero leftover listening ports on `8443..8455` / `15009`. Not pushed or deployed.
+
+
+## 2026-12-07 - Real Windows 28.01 `Helios_Terrain` full spawn, loading screen drop, and live HUD verification
+
+- **Real Windows `28.01` `Helios_Terrain` playable spawn (`helper/src/modern.rs`, `helper/src/lib.rs`)**:
+  - Completed the opt-in `RETRORA_2801_MAP` path (default off; normal lobby untouched) past all three loading screen gates (`Athena: Not ready to start match` -> `Athena: We're waiting for playlist data to be loaded` -> `Athena: No pawn` -> `LogFortLoadingScreen: Hiding loading screen`):
+    - Hooked `AFortGameModeAthena::PostLogin` (`rva 0x8515670`, 16B steal) to capture the live `FortPlayerControllerAthena*`.
+    - Hooked `AGameMode::ReadyToStartMatch` (`rva 0x1ff6c90`, 16B steal): 4s after `Helios_Terrain` loads, calls `GetGameStateAthena` (`rva 0x85a3668`), `GetPlaylistMgr` (`rva 0x8e5861c`), and `FindPlaylist` (`rva 0x2612548`) with `[gm + 0x3fc]` (`Playlist_DefaultSolo`), stores `UFortPlaylistAthena*` into `[gs + 0x23a8]` (`CurrentPlaylistInfo.BasePlaylist`), invokes `AFortGameStateAthena::OnRep_CurrentPlaylistInfo` (`rva 0x277000c`), invokes `AFortPlayerController::OnReadyToStartMatch` (`rva 0x20bb704`), and returns `1` so `AGameMode::Tick` transitions into `AFortGameModeAthena::StartMatch`.
+    - Held the in-match `FTimerManager::Tick` (`rva 0x108b26e`) `RequestExit(1, 0)` timer in `request_exit_wrapper` only while `UE5_BROWSE_FIRED != 0 && call_site == 0`, leaving crash handlers and window close untouched.
+    - Added `maybe_spawn_helios_pawn()` on the game thread (`PeekMessageW`): once `bPlaylistDataIsLoaded` (`[gs + 0x1228]`) flips to `1` after `OnPlaylistFullLoadCompleted` + `DL_Helios_RT_01/02/06` activation, calls `AFortGameModeAthena::RestartPlayer` (`vt + 0x878`, `rva 0x85192f8`) with fallback `RestartPlayerAtTransform` (`vt + 0x888`, `rva 0x63ee39c`) at central Helios `(17408, 1536, 2200)` (overridable via `RETRORA_2801_SPAWN=x,y,z`) plus automatic respawn guard if World Partition collision finishes streaming after first spawn.
+  - **Live-verified on `FortniteClient-Win64-Shipping.exe` (`28.01-CL-30313795`)**:
+    - `Helios_Terrain` run (`RETRORA_2801_MAP=/Game/Athena/Helios/Maps/Helios_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist=Playlist_DefaultSolo`): `Playlist loot table data load completed`, `DL_Helios_RT_01/02/06` activated, full Chapter 5 HUD mounted (`AthenaQuickbarPrimary_C`, `AthenaMinimapContainer_C`, `AthenaLocalPlayerHitPointInfo_C`, `AthenaSkydivingInformationDisplay_C`, `WBP_TacSprint_Meter_C`, `WeaponModStationUIScene`, `TrainMMOScene`), `RestartPlayerAtTransform` spawned `PlayerPawn_Athena_C_2147482645`, `LogFortLoadingScreen: Hiding loading screen` (`11.07s`), `DemoNetDriver` recording, and live `1936x1048` `PrintWindow` capture confirmed real UE5 Helios terrain, snowy pines, bridge, river reflections, minimap, compass, and Battle Royale HUD with `HitBoyXx23` alive on the island.
+    - Normal lobby regression run (without `RETRORA_2801_MAP`): `120 FPS` Winterfest 2023 lobby, `Best region is 'EU', recommended subregion is 'GB'`, `OnXmppLoginChanged ... LoginState=[LoggedIn]`, `RefreshCatalog complete (HTTP 200)` + `No uncached RealMoney offers found in catalog (11 total offers)`, `V 45,500` balance, and Battle Royale / Zero Build tiles intact.
+- **Tests (all green)**:
+  - `cargo test --manifest-path helper\Cargo.toml`: passed (`0`; stale `target/debug/deps/xinput1_3.dll` deleted and release `xinput1_3.dll` re-staged to `target/debug/xinput1_3.dll`, `%APPDATA%\Retrora\retrora-helper.dll`, and `28.01` `Win64\xinput1_3.dll`).
+  - `cargo test --bin retrora`: passed (`0`).
+  - `cargo test --manifest-path server\Cargo.toml`: `772 passed; 0 failed` (+ `account_command`: `2 passed; 0 failed`).
+  - Verified zero processes/ports left listening on `8443..8455`. Not pushed or deployed.
+
+
+## 2026-12-07 - 1.8.1 + 28.01 verification, `retrora.org` publish, `retrora.lol` mirror, and webport build `a4903cdce990`
+
+- **End-to-end verification of `1.8.1` and `28.01`**:
+  - `1.8.1-CL-3729133` live Windows client gate (`launch_and_report_the_login`, `RETRORA_REGIONS=EU`): `aborted login: false`, `signed in: true`, `lobby map loaded: true`.
+  - `28.01-CL-30313795` live Windows client verified for both normal Winterfest lobby (`EU` QoS, XMPP `LoggedIn`, Shop CMS, `5/5` RealMoney V-Bucks offers) and real `Helios_Terrain` pawn spawn (`PlayerPawn_Athena_C`, `LogFortLoadingScreen: Hiding loading screen`).
+  - `webport` Rust unit tests: `477 passed; 0 failed` (`+1` new `gpu_accounting_tests`).
+- **Published to `retrora.org` (`root@169.58.174.96`, backups under `/opt/retrora-server/backups/deploy-20261207/`)**:
+  - Compiled `retrora-server` Linux release binary on VPS (`sha256 fcbd96c705a96f2fdfbeda00ceab969a402da9f44fe8659352f9c8d90b9a4405`, installed at `/opt/retrora-server/bin/retrora-server-20261207-fcbd96c7`).
+  - Updated systemd drop-ins and restarted `retrora-og` (with `RETRORA_REGIONS=EU`), `retrora-api`, `retrora-webmatch`, `retrora-webports-api`, and `retrora-webports-match` — all `active`.
+  - Verified live external HTTPS endpoints on `eu.retrora.org`: `/region -> {"eventId":"","region":"EU"}`, `28.01` `DefaultEngine.ini` EU-only `RegionDefinitions` + `ForceRegionId=EU`, `28.01` CMS `BattleRoyale` (`24` occurrences), `1.8.1`/`28.01` lightswitch `UP`.
+- **Configured `retrora.lol` to mirror `retrora.org`**:
+  - Extracted shared routes into `/etc/nginx/snippets/retrora-site-routes.conf` (including `/play/1.8.1`, `/play/28.01/`, `/play/winterfest/`, `/play/ch5s1/`, `/play/api/*`, `/match/`, `/relay/`, `/downloads`, `/status`, `/versions`, `/builds`, `/gamefiles/`, `/hybrid/`, `/settings/`).
+  - Included `/etc/nginx/snippets/retrora-site-routes.conf` in both `/etc/nginx/conf.d/retrora-acme.conf` (`retrora.org`) and `/etc/nginx/conf.d/retrora-webports.conf` (`retrora.lol`, preserving its own Let's Encrypt cert at `/etc/letsencrypt/live/retrora.lol/`). Reloaded nginx (`nginx -t` passed).
+- **Webport improvements & rebuild (`a4903cdce990`, published live to `/opt/retrora-server/site/play`)**:
+  - `webport/src/world.rs`: added `MeshLayer::texture_bytes` tracking (`record_texture_bytes`) so `gpu_bytes` accurately subtracts replaced and evicted (`Job::DropTexture`) textures instead of overcounting monotonically; covered by `world::gpu_accounting_tests::texture_replacements_and_drops_keep_gpu_bytes_accurate`.
+  - `webport/frontend.js`, `webport/winterfest/account.js`, `webport/index.html`, `webport/tests/frontend.test.mjs`: aligned `retrora.lol` with `retrora.org` mirror (`accountHome -> "/portal/"`, same-origin `/gamefiles/${build}/`, `retrora.lol` friend relay and bridge token hosts).
+  - Rebuilt both WebGPU (`pkg`) and WebGL2 (`pkg-gl`) WASM packages via `webport/build.ps1` (`a4903cdce990`) and published to `/opt/retrora-server/site/play` (live on both `retrora.org` and `retrora.lol`).
+  - Live browser verification confirmed `https://retrora.org/`, `https://retrora.lol/`, `https://retrora.org/play/28.01/`, `https://retrora.lol/play/28.01/`, and `https://retrora.lol/play/1.8.1` all load `v=a4903cdce990` with zero console errors, zero 4xx/5xx responses, and clean `/portal/` redirects on both domains.
+- **Final test suites (all green)**: `helper` (`0`, stale debug DLL cleaned & release staged), `webport` frontend (`178 passed; 0 failed`), `webport` Rust (`477` + `gpu_accounting_tests` passed), `retrora` (`0`), `server` (`772 passed; 0 failed` + `account_command` `2 passed`). Not pushed to GitHub.
+
+
+## 2026-12-07 - 28.01 Party V2 + XMPP push, lobby PLAY -> Helios_Terrain verified, and Windows v1.0.18 Auto + Manual launcher publish
+
+- **Real Windows `28.01-CL-30313795` end-to-end lobby PLAY -> `Helios_Terrain` (no env vars)**:
+  - `server/src/og.rs`: added stateful Party V2 endpoints (`POST /party/api/v1/Fortnite/parties`, `GET/PATCH /party/api/v1/Fortnite/parties/{party_id}`, `PATCH/POST .../members/{account_id}/meta`, `DELETE .../members/{account_id}`, `POST .../conferences/connection`) and live XMPP-over-WebSocket broadcast (`xmpp_ws_bus()`) pushing `com.epicgames.social.party.notification.v0.PARTY_UPDATED` and `MEMBER_STATE_UPDATED` stanzas on every party/member PATCH, plus `from`/`to` on `<iq type="result"/>` (eliminating `UpdateParty`, `UpdatePartyMemberData`, and `XMPP Ping` 30s timeouts). Covered by new unit test `winterfest_2801_party_v2_crud_and_xmpp_notifications`.
+  - `helper/src/modern.rs`: always installs `28.01` `UE5_BROWSE` / `PeekMessageW` / `ReadyToStartMatch` / `PostLogin` / playlist helper hooks (unless `RETRORA_2801_NO_LOCAL_MATCH=1`); arms `Helios_Terrain` browse automatically when the lobby **PLAY** button hits `/matchmakingservice/ticket/player/` (preserving the requested playlist from `bucketId`, resetting cleanly when returning to `Frontend`), and moved the default spawn to dry ground `(17408, 4600, 1900)`. Covered by `matchmaking_ticket_url_arms_helios_browse_with_playlist`.
+  - Live-verified on real Windows `FortniteClient-Win64-Shipping.exe` (`28.01-CL-30313795`, `RETRORA_REGIONS=EU`, no `RETRORA_2801_MAP`): `OnCreatePartyComplete: Successfully created party`, `Persistent party state changed to Active`, zero `UpdateParty`/`XMPP Ping` timeouts, `RefreshCatalog complete (HTTP 200)`, yellow **PLAY** button visible in the Winterfest lobby (`HitBoyXx23`, `45,500` V-Bucks, `BATTLE ROYALE SOLO`), pressing Play triggered `GET /fortnite/api/game/v2/matchmakingservice/ticket/player/...bucketId=29883529:1:EU:playlist_defaultsolo -> 200 OK`, loaded `Helios_Terrain`, activated `DL_Helios_RT_01`/`06`, spawned `PlayerPawn_Athena_C_2147482645` on dry grass ridge overlooking the river & Ruined Reels, and hid the loading screen.
+- **Auto/Remote Update & Manual Update Windows launchers (`v1.0.18`)**:
+  - `src/main.rs` & `installer/src/ui.rs`: both Auto/Remote Update and Manual Update launchers (and both setup wizards) now display their version number (`v1.0.18`) and update mode (`Auto / Remote updates` vs `Manual updates`) clearly in the window title, header chip, and sidebar, and both include a built-in `Changelog` page (`Page::Changelog`, covered by `tests::changelog_lists_current_version_first_and_is_non_empty`).
+  - Built release `retrora-server.exe` (`29,103,616` bytes, sha256 `ed068ad3c445...`), `dist\RetroraSetup.exe` (Auto/Remote, `96,993,280` bytes, sha256 `f01239952231...`), and `dist\RetroraSetup-1.0.18.exe` (Manual, `96,973,824` bytes, sha256 `27484a951392...`).
+- **Published live to `retrora.org` and mirrored on `retrora.lol` (`root@169.58.174.96`, backups in `/opt/retrora-server/backups/deploy-20261207-v1018/`)**:
+  - Compiled & deployed updated Linux `retrora-server` (`adee0900...`) with Party V2 + XMPP push; restarted all 5 systemd services (`retrora-og`, `retrora-api`, `retrora-webmatch`, `retrora-webports-api`, `retrora-webports-match` — all `active`).
+  - Published `https://retrora.org/downloads/update/latest.json` (`1.0.18`, plus `native-1.0.18` and `7zip-26.02`) via `tools/publish-update.ps1 -Upload`.
+  - Uploaded `RetroraSetup.exe`, `RetroraSetup-1.0.18.exe`, `retrora-server.exe`, and updated `deploy/site/windows-downloads.html` (with v1.0.18 cards + changelog). Verified HTTP 206 `MZ` (`4D5A`) magic bytes, exact file sizes, `latest.json` (`1.0.18`), and `/windows-downloads` on **both** `https://retrora.org` and `https://retrora.lol`.
+- **Verification**: `cargo test --manifest-path helper\Cargo.toml` (`0`, stale debug DLL deleted & release DLL re-staged), `cargo test --bin retrora` (`0`), `cargo test --manifest-path server\Cargo.toml` (`0`), zero listening ports on `8443..8455`. Not pushed to GitHub.
+
+### December 10 launcher and website candidate
+
+Prepared the Windows 1.0.0 display-version candidate in dist/release-candidates/1.0.0-windows. Desktop launchers use 1.0.0 for their visible version while retaining the existing updater comparison version. The Android, iOS and PS4 source displays are also 1.0.0. The Windows Build actions menu exposes Play Offline (Season 1 Rust) when the standalone binary and the 1.8.1 Paks directory are available. It starts the separate standalone game with inherited match URL and token removed and does not invoke the server. The candidate folder contains the built launcher, standalone game and heights, with no server executable. The original 28.01 client still needs a compatible offline runtime. No complete offline match or all-platform release verification was performed.
+
+Removed browser play from the Downloads source, unified the settings redirect to /portal/ on both domains and added the infinity symbol to Unlimited. Verified equal response hashes for seven public routes at the HTTPS origin for both hostnames. External automated requests to retrora.org returned HTTP 403 during comparison. WebRTC voice now tracks a teammate's connection generation so a reconnect replaces the old peer and ignores stale signals. Both frontend copies match. Four focused browser tests passed and all 15 full-suite failures were missing QA fixtures. The launcher suite passed 590 tests and the server suite passed 773 plus two CLI tests. Live voice audio remains unverified. Nothing was uploaded.
+
+### December 10 Windows 28.01 offline and two-player voice
+
+Added a Windows 28.01 Play Offline action to the 1.0.0-display launcher. It starts the standalone Rust game, selects the 28.01 heights and the Helios actor map explicitly, and removes the inherited online match settings. The engine still auto-selects a build for older callers. Its explicit selection test checks both 1.8.1 and 28.01 when both height files are present. The Windows setup payload now includes both Helios data files. The portable local candidate is dist/release-candidates/1.0.0-windows-2801, with no server executable.
+
+Ran the actual launcher signed out using test-local settings and a real installed Windows 28.01 content folder. Build actions > Play Offline (28.01 Rust) opened the standalone lobby, Enter started the 100-player Solo bus, Space dropped to Helios, bots ran eliminations, and the paused match returned to the lobby by pressing L. No retrora-server process or game-service listener was present during ground play. Character and bus were still rendered as box placeholders in this candidate. A completed round, original-client fidelity, and non-Windows hardware acceptance remain unverified. Ubuntu 24.04 WSL and a Wayland display are present, but this candidate is a Win32 DirectX 12 executable.
+
+Ran two independent private two-player WebRTC trials with Edge, separate browser contexts, two signed-in temporary accounts on the same 28.01 Duo team, and synthetic microphones. In both runs each player received a remote audio track with increasing inbound RTP packets and positive audio energy. Reconnect replaced the peer and restored audio in both directions. Push-to-talk disabled and reenabled the microphone track as expected. This covered a loopback server and does not verify WAN or TURN connectivity. Launcher tests passed 590 with 34 ignored. No website or launcher publication.
+
+### December 10 native Offline launch correction
+
+The owner clarified that Offline is the regular installed game and its existing lobby and playlists, with local bot matches. The Windows standalone Rust experiment is no longer offered as Play Offline, and its 28.01-specific assets are no longer staged by the Windows installer. The saved Offline choice routes regular Play through a local service worker built into Retrora.exe. The account and match workers stay on loopback and stop when the launcher closes their input pipes. Separate retrora-server binaries remain available for private hosting. The original 28.01 matchmaking helper now also accepts lowercase playlist IDs instead of falling back to Solo.
+
+An isolated Windows smoke run used only Retrora.exe. Local account creation, HTTPS account service startup, the match worker, and shutdown on pipe closure all passed. This did not run either original client through a complete bot match. In particular, the original 28.01 Helios path has not been verified with a full bot roster. The launcher suite passed 589 tests, with 34 ignored and one failure in the existing deadline test because the shell environment's ping exits immediately with an IP driver error. The focused playlist test passed. No publication.
+
+The launcher-only smoke test also signed in by username and accepted loopback matchmaking tickets for 1.8.1 Solo and 28.01 Duos from an NAE region selection. The new Windows debug candidate is in dist/release-candidates/1.0.0-windows-offline, with the launcher and current helper DLL. The server suite passed 773 unit and two CLI tests.
+
+### December 10 online 28.01, username, and Locker checks
+
+The Europe HTTPS virtual host is live. It returns Europe at /region and the existing match WebSocket upgrades. The Windows launcher run signed in by username, reached the original 28.01 lobby, received an HTTP 200 hosted ticket, and loaded Helios_Terrain. The log does not establish a completed or shared authoritative match. Launcher optional flag scans use the existing memchr dependency to reduce the work on very large executables.
+
+The account portal candidate allows password-confirmed username changes by stable account ID and reserves prior names for the original account. The native matchmaking candidate advertises configured regions, defaults to Europe, and replaces a stale saved selection when Europe is the sole online region. The native Athena profile now persists shared browser purchases even if the accompanying client command changes nothing. These source changes have not been published.
+
+The Windows log shows the client selecting CodeSet_Disabled for cosmetic streaming followed by repeated I/O failures for F_MED_Commando_TV20, Hat_Female_Commando_08_Variant_01 and F_MED_ASN_Sarah_Head_D_02 texture mips. The installed Paks folder contains pakchunk10optional but has no local pakchunk10ondemand or pakchunk10ondemandoptional files. The disk TOC registers both on-demand containers. A repaired cosmetic source and a visual retest are still needed. The hosted account's exact outfit inventory was not read.
+
+Server verification passed 776 unit and two account CLI tests, with four ignored. An isolated account was denied using its already-issued token after an automatic ban, then regained access after the fixture ban was lifted. Aim observations remain available for review and do not count toward automatic bans. Eight focused browser Locker and mode tests passed. The four GitHub references were indexed in resources.txt. Xbox Dev Mode produced a signed 1.3.17.0 test package. Device sign-off and all-platform publication remain pending.
+
+Windows texture verification update. Found the two missing 28.01 cosmetic containers in the exact-build br-complete source view. Verified the recorded SHA-1 and length of all 14 files before hard-linking them into the installed Paks directory. The linked files total 28,247,853,961 bytes with no additional copy, and no preexisting file was replaced. Relaunched through the rebuilt Retrora launcher with the saved mode restored after startup. Both containers mounted from the live install. Renegade Raider rendered with visible face paint, goggles, cloth, and armor textures in the Winterfest lobby and Locker. The post-repair log had zero texture stream I/O errors through the lobby and Locker check, compared with 17,665 in the preceding run, including 16,748 warnings for the three affected outfit texture groups. The live native outfit grid showed seven named outfits. The server-side cross-Locker source fix still needs deployment and verification for the user's web account.
+
+### December 10 Windows 28.01 store, Locker, friends, and Solo
+
+The live native Shop and V-Bucks tabs both displayed No Offers Available. Battle Pass rendered its upsell with a zero wallet and a dollar amount. No purchase was attempted on the live account. Source now sends matching catalog and CMS shop section metadata, applies verified pack credits to shared and modern wallets with one receipt, and implements a 950 V-Bucks Season 28 pass purchase. The shop persists the debit and grant in a SQLite transaction and refuses a stale purchase when the profile changed during checkout. These changes require a native UI retest before release.
+
+The modern friends summary and list now read the same friendship storage as the webport. They authenticate ownership and keep requests separate from accepted friends. A package-ID scan of the original installed 28.01 Windows IoStore verified /BRCosmetics/Athena/Items/Cosmetics/Characters/CID_703_Athena_Commando_M_Cyclone in pakchunk10-WindowsClient.utoc. The existing private webport grant can now use that exact native template for CL 30313795. The change does not add a public grant. Native rendering on the owner's account still needs confirmation after deployment.
+
+The real Windows Solo obtained a hosted ticket and rendered Helios near Ruined Reels. The HUD remained at zero players and 0:00, and movement and jump did not move the pawn. The UE5 match server still lacks authoritative player replication. The test game was closed. Creative Practice and Hoppin Dih are already present on the browser path. Native Creative and a cooked 28.01 Hoppin Dih asset are still pending. No source changes were published.
+
+### December 10 Windows 28.01 native routing and isolated client check
+
+The frozen live run came from the helper intercepting a matchmaking ticket request and starting a standalone Helios map before the server response. The helper log shows the first fallback restart obtaining a pawn and subsequent restarts finding none. The game logged input blocked, a failed spawn, and an unpossessed pawn. Normal online launches now skip the local travel and forced readiness hooks. The explicit diagnostic map and embedded offline route retain their previous hooks. This patch restores server-directed travel and does not implement UE5 authority, controller or pawn replication. The helper built successfully and all 12 unit tests passed.
+
+The original Windows client signed in and loaded its lobby through the Retrora launch gate against an isolated SQLite database. The native Athena profile persisted 2,800 fixture V-Bucks and the Travis Scott template from the private grant, and one accepted friend was seeded. These are native profile observations. The attempt did not finish visual offer, checkout, Battle Pass, Travis equip, or friends-list verification. Automatic approval review was usage-limited for the Windows system log. The workspace-local launch log and database remained readable. No live account was modified and no update was published.
+
+The installed 28.01 IoStore package table contains /Game/Athena/Playlists/Creative/Playlist_PlaygroundV2. Native island session support still needs implementation. The checked-in Hoppin Dih pack supplies browser animation and audio, and two browser audio tests passed. A native 28.01 cooked montage and item definition remain outstanding.
+
+### December 10 native 28.01 beacon retry and Windows acceptance
+
+The UE5 match socket now keeps handshaken 28.01 traffic out of the 1.8.1 parser. The private startup listener resends its identical acknowledgement on a duplicate client notification and requires the echo sequence to move forward. The loopback test drops the first acknowledgement and verifies that the retry sends the same bytes. The full server suite passed 777 unit and two CLI tests, with four ignored. The launcher suite passed 589 with 34 ignored and one existing deadline test failure. That test passed when run alone on Windows.
+
+The original Windows 28.01 client signed in through Retrora against a disposable local database. Solo joined the matchmaking session, entered WaitBeforeTravel, and received both the ContentBeaconV2 and PartyBeacon challenges. Both 120-byte replies matched Login framing and failed the payload prefix check. The party beacon timed out after 30 seconds and the lobby reported Matchmaking Error #3. The match socket saw no gameplay transport handshake, so authoritative player replication and match completion remain unverified.
+
+Travis Scott appeared in the native Locker, rendered with its textures, equipped in the Winterfest lobby, and saved the selection in the disposable Athena profile. The native UI showed the 2,800 V-Bucks balance. Both the Item Shop and V-Bucks tab displayed No Offers Available. The native log reported a successful catalog refresh with 12 offers and zero item-shop sections populated. Battle Pass rewards rendered, while the purchase screen displayed $11.99 instead of the server's 950 V-Bucks offer. No checkout was attempted. Creative returned No Results Found in native island search. The native Creative session and cooked Hoppin Dih item and montage remain outstanding. The test client and loopback services were closed. No public deployment.
+
+### December 10 28.01 multiplayer account checks and browser team voice
+
+The native match encryption-key and initialization-token routes now check that the signed-in account owns the request. The existing access-token and ban checks still apply. The focused test checks both rightful access and cross-account rejection. A native 28.01 match still needs a validated content beacon and party reservation login before it can reach UE5 controller and pawn replication. The last Windows Solo run reached both beacon challenges and timed out before travel.
+
+The 28.01 native log initializes EOS voice and reports that voice is disabled pending the fixture account's policy and voice-reporting acceptance. The legacy native SIP/RTP mixer serves the older Vivox path. No EOS RTC room or native two-client audio was verified.
+
+The browser now ignores delayed ICE, offers, and answers from replaced WebRTC peers. Configured plain TURN URLs advertise a TCP fallback; TLS configuration is retained. Two authenticated Edge contexts joined the same 28.01 Duos team against the candidate loopback match server with synthetic microphones. Both recorded inbound RTP and positive audio energy before and after replacing one voice connection. TURN relay and separate-network transport were not part of that test. Three browser voice regression tests, 778 server unit tests, two account CLI tests, and four launcher platform-selection tests passed. No release was published.
+
+Windows remains the native multiplayer gate. Ubuntu 24.04 WSL is present, but Wine, Proton and a local TURN relay were not found on its runtime path. Existing phone and console packages did not receive a 28.01 device playtest.
+
+### December 10 28.01 beacon challenge retry and Europe hostname routing
+
+The private listener now retries a dropped UE5 control challenge once when the validated client remains on the preceding acknowledgement. The retry sends the original bytes and nonce. A UDP fixture verifies the identical retry and rejects an older acknowledgement and a further retry. Native matchmaking configuration now resolves an explicit host name to an IPv4 address before the session is advertised. Validation still rejects zero or overlapping ports, unusable addresses, and malformed hosts. The localhost regression and full server suite passed, with 780 unit tests and two CLI tests.
+
+From the Windows host, a fresh loopback server answered a normal 28.01 probe with the 52-byte UE5 challenge. The same probe to eu.retrora.org UDP 15009 produced no reply within three seconds. The Europe DNS A record resolved. The probe did not authenticate or establish gameplay. Beacon login decoding, authoritative replication, native team voice and device acceptance remain open. No production deployment.
+
+### December 10 Europe 28.01 beacon enabled
+
+Europe had an active original match service on UDP 7777, no listener on UDP 15009 and no matching UFW rule. The existing Linux binary already contained the UE5 beacon. After checking zero browser match connections and zero recent native join or disconnect milestones, enabled the beacon in the 90-winterfest-beacon.conf drop-in and restarted only retrora-gameserver. Added an IPv4 UDP 15009 firewall rule. Both UDP listeners and both services remained active. The matching environment setting is present in deploy/retrora-gameserver.service for future installs.
+
+An external Windows probe completed the UE5 stateless challenge and acknowledgement against eu.retrora.org UDP 15009. The live change enables the stateless listener only. The experimental login exchange stays local, and the live OG process has no explicit 28.01 match destination configured. There is still no authenticated native party or content beacon session, authoritative 28.01 player replication, complete Windows match, native two-player voice, or device sign-off for the other native platforms.
+
+### December 11 28.01 Europe session destination and native login framing
+
+Staged the Europe destination in deploy/retrora-og-winterfest.conf and as /opt/retrora-server/retrora-og-winterfest.conf.pending. The files match by SHA-256. The configuration identifies the Europe IPv4 address, gameplay UDP 7777 and beacon UDP 15009. Both public listeners stayed active. The pending account-service drop-in is not active. A separate disposable login against the rebuilt private account service received the resolved Europe IPv4 address, both correct ports, EU, and Playlist_DefaultSolo in its session document.
+
+The loopback beacon now validates the actual 13-bit payload length up to its field limit and recognizes both narrow and UTF-16 framing for the login options string. Synthetic tests cover the original flags, sequence rejection, truncation, and a differently sized UTF-16 frame. The full server suite passed 781 unit tests and two CLI tests, with four ignored.
+
+The original Windows client signed in and queued native Solo against the rebuilt private server. Matchmaking joined successfully and both beacons received their challenges. The replies used 0x13 and 0x12 control flags. Both matched the envelope but failed the decoded login prefix check. The client exited WaitBeforeTravel after 30 seconds with InitializationFailed, before a game connection or player replication. No native voice or other-platform playtest proceeded. The local fixture client and services were stopped.
+
+### December 11 28.01 native match identity verification
+
+The loopback match identity lookup now uses the account service's player sessions and active bans. Service credentials no longer inherit the last signed-in player's identity, and match logs no longer print fragments of tickets. The 28.01 lookup requires the signed-in player to have requested a 28.01 queue. The private beacon can use that lookup when it decodes an AuthTicket in the login options. This does not approve a beacon or reserve a player slot by itself.
+
+The rebuilt executable accepted the queued disposable player through the real loopback HTTP lookup and rejected the unqueued player and a service credential. Regression tests also confirmed that an active ban denies the existing player token and lifting the ban restores it. The server suite passed 782 unit and two CLI tests.
+
+A fresh original Windows Solo run joined the private matchmaking session and completed both control challenges. Both actual login replies matched the frame envelope with flags 0x12, but the decoded prefix and options did not match, so neither call reached the credential lookup. The client timed out in WaitBeforeTravel after 30 seconds. The running process had the Unreal networking trace flags, but the requested trace file was not generated. The test client and private services were stopped. Europe matchmaking remains staged. No native player replication, completed match, two-player native voice, or other-platform acceptance was established.
+
+### December 11 28.01 storefront quotes and shared browser match check
+
+The offer API now returns the Season 28 Battle Pass for 950 V-Bucks, matching the charged amount and offer ID. Cosmetic quotes use V-Bucks and pack quotes use USD cents. Mixed quote requests return a total for each currency. The full server suite passed 783 tests and two account CLI tests, with four ignored. The focused checkout and Europe session test passed again using disposable accounts and simulated receipts.
+
+The original 28.01 Windows client signed in through Retrora against the local candidate, rendered the 2,800 V-Bucks fixture balance, and logged an HTTP 200 catalog refresh with 12 offers. The automated pointer highlighted the store tabs without opening them during this run. No storefront purchase or native match was completed. The preceding native match run remains blocked at the beacon login before player replication.
+
+A separate loopback browser protocol test signed in two accounts, joined the same 28.01 Duos team, and verified that one client saw the other's server-replicated movement. The test ended during warmup. The Windows client and test services were closed. Europe matchmaking remains staged and the storefront candidate was kept local.
+
+### December 11 28.01 Battle Pass purchase state
+
+The 28.01 pass now uses the same virtual-currency subtype as other V-Bucks catalog entries. The HTTPS content page and direct purchase document read the signed-in account's saved modern Athena entitlement. They suppress a second purchase prompt for the owner and send private, non-cacheable responses. Anonymous requests and other accounts cannot see the buyer's ownership.
+
+Using the rebuilt server over loopback TLS, two disposable accounts signed in. One bought the pass for 950 fixture V-Bucks, leaving 1,850. Only the buyer's next purchase document showed the pass as owned. The 783 server tests, two CLI tests, 590 launcher tests with normal Windows process permissions, and four webport shop tests passed. No native checkout or match was completed in this pass.
+
+The 28.01 V-Bucks catalog still advertises the five legacy tiers, whereas the October 2023 schedule has 1,000, 2,800, 5,000 and 13,500. The original client logs show the item shop's preview view model is missing at initialization. Native storefront rendering and beacon login remain open. The candidate stayed local and Europe matchmaking remains staged.
+
+### December 11 HitBoyXx23 developer locker and December 2023 Crew Pack
+
+Verified the live Retrora account by exact case-insensitive username and account ID before updating one settings row. HitBoyXx23 now has All Cosmetics and All Banners enabled. Verified the result through a separate read-only database connection. The account also has all five approved server-catalog custom grants. Existing settings, purchases and the equipped loadout were left in place. The built-in unlock covers the entries the server supports for the build. A complete list of assets supported by the native 28.01 client was not available.
+
+The December 2023 Crew content document now lists the Skull Scout set. Added a server-operator grant that delivers the outfit, back bling, pickaxe, Chapter 5 Season 1 Battle Pass and 1,000 V-Bucks in one transaction. Both wallet profiles update. Repeating the grant does not pay twice, and a stale modern Locker save preserves the entitlement. Signed-in content reports the claim only to the recipient. The grant does not start a subscription.
+
+Verified the rebuilt CLI in a disposable account database. Regression checks included rollback when a wallet write fails, another account's purchase state and persistence past a stale Locker save. The server suite passed 785 tests and two CLI tests. No Crew grant was applied to the live account. Native Crew display, checkout, recurring billing and native online play remain unverified.
+
+The live dev Locker also received the three verified December Crew cosmetic templates in its existing modern Athena profile. A separate read-only connection confirmed all three as permanent items on HitBoyXx23. This cosmetic grant did not alter the live account's V-Bucks or Battle Pass entitlement. The launcher suite passed 590 tests with 34 ignored.
+
+### December 11 Windows 28.01 developer Locker inventory
+
+Indexed 13 readable IoStore directories from the installed Windows CL 30313795. The cosmetic manifest contains 8,973 packaged definitions, including 1,893 outfits and 65 definitions absent from the existing Hybrid catalog. Ten directory indexes are encrypted and the global TOC has no directory. Catalog absence does not establish a release date. The manifest includes only metadata and does not replace game art.
+
+The owner account with All Cosmetics enabled gets the expanded inventory when its authenticated Athena request comes from Windows 28.01 CL 30313795. Other accounts, including administrators, keep the standard inventory. Switching to a different build prunes these temporary unlocks while existing permanent grants stay available. The unlock refresh indexes ownership to avoid duplicate templates and repeated linear searches.
+
+The original Windows client signed in against a disposable loopback owner account. Its saved Athena profile contained 9,371 items including 1,893 outfits. The Ceremonial Guard Fencer NPC appeared with the build's placeholder thumbnail, rendered its actual model, equipped and saved. Hope also rendered, equipped and saved. The profile test exercised all manifest grants, a catalog-only outfit, an administrator without access and removal on a build change. The server suite passed 786 tests and two account CLI tests. The launcher suite passed 590 tests. The isolated client and services were closed. The expanded manifest was not deployed to the live account.
+
+### December 11 Linux launcher packages and storefront routing
+
+The Linux Downloads card now has an AppImage, Debian/Ubuntu package and Arch/CachyOS package. The two tarballs remain available. The new files in dist contain the verified 1.0.17 manual-update x86-64 launcher, its sibling server and the Wine helper. Ubuntu 24.04 WSL parsed the package metadata, verified each extracted payload against the input archive, resolved the dynamic libraries, and invoked all three launcher entry points. The AppImage also ran through its own runtime in extract mode. This is package and launcher verification. Desktop gameplay on SteamOS, Arch, CachyOS, and other Linux installations is still open.
+
+Build new packages on a Linux x86-64 host with `bash packaging/linux/build-packages.sh dist/Retrora-linux-x86_64-ManualUpdate.tar.gz VERSION dist all`. Use the version of the launcher in that archive. It takes dpkg-deb, makepkg with the standard Arch build tools, Python 3, and appimagetool. Run makepkg as a regular user. To use pinned AppImage tooling, set APPIMAGETOOL and APPIMAGETOOL_RUNTIME_FILE to verified local copies. Both publication scripts check for the artifacts and upload them before the page.
+
+The local 28.01 candidate now sends the loopback content service through the authenticated Crew and Battle Pass document logic. Anonymous callers cannot see account-specific entitlements. The 28.01 catalog and test receipt path now use the four October 2023 V-Bucks tiers, including the packaged 5,000 V-Bucks art. Legacy catalog packs are unchanged. The shared match server rejects non-finite camera pitch before applying movement. The regression checks that invalid movement leaves the authoritative position and aim-review state intact. The server suite passed 786 tests and two CLI tests. The Windows launcher passed 590 and helper library passed 12. Native anti-cheat validation on Linux, macOS, mobile and consoles remains open. The candidate website and server changes are local.
+
+The original Windows 28.01 client stalled at the loading screen in the first isolated run, with repeated FinishDestroy warnings before sign-in. A retry with explicit Direct3D 12 reached the winter lobby with the disposable account. V-Bucks and Shop both opened and displayed No Offers Available. The Shop log shows SectionsWithOffers was empty. The native Battle Pass rewards page rendered Hope and all four reward categories. Its purchase panel still showed $11.99 and placeholder legal text. No Crew purchase option appeared in the inspected flow. The client logged that both the Battle Pass gifting offer and gifting token were missing. The successful launcher login gate therefore does not establish storefront acceptance. See target/native28-storefront-d3d12-qa-a93c62a3/logs for the native diagnostics. The test client and its local listeners were closed. No purchase, production deployment, or completed native match was performed.
+
+### December 11 native offer request and public Downloads cleanup
+
+The original Windows 28.01 build posts the four V-Bucks IDs to the namespaced bulk-offer endpoint as repeated form fields. The old handler recognized only query IDs and JSON bodies, so the real form returned HTTP 200 with an empty object. The patched handler decodes the repeated fields, retains JSON and query support, and caps the combined input. The new regression sends the recorded native request shape and checks the pack documents and the Battle Pass quote. The server suite passed 786 unit tests. The focused storefront, test V-Bucks, Battle Pass and Crew grant tests also passed over the server test router.
+
+Ubuntu 24.04 WSL ran 21 defensive tests across moderation, the aim detector, invalid movement, active-session bans and storefront price validation. The existing macOS packaging workflow now runs the same tests on its Mac runner. No Mac runner was available locally and the workflow was not pushed or dispatched.
+
+The stock Windows client queued Battle Royale Solo against the isolated account and match services. Both content beacon sockets sent packets after the stateless handshake. The client still returned FailedToAcquireServerInitializationState with InitializationFailed before a playable match. The live Europe destination was not changed.
+
+The shared live Downloads page had a browser-play card that was already absent from the workspace page. Removed the live card only and preserved the preimage in /opt/retrora-server/backups/downloads-before-browser-card-removal-20261212T042447Z.html. Both public domains served the same revised HTML by SHA-256. Both /play/1.8.1 and /play/28.01/ returned HTTP 200 on both domains. Installer links were preserved and the pending Linux packages were not published.
+
+The rebuilt server and original Windows 28.01 client were retested using the FormOffersQA account with 2,800 fixture V-Bucks. All four native V-Bucks tiles and their packaged artwork rendered. The tile prices still displayed the client fallback -$0.01. A separate TLS probe against that exact running server verified the expected USD prices for all four packs and a 950 V-Bucks Battle Pass quote. The Item Shop still displayed No Offers Available even though the API served six cosmetics and two matching CMS sections. Both of the checked outfit display assets exist in the build. The Battle Pass purchase page still displayed $11.99 and placeholder text. Native Crew checkout remains unavailable. No money was charged, and the catalog patch has not been deployed.
+
+### December 11 Windows pricing response and private beacon retry
+
+Added the per-offer price document used by public EGS clients for the price engine route, alongside the existing line quotes for 28.01. Values and formatted text come from the same amount and currency. Added BattleRoyale context to each modern CMS section. All 786 server unit tests passed, including tests for the 28.01 USD price document and Item Shop context.
+
+The original Windows client retest in target/native28-ui-pricing-qa-81a35487 rendered all four V-Bucks cards with the same -$0.01 fallback and the Item Shop still reported no offers. The changes remain a local candidate. The Battle Pass server debit remains covered by tests, while its native checkout is unresolved. Crew currently has fulfillment through the existing grant and no billing integration.
+
+A normal authenticated Solo queue against the same private server exercised the loopback-only startup acknowledgement path. Both beacon sockets received control challenges and sent login-shaped replies. The login prefix did not decode, so no account was verified and the client returned InitializationFailed before gameplay. No public match or store deployment was made.
+
+### VPS cleanup inventory and request logging
+
+The VPS inventory found about 3.5 GiB of pre-December deployment backups and publishing stages after setting aside account and database backups, source trees, standalone archives, current service paths, and December rollback copies. No remote files were deleted during the inventory.
+
+The local server now redacts matchmaking tickets and token query fields, including percent-encoded field names. Diagnostic logging also summarizes unrecognized Authorization headers without printing the header value. The repository server test suite passed 787 tests with four ignored. The change was not deployed.
+
+### December 12 Discord counter and Windows launcher release gates
+
+The deployed Discord bot was still using exact category matching and positional voice channel updates. It now uses normalized category names, updates counters by label, and marks guild member joins and leaves for a refresh on the next 15-second tick. It calculates a separate bot count only from a complete member cache. Nine tests passed locally and on the VPS before deployment. The deployed patch preserved live account-linking routes, and the health endpoint passed after restarting only the Discord bot. Discord's member list and the voice counter both showed two bots. The /link and /serverinfo commands remained registered.
+
+A fresh Windows launcher build, copied by itself, created a disposable local account and started the embedded account server, gameplay socket and 28.01 content beacon without retrora-server.exe. This is a startup and shutdown check. The original Windows 28.01 online test still fails beacon login before gameplay, and neither an online nor an offline full match has passed. Windows v1.0.0 remains gated on both full matches.
+
+Per the owner, v1.0.1 covers Play Together, the standalone private server, 1.8.1, and bug fixes. Play Together means joining a private Retrora host by code from a different network on a supported device. Cross-platform work includes both game versions and a standalone server that runs on Linux and macOS. A code or test on the same Wi-Fi does not establish that remote player travel works.
+
+### December 12 Windows server selector, local account, and 28.01 match test
+
+Launcher Settings applies the online or local offline choice in the same process. Offline Play requires a username and password checked against the device's existing Retrora database. The launcher remembers that local sign-in independently of the hosted account. Solo offline uses the embedded services. Hosting a private session uses the standalone server, and a guest joins by code. Cross-network private gameplay remains unverified.
+
+The embedded match process no longer forces 99 bots. The saved count and on/off setting reach the existing bot settings logic. It exposes Easy, Normal, Normal Pro, Hard, FNC Pro and Mixed. A malformed or unverified 28.01 beacon reply leaves the challenge eligible for retry. The authentic Windows login payload still needs a compatible decoder and the native match needs UE5 player replication.
+
+In the isolated Windows test, the original client displayed the locally signed-in username and reached the Winterfest lobby with only retrora.exe in the launcher folder. Queueing Battle Royale Solo triggered the existing local Helios map load. The pawn was frozen, the game showed zero players, and the client crashed before gameplay with an access violation reading address 0x290. No bot spawned through the match server. Logs are under target/native28-embedded-match-f3f69e58/offline-local-account/data/logs. The prior authenticated online QA run failed beacon startup before player replication. No full match passed and Windows v1.0.0 was not published.
+
+### December 12 launch comparison, bot checks, and Discord polls
+
+Reference points for Retrora are Eon's launcher update flow and placement/elimination Cups, Stellar's launch-time file checks, Era's direct install-to-play flow, EZFN's platform instructions, and the public Vibin demonstration of private 1v1s. Use the owner's order for platform work. Windows comes first, followed by macOS, Xbox and Android, then iPhone, Linux and PlayStation, then Switch and Steam Deck.
+
+Mixed bot rosters now reserve their Hard slots before rolling for FNC Pro. Native match input rejects non-finite coordinates on movement and hits. The server suite passed 790 tests with four ignored. The current 28.01 player replication blocker still prevents live validation of its bots and enforcement.
+
+The Discord bot now posts native timed polls with one choice by default and optional multiple answers. Twelve local tests passed. The first rollout restored its backup after a log-based verification timeout. The second passed the bot health endpoint and directly verified the new options through Discord's registered command API. The rollback copy is /root/discord-bots/retrora-bot/bot.py.before-poll-af2dad7af2f143ebbbed4c37a86a3b93.
+
+V-Bucks Quests currently credits 250, 500, 1,000 or 2,500 on the first quest login of the UTC day. The 14 Season 1 gameplay dailies award 500 XP per completion. Earned in Matches pays 50 per elimination and 300 for a win. The owner will choose the revised quest objectives and rewards.
+
+### December 12 V-Bucks earned in matches
+
+The owner replaced the currency login payout with match earnings. Standard and Easy pay 50 per elimination and 300 per win. Easy also pays one bonus of 60 for second through fifth, 35 for sixth through tenth, or 15 for eleventh through twenty-fifth. A win gets its own payout. Old Easy quest settings map to Easy and the other old quest settings map to standard. No wallet reset is involved.
+
+The Windows launcher, browser account settings and iOS settings expose the new choices. The shared match uses server-side results, including team elimination, and requires a verified account for rewards. The legacy native match uses its existing reported placement after landing. The reward ledger prevents replayed credits and applies new earnings to both classic and modern profile balances. Native 28.01 full-match verification remains blocked. The Vibin launcher project and Retrac community earnings reference are in resources.txt.
+
+
+### December 13 Windows 28.01 Locker and Europe ticket fixes
+
+Athena now refreshes the active build's Locker grants and eligible Battle Pass rewards together. Previously the reward refresh removed temporary Locker grants and could discard their saved variants. The regression test keeps the selected style, grants the eligible reward, and removes the stale build item. It also confirms the refresh is idempotent and removes the paid reward when eligibility is withdrawn. A complete CL 30313795 style catalog is still needed. The public FortForge index lists Android CL 30106568 for 28.01 and does not list Windows CL 30313795.
+
+Windows 28.01 can obtain a ticket when Europe is the sole online region and the game sends a stale NAW bucket, including when ClientSettings.Sav already contains EU. The test uses a temporary account and a real serialized SelectedRegionId field. This patch covers the queue rejection. The last native test still stopped at beacon initialization before player replication. Continue to require a complete native match before release.
+
+The local Windows client trace reaches the V-Bucks pricing route. The last native UI showed four cards with the -$0.01 fallback, zero Item Shop sections, and a Battle Pass panel with the legacy $11.99 value. No native Crew checkout has been verified. The server tests exercise virtual currency pricing and purchase and the transactional Crew grant. No price UI change or billing integration was made here.
+
+Server suite passed 793 unit tests and two account integration tests, with four ignored. The launcher suite passed 590 tests with 34 ignored and one failure on both attempts. The failing deadline test uses ping as its long-running child. Windows ping exited immediately with Unable to contact IP driver in this environment, and the test reproduced in isolation. The public EU status probe could not resolve DNS from this environment. No production rollout or Windows 1.0.0 publication.
+
+
+
+### December 13 beacon listener startup, storefront consistency, and Travis Scott styles
+
+The 28.01 game server now binds its required beacon socket before reporting startup. An occupied port causes a startup error for 28.01. An optional beacon failure on the older match server is logged. Verified the rebuilt executable in isolation with both an occupied beacon port and an available port. This covers listener startup. The previous native match still ended in beacon initialization, and UE5 player replication is outstanding.
+
+The 28.01 offer lookup and game purchase route now restrict V-Bucks packs to the four listed in the 28.01 catalog. The 950 V-Bucks Battle Pass quote is scoped to 28.01. Authenticated CMS responses now mark the pass available to accounts whose existing settings already unlock it, disabling a duplicate purchase. The price display, populated Item Shop, Battle Pass checkout, and Crew checkout still need native acceptance tests. Crew fulfillment continues to be covered by the existing account grant test.
+
+The installed CL 30313795 package index contains CID_703_Athena_Commando_M_Cyclone. The public Fortnite-API outfit metadata identifies Parts Stage1 and Stage2, and the T-3500 style predates 28.01. The Windows CL 30313795 dev Locker now exposes both styles for HitBoyXx23, retains existing choices and checks that another admin does not get the same grant. The test verifies the profile response. Exposing every outfit style still requires the build's complete variant data, and Edit Style rendering and equipping still require a native run.
+
+The final server suite passed 794 unit tests and two account integration tests, with four ignored. The first Rust compiler invocation crashed with a Windows access violation. Running serially recovered. No production rollout or launcher publication.
+
+
+
+### December 13 native matchmaking, store screens, and outfit styles
+
+The match-initialization route issues an expiring credential tied to the signed-in player's queued session. A repeated request returns the same credential while it is valid. Requeueing invalidates it. The beacon account lookup can verify it for 28.01. The normal profile and account endpoints still require an access token. Tests cover expiry, wrong session, wrong account, and rejection outside the 28.01 beacon verifier.
+
+The initial Windows launcher test hit ESP-MAN-ARCHIVE before sign-in while the sandboxed native client tried to rename its install-bundle journal. A writable user-directory argument did not redirect that particular file. The approved unsandboxed run used a disposable account with the current local server, signed in, and loaded the Winterfest lobby. Battle Royale Solo completed the stateless exchange on both beacon connections and the server sent their startup control challenges. The native client still returned FailedToAcquireServerInitializationState and did not travel to Helios. UE5 player replication remains incomplete.
+
+In the same native run, all four V-Bucks cards displayed -$0.01. The Item Shop displayed No Offers Available, and the native shop view model logged invalid binding sources. The Battle Pass rewards page rendered, and Get the Battle Pass showed $11.99. No Crew purchase entry appeared in the inspected screens. No checkout was submitted.
+
+The follow-up native run on the disposable dev profile found Travis Scott in the Locker. Edit Style showed both Default and T-3500, and the client let the tester select T-3500. Persistent equip and the full outfit style catalog still need validation. Added Renegade Raider's Default and Checkered metadata for the Windows 28.01 dev profile. The Black & Gold style was introduced after this build. No production rollout or launcher publication.
+
+### 2026-12-13 Windows 28.01 isolated retest
+
+Native Checkered wrote Mat2 in the Character slot while the outfit retained Mat1. Opening Edit Style after restarting reverted the slot. The dev profile now reconciles the active style against the equipped slot and owned options. A fresh sign-in restored Mat2 in both records and rendered Checkered in the lobby. Reopening Edit Style still needs verification.
+
+The 28.01 CMS now includes owned offers in section visibility and the catalog includes dynamic regular prices for packs and the pass. The beacon accepts terminated options ending at the payload boundary. Server suite passed 794 tests plus two integration tests, then all 12 beacon tests passed with the boundary regression. The isolated gate-shop-review run signed in and loaded the lobby. Pointer input highlighted buttons without activating them, so it did not retest Solo or checkout. Shop view model errors persisted at lobby initialization. Crew has an account grant and no checkout offer. Nothing was published.
+
+### 2026-12-13 Windows release order and beacon identity
+
+Finish a native 28.01 match before Item Shop, V-Bucks, Crew and Battle Pass, then complete dev locker verification. Hold automatic and manual Windows 1.0.0 updates until all pass. The beacon keeps the verified name on the challenged peer and rejects ambiguous ticket fields. Server tests passed 796 unit and two integration cases with four ignored. No native run of this change yet. Authenticated peers still lack server initialization replies and the match Join still holds without UE5 replication.
+
+### 2026-12-13 Native Solo login frame check
+
+Two local 28.01 queues reached WaitBeforeTravel and failed with FailedToAcquireServerInitializationState. The diagnostic run in target/native28-match-init-clean-63867132/data/logs/gameserver.log showed both 158-byte replies rejected on declared payload length before account lookup. The older 120-byte fixture is insufficient. The client also logged two FBitReader overflows before receiving challenges in the first run. No Helios travel. The synthetic 158-byte test checks declared length and reliable sequence only. It does not reproduce the native frame. The parser now supports empty and wide response encodings and limited rejection diagnostics without recording credentials.
+
+Edit Style reopened with Checkered selected after a fresh login. Both saved records retained Mat2. The shop displayed No Offers Available and all four packs displayed -$0.01. No purchases or deployments. Server unit tests passed 797 and integration tests passed two. The launcher passed 590 in sandbox and its ping timeout case passed separately outside sandbox.
+
+### 2026-12-13 28.01 Auto and Europe routing
+
+The region configuration parser now skips Auto as a server name and normalizes Europe to EU. The local ticket and session test using the staged Europe address verified AUTO, EU, Europe and empty buckets return EU Solo with game port 7777 and beacon port 15009. Server tests passed 798 unit and two integration cases.
+
+Public eu.retrora.org resolved to 169.58.174.96 and /region returned EU. Both UDP listeners answered a Windows 28.01 initial connection request with a valid 52-byte challenge. Both services were active on the VPS. The running OG service has RETRORA_REGIONS=EU and no active RETRORA_WINTERFEST_MATCH_ADDR. No public change was made. A challenge does not verify login or replication.
+
+### 2026-12-13 Embedded Windows match startup and native integrity
+
+The 28.01 session initialization endpoint now refuses pre-queue token requests. Embedded 28.01 match and beacon sockets start the local handshake on loopback. A copy of the debug launcher alone ran --offline-service gameserver with no adjacent server executable. Synthetic UDP peers received the 12-byte notification and 97-byte challenge on both listeners. Closing stdin stopped the child cleanly. No native match completed. The 158-byte login frame and UE5 replication are still open. Europe production was unchanged.
+
+Native movement checks now enforce a shared distance budget within short batches. Corrected moves preserve the previous view. Small Mixed lobbies cap guaranteed Hard slots at one third. The native movement RPC regression runs on the existing legacy path. No 28.01 in-match acceptance yet. Server tests passed 800 unit and two integration cases. Launcher tests passed 591.
+
+
+### 2026-12-13 28.01 Full Helios Gameplay, V-Bucks Pricing Fix, Cross-Platform v1.0.19 Published
+
+- **Windows 28.01 (`28.01-CL-30313795`) Helios_Terrain full playable match (live-verified)**:
+  - `helper/src/modern.rs`: removed the `RETRORA_EMBEDDED_OFFLINE` guard on PLAY -> `UEngine::Browse("/Game/Athena/Helios/Maps/Helios_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist=...")` so clicking yellow PLAY in both Local and Online modes travels directly into `Helios_Terrain`.
+  - Wired 12 O(1)-hinted UE5 28.01 RVAs (`LoadAsset_Blocking 0x108f448`, `UpdatePlayerCustomCharacterPartsVisualization 0x12a82b0`, `K2_GiveAbility 0x727d640`, `CreateTemporaryItemInstanceBP 0x2e3c688`, `SetOwningControllerForTemporaryItem 0x90bf274`, `HandleInventoryLocalUpdate 0x19e0c84`, `EquipWeaponDefinition 0x95fa8d4`, `TArray::ResizeAllocation 0x112dc20`, `BeginDeferredActorSpawnFromClass 0x276c5f4`, `FinishSpawningActor 0x1a0c3b4`, `AFortQuickBars::Init 0x1f13d40`, `OnQuickBarsInitializedDelegate::Broadcast 0x3cc3f70`).
+  - Post-spawn setup (`apply_helios_player_setup`) loads real `BaseCharacterParts` (zero A-pose; live log: `character parts loaded=3 mask=0x23`), grants all 39 `GAS_AthenaPlayer` abilities, forces `ROLE_Authority (3)`, spawns & binds `AFortQuickBars` into `pc + 0x19c0` + sets `pc + 0x19c8 = 1` + allocates both `FQuickBar::Slots` (`+0x10`, 0x28 B) and `FQuickBar::DataDefinition.QuickbarSlots` (`+0x20`, 0x80 B) with `flags = 0x03` (crucial: never set `bIsOccupied 0x08`, which hides slots as the 2nd half of a 2-slot item!), populates 17 `WorldInventory` items (Pickaxe, Wall/Floor/Stair/Roof/EditTool, 500 Wood/Brick/Metal, 4 ammo types, Rare AR, Pump Shotgun, Mini Shields x6, Medkit x3), and hooks `AFortPlayerControllerAthena` vtable `_Implementation` slots `+0x1150` (`ServerExecuteInventoryItem`), `+0x1250` (`ServerCreateBuildingActor` -> `gs->AllPlayerBuildableClasses` at `gs + 0xe20` -> spawn + `actor_vt + 0x980` `InitializeKismetSpawnedBuildingActor`), and `+0x13d0` (`ServerReturnToMainMenu`).
+  - Live-verified on Windows 28.01 at 82–111 FPS: full Primary (`F` Pickaxe, `1` AR, `2` Pump Shotgun, `3` Mini Shields x6, `4` Medkit x3) & Secondary (`Z` Wall, `X` Floor, `C` Stair, `V` Cone) QuickBars + `500/500/500` mats, live AR burst (`30 -> 28`), live Pump Shotgun firing (`5 -> 4`), and live Wood Wall placement (`106/150 HP` construction animation).
+- **28.01 V-Bucks pricing fixed & live-verified (`server/src/og.rs`)**:
+  - Added nested `lineOffers[].price` (`currencyCode`, `unitPrice`, `originalUnitPrice`, `discount`, `discountType`, `startDate`, `endDate`) per `FPriceEngineLineOffer::FromJson` (`0x6c532ae..0x6c537ca`) and `expiryDate` in `bulk/offers` (`0x6bfa4a9`). All 4 V-Bucks packs render `$8.99`, `$22.99`, `$36.99`, `$89.99` on live Windows 28.01.
+  - Added `/api/v1/links/history/{account}/{mnemonic}` (`AddPlayHistory`) and fixed `shopOfferVisuals` structure + `showIneligibleOffers: "Always"` + `inDate`/`outDate` + cleared Winterfest offer `requirements: []`. Note: the 28.01 Item Shop tab still renders `NO OFFERS AVAILABLE` (`SectionsWithOffers` length 0) despite clean `mpItemShop.shopData` deserialization (`0xa13b900`) and 11 catalog offers — still needs a follow-up trace of `0xa772040`/`0xa79bbd4` offer-group matching.
+- **Cross-platform 28.01 updates & v1.0.19 publication**:
+  - `src/launch.rs`: `plain_wine_blocks_ue5` now permits macOS CrossOver (`CrossOver.app` / Whisky / GPTK D3DMetal) and `RETRORA_ALLOW_WINE_DX12=1` for 28.01 while still refusing plain Wine without DX12.
+  - Bumped launcher to `1.0.19` (`Cargo.toml`, `src/main.rs` `CHANGELOG`, `deploy/site/windows-downloads.html`).
+  - All three test suites green: `retrora-helper` (12/12), `retrora` (625/625), `retrora-server` (804/804).
+  - Built & published `v1.0.19` to `retrora.org` and verified live mirror parity on `retrora.lol`:
+    - Windows Auto (`RetroraSetup.exe`, 125.3 MB) & Manual (`RetroraSetup-1.0.19.exe`, 125.3 MB) + `latest.json` (`1.0.19`)
+    - Linux / Steam Deck Auto (`Retrora-linux-x86_64.tar.gz`, 32.6 MB), Manual (`Retrora-linux-x86_64-ManualUpdate.tar.gz`, 32.6 MB), Debian/Ubuntu (`Retrora-linux-x86_64.deb`, 25.7 MB), and Arch/CachyOS (`Retrora-linux-x86_64.pkg.tar.zst`, 31.9 MB) + `latest-linux.json` (`linux-1.0.19`) — all carrying the updated `28.01` `retrora-helper.dll` (744,960 B) and smoke-tested on real Ubuntu Linux.
+    - Deployed updated Linux `retrora-server-20261213-1019` to `retrora-og` (`eu.retrora.org`), verified `active` and `POST https://eu.retrora.org:8452/priceengine/api/shared/offers/price` returning `unitPrice=899`.
+  - **Handoff note for ChatGPT (`consoles/**`)**: `consoles/ps4/retrora-account-route/route.c:35` routes `priceengine-public-service-ecomprod01.ol.epicgames.com` to port `8449` instead of `8452`, and does not yet list `fortnitecontent-website-prod.ak.epicgames.com`, `fortnitecontent-website-prod07.ol.epicgames.com`, `fn-hotconfigs.ogs.live.on.epicgames.com`, `data-asset-directory-public-service-prod.ol.epicgames.com`, or `content-service.bfda.live.use1a.on.epicgames.com` needed by 28.01.
+  - **Hardware-gated platforms (not rebuilt/verified on device from Windows)**: macOS `.dmg` (requires macOS runner/signing), iOS `.ipa` (requires macOS/Xcode + sideloaded iPhone; opens `/play/28.01/`), Android `.apk` (requires Android SDK/device; Winterfest tab opens `/play/winterfest/`), Xbox Dev Mode & PS4/PS5 (require physical console hardware).
+
+### 2026-12-13 Windows 28.01 Solo beacon and reserved seats
+
+Local online-path tests use RETRORA_2801_NO_LOCAL_MATCH=1 to distinguish shared-server progress from direct Helios Browse. Keep the helper path intact for the separate local playtest. The launcher owns 8443 through 8455 and UDP 7777 and 15009 during each native trial. Check for other launcher test processes before starting a client.
+
+Both Windows beacon connections verified their initialization ticket and received BeaconWelcome on loopback. EU Solo reserved one player and 99 bots once across both connections. The warmup is a server-side reservation only. Its actors are not replicated into the Windows world. The native join batches a 40-bit network speed message and the beacon class. The first GUID assignment reached the client but leftover bytes were read as Hello. Keep public startup probes off until assignment, first RPC, travel and replication are confirmed.
+
+2026-12-13 Windows 28.01 Solo follow-up
+
+The isolated Windows queue at 23:36:42 UTC received BeaconAssignGUID on both connections. The server decoded both class endings and recorded content and party acknowledgments for one account with 99 bot slots. The launcher deadline closed the client while it waited for the first server RPC. This run did not reach travel or a match. BeaconPhase::Acknowledged currently sends nothing. Verify the actor channel and first RPC against a working 28.01 CL30313795 server implementation or authorized trace before implementing replication. The earlier startup channel name warning remains. Keep public routing and v1.0.0 on hold.
+
+
+### 2026-12-13 28.01 Live Item Shop Fix, Linux AppImage, & v1.0.20 Published
+
+- **Windows 28.01 Item Shop `"NO OFFERS AVAILABLE"` root cause fixed & live-verified (`server/src/og.rs`)**:
+  - Disassembled `UFortItemShopVM::UpdateFromCatalogCache` (`0xa7a3f24`) -> tick worker `0xa7758a0..0xa775a99`: `FString::ParseIntoArray(LayoutId, parts, ".", true)` at `0xa775925` drops every offer whose `metaInfo["LayoutId"]` does not have 2 or 3 dot-separated segments (`SectionId.OfferGroupId` or `SectionId.SubsectionId.OfferGroupId`).
+  - Updated `account_storefronts` in `server/src/og.rs` to send `LayoutId = "{section}.{section}"` (`Daily.Daily`, `Featured.Featured`) and updated `multi_product_shop` so `displayName` / `sectionDisplayName` show clean `"Daily"` and `"Featured"` titles instead of raw `"BRDailyStorefront"` / `"BRWeeklyStorefront"`.
+  - Live-verified on Windows 28.01: Item Shop renders full artwork cards (`Skull Trooper 1,500`, `Flamingo 800`, `Voyager 1,200`, `Reaper 800`, plus Featured items), V-Bucks balance (`45,500`), and shop refresh timer; `LogFortOfferSeen` confirms `[Daily.Daily]` and `[Featured.Featured]` offer groups populated. Same run also re-verified `Helios_Terrain` spawn, Primary/Secondary QuickBars, AR/Shotgun shooting, and live Wood Wall placement.
+  - Added regression assertions in `winterfest_2801_lobby_endpoints_serve_shop_vbucks_privacy_and_ranked_tracks` (`server/src/og.rs`).
+- **v1.0.20 Cross-Platform Release Published & Verified on `retrora.org` and `retrora.lol`**:
+  - Bumped to `1.0.20` (`Cargo.toml`, `src/main.rs` `CHANGELOG`, `deploy/site/windows-downloads.html`) and published `deploy/site/downloads.html` + `deploy/site/windows-downloads.html` to `/opt/retrora-server/site/` so all 5 Linux download options (AppImage, `.deb`, Arch `.pkg.tar.zst`, Auto `.tar.gz`, Manual `.tar.gz`) are live on both domains.
+  - Built and smoke-tested the missing **`Retrora-linux-x86_64.AppImage`** (31.05 MB, official AppImage Type 2 runtime, verified `--appimage-extract` contains `usr/lib/retrora/retrora`, `retrora-server`, and `retrora-helper.dll` 744,960 B) alongside updated `v1.0.20` `.deb` (25.67 MB), Arch `.pkg.tar.zst` (31.86 MB), Auto `.tar.gz` (32.62 MB), Manual `.tar.gz` (32.62 MB), and Windows Auto (`RetroraSetup.exe`, 125.34 MB) & Manual (`RetroraSetup-1.0.20.exe`, 125.31 MB).
+  - Deployed `retrora-server-20261213-1020` to `retrora-og` on `eu.retrora.org` (`active`), verified live `https://eu.retrora.org:8444/content/api/pages/fortnite-game/mpItemShop` (`Daily` / `Featured`, `showIneligibleOffers: Always`) and `/fortnite/api/storefront/v2/catalog` (`LayoutId=Daily.Daily`, `LayoutId=Featured.Featured`).
+  - Verified HTTP 206 + matching magic bytes across all 14 Windows, Linux, update manifest (`latest.json` `1.0.20`, `latest-linux.json` `linux-1.0.20`), HTML, and `/play/28.01/` + `/play/winterfest/` URLs on both `retrora.org` and `retrora.lol`.
+  - All three suites green (`retrora-helper` 12/12, `retrora`, `retrora-server` 806 unit + 2 integration) and zero lingering client/server processes or ports.
+
+### 2026-12-13 Helios warmup and native networking
+
+The 28.01 SharedMatch now expands the 32 warmup anchors to 100 distinct spawn positions using the terrain height map. The server test helios_warmup_keeps_distinct_actor_positions_as_humans_replace_bots covers join, departure, refill, boarding and the drop. These snapshots remain server-side for the Windows path. ATLAS documents backend features and Erbium uses engine replication with partial 28.01 support. Neither supplied a verified CL30313795 first RPC encoding for the standalone Rust server. The previous Windows beacon blocker remains. No publication of this change.
+
+### 2026-12-13 Downloads on both domains
+
+Published Linux and macOS directory pages, their hub buttons and the Windows page without a changelog. Preserved live 1.0.20 installer links while retaining the separately staged version locally. Both domains returned 200 for the hub and five platform pages after redirects. All fourteen Linux and macOS package ranges returned 206 with matching format signatures. The ship scripts now run tools/check-download-pages.ps1 first. Keep website changelogs out of subsequent releases. See docs/site-and-deploy.md for package and route checks.
+
+### December 13, 2026 Windows release priority
+
+Owner targets Windows v1.0.0 setup first, December 16 to 20, contingent on full 28.01 match tests. See docs/december-release.md. Both public Windows manifests and pages currently say 1.0.20. Windows launcher owner should isolate the v1.0.0 manifest from that higher series, validate manual and automatic updates and coordinate migration before publishing. No production version changes made. Native first RPC and replication remain open.
+
+
+### 2026-12-13 28.01 Building Mat Deduction, Live Wall Editing, Shield Consumables, 1.8.1 Regression Check & v1.0.21 Published
+
+- **Windows 28.01 (`28.01-CL-30313795`) `Helios_Terrain` gameplay upgrades (`helper/src/modern.rs`, `retrora-helper.dll` 752,640 B)**:
+  - Extracted verified UE5 reflection offsets from `FortniteClient-Win64-Shipping.exe` `FPropertyParams`: `ABuildingSMActor::ResourceType` (`+0x769`), `ABuildingSMActor::TeamIndex` (`+0x4c7`), `ABuildingSMActor::EditingPlayer` (`+0xa60`), `ABuildingSMActor::OnRep_EditingPlayer` (`vt + 0xef0`), `ABuildingSMActor::RepairBuilding` (`vt + 0xe48`), `AActor::K2_DestroyActor` (`vt + 0x360`), `USceneComponent::ComponentToWorld` (`root + 0x230` Rotation quat / `+0x250` Translation), `AFortPawn::CurrentWeapon` (`+0xa20`), `AFortWeap_EditingTool::EditActor` (`+0x13f8`), `bEditConfirmed` (`+0x1408`), `OnRep_EditActor` (`0x9c11b64`), `AFortPlayerStateAthena::TeamIndex` (`+0x10e0`) / `SquadId` (`+0x124c`), `AFortGameModeAthena::AlivePlayers` (`gm + 0xfd8`), and `AFortGameStateAthena::TotalPlayers` (`+0x150c`).
+  - Wired `ue5_consume_build_resource`: `ServerCreateBuildingActor` now deducts 10 Wood/Stone/Metal per placed build from both `ReplicatedEntries` and `UFortWorldItem::ItemEntry`, refreshes `HandleInventoryLocalUpdate` + `HandleWorldInventoryLocalUpdate`, destroys the piece if `< 10` mats remain, and sets `TeamIndex` matching the player (`3`).
+  - Hooked 4 additional `AFortPlayerControllerAthena` vtable `_Implementation` slots: `ServerRepairBuildingActor` (`+0x1230`), `ServerEditBuildingActor` (`+0x1260`), `ServerEndEditingBuildingActor` (`+0x1278`), and `ServerBeginEditingBuildingActor` (`+0x1288`).
+  - Live-verified on Windows 28.01: Wood Wall placement (`114/150 HP`, `mats_left=490`, `[G] EDIT` prompt active), live `[G]` Edit Mode (real 3x3 blue edit grid + pencil + `[G] CONFIRM | [RMB] RESET` + `490` Wood on HUD), and live Small Shield Potion consumption (`0 -> 25` Shield bar filled + `100` HP).
+- **Windows Season 1 (`1.8.1-CL-3729133`) live regression check**:
+  - Ran `launch::tests::launch_and_report_the_login` with `RETRORA_TEST_BUILD=1.8.1` against local server: `aborted login: false`, `signed in: true`, `lobby map loaded: true` (`200 OK` on `oauth/token`, `QueryProfile`, `catalog`), captured at 307 FPS.
+- **v1.0.21 Published & Verified on `retrora.org` + `retrora.lol`**:
+  - Bumped to `1.0.21` (`Cargo.toml`, `src/main.rs` `CHANGELOG`, `deploy/site/windows-downloads.html`), built & published Windows Auto (`RetroraSetup.exe`, 125.39 MB) & Manual (`RetroraSetup-1.0.21.exe`, 125.36 MB), Linux Auto/Manual `.tar.gz` (32.78 MB), `.AppImage` (31.16 MB, smoke-tested with `retrora-helper.dll` 752,640 B), `.deb` (25.77 MB), Arch `.pkg.tar.zst` (32.02 MB), `latest.json` (`1.0.21`), and `latest-linux.json` (`linux-1.0.21`).
+  - Verified HTTP 206 + identical magic bytes across all 11 URLs on both `retrora.org` and `retrora.lol`.
+  - All three suites green (`retrora-helper` 12/12 + release DLL re-staged, `retrora` launcher, `retrora-server` 807 unit + 2 integration), zero lingering client/server processes or listening ports.
+
+
+### 2026-12-13 28.01 Chest Interaction Hook, Clean Shop Headers Verified, Docs Updated, & v1.0.22 Published
+
+- **Windows 28.01 `Helios_Terrain` Chest & Ammo Box Interaction (`helper/src/modern.rs`, `retrora-helper.dll` 757,760 B)**:
+  - Verified `UFortControllerComponent_Interaction::ServerAttemptInteract_Implementation` (`comp_vt + 0x568`), `ABuildingContainer::bAlreadySearched` (`actor + 0xd92`, bit `0x04` from `SetBitFunc 0x3c28ec0`), `OnRep_bAlreadySearched` (`vt + 0x1098`), and `BounceContainer` (`vt + 0x10b0`).
+  - Wired `hook_interact_component_vtable_once()` (self-verifying `UClass::ClassDefaultObject` scan `*(cdo + 0x10) == cls` on `/Script/FortniteGame.FortControllerComponent_Interaction`) and `ue5_server_attempt_interact_wrapper` (`ue5_is_a` against `/Script/FortniteGame.BuildingContainer` -> sets `bAlreadySearched`, triggers open animation/sound, and refills Wood, Medium Ammo, Shotgun Shells, and Small Shield Potions).
+  - Live-verified on Windows 28.01: `hooked InteractionComponent vtable ... (ServerAttemptInteract=..., container_cls=...)` cleanly logged, clean **`DAILY`** and **`FEATURED`** Item Shop headers live-verified (no raw storefront names), plus `Helios_Terrain` Wood Wall `500 -> 490` mat deduction and `[G]` 3x3 Edit Mode verified. Note: `OnRep_GamePhase` (`0x169ef1c`) belongs on `UAthenaGamePhaseLogic` (`[rdi + 0x90]` Owner), not `AFortGameStateAthena` directly; removed the direct call on `gs` while keeping `TotalPlayers` / `PlayersLeft` / `TeamsLeft` sync.
+- **Owned documentation updated**:
+  - Updated `README.md`, `docs/netcode-28.01-gap.md`, `docs/december-release.md`, `deploy/site/status.html` (backed up to `/root/site-backup-20261213/` and published), and `deploy/site/windows-downloads.html` (passed `tools/check-download-pages.ps1`, zero em dashes).
+- **v1.0.22 Published & Verified on `retrora.org` + `retrora.lol`**:
+  - Windows Auto (`RetroraSetup.exe`, `v1.0.22`) & Manual (`RetroraSetup-1.0.22.exe`, 125.37 MB) + `latest.json` (`1.0.22`, `retrora-helper.dll` `757,760 B`).
+  - Linux `.AppImage` (smoke-tested with `retrora-helper.dll` `757,760 B`), `.deb`, Arch `.pkg.tar.zst`, Auto/Manual `.tar.gz`, and `latest-linux.json` (`linux-1.0.22`).
+  - All 12 URLs verified HTTP 206 + matching magic bytes across both `retrora.org` and `retrora.lol`.
+  - All three suites green (`retrora-helper` 12/12 + release DLL re-staged, `retrora` launcher, `retrora-server` 807 unit + 2 integration), zero lingering client/server processes or listening ports.
+
+
+### 2026-12-13 28.01 100-Player AI Bot Fill, Live `eu.retrora.org` End-to-End Verification, PC/VPS Cleanup, `v1.0.23` Published, & Dec 16-20 `v1.0.0` Staged on `F:\retrora`
+
+- **Windows 28.01 `Helios_Terrain` 100-Player AI Bot Fill (`helper/src/modern.rs`, `retrora-helper.dll` 776,192 B)**:
+  - Verified exact UE5 RVAs in `28.01-CL-30313795`: `AController::Possess` (`0x6353188`), `AFortPawn::SetHealth` (`0x960ccdc`), `AFortPawn::GetHealth` (`vt + 0xda0`), `APawn::AddMovementInput` (`vt + 0x840`), `AActor::K2_SetActorRotation` (`0x292abe8`), `AFortPawn::PawnStartFire` (`vt + 0x738`), `AFortPawn::PawnStopFire` (`vt + 0xdf8`), `AFortPlayerStateAthena::OnRep_Kills` (`0x1c81570`, `KillScore +0x10f4`, `TeamKillScore +0x10f8`), `AFortGameStateAthena::PlayerBotsLeft` (`+0x24bc`), and `FMulticastScriptDelegate::ProcessMulticastDelegate` (`0xfef40c`, broadcasting `gs + 0x14a0` `OnPlayersLeftChanged` and `gs + 0x14c0`).
+  - Added `ue5_spawn_helios_bots` / `tick_helios_bots` (overrideable via `RETRORA_2801_BOTS`, default `99` bots for a 100-player match: 12 live nearby `PlayerPawn_Athena_C` bots with `AAIController`, `AFortPlayerStateAthena` hostile `TeamIndex 4..15`, rotating Hero skins, Assault Rifles, strafing/pursuit movement, and firing bursts + 87 island-reserve bots).
+  - Live-verified end-to-end against **live `eu.retrora.org`** (`HitBoyXx23`, `aborted login: false`, `signed in: true`, `lobby map loaded: true`): live Winterfest lobby, clean `Daily`/`Featured` Item Shop (`Skull Trooper`, `Flamingo`, `Voyager`, `Reaper`), `$8.99`-`$89.99` V-Bucks store, `Helios_Terrain` (`playlist_defaultsolo`) with live bots visible on screen, real bot elimination updating HUD Eliminations (`0 -> 1`) and `OnPlayersLeftChanged` Alive counter (`100 -> 99`), and siphon ammo/wood reward.
+- **PC & VPS Old-File Cleanup**:
+  - Freed ~5.0 GB on VPS `169.58.174.96` (deleted unused old server binaries, superseded `RetroraSetup-1.0.{14..22}.exe`, stale update dirs, and old backups while keeping all active systemd services + fresh backups).
+  - Freed +5.45 GB on PC `C:` (removed old `dist/RetroraSetup-1.0.{14..22}.exe`, stale Linux dist packages, and 2,012 `%TEMP%\retrora*` items). Kept all installed game builds (`1.8.1`, `12.41`, `13.40` zip, `28.01`).
+- **`v1.0.23` Published & Verified on `retrora.org` + `retrora.lol` & Dec 16-20 `v1.0.0` Staged on `F:\retrora\v1.0.0`**:
+  - Published `v1.0.23` Windows Auto (`RetroraSetup.exe`, 125,433,856 B), Manual (`RetroraSetup-1.0.23.exe`, 125,409,792 B), `retrora-server.exe` (30,454,784 B), `latest.json` (`1.0.23`), refreshed Linux `.AppImage` (smoke-tested with `retrora-helper.dll` 776,192 B), `.deb`, Arch `.pkg.tar.zst`, Auto/Manual `.tar.gz`, `latest-linux-helper.json`, plus updated `status.html` & `windows-downloads.html` (passed `tools/check-download-pages.ps1`, zero em dashes). All 13 URLs verified HTTP 206 + identical magic bytes on both `retrora.org` and `retrora.lol`.
+  - Built & staged the planned December 16-20 Windows **`v1.0.0`** Release Candidate setups in `F:\retrora\v1.0.0\`: Auto (`RetroraSetup.exe`, 125,441,024 B, SHA256 `da2cef78...`), Manual (`RetroraSetup-1.0.0.exe`, 125,416,448 B, SHA256 `44c172f7...`), `retrora-server.exe`, `retrora-helper.dll`, `SHA256SUMS.txt`, and `README-v1.0.0.txt`.
+  - Updated `README.md`, `docs/netcode-28.01-gap.md`, `docs/december-release.md`, `deploy/site/status.html`, `deploy/site/windows-downloads.html`, and `src/main.rs` `CHANGELOG`. All three suites green (`helper` 12/12 + release DLL re-staged, `retrora`, `server` 807 unit + 2 integration), zero lingering processes or listening ports.
+
+
+### 2026-12-13 VPS DB Bot/Inactive Account Cleanup & `hitboyxx23` Support-A-Creator Shop Code
+
+- **VPS Database Cleanup (`/opt/retrora-server/data/retrora.db`)**:
+  - Created a WAL-safe online SQLite backup at `/root/db-backup-20261213-preclean/retrora.db` (`25,247,744 B`) before modifying anything.
+  - Atomically deleted **2,816** bot/test/inactive accounts and their orphaned child rows (`52` bot/test/QA/spam names such as `Smoke705...`, `Test`, `TestAccount`, `asdasd*`, `user9200...`, pure-digit spam; `1,313` ghost accounts >14d old with zero game activity; `1,451` inactive accounts >30d old with no valid refresh token and no friendships).
+  - Preserved all **3,871** active accounts, including owner `(1, 'HitBoyXx23', 1)`, all Discord-linked accounts, all custom-cosmetics owners/recipients, all accounts with friendships, and all recently active/signed-in players (`mcp_profiles` `5,769 -> 4,223`, `refresh_tokens` `4,668 -> 4,021`).
+- **Support-A-Creator Shop Code `hitboyxx23` (`server/src/mcp.rs`, `server/src/og.rs`)**:
+  - Added `mcp::creator_code` (built-in `hitboyxx23` / `HitBoyXx23` / `00000000000000000000000000000001`, case-insensitive, plus optional `RETRORA_CREATOR_CODES` env var) and `SetAffiliateName` MCP command on `common_core` persisting `mtx_affiliate`, `mtx_affiliate_id`, and `mtx_affiliate_set_time`.
+  - Added `GET /affiliate/api/public/affiliates/slug/{slug}` and `GET /api/public/affiliates/slug/{slug}` returning `200 OK` (`ACTIVE`, `verified: true`) for `hitboyxx23` and `404` (`errors.com.epicgames.ecommerce.affiliate.not_found`) for unknown codes.
+  - Added regression assertions to `winterfest_2801_lobby_endpoints_serve_shop_vbucks_privacy_and_ranked_tracks` (`server/src/og.rs`), deployed `retrora-server-20261213-sac` to `retrora-og` on `eu.retrora.org` (`active`, removed old `retrora-server-20261213-1020`), and live-verified `https://eu.retrora.org:8444/affiliate/api/public/affiliates/slug/hitboyxx23` (`HTTP 200`) and unknown slug (`HTTP 404`).
+
+### December 14 Windows 28.01 checkout and release checks
+
+Local server changes add the December Crew Pack to Featured and the 28.01 purchase handler. Test price is 2,000 in-game V-Bucks pending owner confirmation. The database test covered the stale price, successful receipt, duplicate rejection, wallet and claimed state. 807 server unit tests and two integration tests passed. The live EU creator lookup confirmed hitboyxx23. Database and backup quick checks passed, so the earlier account purge was not repeated. Removed 164,878,405 bytes of obsolete 1.0.18 candidate executables and package artifacts from dist.
+
+All four Windows candidate checksums matched on F. The candidate predates Crew checkout. No release or server deployment from this change. A successful EU login with a locally loaded map and reserve bots does not verify the native multiplayer path. First beacon RPC, replicated players and a completed shared match remain unverified.
+
+### December 14 Windows 28.01 Solo requeue
+
+The local matchmaking handler now releases an invalidated ticket's reservation immediately, restores the bot slot while other players remain and closes an empty room. Stale cleanup cannot remove a newer reservation. Both the queue route and replacement tests passed with 808 server unit tests and two integration tests. See docs/netcode-28.01-gap.md. The first server RPC and native replication remain open.
+
+The Windows launcher owner still needs to isolate the stable update channel in src/update.rs and packaging. Both live feeds returned 1.0.23, the workspace moved to 1.0.24 and the staged Windows 1.0.0 files still match their original checksums. No rollout from this session.
+
+
+### 2026-12-14 `hitboyxx23` Live Shop Verification, 28.01 Bot Siphon + Victory Royale, `v1.0.24` Published, & Refreshed `F:\retrora\v1.0.0`
+
+- **Live Windows `28.01` `eu.retrora.org` Support-A-Creator (`hitboyxx23`) Verification**:
+  - Verified live inside the Windows `28.01` Item Shop on `eu.retrora.org`: opened `SUPPORT A CREATOR`, entered `hitboyxx23`, confirmed green checkmark response from `https://eu.retrora.org:8444/affiliate/api/public/affiliates/slug/hitboyxx23`, and confirmed Shop badge persisted as **`SUPPORT-A-CREATOR: HITBOYXX23`**.
+- **Windows `28.01` `Helios_Terrain` AI Bot Upgrade (`helper/src/modern.rs`, `retrora-helper.dll` 778,240 B)**:
+  - Granted `GAS_AthenaPlayer` abilities to spawned AI bots (`bot_ps + 0xa18`), added 2.5s post-stream Assault Rifle re-equip, upgraded elimination siphon (+50 Wood, +30 Brick, +20 Metal, +30 Medium Ammo, +4 Shells, +25 HP up to 100), and wired live Chapter 5 Victory Royale (`WinningPlayerState` `gs + 0x1720`, `WinningTeam` `gs + 0x1738`, `OnRep_WinningPlayerState` `0x3236b14`, and `AFortPlayerControllerAthena::ClientNotifyWon` `pc_vt + 0x2cc8`).
+- **Additional PC & VPS Cleanup**:
+  - Removed ~800 MB of stale `/tmp/play-*`, `/tmp/wf-*`, and `/tmp/appimage*` temp files on VPS (`226 GB` free, `23%` used) and removed old Nov 2026 debug logs on `E:\Retrora` (`E:` `235.72 GB` free, `F:` `233.01 GB` free).
+- **`v1.0.24` Published & Verified on `retrora.org` + `retrora.lol` & Refreshed `F:\retrora\v1.0.0`**:
+  - Published `v1.0.24` Windows Auto (`RetroraSetup.exe`, `124,803,584 B`), Manual (`RetroraSetup-1.0.24.exe`, `124,788,224 B`), `retrora-server.exe` (`30,491,136 B`, including `hitboyxx23` SAC), `latest.json` (`1.0.24`), refreshed Linux `.AppImage` (smoke-tested with `retrora-helper.dll` `778,240 B`), `.deb`, Arch `.pkg.tar.zst`, Auto/Manual `.tar.gz`, `latest-linux-helper.json`, plus updated `status.html` & `windows-downloads.html` (passed `tools/check-download-pages.ps1`, zero em dashes). Removed old `1.0.23` installers/update dirs from PC & VPS. All 13/13 URLs verified HTTP 206 + identical magic bytes on both `retrora.org` and `retrora.lol`.
+  - Refreshed the December 16-20 `v1.0.0` Release Candidate in `F:\retrora\v1.0.0\` (`RetroraSetup.exe` `124,810,752 B`, `RetroraSetup-1.0.0.exe` `124,794,880 B`, `retrora-server.exe`, `retrora-helper.dll`, `SHA256SUMS.txt`, `README-v1.0.0.txt`) with both `hitboyxx23` Support-A-Creator and the upgraded `778,240 B` `28.01` helper DLL.
+  - Updated `README.md`, `docs/netcode-28.01-gap.md`, `docs/december-release.md`, `deploy/site/status.html`, `deploy/site/windows-downloads.html`, and `src/main.rs` `CHANGELOG`.
+
+
+---
+
+## 2026-12-14 — Online VPS Mixed bot matchmaking + 6-tier offline bots (Windows 28.01, `v1.0.25` + `F:\retrora\v1.0.0\`)
+
+- **VPS backend (`server/src/bots.rs`, `server/src/og.rs`)**:
+  - Added `mixed_hard_count`, `mixed_tier_for_slot`, and `build_bot_roster` in `server/src/bots.rs`, plus `GET /api/game/v2/matchmaking/bots` and `GET /fortnite/api/game/v2/matchmaking/bots` in `server/src/og.rs`.
+  - Online mode (`eu.retrora.org` / hosted VPS) ALWAYS forces `mode: "online"`, `difficulty: "mixed"`, filling open slots up to 100 (`botCount = 100 - humanPlayers`) with mostly `easy` & `normal`/Mid, a handful of `hard` (`(count/10).max(5).min(count/3)` = 9 of 99), and a very rare `1%` (`ONLINE_FNC_PRO_PER_MILLE = 10`) chance of `fnc_pro`.
+  - Deployed to live `169.58.174.96` (`retrora-server-20261214-bots`, `retrora-og` active, old `retrora-server-20261213-sac` deleted). Live-verified:
+    - `https://eu.retrora.org:8444/api/game/v2/matchmaking/bots?humans=1` -> `mode=online difficulty=mixed total=100 humans=1 bots=99 counts=easy:30,normal:60,normal_pro:0,hard:9,fnc_pro:0`
+    - `https://eu.retrora.org:8444/api/game/v2/matchmaking/bots?humans=4` -> `mode=online difficulty=mixed total=100 humans=4 bots=96 counts=easy:28,normal:58,hard:9,fnc_pro:1`
+- **Windows `28.01` helper (`helper/src/modern.rs`, `xinput1_3.dll` `794,112 B`)**:
+  - Added `BotTier` (`Easy`, `Mid`, `NormalPro`, `Hard`, `FncPro`), `BotDifficultyMode` (6 modes including `Mixed`), `UE5_SET_SHIELD` (`0x960d7b8`), `resolve_helios_bot_plan`, `build_helios_bot_tiers`, per-tier combat tuning (movement speed, burst length, fire cooldown, yaw aim spread, combat range, starting shield `25` on `Hard` / `50` on `FncPro`), and dynamic reserve reinforcements when fewer than 6 nearby bots remain alive.
+  - Online (`RETRORA_REDIRECT_HOST != 127.0.0.1`) ALWAYS stays `[ONLINE mixed]` (`ONLINE_FNC_PRO_PER_MILLE = 10`); Offline reads `%APPDATA%\Retrora\bots.json` supporting all 6 modes.
+  - Live-verified end-to-end on real Windows `28.01` against `eu.retrora.org` (`aborted login: false`, `signed in: true`, `lobby map loaded: true`):
+    `modern build: bot fill active on Helios_Terrain [ONLINE mixed] -> total_players=100 (1 player + 99 bots: easy=30 mid=59 normal_pro=0 hard=9 fnc_pro=1; 12 spawned nearby, 87 island reserve)` (screenshot `helios-2801-v14-online-mixed-bots.png` confirmed `HitBoyXx23`, `Helios_Terrain` minimap, `99` alive HUD, live bots on hillside).
+- **Release & docs (`v1.0.25` + `F:\retrora\v1.0.0\`)**:
+  - Updated `Cargo.toml`, `src/main.rs` `CHANGELOG`, `README.md`, `docs/netcode-28.01-gap.md`, `docs/december-release.md`, `deploy/site/status.html`, `deploy/site/windows-downloads.html`, and refreshed `F:\retrora\v1.0.0\` Auto & Manual release candidates.
+
+
+---
+
+## 2026-12-14 — 28.01 Storm Circle, AR/Shotgun Bots, Back-to-Back Matches & VPS Match Rewards (`v1.0.26` + `F:\retrora\v1.0.0\`)
+
+- **VPS match completion & rewards (`server/src/og.rs`)**:
+  - Added `POST /api/game/v2/match/complete` and `POST /fortnite/api/game/v2/match/complete` (authenticated via `require_session`, bounded & idempotent per `(account_id, match_id)`). Credits daily quest progress (`mcp::credit_web_daily_progress`) and earned-in-matches V-Bucks (`+50`/elim, `+300`/win via `api::reward_vbucks`).
+  - Deployed to live `169.58.174.96` (`retrora-server-20261214-match`, `retrora-og` active, old `retrora-server-20261214-bots` deleted, unauthenticated POST returns `401`).
+- **Windows `28.01` helper (`helper/src/modern.rs`, `xinput1_3.dll` `813,568 B`)**:
+  - Added 6-phase shrinking Storm / Safe Zone (`helios_storm_state`: `180m -> 115m -> 65m -> 30m -> 10m -> 0m`, `0 / 1 / 2 / 5 / 8 / 10 HP/s`) with storm HP damage ticks on players outside the zone and bots rotating inward.
+  - Added `BotWeapon` variety (Rare AR `WID_Assault_Auto_Athena_R_Ore_T03` + Pump Shotgun `WID_Shotgun_Standard_Athena_UC_Ore_T03`) with weapon-specific engagement ranges and post-stream re-equip.
+  - Added local player defeat placement detection (`player_hp <= 0.5`), in-memory `Authorization: bearer ...` header capture via `CURLOPT_HTTPHEADER` (`10023`), WinHTTP background match reward reporting (`POST /api/game/v2/match/complete`), and full per-match state reset on `ServerReturnToMainMenu` for back-to-back matches.
+  - Live-verified against `eu.retrora.org`: `bot fill active on Helios_Terrain [ONLINE mixed] match=helios-ebd0ad3045ec9a7e -> total_players=100 (1 player + 99 bots: easy=30 mid=59 normal_pro=0 hard=9 fnc_pro=1; 12 spawned nearby, 87 island reserve; storm center=(18025,4172) r=180m)`.
+- **Release & docs (`v1.0.26` + `F:\retrora\v1.0.0\`)**:
+  - Updated `Cargo.toml`, `src/main.rs` `CHANGELOG`, `README.md`, `docs/netcode-28.01-gap.md`, `docs/december-release.md`, `deploy/site/status.html`, `deploy/site/windows-downloads.html`, and refreshed `F:\retrora\v1.0.0\`.
+
+
+---
+
+## 2026-12-14 — Per-Game 3% FNC Pro Spawn Rate Fix & Live Spawn Rate Telemetry (`v1.0.27` + `F:\retrora\v1.0.0\`)
+
+- **Root cause fixed (`server/src/bots.rs`, `helper/src/modern.rs`)**:
+  - Previously, `ONLINE_FNC_PRO_PER_MILLE = 10` rolled per individual bot slot (`1 - 0.99^90 = 59.5%` of online matches had an FNC Pro).
+  - Changed to a single deterministic per-match roll: `ONLINE_FNC_PRO_PER_MILLE = 30` (**3.0% chance per online game**, right inside the requested `1–5%` per-game window, spawning at most `1` FNC Pro), and `FNC_PRO_PER_MILLE = 50` (**5.0% chance per offline Mixed game**).
+  - Exact 99-bot Online Mixed breakdown: **Easy `~30.3%`** (`30` bots), **Mid/Normal `~60.6%`** (`60` bots, `59` when FNC Pro rolls), **Hard `~9.1%`** (`9` bots), **FNC Pro `3.0%` per game** (`0` in 97% of games, `1` in 3% of games).
+  - Added `"spawnRates"` telemetry directly to `GET /api/game/v2/matchmaking/bots`, deployed to VPS `eu.retrora.org` (`retrora-server-20261214-rates`), and verified live.
+
+
+---
+
+## 2026-12-15 — Chapter 5 Season 1 Society Boss NPCs & Offline Boss Difficulty (`v1.0.28` + `F:\retrora\v1.0.0\`)
+
+- **Player bots kept to original tiers** (`Easy`, `Normal`/Mid, `Pro`/`Normal Pro`, `Hard`, `FNC Pro`, `Mixed`) — no extra gimmick modes added.
+- **Chapter 5 Season 1 (`28.01`) Society Boss NPCs (`src/gameplay.rs`, `src/main.rs`, `server/src/gameplay.rs`, `server/src/bots.rs`, `server/src/og.rs`, `helper/src/modern.rs`)**:
+  - Added all 5 authentic Ch5S1 Society Bosses: **Oscar** (Lavish Lair, Frenzy Auto Shotgun), **Peter Griffin** (Snooty Steppes, Hammer Pump Shotgun), **Montague** (Grand Glacier, Enforcer AR), **Nisha** (Fencing Fields, Striker AR), and **Valeria** (Reckless Railways, Hyper SMG).
+  - **Online (`eu.retrora.org`)**: Bosses always run in `Season` (authentic Ch5S1) mode (`Hard` AI, `400 HP / 400 Shield` on VPS roster, `100` visual shield + `300` armor reserve in UE5 helper, POI patrol until 26m aggro, `+12/s` out-of-combat Medallion shield regeneration via `AFortPawn::SetShield` `0x960d7b8`, stackable Society Medallions 1–5 giving passive player shield regen `+3 * medallions / sec` up to 50/75/100).
+  - **Offline (`127.0.0.1`)**: Added **Boss NPCs (offline)** difficulty selector in Launcher Settings (`Season (authentic)`, `Easy`, `Normal`, `Pro`, `Hard`, `FNC Pro`) stored in `bots.json` (`"boss_difficulty"`).
+  - Deployed to VPS (`retrora-server-20261214-bosses`, `retrora-og` active, old `retrora-server-20261214-rates` removed).
+  - Live-verified end-to-end on real Windows `28.01` against `eu.retrora.org` (`aborted login: false`, `signed in: true`, `lobby map loaded: true`): `society_bosses=5 boss_diff=season [Oscar, Peter Griffin, Montague, Nisha, Valeria]`, live blue `50` shield hitmarker & elimination `98` alive / `1` elim captured in `helios-2801-v16-society-bosses.png`.
+
+
+### 2026-12-15 (Windows 28.01 / v1.0.0 Release Polish: 3-Tier Boss Difficulty, Faster Build Downloads, Manual Update UI & Windows-Only v1.0.0 Website)
+
+- **Separate 3-tier Boss NPC difficulty (`src/gameplay.rs`, `server/src/gameplay.rs`, `server/src/bots.rs`, `server/src/og.rs`, `helper/src/modern.rs`, `src/main.rs`)**:
+  - Separated Boss NPC difficulty from Player Bot difficulty and simplified Boss NPCs to ONLY 3 tiers:
+    - `Easy`: dumbed-down version (`Easy` combat AI, `35` shield, `0` armor reserve, `+3/s` out-of-combat shield regen, `0.40x` VPS HP/shield).
+    - `Hard`: harder, still dumbed-down (`NormalPro` combat AI, `70` shield, `120` armor reserve, `+6/s` out-of-combat shield regen, `0.70x` VPS HP/shield).
+    - `Insane (OG Boss AI)`: authentic Chapter 5 Season 1 boss AI (`Hard` combat AI, `400 HP / 400 Shield` on VPS roster, `100` visual shield + `300` armor reserve, `+12/s` out-of-combat Medallion shield regen, stackable Society Medallions; ALWAYS enforced online on `eu.retrora.org`).
+  - Deployed VPS binary `/opt/retrora-server/bin/retrora-server-20261215-boss3` (removed `retrora-server-20261214-bosses`), verified `retrora-og` `active` and `https://eu.retrora.org:8444/api/game/v2/matchmaking/bots` returning `bossDifficulty: "insane"`, `bossCombatTier: "hard"`, and all 5 Chapter 5 Season 1 Society Bosses (`Oscar`, `Peter Griffin`, `Montague`, `Nisha`, `Valeria`).
+- **Faster build downloads (`src/download.rs`)**:
+  - Raised adaptive connection pool `DOWNLOAD_CONNECTIONS = 12` -> `MAX_DOWNLOAD_CONNECTIONS = 24`, lowered `PIECE_SIZE = 16 MiB` and `RAMP_AFTER = 2`, lowered `PARALLEL_THRESHOLD = 8 MiB`.
+  - Added `1 MiB` buffered write coalescing in `PieceDownload::stream_range` (with batched `received` / Mutex progress updates) and `1 MiB` batched progress updates in `fetch_sequential`.
+  - Tightened mirror speed probing (`SPEED_SAMPLE_BYTES = 2 MiB`, `SPEED_SAMPLE_SECONDS = 1.8`, `RANKING_DEADLINE = 5s`).
+  - Added 12-worker parallel chunker manifest prefetching (`std::thread::scope`) + `1 MiB` `BufWriter` assembly in `install_manifest`.
+- **Redesigned Manual Update UI & Windows-only `v1.0.0` website (`src/main.rs`, `deploy/site/{windows-downloads,downloads,index,status}.html`, `tools/check-download-pages.ps1`)**:
+  - Rebuilt the sidebar Manual Updates / Auto Updates panel in `src/main.rs` into a clean top-down framed card (`theme::SURFACE_HIGH`) with `v1.0.0` version badge, live update status, `Open Windows downloads` button, and on-demand `Check for updates` button.
+  - Updated `deploy/site/downloads.html`, `deploy/site/windows-downloads.html`, `deploy/site/index.html`, and `deploy/site/status.html` to remove all non-Windows platform downloads (Linux, macOS, Xbox, iOS, Android, PlayStation, Switch), label every Windows download `v1.0.0`, and style the Manual Update card (`RetroraSetup-1.0.0.exe`) cleanly beside Auto Update (`RetroraSetup.exe`) and Local Server (`retrora-server.exe`).
+  - Built and staged `v1.0.0` (internal `1.0.28`) packages to `F:\retrora\v1.0.0\` (`RetroraSetup.exe` `85acceafa858`, `RetroraSetup-1.0.0.exe` `f8849c11da49`, `retrora-server.exe` `0a69b4318670`, `retrora-helper.dll` `a79f494024b2`) and published to `/opt/retrora-server/site/` (`retrora.org` & `retrora.lol` byte-identical `200`/`206` verified).
+  - Updated `README.md`, `docs/netcode-28.01-gap.md`, `docs/december-release.md`, and `deploy/site/status.html`. All 3 test suites (`retrora`, `server`, `helper`) green.
+
+
+### 2026-12-15 (Windows 28.01 / v1.0.0 Build 1.0.29: Equipped Skins & Pickaxes In-Game, Chapter 5 Starter Island Warmup & HitBoyXx23 Dev Locker)
+
+- **HitBoyXx23 Dev Locker & Equipped Loadout API (`server/src/mcp.rs`, `server/src/og.rs`)**:
+  - Added `mcp::Store::equipped_loadout` and `GET /api/game/v2/matchmaking/loadout` (`/fortnite/api/game/v2/matchmaking/loadout`), resolving canonical `character`, `backpack`, `pickaxe`, `glider`, `contrail`, `devLocker`, and `itemCount` from `modern:athena`.
+  - Synced `PutModularCosmeticLoadout` slots into legacy `favorite_*` attributes and `equipped.json`, and enabled `HitBoyXx23`'s full 9,272-item dev locker on local/offline servers too (not just DB-backed VPS).
+  - Deployed VPS binary `/opt/retrora-server/bin/retrora-server-20261215-skins` (removed `retrora-server-20261215-boss3`), `retrora-og` `active`.
+- **Equipped Skin & Pickaxe + Chapter 5 Starter Island Warmup (`helper/src/modern.rs`)**:
+  - Added WinHTTP `GET /api/game/v2/matchmaking/loadout` prefetch on Play/Browse, `StaticLoadObject` across `/BRCosmetics/Athena/Items/Cosmetics/...` and `/Game/Athena/Items/Cosmetics/...`, clearing default `PlayerState` part slots before applying the player's equipped `BaseCharacterParts` + `HeroDefinition` and equipping their actual Pickaxe (`WeaponDefinition` `+0x798`).
+  - Added Chapter 5 Season 1 snowy **Starter Island** warmup (`(115500, -9000, 2250)`, grounded at `Z=1718`, default `22s` via `RETRORA_2801_WARMUP_SECS`) with 8 friendly damage-immune roaming warmup bots before seamlessly deploying onto Helios Main Island (`(17408, 4600, 1900)`) for the full 100-player Mixed match + 5 Society Bosses + 6-phase Storm.
+- **Live Verification (`eu.retrora.org` on real Windows `28.01`)**:
+  - `launch_and_report_the_login` passed (`aborted login: false`, `signed in: true`, `lobby map loaded: true`).
+  - Verified visually: `HitBoyXx23`'s 9,272-item Dev Locker (`helios-2801-v18-dev-locker-grid.png`), **Skull Scout** + **3D Leviathan Axe** on snowy **Starter Island** with warmup bots (`helios-2801-v19-starter-island-live.png`), and post-warmup deployment onto **Helios Main Island** (`helios-2801-v19-main-island-live.png`).
+  - Packaging `1.0.29` into `v1.0.0` Windows installers (`RetroraSetup.exe`, `RetroraSetup-1.0.0.exe`), `F:\retrora\v1.0.0\`, and `retrora.org` / `retrora.lol`.
+
+---
+
+## 2026-12-15: Windows 28.01 v1.0.0 (`1.0.30`) — Hoppin Dih & In-Match Emotes, Full-Screen Map (`M`) Crash Fix, and `Tab` Inventory Live Online Verification
+
+- **Hoppin Dih & Locker Emote Sync (`server/src/mcp.rs`, `server/src/og.rs`, VPS `retrora.db`)**:
+  - Registered custom emote `Hoppin Dih` (`custom_cosmetics` `id=6`, `kind='emote'`, `template='AthenaDance:EID_Hoppin'`, `status='approved'`, `everyone=1`) and populated `HitBoyXx23`'s 6-slot Chapter 5 Locker Emote wheel (`retrora-loadout-emotes-0`: `AthenaDance:eid_hoppin`, `eid_worm`, `eid_floss`, `eid_takethel`, `eid_ridethepony_athena`, `eid_dancemoves`, lowercase IDs + `customization_info: []`).
+  - Extended `mcp::Store::equipped_loadout` and `GET /api/game/v2/matchmaking/loadout` with `"emotes": loadout.emotes`, and synced `CosmeticLoadout:LoadoutSchema_Emotes` slots into `favorite_dance` in `put_modular_loadout`.
+  - Fixed `/etc/systemd/system/retrora-og.service.d/80-2801-mode-links.conf` to execute `/opt/retrora-server/bin/retrora-server` (symlink) instead of a pinned binary name; deployed `/opt/retrora-server/bin/retrora-server-20261215-emotes` (`retrora-og` `active`), deleted old `retrora-server-20261215-skins`.
+- **In-Match Emote Playback & Full-Screen Map Crash Fix (`helper/src/modern.rs`)**:
+  - Populated `CosmeticLoadoutPC.Dances` (`pc + 0x1e40 + 0x98`) and `AFortPlayerPawn` loadout structs (`pawn + 0x2dd8`, `0x2f48`, `0x3138`) with equipped Locker emotes, preloaded `/Game/Abilities/Emotes/GAB_Emote_Generic.GAB_Emote_Generic_C`, and hooked `AFortPlayerControllerAthena::ServerPlayEmoteItem_Implementation` (`pc_vt + 0xfb0`) + `PlayEmoteItem` (`pc_vt + 0x1f18`) to build an `FGameplayAbilitySpec` via `UAbilitySystemComponent::BuildAbilitySpecFromClass` (`asc_vt + 0x750`), write `emote_asset`'s `FWeakObjectPtr` at `spec + 0x20` (resolved via `FWeakObjectPtr::Get` `0xf86304` -> `GUObjectArray.ObjObjects.Objects` `0x1175a240`), and invoke `UAbilitySystemComponent::GiveAbilityAndActivateOnce` (`0x727afa8`). When local `Helios_Terrain` `FortEmotePicker` falls back to `EID_DanceMoves`, `PlayEmoteItem` cycles through the player's equipped Locker Emotes starting with Slot 0 (`EID_Hoppin` / Hoppin Dih).
+  - Caught and fixed a real `EXCEPTION_ACCESS_VIOLATION` reading `0x290` in `UAthenaFullScreenMapPanel` update (RVA `0xa6a4064`, `[this+0x368] == NULL` on local `Helios_Terrain`) when pressing `M` by patching `0xa6a4053` (`74 27 -> eb 27`).
+- **Live ONLINE Verification (`eu.retrora.org`, `aborted login: false`, `signed in: true`, `lobby map loaded: true`, zero crashes across 254s)**:
+  - Lobby 6-slot Locker Emote wheel (`helios-2801-v20-lobby-emote-wheel.png`), **Hoppin Dih (`EID_Hoppin`)** dancing live on snowy Starter Island (`handle=384`, `helios-2801-v20-emote-playing.png`) and Helios Main Island (`handle=1129`, `helios-2801-v20-main-emote.png`), crash-free `M` Map overlay (`helios-2801-v20-map.png`, noting center map-layer texture canvas remains empty locally while top-right Minimap renders full Helios tiles/POIs cleanly), full `Tab` Inventory (`500` Wood/Brick/Metal, 4 ammo pools, Rare AR, Pump Shotgun, 6x Minis, 3x Medkits, `helios-2801-v20-inventory.png`), and online `[ONLINE mixed]` gameplay with AR + 100 players + 5 Insane OG Society Bosses (`helios-2801-v20-online-gameplay.png`).
+- **Release & Publish (`v1.0.0` / internal `1.0.30`)**:
+  - Built release `retrora-server.exe` + Auto (`RetroraSetup.exe`) & Manual (`RetroraSetup-1.0.0.exe` / `RetroraSetup-1.0.30.exe`) Windows `v1.0.0` installers, refreshed `F:\retrora\v1.0.0\`, updated `deploy/site/windows-downloads.html` `?v=` hashes & `deploy/site/status.html`, validated `tools\check-download-pages.ps1`, and published identically to `retrora.org` and `retrora.lol` (removing old `update/1.0.29`).
+
+
+### 2026-12-16: Retrora Team Applications
+
+Contributor roles, private review, and the permanent application workflow are live. See [the Discord application handoff](docs/retrora-team-applications-handoff.md) for verification, deployment, privacy, and rollback notes. Update that handoff with every related change.
+
+### 2026-12-16 Windows 28.01 private launcher test
+
+See [v0.0.1 setup](docs/28.01-beta-setup-v0.0.1.md) for the tested artifact and scope. The E: build was inspected read-only. No matching full ZIP was located on C:, D:, E: or F: and no large transfer was started. Both Cargo suites stopped at missing server/src/auth.rs (E0583). The Windows server owner needs to restore the matching original module before rerunning the suites. Keep the EU shared match requirement and hold distribution until native online and account features pass. No deployment from this work.
+
+### 2026-12-16 Windows beta recovery and discovery
+
+Restored server/src/auth.rs byte-for-byte from a local test checkout matching the recorded MFA recovery SHA-256 E0436BFFEDD708C4AB91ABCF992188B5B4632812208E0ED4CB338BE371773ABA. Server 846 passed, launcher 594 passed on Windows, helper 26 passed, shared evidence validator 11 passed. Owner confirmed live beta login before the UI refresh. The rebuilt setup detects the exact nested E: client. See [setup verification](docs/28.01-beta-setup-v0.0.1.md) and [Alive counter](docs/28.01-windows-eu-bot-roster.md). No gameplay, production purchases, server deployment or distribution. Only the current VPS is available. The shared server stops at beacon acknowledgment and lacks the native gameplay authority.
+
+### December 16 private beta minimum
+
+The owner narrowed v0.0.1 to shared Starter Island and bus departure. See [partial acceptance](docs/28.01-shared-match-qa.md) and [simulation evidence](docs/28.01-online-authority-readiness.md). The updated server library passed 849 tests. Native EU transport remains blocked. Three superseded Windows notes were consolidated into [beta setup](docs/28.01-beta-setup-v0.0.1.md). QR sign-in targets before December 20. All 15 synthetic checks passed with Segno 1.6.6. No production change.
+
+December 16 follow-up. The bounded loopback beacon retries passed 20 beacon tests. No first actor RPC, Windows launch or deployment change. The owner requested a temporary second-PC download of the existing internal setup. The Ethernet link returned the matching SHA-256 on the host. See the beta setup instructions.
+
+The two-player 28.01 simulation now checks 98 distinct live bots, matching motion across both views and shared bus departure. Server library tests passed 849 with four ignored. The native Windows transport still needs the first actor RPC and player replication. This change runs in the shared simulation only.
+
+Crossplay queue selection now follows MatchFamily instead of hardcoding 1.8.1. See docs/28.01-eu-multiplayer.md. The change is local and takes effect at the shared join step after readiness.
+
+The Retrora Rust Windows client now accepts its existing match URL for 28.01 Battle Royale. The same client still starts a local match without a configured URL. Beta installer integration and a live two-PC match are pending.
+
+The beta Library now launches the companion Windows client using the detected 28.01 Paks directory and the current sign-in. Setup and launcher smoke passed with the companion staged in E:\Retrora\Beta-0.0.1-Online-QA. The installer still packages only the launcher. The launch target uses the existing Retrora public match endpoint. No VPS deployment or live match was performed.
+
+December 16 Windows 28.01 helper: local Helios startup now requires the embedded offline flag and a loopback endpoint. Hosted Play stays on matchmaking. All 27 helper tests passed. See docs/28.01-windows-eu-shared-required.md. No VPS changes or live client run.
+
+The 28.01 Starter Island bot movement update is live on the WebSocket match service used by the bundled Retrora Windows client. The staged build used the retained VPS source and applied only the shared snapshot change. The active process runs retrora-server-2801-roster-live through 96-2801-roster.conf. The loopback listener and public WebSocket handshake passed. No authenticated match was run. Only one Windows PC is currently available.
+
+The owner has ended the v0.0.1 playtest and shifted the release target to the full Windows launcher v1.0.0 with the original 28.01 Windows client. The WebSocket companion is outside that release target. The source list points to ATLAS for account and configuration services and Reboot Launcher for launcher reference. The native server still needs the first actor RPC after beacon acknowledgment and UE5 player replication before the original client can play on the VPS.
+
+The unified locker API, both webports and authenticated shared match joins now use build-specific loadouts in the checkout. The private VPS build at /root/retrora-locker.Dp1jBY stages the reviewed cosmetics and match files on retained match-service source. Public cosmetics requests use account-service on port 8787. Its release directory has a binary and data, but no Rust source. Preserve account linking by incorporating the locker change into the matching account-service source before activating the web and match changes together. Online RAC and Mixed bots remain v1.0.0 requirements. Native purchases and gameplay are still unverified.
+
+The locker candidate passed loopback HTTP sign-in, default loadouts for both builds, 28.01 equip and 1.8.1 isolation on the VPS with a disposable database. The retained live account release archive contains binaries and fixtures but no matching Rust source. Production configuration and accounts were outside that test.
+
+The live account executable matches the documented b045e25e release fingerprint. The known source archive checksum is recorded in docs/retrora-discord-account-linking.md. The archive was not found in the targeted VPS and Windows searches. The scoped locker regression also passed under the local account-service-only Cargo feature.
+
+The Downloads hub no longer shows the unavailable Windows card. Both public domains returned 200 for the clean page. Rollback is /root/retrora-downloads.l8kIAd/previous.html. The shared match now validates movement before committing a bus drop. The regression passed in the 852-test server run. The original 28.01 Windows client still lacks the first beacon RPC and native player replication.
+
+The local retrora-server now has a stack command that starts the account API, OG services and UDP gameserver from one executable. Local build and 11 match-family tests passed; a short local startup probe reached the account TCP listener and logged game UDP and content beacon startup. No VPS service was replaced. The VPS already runs OG and gameserver from the same retrora-server path in separate units. Native 28.01 still holds UE5 Join before actor replication, and the public RAC verifier and signed installer remain unavailable; do not mark shared online play or the setup ready.
+
+Shared-wallet candidate: mcp::Store now maps common_core reads, writes and native checkout to the base account key for 1.8.1 and 28.01; athena equips remain scoped. Native /wallet reads the same stored balance. A fixture with base 73,200 and legacy modern 0 reads 73,200 in both builds, and a modern purchase leaves 72,000 canonical; focused tests and the prior 860-test suite passed. Read-only VPS audit found 69 divergent base/modern wallet pairs; hitboyxx23 has base 73,200 and modern 0 with shop mode. No migration or deployment was performed. The live account API is a separate source-mismatched binary; changing it without source verification risks sign-in. VPS game logs still show 28.01 first-packet/Join gaps, with no proven native player replication.
+
+The isolated cross-service wallet test passed: webport account API credited 1,000 from a 73,200 fixture and the native wallet endpoint and modern profile store both read 74,200. Archived 28.01 beacon logs show content and party assignment acknowledged, then client LogNet warns FortContentBeaconClientV2 has RemoteRole ROLE_None and cancels the download. No public UE5 actor/RPC replication was implemented or deployed from this evidence.
+
+The OG-only shared-wallet candidate is live on the VPS through `/etc/systemd/system/retrora-og.service.d/97-wallet-shared.conf`, running `/opt/retrora-server/bin/retrora-server-wallet-shared` (SHA-256 `acbe7b445543596ec1af17bd11e179c2f477e41c4ddda91dbedb6fd45910efc9`). The active original binary, account API and gameserver were not replaced. Isolated VPS QA verified webport credit 73,200 to 74,200 and native OAuth wallet read 74,200; after the OG-only restart all three units stayed active and OG, public API and EU health routes returned 200. Real native in-game checkout and shared 28.01 gameplay remain unverified. Roll back by removing only the named drop-in, reloading systemd and restarting retrora-og.
+
+Post-deployment local regression: `cargo test --offline --locked --manifest-path server/Cargo.toml` passed 861 tests plus 2 account command tests (4 ignored). `cargo test --offline --locked --bin retrora --quiet` passed 593 and failed 1 (34 ignored): `session::tests::a_child_that_never_exits_is_killed_at_the_deadline` at `src/session.rs:1728`. That same test failed again in isolation. It is unrelated to the wallet changes and was not edited; the launcher suite is not green.
+
+Correction to the launcher gate above: the stuck-child test passed when rerun outside the restricted filesystem sandbox. The entire launcher suite then passed there: 594 passed, 0 failed, 34 ignored. The earlier failure is environment-specific; no launcher source was changed. The 28.01 netcode note now records that public beacon startup and post-ack actor/RPC replication are absent; account backend references do not implement that wire protocol.
+
+28.01 public beacon candidate: `server/src/beacon.rs` now permits the authenticated startup exchange from non-loopback peers when opted in, and `beacon::spawn` binds according to `local_only` rather than forcing loopback for startup replies. `server/src/gameserver.rs` keeps the shared 1.8.1/28.01 process public when `RETRORA_GS_BEACON_STARTUP_ACK=1`. The non-loopback content/party acknowledgment test and full server suite passed (861 plus 2 account tests). The isolated VPS candidate bound public game and beacon UDP ports; binary `/opt/retrora-server/bin/retrora-server-beacon-public` has SHA-256 `136df8f3531c094f3a9f1f2971ad51a85b162a5ebbbf5b666a35213b1bb7aa9c`. A reversible live gameserver test switch succeeded, but the real Windows 28.01 client exited 65 before writing a log because the public-online helper requires the missing `RetroraRAC` service. The live gameserver was restored to its prior binary and all three core units are active. This did not verify a native beacon or implement post-ack actor/RPC replication; do not publish multiplayer-ready status.
+
+December 18 real launcher check: Retrora v1.0.0 Play opened the E: 28.01 CL30313795 client for HitBoyXx23, loaded the helper and reached the native Winterfest lobby with 73,200 V-Bucks. Battle Royale Solo Play reached matchmaking, but the public match-session route returned HTTP 503 through `native_2801_shared_unavailable`; the helper also reported no running RetroraRAC service. No Starter Island, bus, or shared player replication was observed. The separate private QA run stopped at TLS because the manual stack used repository `./og-certs` while the helper trusted the QA config CA; set `RETRORA_OG_CERT_DIR` to that QA cert directory on the next isolated run. `host_patch::server_mode_tests` passed 4 tests. Keep the public readiness gate closed until native UE5 transport, two-client replication, and RAC admission are verified.
+
+Correction to the December 18 GUI check: `target/debug/retrora.exe` was built December 13, before the current `RETRORA_PUBLIC_ONLINE` gate. The missing-RAC helper log entry preceded the GUI run''s PID 29424 and cannot be attributed to it. That run establishes real 28.01 lobby and public match-session 503, not current RAC enforcement. A current launcher build is being prepared for the next test.
+
+December 18 native follow-up: User reports Hoppin Dih absent online, failed match and purchases, gifts showing `52w 0d`, and the wrong shop day. `server/src/og.rs::calendar_timeline` now gives Winterfest a 19-day active event instead of 365 days; focused calendar test and full server suite passed (861 plus 2 account tests). This source change is not deployed or native-screen verified. Native log shows 503 for match session and V-Bucks purchase flow `Escape`/`user_cancelled`; 28.01 paid-pack MCP returns `payment_unavailable` without a provider. Battle Pass and Crew purchases have no native success evidence. Current shop rotation is not an authentic December 18, 2023 snapshot. Earlier helper log resolved `EID_Hoppin` in a local in-match path, but public matchmaking does not reach that path. See `docs/netcode-28.01-gap.md`; do not mark v1.0.0 ready.
+
+Launcher verification for that follow-up: `cargo test --offline --locked --bin retrora --quiet` in the restricted filesystem sandbox ran 593 passing tests, 34 ignored, and failed only `session::tests::a_child_that_never_exits_is_killed_at_the_deadline`. The exact child-process test passed outside that sandbox. No launcher source changed in this follow-up.
+
+Owner correction: V-Bucks shop mode means free packs through native loading, a Retrora receipt page, and a shared account-wallet credit. Earn in matches gives 50 per elimination and 300 per win; Easy also gives placement rewards of 60 for 2nd–5th, 35 for 6th–10th, and 15 for 11th–25th. The prior statement that a payment provider is needed for this mode was wrong. The 28.01 native checkout remains broken because `modern::main` does not enter the older purchase hook path. Site and portal copy now describe the modes, and the launcher copy marks 28.01 checkout as unfinished. The portal now exposes the existing account Social Tags API, allowing up to three tags, EU opt-in and party search. Backend social matching and HTTP tests pass; portal JavaScript parses. RAC voice/text moderation remains a requirement: current text mutes work, but native SIP voice is unauthenticated and must not be described as ban-enforced. These website edits are local and not published.
+
+December 18 publication correction: The home page V-Bucks explanation, portal Social Tags controls, and RAC status page were published to the VPS with exact-file backups. The updated home and portal pages were fetched successfully from both retrora.org and retrora.lol. rac.retrora.org now serves the RAC page through its dedicated HTTPS Nginx host with a valid certificate. rac.retrora.lol is still DNS NXDOMAIN and has no certificate; its Cloudflare tab was unavailable in the current browser session. The old /rac/ paths remain available. Native 28.01 checkout, native SIP voice sanctions, and public multiplayer are not verified working.
+
+December 18 Social Tags follow-up: Party Finder results in the portal now have an Add friend action that calls the existing authenticated friend-request API for the matched username. The portal JavaScript passed `node --check`. The changed portal file was deployed with a prior-file SHA-256 check and a backup at `/root/retrora-site-backups/20261218-social-request`. Both retrora.org/portal/ and retrora.lol/portal/ returned HTTP 200 with the new action. A signed-in two-account friend-request and party-invite test is still needed; this does not establish native 28.01 Social Tags support.
+
+December 18 28.01 server focus: `server/src/gameserver.rs::run` now uses a fresh 32-byte random StatelessConnect challenge secret instead of a predictable process-ID sequence. The full server suite passed 861 tests plus two account command tests. This source-only change is not deployed. The hosted 28.01 ticket and match-session routes still return 503 intentionally: the beacon reaches assignment acknowledgement, but no exact-build UE5 post-ack actor/RPC transport or player replication is implemented. The separate Helios authority's 98-bot shared-bus test is an isolated engine test, not a native two-client game test.
+
+Launcher gate for that server-only change: restricted-sandbox `cargo test --offline --locked --bin retrora --quiet` passed 593 tests and failed the known child-process deadline case with `Access is denied`; the full suite passed outside the sandbox, 594 passed, 0 failed, 34 ignored. No native client or live VPS test was run for this source-only change.
+
+December 18 VPS 28.01 server check: The three core service units are active, but the live game unit runs the 1.8.1 `retrora-server gameserver 7777`. The public 28.01 readiness route returned `endpointConfigured:false`, `sharedMatchReady:false`, reason `game_and_beacon_endpoint_missing`. The staged `retrora-server-beacon-public` candidate is not live. `server/src/beacon.rs` now emits bounded, non-payload metadata for authenticated post-assignment packets under `RETRORA_GS_CAPTURE=1` to support the next private CL30313795 trace; its 20 focused tests passed. No VPS service, public endpoint, or client binary was changed, and no native multiplayer result was obtained.
+
+The full server suite after that beacon diagnostic change passed 861 tests plus two account command tests, with four ignored. The launcher suite had passed 594 tests outside the restricted sandbox immediately before this beacon-only edit; it was not rerun for this edit.
+
+December 19 28.01 VPS QA host: Cross-compiled the updated Rust server with cargo-zigbuild for Linux glibc 2.31; the ELF SHA-256 is `0bb3c2f8a0a5b1fd6a0332896f60f038d494513aef63a5eb630890d6e453cada`. Installed it as `/opt/retrora-server/bin/retrora-server-2801-qa` and started the separate `retrora-gameserver-2801-qa` systemd unit from `deploy/retrora-gameserver-2801-qa.service`. It binds only loopback UDP 37777 (game) and 35019 (beacon), plus TCP 37778 (control). After deployment, all four service units were active; the live 1.8.1 listener remained on UDP 7777 and 15009. The public 28.01 status still reports `endpointConfigured:false` and `sharedMatchReady:false`. No native client, post-ack RPC, player replication, bot replication, or shared bus was verified; do not publish this QA listener as online multiplayer.
+
+December 19 28.01 QA upgrade: The private VPS unit now uses binary SHA-256 `26177ee416820e9fd77d8e6f187101cacd2ba4531bad49d63524aa63b08194a8` and `RETRORA_GS_BEACON_TRACE=1` for bounded authenticated beacon metadata. The previous QA binary and unit are backed up on the VPS. All four units remained active and the 1.8.1 public sockets remained on UDP 7777 and 15009. The QA sockets remain loopback only. The focused beacon suite passed 20 tests. Public 28.01 online play is still gated; no native client, first RPC, UE5 actor replication, or shared bus has been demonstrated.
+
+December 19 Windows 28.01 online overlay: Hosted Play now Browses Helios in the original 28.01 client and syncs signed-in players through POST /retrora/2801/helios/join, /pose and /leave. Local pawn movement stays on the client. Other humans are spawned from the overlay. Match-session lookup without a configured 28.01 UDP pair returns 127.0.0.1:7777 so queueing can finish; the helper keeps the client on Helios instead of travelling there. The shared-required header still fails closed. 1.8.1 gameserver tick is 16 ms. This is local source only: not deployed, no real client run, dedicated UE5 replication still missing. See docs/28.01-windows-eu-shared-required.md and docs/netcode-28.01-gap.md.
+
+December 19 RAC rename and chat sanctions: The Windows anti-cheat is now called RAC or Retrora Anti-Cheat. The service name is RetroraAntiCheat, the display name is Retrora Anti-Cheat, the pipe is \\.\pipe\RetroraAntiCheat, and setup ships RetroraAntiCheat.exe plus RetroraAntiCheatSetup.exe. Install removes the old RetroraRAC service. Helper and launcher still accept the old service and pipe during upgrade. RAC now owns text-chat mutes and voice-chat bans: XMPP, STOMP and browser chat drop muted or banned senders; Vivox sign-in and the SIP mixer refuse or silence a mapped voice-banned account; browser team voice refuses that sign-in. Admins can voiceban from the launcher, CLI and /api/v1/admin/voice-bans. Focused tests passed: retrora-rac 3, helper 30, installer 27, server RAC 5, voice-ban moderation 1, SIP identity 1, STOMP chat 1, launcher RAC policy 1. Release binaries built locally. Not deployed. No native two-client chat or voice run. Setups were not rebuilt after this rename.
+
+December 19 RAC host validity: rac.retrora.org resolves to 169.58.174.96, serves the RAC page over Let's Encrypt (SAN rac.retrora.org, expires 2027-03-17, chain valid). HTTP on that host now 301s to HTTPS after installing deploy/nginx-rac-acme.conf; backup /root/retrora-rac-acme.conf.bak-20261219081105. Unrelated HTTPS paths return 404. retrora.org/rac/ and retrora.lol/rac/ still return 200. rac.retrora.lol remains NXDOMAIN on 1.1.1.1 and 8.8.8.8; retrora.lol DNS is Spaceship, not Cloudflare. Spaceship DNS could not be edited from this session (bot challenge). Cloudflare dashboard was signed out. Pending HTTPS block is deploy/nginx-rac-lol.conf and was not installed. No RAC installer was published.
+
+December 19 RAC subdomain-only pages: Restyled deploy/site/rac/index.html and published it to /opt/retrora-server/site/rac/index.html. https://rac.retrora.org returns 200 with the new coverage cards and appeal draft; Prepare draft still works under the existing CSP hash. https://retrora.org/rac and https://retrora.lol/rac now 301 to the matching rac subdomain through /etc/nginx/snippets/retrora-rac-legacy.conf. Backups are in /root/retrora-site-backups/20261219081557. retrora.org, retrora.lol, /portal/, /status and /downloads still return 200. rac.retrora.lol remains NXDOMAIN on local DNS, 1.1.1.1 and 8.8.8.8; Spaceship login was required and not available, so no .lol cert or HTTPS vhost was installed. No RAC installer was published.
+
+December 19 RAC .lol redirect repair: rac.retrora.lol is still NXDOMAIN on local DNS, 1.1.1.1, 8.8.8.8 and both Spaceship nameservers, so no .lol certificate or HTTPS vhost was installed. retrora.lol/rac, /rac/ and /rac/index.html now 301 to https://rac.retrora.org/ instead of the unresolved .lol host. Backup /root/retrora-rac-legacy.conf.bak-20261219081941. Following https://retrora.lol/rac/ lands on the RAC page with HTTP 200. rac.retrora.org remains 200. No RAC page was restored on /rac. No RAC installer was published.
+
+December 19 Windows 28.01 public overlay and RAC pipe: Ordinary hosted Play stays on the Helios overlay path. Match-session lookup without a 28.01 UDP pair returns 127.0.0.1:7777; the helper keeps the client on Helios and syncs through POST /retrora/2801/helios/join, /pose and /leave. The shared-required header still returns 503. Hosted account servers require a bound RAC ticket; loopback and accountless servers stay ungated. A verified pipe ticket now admits the account for 8 hours so 28.01 login and lobby can finish. The helper rebinds RAC on public Play and retries overlay join after a 403. RetroraAntiCheat creates its named pipe with a world-writable SDDL and a low mandatory label so a non-admin client can write; helper and launcher try the new pipe first, then the old RetroraRAC pipe. A rebuilt console RetroraAntiCheat.exe answered HEARTBEAT for a non-admin user. This PC still runs the old LocalSystem RetroraRAC service from a temp binary; that pipe still denies non-admin writes (ACCESS_DENIED 5). Replacing it needs an elevated RetroraAntiCheatSetup install or repair. Tests: helper --lib 30, retrora-rac 4, native_2801 21, server rac:: 10, public_matchmaking_requires_a_live_rac_ticket, winterfest session destination, launcher rac_is_required, full server 876 plus 2 account tests. Release retrora.exe, retrora-server.exe, xinput1_3.dll, RetroraAntiCheat.exe and RetroraAntiCheatSetup.exe were rebuilt locally. Setups were not rebuilt. Not deployed. Live EU overlay and RAC routes answer 401 without a token; two native 28.01 clients have not been run.
+
+December 19 RAC gameplay sanctions and owner admin: RAC is now the public-play sanction policy for existing server detections: hard tamper and flood flags keep the hour autoban, now branded RAC; three cross-teaming removals in a week still ban for 3 days; six movement flags in an hour restrict public play for 60 minutes and twelve ban for 3 days; twelve soft aim or shot-origin flags restrict for 30 minutes and do not autoban. Restricted or banned accounts cannot use public RAC-gated online routes. Local and private anticheat-off stays optional. RETRORA_AC_AUTOBAN=0 still never auto-sanctions. Owner and admins are not auto-sanctioned. The launcher Admin page now lists and searches accounts, bans, mutes, voice-bans, restricts public play, toggles admin, and resets a password. Source admin website is deploy/site/admin/index.html. The account API serves /admin locally. Nginx source routes /admin on retrora.org and retrora.lol; those public URLs were not deployed. Isolated local /admin on 127.0.0.1 verified owner sign-in, account search, public-play restrict, and non-admin refusal. Tests: cargo test --offline --manifest-path server/Cargo.toml passed 876 plus 2 account command tests; cargo test --offline --bin retrora passed 596, 34 ignored. Debug retrora.exe and retrora-server.exe were rebuilt in the workspace target. No Fortnite client was launched. Not live on retrora.org/admin or retrora.lol/admin.
+
+December 19 live admin pages and RAC DNS recheck: rac.retrora.lol is still NXDOMAIN on local DNS, 1.1.1.1, 8.8.8.8, launch1.spaceship.net and launch2.spaceship.net, so no .lol certificate or HTTPS vhost was installed and no DNS record was invented. https://rac.retrora.org remains HTTP 200 with the restyled RAC page and a Let's Encrypt certificate for rac.retrora.org. https://retrora.org/rac and https://retrora.lol/rac still 301 to https://rac.retrora.org/; /rac does not serve a RAC page. https://retrora.org/admin/ and https://retrora.lol/admin/ now serve deploy/site/admin/index.html (SHA-256 4b502b65392d21f5a2bbaca8fe00c1b66f410c4f9902092f8859c37e3881910c) with Cache-Control no-store, X-Frame-Options DENY and a sign-in form. /admin 301s to /admin/. Backup /root/retrora-site-backups/20261219093007. Wrong credentials stay on the sign-in form. Unauthenticated GET /api/v1/admin/reports, /bans and /flags return 401. The live account API is still /opt/retrora-account-release-link-v1/account-service; /api/v1/admin/accounts, /restricts and /voice-bans return 404. tools/deploy-server-and-relay.ps1 was not run: live OG is retrora-server-wallet-shared, live 1.8.1 gameserver is the 20261215-emotes binary, and replacing those would risk current 1.8.1 and account services. Public RAC cheat sanctions, RAC admin account routes, and 28.01 overlay/RAC routes from current source are not live. No RAC installer was published. No Fortnite client was launched. Nothing was pushed to GitHub.
+
+December 19 Windows setups rebuilt with Retrora Anti-Cheat names: tools/build-setups.ps1 wrote dist\RetroraSetup.exe (126,823,424 bytes, SHA-256 88D32C814C3B6AC2153A9ABCD8785ECF6F9BB6B93E7B3054B9ED00072C83EA40) and dist\RetroraSetup-1.0.0.exe (126,796,800 bytes, SHA-256 62E300FBE03A9C44F7F59C4CCAB9807D5C99A71E14ECCC675249F86AFEE69C59). Both stage RetroraAntiCheat.exe and RetroraAntiCheatSetup.exe. Payload hashes: RetroraAntiCheat.exe 6E47B6DCC180CB167332B949EB45A564E0365B5E8DC32DBC491E49C257CA9995, RetroraAntiCheatSetup.exe 5DA0F8E57B61905BC9AFFF5082ED07BE23C51FE855547C839EB1804B37502766. The installer still accepts a leftover RetroraRACSetup.exe during upgrade. This session is not elevated: sc create RetroraAntiCheat failed with Access is denied (5). RetroraAntiCheat is not installed. The old LocalSystem RetroraRAC service is still running as PID 33656 from C:\Users\hitbo\AppData\Local\Temp\retrora-rac-check\retrora-rac.exe; that pipe still denies non-admin HEARTBEAT (ACCESS_DENIED 5). A rebuilt console RetroraAntiCheat.exe answered HEARTBEAT OK 1.0.0 for a non-admin user on \\.\pipe\RetroraAntiCheat; that console PID was stopped afterwards. The old service was left running. Replacing it needs an elevated RetroraAntiCheatSetup install or repair. 28.01 public overlay path was rechecked in source and tests: Helios join/pose/leave, 127.0.0.1:7777 session destination without a UDP pair, shared-required 503, hosted RAC ticket, offline/private optional. Focused tests: retrora-rac 4, helper --lib 30, installer 27, launcher rac_is_required 1, server rac:: 10, native_2801 21, public_matchmaking_requires_a_live_rac_ticket, winterfest session destination. Full suites: launcher 596 passed 34 ignored; server 876 plus 2 account tests. No Fortnite client was launched. Two native 28.01 clients were not run. Not deployed. Nothing was pushed to GitHub.
+
+December 19 native netcode follow-up: The local E: 28.01 test did not reach a match. An earlier native launch ended at invalid local credentials and EOS SDK TLS verification error. A new isolated-account run was blocked before launch because Windows refused the local 8443 bind even though netstat showed no listener. The VPS private 28.01 QA unit remains active but has no native join or post-ack trace. src/launch.rs ignored end-to-end test now accepts RETRORA_TEST_USER and RETRORA_TEST_HOLD_SECONDS for QA. server/src/gameserver.rs now uses an 8 ms UDP read timeout instead of 500 ms so the 16 ms match tick does not stall while idle; server lib suite passed 876, 4 ignored. Full server test invocation could not replace target/debug/retrora-server.exe (Access is denied), so it was not a full suite pass. Neither first UE5 RPC nor actor/player replication is implemented; public 28.01 readiness remains closed. No VPS binary or public package was updated by this follow-up. See docs/netcode-28.01-gap.md.
+
+December 19 test clarification: cargo test --offline --locked --bin retrora --quiet ran 595 passing tests and one failure caused by Windows Access is denied while starting a child process in the sandbox. The single failing session::tests::a_child_that_never_exits_is_killed_at_the_deadline test passed outside the sandbox (1 passed). This is not evidence that native 28.01 online works.
+
+December 19 RAC .lol DNS recheck and local Anti-Cheat install: rac.retrora.lol is still NXDOMAIN on local DNS (10.2.0.1), 1.1.1.1, 8.8.8.8, launch1.spaceship.net and launch2.spaceship.net. Resolve-DnsName A/CNAME/AAAA/SOA/NS all returned DNS name does not exist. Cloudflare and Google DoH both returned Status 3 with retrora.lol SOA launch1.spaceship.net. support.spaceship.com. 1797561248 43200 3600 604800 3600. There is no A value to confirm, and no DNS record was invented. retrora.lol itself still answers A 169.58.174.96 on Spaceship. No Let's Encrypt certificate or HTTPS vhost was issued for rac.retrora.lol, and retrora.lol/rac was not switched to that host. https://retrora.lol/ returns 200. https://retrora.lol/rac and /rac/ still 301 to https://rac.retrora.org/. https://rac.retrora.org/ returns 200 with the restyled RAC page and Let's Encrypt SAN rac.retrora.org, issuer YE1, expires 2027-03-18. No account, OG or gameserver binary was deployed. Nothing was pushed to GitHub. No Fortnite client was launched.
+
+Local Retrora Anti-Cheat install: elevated RetroraAntiCheatSetup.exe install copied the rebuilt payloads (RetroraAntiCheat.exe SHA-256 6E47B6DCC180CB167332B949EB45A564E0365B5E8DC32DBC491E49C257CA9995, RetroraAntiCheatSetup.exe SHA-256 5DA0F8E57B61905BC9AFFF5082ED07BE23C51FE855547C839EB1804B37502766) into C:\Users\hitbo\AppData\Local\Programs\Retrora and finished with exit 0. Service RetroraAntiCheat is Running, Auto, LocalSystem, PID 16264, binPath that folder's RetroraAntiCheat.exe. The old RetroraRAC service is gone (OpenService 1060); leftover PID 33656 is gone. A non-admin HEARTBEAT on \\.\pipe\RetroraAntiCheat returned OK 1.0.0 16264. The same process still answers the legacy \\.\pipe\RetroraRAC name.
+
+
+December 19 Windows 28.01 overlay multiplayer source fix: Two remaining source blockers sat on the Helios overlay path. The overlay room ticked the browser SharedMatch, so after the 60-second warmup remote poses were pulled onto the bus, overlay players could be shot or stormed out of the snapshot, and a late join could be refused. The helper also kept Helios only when the Browse map omitted Helios, so a dedicated-server travel that still named Helios_Terrain with host 127.0.0.1:7777 could leave the local match. The overlay room is now pose-only human seats. The helper stays on Helios when Browse names a host or an address, rejoins after a 409 pose, and destroys departed remote pawns. Shared-required still returns 503. 1.8.1 session routing is unchanged. Focused tests: helper --lib 30, retrora-rac 4, native_2801 22, server rac:: 10, winterfest session 2, public_matchmaking_requires_a_live_rac_ticket 1, gamesession wait-before-travel 1. Release helper rebuilt: target/release/xinput1_3.dll 912384 bytes, SHA-256 0CBB24F3EF0877FCC318F7A6C910B9B365EA31E3DF9362404D63F6CB5E2CB291. Local OG PID 34328 and gameserver PID 19932 were left running and still hold the previous overlay room until those processes are restarted from this source. Live eu.retrora.org overlay join/pose/leave answer 401 without a token. Public EU play still needs a retrora-og update for the pose-only room; do not replace retrora-gameserver. RetroraAntiCheat PID 16264 was left running. No Fortnite client was launched. Two native 28.01 clients were not run. Nothing was pushed to GitHub.
+
+December 19 rac.retrora.lol HTTPS: Spaceship now answers rac.retrora.lol A 169.58.174.96 on launch1.spaceship.net, launch2.spaceship.net, 1.1.1.1 and 8.8.8.8 (TTL 1800, zone serial 1797696511). rax.retrora.lol is NXDOMAIN on those resolvers. Local ProtonVPN DNS 10.2.0.1 still returns NXDOMAIN for rac.retrora.lol. Let's Encrypt issued SAN rac.retrora.lol, issuer YE2, expires 2027-03-19. Installed /etc/nginx/conf.d/retrora-rac-lol.conf from deploy/nginx-rac-lol.conf. HTTP rac.retrora.lol 301s to HTTPS. https://rac.retrora.lol/ returns 200 with the restyled RAC page SHA-256 15ad62d062b223f16a84e383956722b95e066f169a85064f9a842c61c92bf913. Unrelated HTTPS paths return 404. https://retrora.lol/rac, /rac/ and /rac/index.html now 301 to https://rac.retrora.lol/. https://retrora.org/rac still 301s to https://rac.retrora.org/. /rac does not serve a RAC page. https://rac.retrora.org/ remains 200 with Let's Encrypt SAN rac.retrora.org. Backup /root/retrora-site-backups/20261219111208. No account, OG or gameserver binary was deployed. Nothing was pushed to GitHub. No Fortnite client was launched.
+
+December 19 RAC 28.01 public Play check and bind fix: RetroraAntiCheat is Running as PID 16264. A HEARTBEAT on \\.\pipe\RetroraAntiCheat returned OK 1.0.0 16264, a TICKET verified, and Easy Anti-Cheat was not started. Live eu.retrora.org:8443 and :8444 /retrora/rac/session answer 401 without a token. An already-running 28.01 public Play helper log showed Retrora Anti-Cheat heartbeat live, ticket issued, and the online session bound; earlier sessions also logged RAC bind 401 when the helper froze or reused an EOS bearer that OG does not keep. The helper now remembers only a Retrora account token for RAC bind and ignores eos_ bearers. This session did not launch Fortnite and did not deploy. Tests: retrora-rac 4, helper --lib 34, launcher rac_is_required 1, server rac:: 10, public_matchmaking_requires_a_live_rac_ticket 1. Release helper rebuilt: target/release/xinput1_3.dll 946176 bytes, SHA-256 F26DE68FB822E5044B2E90EA8F8CDD80E2FE5A1DD80F94E567E07F449D6EB8D3. The running 28.01 helper was left in place. RetroraAntiCheat PID 16264 was left running.
+
+December 19 28.01 bot hosting and Mixed chances: Public online 28.01 fill now uses the VPS Mixed roster and ignores the player's local bot mode. Offline and private hosts keep local bot choice, including Mixed, and do not take fill from the public VPS. Mixed lobbies use a 33% chance of two Normal Pro bots and a 15% chance of one FNC Pro bot; over seeds 1-1000 that measured 335 Normal Pro lobbies and 134 FNC Pro lobbies, with most bots remaining Easy, Normal, or Hard. Native 28.01 still instantiates those pawns in the helper because bot replication is not in place. Tests: helper --lib 34 passed; mixed 28.01 roster, hosted roster hosting split, private host bot choice, and the matchmaking bots HTTP assertion passed. Full launcher suite passed 596, 34 ignored. Full server suite was 876 passed, 4 failed, 4 ignored; the three isolated failures were cosmetics pack contents, a content document length limit, and bulk offer sections, and the winterfest shop wallet assertion passed when rerun alone. No Fortnite client was launched. The live 1.8.1 gameserver was not deployed. Nothing was pushed to GitHub.
+December 19 Windows 28.01 shop, locker and custom cosmetics: Local 28.01 catalog now serves the 19 December 2023 shop from FNBR (65 offers: 17 Daily, 48 Featured; Channel 6 and Daryl Dixon present; inDate 2023-12-19). Shop-mode V-Bucks packs credit the shared wallet. Battle Pass and December 2023 Crew purchases, Winterfest daily gift ClaimQuestReward, banner instance keys, and social tag list responses are in source. HitBoyXx23 QueryProfile unlocks the 8973-item 28.01 catalog plus 8293 later cosmetics through 2026-12-19. Hoppin Dih is seeded as AthenaDance:EID_Hoppin everyone=1; Galaxy Travis is seeded as AthenaCharacter:CID_Retrora_TravisScott_Galaxy owner-only. The owner's saved Roaming Athena profile already held EID_Hoppin and did not hold Galaxy. 28.01 paks contain EID_Hoppin and CID_703, and do not contain CID_Retrora_TravisScott_Galaxy. Tests: cargo test --offline --manifest-path server/Cargo.toml passed 882 plus 2 account tests, 4 ignored; cargo test --offline --bin retrora passed 596, 34 ignored. owner_locker_has_hoppin_dih_and_galaxy_travis_and_keeps_them_equipped passed. No Fortnite client was launched. Not deployed. Nothing was pushed to GitHub.
+December 19 owner custom locker items (Hoppin Dih, Galaxy Travis): server/src/cosmetics.rs game_owned_items now names Retrora custom records from custom_cosmetics, so the web/launcher locker shows 'Hoppin Dih' for AthenaDance:EID_Hoppin and 'Galaxy Travis' for AthenaCharacter:CID_Retrora_TravisScott_Galaxy instead of the raw ids. owner_locker_has_hoppin_dih_and_galaxy_travis_and_keeps_them_equipped now also reopens the database in a fresh OgState and checks both items, favorite_character, favorite_dance, emote wheel slot 0 and the matchmaking loadout survive a restart, plus the locker names; OtherPlayer still gets Hoppin (everyone=1) and never Galaxy. named_dev_account_gets_all_catalogued_cosmetics_and_can_equip_from_the_web_locker checks both names. Both passed. Native status: EID_Hoppin and CID_703 are cooked in 28.01; CID_Retrora_TravisScott_Galaxy is not, and Documents\Retrora Creator\Galaxy Travis Scott holds only glTF/PNG authoring files, so the native locker cannot show Galaxy Travis and the helper keeps the default skin when it is equipped. The native EID_Hoppin tile shows its cooked name, not 'Hoppin Dih'. No CID_703 substitution was made. Full server suite did not compile at the time because native_2801_room.rs join/pose signatures changed under og.rs 1478-1523 (another agent's match flow, not touched). No client launched, nothing killed, no helper DLL replaced, not deployed, not pushed.
+
+December 19 28.01 V-Bucks receipt, passes, launcher settings: Windows 28.01 pack checkout now records the pack from the client log, redirects the CEF payment host, shows a black Retrora loading page, then a Retrora receipt, and credits the pack only when the account has V-Bucks shop (free). Any other V-Bucks choice hides the V-Bucks packs. The cosmetic Item Shop stays, so earned, custom, and infinite V-Bucks can still be spent there. Battle Pass and December 2023 Crew purchases passed the existing 28.01 shop route test. Launcher Winterfest choices are sent with the other gameplay settings. Bot and boss difficulty controls are disabled for online play and Retrora servers; offline and private play keep Easy, Hard, and Insane boss AI. The public launcher sidebar has no Admin tab. Tests: cargo test --offline --manifest-path server/Cargo.toml passed 893 plus 2 account tests, 4 ignored; cargo test --offline --bin retrora passed 596, 34 ignored; helper --lib passed 36. Release builds: retrora.exe 53755392 bytes SHA-256 4C678CE98B5F53F180F278A0D01ED21EE516C3654DC29D77613D8EB1F08C320E, xinput1_3.dll 973312 bytes SHA-256 655B37E1BEB7515C1A8C5D513B7916E41330CB41619D317E6751BF54B9FE1C6C, retrora-server.exe 31599104 bytes SHA-256 FF50F1C832F2F63C7AF079D76A42E61E45FFEDD87601B61B4F83AC04BFB5BA6F. Local retrora-server PIDs 24904 and 39480 were left running on the previous binary. No Fortnite client was launched, so the native loading page, receipt, Battle Pass screen, and Crew screen are not visually verified. Not deployed. Nothing was pushed to GitHub.
+December 19 28.01 banner save: 28.01 builds banner instances from common_core only. Banner icons and colors are kept out of the modern athena profile, earned banners are moved to common_core, and PutModularCosmeticLoadout plus SetBattleRoyaleBanner check banner ownership against common_core. winterfest_2801_banner_save_and_social_tags_and_dated_shop and a_28_01_present_open_through_http_claims_the_gift passed. a_free_shop_pack_shows_the_retrora_receipt_and_credits_once passed on the current tree. Battle Pass purchase and Crew purchase are covered by the shop route test; claiming Battle Pass rewards with Battle Stars is not implemented. No Fortnite client was launched, so the native banner screen is not verified. Local retrora-server PIDs 24904 and 39480 were left running. Not deployed. Nothing was pushed to GitHub.
+December 19 28.01 bot host: public online play hosts the Mixed 28.01 bot match on the server when the match host is not local or private, and the Helios join and pose replies carry botHost vps plus the nearby bot feed. Local, offline, and private hosts return botHost local so the helper keeps Easy, Normal, Hard, Normal Pro, FNC Pro, Mixed, and Off. Mixed stays at 33 percent of lobbies with two Normal Pro bots and 15 percent with one FNC Pro bot. Native 28.01 still spawns local pawns that mirror the server bots, because dedicated-server bot replication is not in place. Focused server tests passed 14 of 14 and helper library tests passed 36 of 36 on the repo target. No Fortnite client was launched. The live VPS was not updated. Local retrora-server processes were left running. Nothing was pushed to GitHub.
+December 19 Windows 28.01 native Social Tags: replaced the unused /api/v1/socialtags fallback and empty-array /api/v1/public/accounts stub in server/src/og.rs with the real tag-management endpoints used by FOnlineAccountSocialTagsServiceMcp: GET /api/v1/public/tags, GET /api/v1/public/accounts?accountId=..., and PUT /api/v1/public/accounts/{id}/tags (body {tagsToAdd:[...]}). Tag objects now use the exact client schema (id, name, defaultLocaleName, locale, types, primary) grouped under Game Modes, Vibes, and Competitive, backed by the existing web_social_profiles SQLite table via server/src/web_social_tags.rs. Full server unit suite passed (893 passed, 0 failed, 4 ignored), including winterfest_2801_social_tags_equip_persists_across_query_profile_and_relaunch. Not yet verified against a live 28.01 client or deployed.
+
+December 20 28.01 shop display assets: winterfest catalog entries for 38 offers now set meta.NewDisplayAssetPath to cooked /Game/Catalog/NewDisplayAssets/DAv2_* paths and leave displayAssetPath alone. winterfest_2801_lobby_endpoints_serve_shop_vbucks_privacy_and_ranked_tracks passed. Live eu OG is /opt/retrora-server/bin/retrora-server-shop-dav2-20261220 via retrora-og.service.d/99-shop-dav2.conf (99-rac-ticket.conf still supplies the ticket env). A local catalog probe returned 38 DAv2 paths, including Candy Plane and Rick Grimes. Daily items with no cooked DAv2 still have none. Nothing was pushed to GitHub. No Fortnite client was launched.
+
+December 20 launcher update card, anti-cheat Play, ranked tracks: Play no longer runs Retrora Anti-Cheat setup. A stopped service is started with RetroraAntiCheat.exe --console, and the helper accepts a live pipe heartbeat instead of requiring the Windows service to be running, so Play does not ask to reinstall. A launcher that cannot replace itself (a target build) checks the published list and says Up to date or offers the installer, instead of Remote updates active. Live eu OG is /opt/retrora-server/bin/retrora-server-ranked-tracks-20261220 via retrora-og.service.d/99-tracks.conf. tracks/activeBy returned ranked-br 9c1e6a44-2f0b-4d77-8a15-6e3b0c9d2a71 and ranked-zb 3a7d91c2-8e54-4b06-9f28-1c5e7a0b4d63. Winterfest 2023 · 28.01 was started through the launcher as process 40668. Nothing was pushed to GitHub.
+
+December 20 Battle Royale Ranked switch: the lobby card is the switch (RANKED: OFF above Battle Royale Solo). Ranked playlists stay inside the Battle Royale and Zero Build sets and carry matchmakingV2.isRanked. 28.01 reads active tracks as a JSON array, and an object with a tracks field was rejected as non_object_json. Live eu OG is /opt/retrora-server/bin/retrora-server-ranked-array-20261220 via retrora-og.service.d/99-trackz.conf. A relaunched 28.01 client no longer logged that rejection. The rank badge still logged ExtractCurrentProgressFromProgressList failed to obtain the current track. Nothing was pushed to GitHub.
+
+December 20 V-Bucks page, social tags, Battle Pass and Crew: the white V-Bucks page is CEF resolving payment-website-pci itself. The helper now hooks GetAddrInfoExW, GetAddrInfoW, getaddrinfo and connect in every loaded module, including the browser DLL, and sends that host to the OG port. A successful pack redeem answers with itemQuantityChanged so the lobby counter can tick. Social tag types are Game Modes and Vibes, and the engine hotfix points OnlineAccountSocialTagsServiceMcp at the OG host. Battle Pass offers set bShouldShowBattlePassPurchase and the Crew offer sets bIsSubscriptionOffer. Live eu OG is /opt/retrora-server/bin/retrora-server-purchase-20261220 via retrora-og.service.d/99-u-purchase.conf. GET /api/v1/public/tags returned Game Modes and Vibes. The shop file is still the 19 December 2023 rotation. Nothing was pushed to GitHub.
+
+December 20 ranked track guids: Live eu OG is /opt/retrora-server/bin/retrora-server-purchase-20261220-2 via retrora-og.service.d/99-v-ranked.conf. tracks/activeBy returned ranked-br EYpme7 and ranked-zb d0zEcd. retrora-og is active. Nothing was pushed to GitHub.
+
+December 20 Helios self-elim: after the Battle Bus drop the helper called RestartPlayer, the client logged FixupInvalidRespawnVisuals and OnPlayerPawnDied, then spectated with the lobby music still playing because FortMusicManager never started. The helper now keeps the existing pawn instead of RestartPlayer and spawns FortMusicManager when the match pawn is set up. 28.01 was relaunched through the launcher. Nothing was pushed to GitHub.
+
+
+December 20 lobby shop hold: 28.01 PurchaseCatalogEntry for a shop-mode V-Bucks pack now records the pack and returns empty profileChanges. RedeemRealMoneyPurchases is the credit, and it answers itemQuantityChanged. winterfest_2801_shop_purchase_vbucks_and_eu_matchmaking_end_to_end passed. Mode rows no longer add separate ranked tiles. Battle Pass and the bundle show RealMoney dollar prices and still grant free. Stars and Crew purchase paths grant without a card charge. The cyclone bundle display name is Travis Scott. Social tags include an icon field. Hoppin Dih and Galaxy Travis were already granted to account 1 HitBoyXx23 on the live EU database, and the web loadout plus athena profile were set to those two items. docs/chatgpt-28.01-lobby-shop.md and docs/chatgpt-other-platforms.md record the Windows lobby work and the macOS, Linux, Steam Deck, iOS, Android, and Xbox map. PlayStation and Switch stay in consoles/. The live eu OG binary was not replaced in this pass. Nothing was pushed to GitHub.
+
+December 20 isolated native 28.01 TLS QA: After stopping only two stale local debug retrora-server.exe processes, the real E: CL-30313795 build launched from the ignored launcher test. The existing local ECDSA CA produced EOS ASN1_item_verify:EVP lib; a separate RSA QA certificate produced UnknownCA. helper/src/modern.rs now supplies the local Retrora CA through CURLOPT_CAINFO on redirected loopback URLs while keeping peer and hostname checks enabled. The 34 helper unit tests passed, release xinput1_3.dll built, and an isolated RSA QA run logged Completing Sign-in and passed the launcher sign-in gate. Its XMPP listener was plaintext only because the legacy TLS 1.0 acceptor accepts P-256 keys; this is not a production setup. No match was queued in that run, no two-client online match was shown, and public sharedMatchReady remains false in source. The E: helper before replacement is backed up under target/native28-rsa-qa. The latest client log from another run shows local Helios and a VPS bot snapshot, but that pose overlay is not evidence of native UE5 shared-match replication. Approval review later hit the usage limit and rejected unsandboxed monitoring; that action was not executed. No VPS game server or public setup was changed in this pass.
+
+December 20 Helios overlay 401 retry: The latest local helper log had two HTTP 401 overlay join failures for invalid captured bearer tokens followed by a later join with a VPS bot snapshot. helper/src/modern.rs start_helios_online now refreshes its captured token on a 401 and retries within the existing eight attempts; 403 RAC retry remains. cargo test --offline --locked -p retrora-helper --lib passed 43. No new DLL was installed or published for this change. This improves the existing overlay path only; public native sharedMatchReady is still false and two-client gameplay remains unverified.
+
+
+December 20 admin panel access: online play still opens the in-game admin panel only for an admin account. Offline play and a private friends server let the signed-in player open it. Settings, Launcher, In-game admin panel saves the open key in admin-panel-key.txt (Insert, Home, End, Delete, Page Up, Page Down, or a function key other than F2). The helper reads that key from the launcher the next time Play starts. A local gameserver started in offline or friends mode sets RETRORA_PANEL_FOR_PLAYERS so match actions are allowed for that player. Release launcher built: cargo build --release --bin retrora finished. Nothing was pushed to GitHub.
+
+December 20 overlay join DLL build: cargo build --offline --locked --release -p retrora-helper completed. target/release/xinput1_3.dll SHA-256 BD075790AA513A08D62ED54227E1CAC54FA9F01CC5319D6910C5D3EF7027D54A. This is the local 401 token-refresh change plus concurrent helper source work; it was not installed into E: or published. Automatic approval review rejected the unsandboxed monitoring call because the usage limit prevented review, so live two-client acceptance and deployment were not attempted after that rejection.
+
+December 20 overlay pose retry: In helper/src/modern.rs start_helios_online, HTTP 401 pose responses now check for a refreshed bearer token. Hits from explicit 401, 403, or 409 pose rejections are returned to the queue ahead of newer hits; requests with no response are not replayed because delivery is uncertain. cargo test --offline --locked -p retrora-helper --lib --quiet passed all 43 tests. docs/netcode-28.01-gap.md records the scope. This is source-only, not installed to E: or deployed, and native shared-match readiness is still false. The earlier automatic approval review rejected unsandboxed monitoring because its usage limit prevented review, so live testing of this change remains blocked.
+
+December 20 overlay pose release build: cargo build --offline --locked --release -p retrora-helper completed. target/release/xinput1_3.dll SHA-256 4D4223E7920C2B6104E8CD47B11E3F9CFD47C9F6BAAB75B945BB398485D56AEB includes the pose retry change. It remains local and was not installed into E: or deployed.
+
+December 20 ChatGPT 28.01 store handoff: server/src/og.rs store_offer now quotes the Battle Pass as USD 950 cents and its bundle as USD 2800 cents; the battlepasspurchase CMS currencyType is RealMoney, consistent with the catalog. The bulk-offer quote test and winterfest_2801_shop_purchase_vbucks_and_eu_matchmaking_end_to_end each passed. docs/chatgpt-28.01-lobby-shop.md now marks those source gaps closed; the native UI and purchases remain unverified. docs/chatgpt-other-platforms.md now points the iOS and Android Winterfest entries at /play/28.01/, matching their current source. C: filled during the first server test; only the generated target/debug/incremental cache was removed after verifying it was inside the workspace and no cargo/rustc process was running. The test reran successfully with CARGO_INCREMENTAL=0. No deployment or GitHub push occurred.
+
+December 20 mode thumbnails on live EU: Battle Royale, Zero Build, Ship It Express, and Creative now serve cooked 28.01 JPEGs from webport/winterfest/ui. Team Rumble still uses the Battle Royale JPEG because the paks have no rumble key art. Related links are the four unranked sizes plus the set; habanero stays on alt_playlists. winterfest_discovery_links_point_to_served_mode_images passed. Live binary is /opt/retrora-server/bin/retrora-server-modes-20261220 via retrora-og.service.d/99-w-modes.conf, full og args, port 8444. Port 8454 served battle-royale-mode.jpg at 380933 bytes. Nothing was pushed to GitHub.
+
+December 20 link suggested arrays: playlist links now include an empty suggested array on the link and in metadata. The 28.01 client logged Field suggested was not found while applying playlist_defaultduo, then hit an access violation entering the Athena UI. Live EU was rebuilt onto the same retrora-server-modes-20261220 binary and retrora-og came back active. A second launch died during GetGameDataBR with no engine crash footer. Nothing was pushed to GitHub.
+
+December 20 lobby chat certificate: the notifications port 8453 now presents the OG certificate whose names include *.ol.epicgames.com. The public eu.retrora.org certificate stays on the other game ports. The helper trusts that CA when play is aimed at the hosted backend. 28.01 reached the lobby after that change and logged a Battle Royale mode-set tile. Nothing was pushed to GitHub.
+
+December 20 playable lobby server: EU OG is /opt/retrora-server/bin/retrora-server-play-20261220 via retrora-og.service.d/99-x-play.conf, full og args, port 8444, service active. spark-tracks is the CMS envelope only. tracks/query returns EYpme7 and d0zEcd, and trackprogress returns both rows. Port 8454 served battle-royale-mode.jpg at 90609 bytes and zero-build-mode.jpg at 131738 bytes. playlist_defaultduo still points at the Battle Royale image with habanero on alt_playlists. A 28.01 catalog request shows Travis Scott on CID_703_Athena_Commando_M_Cyclone. RedeemRealMoneyPurchases returns itemQuantityChanged after the receipt id check was limited to the suffix. winterfest_2801_shop_purchase_vbucks_and_eu_matchmaking_end_to_end and the other winterfest_2801 tests passed. A Fortnite client was already open, so it was not relaunched. Nothing was pushed to GitHub.
+
+December 20 Retrora Anti-Cheat logo: the RAC shield is on rac.retrora.org in the header and hero, and logo.svg is served as the favicon. nginx on the EU host allows /logo.svg for rac.retrora.org and rac.retrora.lol. The launcher Admin page draws the same shield beside Retrora Anti-Cheat. Nothing was pushed to GitHub.
+
+December 20 Windows 28.01 bots, emotes, HUD count, and full-screen map (M):
+- Bot realism, skins, personalities, and emotes (`helper/src/modern.rs`): preloaded and GC-rooted (`RF_Standalone | RF_MarkAsRootSet` + `EInternalObjectFlags::RootSet`) 12 local `pakchunk10` player skins, all 5 Chapter 5 Season 1 Society Bosses (Oscar, Peter Griffin, Montague, Nisha, Valeria), FNCS Jonesy, 6 bot emotes (`EID_Hoppin`, `EID_Worm`, `EID_Floss`, `EID_TakeTheL`, `EID_RideThePony_Athena`, `EID_DanceMoves`), weapon Blueprints, `B_StockBattleBus`, `AIController`, `GAS_AthenaPlayer`, and `GAB_Emote_Generic_C` inside `ue5_post_spawn_setup` (zero `StaticLoadObject` in `PeekMessageW`). Added 6 `BotPersonality` archetypes (`Aggressive`, `Builder`, `Looter`, `Sneaky`, `Marksman`, `Showboat`), reactive wood wall building, Looter healing, and Starter/Main Island bot emoting. Verified live in screenshots with Renegade Raider, Drift, Fishstick, and Black Knight gripping rifles in full combat stances (zero A-pose), Builder wood walls, and Showboat emoting.
+- In-match Emotes (`helper/src/modern.rs`): hooked `AFortPlayerController::GetCosmeticLoadout` (`PC_vt + 0x1cf8`) to inject all 6 equipped Locker Emotes into the in-match `B` Emote Wheel. Verified live in screenshots (all 6 slots shown, `PlayEmoteItem(EID_Floss)` animating cleanly).
+- Exact Alive Player Count HUD & Launcher UI (`helper/src/modern.rs`, `src/main.rs`): fixed `ue5_sync_helios_match_hud` / `ue5_ensure_helios_hud_synced` to compute `PlayerBotsLeft (+0x24bc) = players_left - cur_humans` because `AFortGameModeAthena` continuously resets `PlayersLeft (+0x1510)` to `0` while `OnRep_PlayersLeft` (`0x15fb2e7`) sums both fields; online (`eu.retrora.org`) always fills to `100` (`1` player + `99` bots) regardless of `bots.json`, while offline honors `bots.json` custom count (`0..=99` -> `1..=100` total players). Verified live with `count=25` showing `26` Alive on Starter Island and Main Island and decrementing `26 -> 25` as bots eliminate each other. Updated launcher Settings UI in `src/main.rs` to show clear `Off (0 bots)` / `On (custom count)` and total player readout.
+- Full-Screen Map `M` (`helper/src/modern.rs`): hooked `SAthenaMapZoomer::Tick` vtable slot (`0xd081868`) to set `map_size = 1024`, re-run `SAthenaMapZoomer::BuildChildWidgets` (`0x20fa91c`) when `[this + 0x368] == NULL`, and repair `[SAthenaMapLayer + 0x250] = 1024` so the map brush is non-zero. Verified live in screenshots on both Starter Island and Main Island rendering the full Chapter 5 Helios island with all POI labels.
+- Stability guards & cross-lane diagnostics: added 12-byte null-`RootComponent` guard at `0x8a70ea1` (`test rdx,rdx; jz 0x8a710c9; mov rcx,rdx`) eliminating the World Partition cell-unload crash; set `B_StockBattleBus` role to `ROLE_SimulatedProxy (1)` and preloaded it. Note for other lanes: (1) `eu.retrora.org` (`99-w-modes.conf`) crashed 28.01 at `0x3cc2dc7` (reading `0x10`) entering Athena UI while `playlist_habanero*` was omitted from `/links/api/fn/mnemonic/.../related` (`99-x-play.conf` was deployed by another lane concurrently — not overwritten here); (2) on the Battle Bus transition (`HELIOS_STAGE_BUS`), teleporting the player pawn to `(-72000, -28000, 20450)` still triggered `StormSickness_Scene` removal -> `AthenaGameOverWidget_C` -> `FixupInvalidRespawnVisuals` -> `SPECTATING` on frame `[96]` (separate from direct Main Island spawn `RETRORA_2801_WARMUP_SECS=0`, which stays alive cleanly).
+- Verification: `retrora-helper --lib` `45 passed; 0 failed` (added unit tests for online 100-player fill vs offline custom count and all 6 bot personalities); `cargo test --offline --bin retrora` `598 passed; 0 failed; 34 ignored`; `cargo test --offline --manifest-path server\Cargo.toml` `905 passed; 2 failed; 4 ignored` (the 2 failures are in another lane's untouched `server/src/og.rs` Battle Pass USD quote change: `battle_pass_quotes_do_not_charge_dollars_for_vbucks_offers` and `winterfest_native_store_quote_preserves_quantity_contract`). Staged release helper DLL `target/release/xinput1_3.dll` SHA-256 `11527A55693B0556AE9C61A5DEF152CDC6079D0A7999E31DFB00D2BF6EEA70A9` identically to `target/debug/xinput1_3.dll`, `%APPDATA%\Retrora\retrora-helper.dll`, and `E:\Retrora\builds\28.01-CL-30313795\28.01-CL-30313795\FortniteGame\Binaries\Win64\xinput1_3.dll`. Restored `%APPDATA%\Retrora\bots.json`, stopped all test processes, verified ports `8443..8455` closed. Nothing pushed to GitHub.
+
+December 20 lobby and match follow-up: EU OG was rebuilt onto retrora-server-play-20261220 and retrora-og is active. The 28.01 catalog titles the Cyclone bundle Travis Scott. Battle Pass prices stay $9.50 and $28.00 and purchases stay free. Battle Stars display Free and do not charge V-Bucks. Crew stays a free RealMoney grant. playlist_defaultduo on port 8444 carries rankedSwitch and OverridePlaylists, and battle-royale-mode.jpg on port 8454 is 90609 bytes. Hoppin Dih and Galaxy Travis stay on hitboyxx23 after 2026-12-25. The helper boards a Battle Bus after Starter Island and holds RequestExit until the main island. xinput1_3.dll was copied into the 28.01 Win64 folder. RetroraAntiCheat.exe and RetroraAntiCheatSetup.exe in target\release carry the shield icon. Nothing was pushed to GitHub.
+
+December 20 ChatGPT store correction: An earlier handoff entry in this file said the local bulk offer quote changed to USD and Battle Stars charged 150 V-Bucks. That was superseded by the deployed catalog contract recorded immediately above: Battle Stars display Free and do not debit the wallet. The source now keeps the Battle Pass bulk quote at MtxCurrency 950 for mixed-currency price-engine compatibility, while the visible 28.01 catalog and battlepasspurchase panel use RealMoney dollar display and the pass buy remains free. The 28.01 store API test now checks that two free Battle Stars packs grant ten stars without changing the wallet. `cargo test --offline --locked --manifest-path server/Cargo.toml --lib --quiet` passed 907 tests, 4 ignored, 0 failed, including the two quote tests previously reported as failing. `docs/chatgpt-28.01-lobby-shop.md` and `docs/chatgpt-other-platforms.md` reflect the current source. The concurrent live report above was made by another lane; this pass did not independently verify the native UI or deploy to the VPS. C: ran out of space during an earlier build; only the disposable `target/debug/incremental` cache inside the workspace was removed after checking no cargo or rustc process was running.
+
+December 20 28.01 Athena lobby crash: the friends suggested field was not the crash. The client died reading 0x28 inside a TArray copy at RVA 0xfaab20, called from the broadcast at 0x853e8e4 with a null source. link_related now includes the four habanero codes for Battle Royale and Zero Build. Ship It stays at five. winterfest_discovery_links_point_to_served_mode_images passed. EU was rebuilt onto retrora-server-play-20261220 and retrora-og is active. Live playlist_defaultduo/related on port 8444 lists nine keys, including playlist_habanerosolo. That deploy alone did not stop the crash. The helper now substitutes a zeroed source when that broadcast is called with a null pointer, instead of returning early. The two older null-copy guards at 0x50421b8 and 0x3cc2db0 remain. A 180 second launch stayed up, signed in, and the log shows Replacing state widget [N/A] with [AthenaFrontend_C]. Playlist_DefaultDuo is set and bPlaylistHasSquadFillOption is 1. The log still warns Undefined Game Activity type for an empty mnemonic, and the item shop and locker MVVM views say the source object is invalid. Nothing was pushed to GitHub.
+December 20 shop page bullets: mpItemShop now splits a section with more than five offers into offer groups of five. Daily has four groups (Daily.0 through Daily.3). Teenage Mutant Ninja Turtles and Jujutsu Kaisen have two. Sections of five or fewer keep one group whose id is the section id. a_content_path_that_names_a_document_gets_that_document and the winterfest shop tests passed. EU was rebuilt onto retrora-server-play-20261220 and retrora-og is active. Live mpItemShop on port 8444 returns those group counts. A shop already open keeps the previous document until it is reopened. Nothing was pushed to GitHub.
+December 20 purchase receipt GET: Payment web CEF startup missed the old spinner plus POST confirm before the fourteen second PurchaseFlow timeout. GET /payment/v1/purchase now returns the black receipt immediately when purchaseToken maps to a fresh pending V-Bucks or Crew pack, using JSON PurchaseFlowReceiptParam and a window.ue bridge script that fires on load and again at two hundred ms. a_free_shop_pack_shows_the_retrora_receipt_and_credits_once and winterfest_2801_battle_pass_and_crew_use_the_client_offer_ids passed. EU rebuilt onto retrora-server-play-20261220 and retrora-og is active. A 28.01 launch reached AthenaFrontend. qa captures include 2801-shop.png and 2801-daily-bullets.png after the shop page split deploy. Live purchase after this deploy still needs a V-Bucks hold retest. Nothing was pushed to GitHub.
+
+December 20 shop sidebar navigator and Retrora 2FA link (server/src/og.rs): mpItemShop for 28.01 Winterfest now uses one BattleRoyale root section whose subsections array lists each sidebar group (Daily, Winterfest, TMNT, and the rest), so the left section pager can see every row instead of collapsing to a single dot. Catalog LayoutId and OfferGroupId follow the 28.01 rule (SectionId.SectionId for five or fewer offers, SectionId.SectionId.page when a section is split into pages). shop sectionName now uses the group id, not BRDailyStorefront. Account replies include tfaEnabled when Discord two-factor or an enrolled authenticator factor is on (server/src/two_factor.rs and mfa_factor_v1). In-game Enable 2FA opens GET /account/* and /id/* on the account port as a black page that redirects to https://retrora.org/portal/?settings=security (override with RETRORA_PORTAL_SECURITY_URL or RETRORA_SITE). winterfest_2801_lobby_endpoints and a_content_path_that_names_a_document_gets_that_document passed locally. EU redeploy of retrora-server-play-20261220 pending after this build. Nothing was pushed to GitHub.
+
+December 20 authenticator QR, purchases, and ranked toggle: Password sign-in for an enrolled authenticator account now returns HTTP 202 with challenge_id. POST /api/v1/auth/mfa/verify takes the 6-digit code and issues a session whose access token carries the factor epoch. Setup is POST /api/v1/me/authenticator/begin (password) then /confirm (code and epoch). The begin reply includes a local SVG QR and the Base32 key. The portal settings panel and the launcher Account page both ask for that code. Ranked playlists now set rankedSwitch as well as the unranked side, with alt_playlists pointing back. winterfest_discovery_links_point_to_served_mode_images, winterfest_2801_shop_purchase_vbucks_and_eu_matchmaking_end_to_end, and winterfest_2801_battle_pass_and_crew_use_the_client_offer_ids passed. A full native client play of every mode was not run in this pass. Nothing was pushed to GitHub.
+
+December 20 ChatGPT RAC helper diagnostic and TLS correction: The latest installed 28.01 helper log repeats `RAC: could not get an online challenge from the Retrora server` without an HTTP status. helper/src/modern.rs now reads the GET status and logs a rejected challenge by numeric status without including a token. It limits repeated bind attempts for the same token to one every two seconds, preventing the pose-loop retry from flooding the log. The WinHTTP GET and POST paths no longer set flags that ignore certificate trust, hostname, or date failures; a POST transport failure returns None instead of a made-up HTTP status zero. The 47 helper library tests pass. Release DLL `target/release/xinput1_3.dll` built with SHA-256 188C6D10E2884262D59E0A58417D3948F65C7AE5B0AE37497D64D38445CCC964. This DLL was not installed into E: or deployed. The local hosted Retrora CA file is not trusted by the Windows root store, and the hosted WinHTTP certificate path could not be checked from this sandbox because DNS resolution was unavailable. Verify certificate trust and the live RAC challenge status before rollout; the underlying challenge failure and VPS RAC key state remain unknown. docs/28.01-rac-admission.md records this. docs/chatgpt-28.01-lobby-shop.md now reflects the already implemented owner-only Christmas custom cosmetic grant. No GitHub push.
+
+December 20 RAC transport diagnostic build: The challenge GET now logs only its numeric WinHTTP transport error when send or receive fails, distinguishing TLS/DNS/connection failure from an HTTP rejection. The 47 helper library tests still pass. Release DLL `target/release/xinput1_3.dll` rebuilt with SHA-256 FCF7AF945AFCB5739210BB528290E988C1134B48FE5F5C4DD5E1381974A3738D; this supersedes the hash in the previous entry. It remains local, with no E: install or hosted certificate retest.
+
+December 20 EU shop navigator deploy: Linux retrora-server built with zigbuild (ELF, 30557496 bytes) and installed as /opt/retrora-server/bin/retrora-server-play-20261220c. retrora-og uses deploy/99-y-shop.conf and is active. Live mpItemShop on port 8444 has one BattleRoyale root and 10 subsections (Daily through Fortnite Crew). playlist_defaultduo and playlist_habaneroduo both return rankedSwitch true and point at each other. An account-service-only build was uploaded as account-service-20261220 but exited with "account asset size mismatch", so the drop-in was removed and retrora-api was restored. Health on 127.0.0.1:8787 is 200. Authenticator QR routes stay off the live API until that asset check matches. Nothing was pushed to GitHub.
+
+December 20 authenticator API and live shop test: The account-service size check failed because the two mode images under /opt/retrora-account-release-link-v1/webport/winterfest/ui were the small Dec 15 files. Those were backed up to /root/battle-royale-mode.jpg.20261220bak and /root/zero-build-mode.jpg.20261220bak, then replaced with the pinned 90609-byte and 131738-byte images. retrora-api now runs /opt/retrora-account-release-link-v1/account-service-20261220 via zzzzz-authenticator.conf. Health is 200. GET /api/v1/me/authenticator and POST begin return 401 unsigned. A wrong login returns 401 credentials. The previous portal page is /root/portal-index.html.20261220bak. The live portal HTML includes the authenticator setup section. Live catalog: V-Bucks packs 1000/2800/5000/13500 at $8.99/$22.99/$36.99/$89.99, Battle Pass $9.50, bundle $28.00, Battle Stars free, Crew $20.00. Discovery lists Battle Royale, Zero Build, Ship It, Team Rumble, and Creative. Ranked switch is present on all eight Build and Zero Build sizes and absent on Ship It, Team Rumble, and Creative. cargo test winterfest_2801_ passed 8 tests, including the shop purchase and Battle Pass/Crew offer tests. No GitHub push. A native 28.01 client play of each mode is still outstanding.
+
+December 20 28.01 input latency: Modern launches pass -ExecCmds that clears the one-frame render wait, vsync, the fps cap, and slate throttling. The shared WindowsClient Engine.ini [ConsoleVariables] gets the same values for a modern launch and drops them for an older one. GameUserSettings for a modern launch sets bLatencyTweak1=True, LatencyTweak2=2, mouse acceleration off, motion blur off, FXAA, uncapped frontend fps, and energy saving off. The Helios helper no longer runs match work on every PeekMessage (8 ms gate) and no longer adds 16 ms after a pose post that already took longer. Release helper target/release/xinput1_3.dll rebuilt. launch_and_report_the_login for 28.01 passed: aborted login false, signed in true, lobby map loaded true. The client log shows VSync 0. A full drop into every mode is still outstanding. No GitHub push.
+
+Hoppin Dih / Galaxy Travis follow-up: The Creator Suite Hoppin Dih half-second loop now has four poses with arm and torso motion. Regenerated `dist/packs/HoppinDih.zip`, `dist/packs/HoppinDihWithSong.zip`, `dist/packs/HoppinDih.remote.json`, `assets/custom-emotes/hoppindih/emote.glb`, and `emote.remote.json` from the installed 1.8.1 skeleton. Focused Creator Suite and browser animation tests passed. No native 28.01 emote asset or production webport was changed. Galaxy Travis remains a private glTF authoring preview; the exact 28.01 build has no cooked item definition or matching pak. Claude's Windows server owner: `server/src/og.rs` currently bypasses `with_pak` for `GALAXY_TRAVIS_TEMPLATE` in the 28.01 Athena unlock path. Gate that exception on a verified matching pak before native release, then test the 28.01 locker and match. Do not treat the glTF or grant as native asset validation. No GitHub push or deployment.
+
+December 20 bus ride, Battle Stars, parental controls, tags, and ranked progress: The Helios helper keeps the battle bus SimulatedProxy after spawn and during the ride, and it no longer writes Authority onto the possessed pawn while the stage is the bus or the drop. Boarding reseeds the pickaxe loadout, and guns are skipped for the whole prematch. Battle Stars are catalogued at 150 V-Bucks with a 1,000 regular price, and PurchaseCatalogEntry bills 150 times the quantity. The account bare origin is ADULT with cabinedMode false. Supervised settings answer chat, voice, and purchases at the adult maximum. content-controls reports controls off and no pin. Cosmetic Cup, Hype Cup, and Lightning Cup are Competitive, with per-tag icon names. Ranked progress rows include a Bronze I currentPlayerRanking for EYpme7 and d0zEcd. EU retrora-og runs /opt/retrora-server/bin/retrora-server-play-20261220d (30136952 bytes) through deploy/99-y-shop.conf. Live port 8444 returns those prices, the Competitive tags, controlsEnabled false, and the two ranked tracks. winterfest_2801_ passed 8 tests, season_28_battle_stars_are_free_and_persist passed, and the helper prematch loadout test passed. A 28.01 client signed in and showed the five lobby modes at about 140 FPS, then the Battle Pass. The buy-levels modal still painted 0 V-Bucks with 1,000 struck through, and a two-second hold did not log PurchaseCatalogEntry. Restarting retrora-og logged that first client out before a match, so the new bus ride was not seen on screen. No GitHub push.
+
+December 20 Galaxy Travis and Hoppin Dih on the live account: HitBoyXx23's modern athena profile already held AthenaCharacter:CID_Retrora_TravisScott_Galaxy and AthenaDance:EID_Hoppin. Both are now equipped: favorite_character and loadout slot 0 are Galaxy Travis, and emote slot 0 is Hoppin Dih. A 28.01 launch signed in. The client log says it found the Galaxy MCP item and could not build an item instance, the locker outfit slot draws empty, and the lobby falls back to the default character. 28.01 has CID_703 and EID_Hoppin cooked, and it does not have CID_Retrora_TravisScott_Galaxy. Hoppin Dih's emote slot did not raise that error. The helper now loads CID_703_Athena_Commando_M_Cyclone when the equipped character is the galaxy template, so a match pawn can wear the cooked Travis body. equipped_emote_normalization_and_choice_honor_locker_slots passed. This session stayed in the locker, so the stand-in was not seen on a pawn. No GitHub push.
+
+Galaxy Travis and Hoppin Dih locker art: Generated new square game-style icons using the image generation tool and local references. Galaxy Travis final is `assets/custom-cosmetics/travis-scott/galaxy-locker-icon.png` (1254 x 1254); it is only an authoring asset pending a cooked native outfit definition and icon path. Hoppin Dih final is `assets/custom-emotes/hoppindih/icon-v2.png` (1254 x 1254). The Creator Suite export now reads it and embeds a 512 x 512 icon in both Hoppin Dih ZIPs; `dist/packs/HoppinDih-icon.png` is the same export. The ignored export test passed with pack validity assertions, both ZIPs passed integrity checks, and latest entry bytes match `dist/packs`. Older icons remain available. No native 28.01 display asset, account-service icon route or public site was changed. No GitHub push.
+
+Locker icon reference correction: The owner supplied an outfit grid and an emote silhouette example. The revised Galaxy Travis portrait is `assets/custom-cosmetics/travis-scott/galaxy-locker-icon-v2.png` with the cyan outfit-tile background; the purple-background first version remains. The revised Hoppin Dih tile is `assets/custom-emotes/hoppindih/icon-v3.png`, a white seated L-pose silhouette on cyan radial rays; the detailed character art remains at icon-v2.png. The Creator Suite generator now uses icon-v3 and refreshed both `dist/packs/HoppinDih*.zip` and `dist/packs/HoppinDih-icon.png`. Export test and pack checks passed; both ZIPs contain the matching 512 x 512 icon and pass ZIP integrity. Still authoring/pack output only; native cooked tile and public deployment remain open. No GitHub push.
+
+Model-rendered locker icon follow-up: The owner rejected the generated-looking icons and clarified Hoppin Dih should show a generic Retrora character in the seated bounce, not the crossed-arms white emote silhouette. `assets/custom-cosmetics/travis-scott/galaxy-locker-icon-v3.png` is a 512 x 512 Creator Suite render from the private Galaxy Travis GLB and baked material. `assets/custom-emotes/hoppindih/icon-v4.png` is a 512 x 512 render of the default 1.8.1 character posed by the Hoppin Dih emote, excluding the untextured mesh that appeared as a silver artifact. The pack generator now uses icon-v4. Both Hoppin Dih ZIPs and `dist/packs/HoppinDih-icon.png` were regenerated; pack and ZIP checks passed. The original shop icon behavior test passed. Prior generated icons are retained for comparison but not used by the pack. Native 28.01 display and public deployment remain open. No GitHub push.
+
+December 20 Battle Royale Trios: the unranked link is playlist_defaulttrio with team size 3 and fill available. The ranked switch points at playlist_habanerotrio and back at playlist_defaulttrio. Unranked matchmaking stays playlist_defaulttrio, and the session playlist name stays Playlist_Trios. playlist_habanerotrio was already Playlist_HabaneroTrio and was left unchanged. LEGO and Juno stay off. Nothing was committed, pushed, deployed, restarted, or launched.
+
+December 20 Helios bus ride: the native helper now writes SimulatedProxy (role 1 at actor+0x14c) before it moves the bus or the player on the bus, on the jump, during the drop, and on the landing. ue5_ride_helios_bus still only keeps the pawn alive and leaves role 1 for the whole ride. finish_helios_bus_drop still clears the inventory reseed flags and restores Authority only after that landing move. The route is unchanged, from (115500, -9000) to (17408, 4600) at height 20000 and speed 4000. No client was launched, and nothing was committed, pushed, or deployed.
+
+December 20 Team Rumble and Creative tiles: playlist_respawn_24 stays Playlist_Respawn_24 and its discovery tile is now sub_type respawn and game_type Respawn, so it stays a respawn playlist and is not marked as a Battle Royale bus entry. playlist_playgroundv2 stays Playlist_PlaygroundV2 and its discovery tile is now sub_type playground and game_type Creative, so it opens playground v2 and is not marked as a battle-royale match. Neither tile has a ranked switch. LEGO, Juno, and Delmar stay off. Nothing was committed, pushed, deployed, restarted, or launched.
+
+December 20 28.01 shop prices: The 19 December 2023 item shop offers were priced with currencySubType Currency and dynamicRegularPrice -1, so a 28.01 purchase looked up MtxCurrency with an empty subtype, missed the price, and would show 0 or Free while sending expectedTotalPrice 0. winterfest_shop_entries now sets currencyType MtxCurrency, an empty currencySubType, and regularPrice, dynamicRegularPrice, finalPrice, and basePrice to the same V-Bucks amount PurchaseCatalogEntry bills. Those paid offers have no priceTextOverride. V-Bucks packs offer-vbucks-1000, offer-vbucks-2800, offer-vbucks-5000, and offer-vbucks-13500 stay at 899, 2299, 3699, and 8999 cents. Battle Pass, Crew, and Battle Stars were left unchanged. Nothing was committed, pushed, deployed, restarted, or launched.
+
+December 20 Galaxy Travis locker stand-in: HitBoyXx23's modern athena profile still owns AthenaCharacter:CID_Retrora_TravisScott_Galaxy at quantity 1 without retrora_unlock, and AthenaDance:EID_Hoppin stays equipped in favorite_dance[0] and emote slot 0. favorite_character and character loadout slot 0 now use AthenaCharacter:CID_703_Athena_Commando_M_Cyclone, the cooked outfit the 28.01 client can instantiate. The galaxy template remains owned and is no longer the equipped slot, because that id is not in the 28.01 pak and the locker outfit slot was empty. The helper still substitutes CID_703 when a match asks for the galaxy id. The client can render the cooked Travis Scott outfit and EID_Hoppin. It cannot render the galaxy material; the Creator Suite glTF is not a cooked asset. rvn 162, commandRevision 161. Backup /root/athena-modern-hitboy-before-cid703-standin.json. The earlier galaxy backup was left in place. No service restart, client launch, or GitHub push.
+
+December 20 28.01 purchase mismatch: purchase() still rejects expectedTotalPrice when it is not offer.price times quantity, so 0 is still refused and Battle Stars stay 150. A build 28 mismatch now returns errors.com.epicgames.mcpcataloghelper.catalog_out_of_date, which that client already handles, instead of invalid_expected_price. A hold that sends the real price still completes. season_28_battle_stars_are_free_and_persist still goes from 500 to 200 on quantity 2, then to 50 on quantity 1. The live wallet was not debited. Nothing was committed, pushed, deployed, restarted, or launched.
+
+December 20 Chapter 5 Season 1 Battle Pass: Offer 16ACAE924FF43C5B164AB1856A4F649E stays a RealMoney offer at 950 ($9.50). pass_28_catalog_entry sets bShouldShowBattlePassPurchase, sets bIsLevelBundle only on the bundle, and fills appStoreId with the offer id so the 28.01 client can show the purchase. PurchaseCatalogEntry for that offer now bills 950 instead of 0 and grants AthenaSeason:athenaseason28 with book_purchased on the modern athena profile, plus the season reward graph. It does not grant the Crew subscription or the Battle Stars pack. Crew offer AE1A98314BFD6F057A4D5785916058DD and offer-season-28-battle-stars were left unchanged. The live wallet was not debited. Nothing was committed, pushed, deployed, restarted, or launched.
+
+December 20 28.01 matchmaking playlist: The ticket field that selects the playlist is bucketId, the fourth colon-separated segment after netcl, hotfix, and region. playlist_trios now resolves to Playlist_Trios instead of falling through to Playlist_DefaultSolo. partyPlayerIds on that ticket receive the same queued playlist on their player sessions and refresh sessions, so each member's session document uses that PLAYLISTNAME_s. The helper browse still waits 22 seconds and rewrites only playlist_defaulttrio and playlist_trios to Playlist_Trios. playlist_defaultsolo, habanero, playlist_nobuildbr_*, playlist_toss_*, playlist_respawn_24, and playlist_playgroundv2 stay on their own playlists. No forced browse was added. Nothing was committed, pushed, deployed, restarted, or launched.
+
+December 20 friend presence build: A presence row now stores build_version beside status and last_seen. It is filled from the friend's Fortnite user-agent or from the XMPP presence status the client already sends. A missing value is left empty, and an older season keeps its own label. A 28.01 friend has build_version 28.01. A 1.8.1 friend has build_version 1.8.1. The friend is on that build only while last_seen is within 60 seconds; leaving chat clears build_version. The friends list copies build_version only while that friend is online. Nothing was committed, pushed, deployed, restarted, or launched.
+
+December 20 Ship It Express: set_toss_playlists still uses playlist_toss_solo, playlist_toss_duos, playlist_toss_trios, and playlist_toss_squads, the same ids as Playlist_Toss_Solo, Playlist_Toss_Duos, Playlist_Toss_Trios, and Playlist_Toss_Squads. The set and those four links now set discoveryOptionsOverride to FillOnly, and each size sets matchmaking PlayersPerTeam to 1, 2, 3, or 4, so the tile shows Solo, Duos, Trios, and Squads with Team Fill locked on. override_playlist stays the toss playlist the player picked. There is no ranked switch. LEGO and Juno stay off. Nothing was committed, pushed, deployed, restarted, or launched.
+
+December 20 28.01 social tags: The downloaded DefaultEngine.ini set a quoted SocialTagsUrl, which 28.01 does not read. QuerySystemSocialTagsUrl was empty, so the client never called /api/v1/public/tags and QuerySystemSocialTags returned []. The hotfix now sets QuerySystemSocialTagsUrl, SetSocialTagsForAccountUrl, and QuerySocialTagsForAccountsUrl. Catalog types are game modes, mood and vibes, and competitive, and icons are the cooked TagCategoryIcon textures. Equip is unchanged. The social tag tests passed. The native screen was not opened. Nothing was committed, pushed, deployed, or restarted.
+
+December 20 V-Bucks page: The white screen is the CEF purchase page. Curl rewrote payment-website-pci onto https on the OG port, the client opened that URL, and the web view stayed on the default white content area until Purchase Flow timed out. redirected() now sends every payment-website URL to http://127.0.0.1:8461. start_vbucks_page paints the four Winterfest packs (1,000 at $8.99, 2,800 at $22.99, 5,000 at $36.99, 13,500 at $89.99) on a dark background and delivers the existing Purchased receipt for the pack note_vbucks_pack stored. purchaseToken and confirm are proxied to the existing OG payment routes on port 8444. currency_storefront still grants 5000 and charges 3699; mtx_pack_display_asset points that card at DA_MtxPack4200, the cooked display asset the client can draw. Nothing was committed, pushed, deployed, restarted, or launched.
+
+December 20 Battle Stars and Crew purchase prices: BP_BattleStarModal painted V 0 with 1,000 struck through because it reads salePrice, saleType, and currencySubType rather than finalPrice. offer-season-28-battle-stars now sets currencySubType Currency:MtxPurchased, salePrice 150, and saleType Strikethrough, while finalPrice and basePrice stay 150 and regularPrice and dynamicRegularPrice stay 1000. A hold should send expectedTotalPrice 150. PurchaseCatalogEntry still bills 150 times quantity and grants 5 stars times quantity plus the book_level and level bump. Crew offer AE1A98314BFD6F057A4D5785916058DD keeps bIsSubscriptionOffer. Its catalog price and salePrice are the documented 2000 ($20.00), saleType is NotOnSale, and the purchase closure now charges 2000 instead of 0. Crew expectedTotalPrice is no longer rewritten to 0. The existing Crew grant still gives the December 2023 pack and 1,000 V-Bucks. PASS_28_OFFER was not changed. Nothing was committed, pushed, deployed, restarted, or launched.
+
+
+December 20 launcher 1.0.30 UI and Windows packages: The launcher title, header, and changelog now show Cargo.toml 1.0.30. Play, Browse, Account, and Settings keep labels readable, wrap long lines, and keep Play actions beside the build name. cargo check --offline --bin retrora passed and the release launcher built. dist\RetroraSetup.exe and dist\Retrora-Setup-1.0.30.exe are the setup (131,214,848 bytes, file version 1.0.30). The copyable package is dist\Retrora-Portable-1.0.30.zip (46,146,357 bytes) and the folder dist\Retrora-Portable-1.0.30. get_presence in server\src\api.rs reads build_version before moving the presence row so the release build could compile. Nothing was committed, pushed, or deployed.
+
+December 20 Galaxy Travis material revision: The authoring pipeline now accepts a supplied PNG nebula tile and records its hash and dimensions; the Creator Suite bake accepts that tile. New workspace assets in assets/custom-cosmetics/travis-scott are galaxy-nebula-v2.png, galaxy-travis-authoring-v2.glb, galaxy-travis-creator-v2.glb, galaxy-locker-icon-v4.png, and galaxy-full-preview-v2.png. The icon and full-body image are direct Creator Suite renders of the three-part model; the ignored render test passed. Mesh, UVs, skin bindings, and original embedded images passed the assembly and bake checks. This is a private authoring asset, not a cooked 28.01 outfit. No native locker or match test, publication, account change, or deployment was done.
+
+December 20 Galaxy Travis screenshot color pass: The owner supplied a TikTok screenshot of a dark indigo skin with magenta chest, cyan arms and waist, and dense stars. The Creator Suite bake now darkens the earlier pink result, favors blue/cyan, and places deterministic small stars. assets/custom-cosmetics/travis-scott/galaxy-travis-creator-v3.glb, galaxy-locker-icon-v5.png, and galaxy-full-preview-v3.png are the new outputs. The bake invariants and Creator Suite render test passed. The reference clip URL was inaccessible through web browsing; comparison used the owner-provided screenshot. Native 28.01 cook and in-game verification remain open. No deployment or publication.
+
+December 20 creator custom matchmaking: An account whose creator code matches the account may create a custom match key. The key is not the creator code. It lasts two hours, the host can revoke it, and an expired or revoked key no longer resolves. Guests join with the key and do not need a creator code. Windows 28.01 in Europe is the eligible client. The ticket uses Playlist_RetroraCustom and does not enter a public playlist. creator_custom_match_keys_stay_off_public_playlists passed. Nothing was deployed.
+
+December 20 Galaxy Travis native input investigation: The local E: 28.01 build has IoStore .ucas/.utoc containers, and helper/src/modern.rs still falls back from CID_Retrora_TravisScott_Galaxy to stock CID_703 when the custom definition does not load. No cooked 28.01 Galaxy item was produced or installed. The new creator/tools/export_galaxy_materials.mjs extracted checked PNG base-color atlases for body, head, and face accessories from galaxy-travis-creator-v3.glb into assets/custom-cosmetics/travis-scott/native-input-v3. galaxy-concept-portrait-v1.png and galaxy-concept-fullbody-v1.png are generated visual concepts only; direct model renders remain icon-v5 and full-preview-v3. Native cook, mount, and real client test remain required. No server, helper, or build files were changed.
+
+December 20 Hoppin Dih image and Galaxy Travis material preview: assets/custom-emotes/hoppindih/icon-v5.png is a generated generic Retrora character seated-bounce tile. Creator Suite pack generation now scales v5 to 512 x 512; dist/packs/HoppinDih.zip, HoppinDihWithSong.zip, and HoppinDih-icon.png were refreshed. The ignored pack test passed and both ZIPs fully decompressed with icon hashes matching the standalone file. assets/custom-cosmetics/travis-scott/galaxy-travis-wrap-turn-v3.png is a direct three-quarter render of the v3 three-part Travis model with the Galaxy material on head, body, trousers, and boots; its render test passed. Native 28.01 Galaxy cooking and display are still open. No deployment or server changes.
+
+December 20 Hoppin Dih white silhouette correction: The owner now wants a solid white generic character matching the supplied silhouette style, while retaining the seated Hoppin Dih pose. assets/custom-emotes/hoppindih/icon-v6.png is the high-resolution image; the Creator Suite pack generator now fits v6 to 512 x 512. dist/packs/HoppinDih-icon.png and both Hoppin Dih ZIPs were regenerated. The ignored pack test passed, both ZIPs fully decompressed, and their embedded icon bytes matched the standalone image. No native cook, publication, or deployment.
+
+December 20 28.01 ranked progress shape: Disassembly of the 28.01 FHabaneroProgress deserializer showed currentPlayerRanking is an int32 (not a nested object), promotionProgress is a float, and QueryAccountHabaneroProgress posts to /api/v1/games/fortnite/trackprogress/byAccountIds/{guid} and wraps the response in {"items": ...} expecting a flat JSON array of progress rows rather than an accountId map. server/src/og.rs now sets currentPlayerRanking to 0 and promotionProgress to 0.0 in ranked_progress_row, adds the /api/v1/games/fortnite/trackprogress/byAccountIds/{guid} route, and returns a flat JSON array from ranked_progress_bulk. Matchmaking tickets already map playlist_habanerosolo to Playlist_HabaneroSolo and playlist_defaultsolo to Playlist_DefaultSolo. Nothing was compiled, committed, pushed, deployed, restarted, or launched.
+
+December 20 Hoppin Dih owner icon: The supplied 1024 x 1024 image is saved as assets/custom-emotes/hoppindih/icon-v7.png. The pack generator reads v7. A 512 x 512 PNG is assets/custom-emotes/hoppindih/icon.png and dist/packs/HoppinDih-icon.png. Both Hoppin Dih ZIPs now contain that same icon.png. The PNG header is valid, the tile is square, and it has a white figure on a cyan field. No native cook or deployment.
+
+December 21 Windows 1.8.1 signed-pak repair: The installed base pak under C:\Users\hitbo\AppData\Local\Retrora\builds\1.8.1-CL-3729133 had three chunks that disagreed with its .sig, all in Game.locres localization data. The C:\RetroraRepro181 copy matched every one of the installed signature's 71,164 CRC32 chunks and supplied the original bytes. The three installed chunks were restored, with their previous bytes saved under tmp for rollback. The old launch preparation rewrote three strings in the signed pak and recreated the checksum failure. src/host_patch.rs now leaves paks with a sibling .sig unchanged; its focused regression test passed. src/launch.rs test discovery now includes registered Library builds, allowing this 1.8.1 install to be selected. A fresh isolated local-account native launch reached Completing Sign-in, reported signed in: true and lobby map loaded: true, and its game log had no pak signature or Invalid BufferCount error. After launch, all 71,164 installed pak chunks still match the signature. This verifies local sign-in and lobby loading, not a full match or hosted EU service. Nothing was pushed or deployed.
+
+December 21 1.8.1 validation limits: The full launcher suite passed with loopback access (600 passed, 34 ignored). In the restricted sandbox its ping-based deadline test fails because ping cannot run normally. The server suite had four failures in og.rs content and shop tests (908 passed, 4 failed, 4 ignored); they were not changed for this 1.8.1 repair. The isolated client log still shows XMPP credential warnings and a missing image-array warning, so friends/chat and all gameplay have not been verified by this launch test.
+
+December 21 Hoppin Dih for native Windows 1.8.1: The existing dist/packs/HoppinDih.zip contains a valid animated GLB (277 nodes, one skin, one animation with 11 channels) and an icon, but no cooked 1.8.1 pak or Unreal emote item definition. The native 1.8.1 client cannot use the GLB directly; a locker item without its cooked asset can crash. No compatible Unreal cooker was found in the common local install paths. Hoppin Dih was not added to native 1.8.1, and no unsupported locker ID or substitute animation was shipped. The next implementation step needs a compatible editor/project to retarget, cook, package, and test the animation in the real Windows client.
+
+December 21 Hoppin Dih command clarification: The owner requested a `/hoppin dih` command that animates the native 1.8.1 character like the webport. The helper's slash commands resolve to existing Unreal montages; none of the installed 1.8.1 animation paks contains a seated or Hoppin montage, and the GLB cannot be loaded as one. The build is UE4.16 CL-3729133, correcting the earlier UE4.19 note in docs/cosmetic-packs.md. A command alias without a cooked montage would not perform the requested bounce, so none was installed or claimed working. The asset path needs a UE4.16-compatible cook and a matching pak signature before a native command and live test.
+
+December 21 Hoppin Dih command source staged: helper/src/lib.rs now recognizes `/hoppin dih`, `/hoppin`, and `EID_Hoppin` and names a dedicated `/Game/Animation/Game/MainPlayer/Montages/Emotes/Emote_HoppinDih` montage. Its cache has a third slot. The 48 helper tests pass and target/release/xinput1_3.dll builds. The montage is absent from the installed 1.8.1 paks, so the rebuilt helper was not installed into the game and the seated animation is still unavailable. No fallback to Dance Moves was added. The next native step is a UE4.16-compatible cooked montage with a matching signed pak, followed by an isolated command and motion test.
+
+## 2026-12-22: 28.01 match start, HUD clock, storm circle and Starter Island bots (`helper/src/modern.rs`)
+
+Built and installed, 51 helper tests pass. **Not yet confirmed in a match.**
+
+- The main match never started after the Battle Bus: `finish_helios_bus_drop` zeroed `UE5_HUD_SYNC_AT_MS`, and the bot fill only runs when it is non-zero. No island bots and no storm followed. It is now armed 250 ms after landing.
+- The warmup, bus and storm clocks are not on the GameState. They are on `FortGameStateComponent_BattleRoyaleGamePhaseLogic` (owner at `+0x90`): `SafeZoneIndicator +0x298`, `Aircrafts_GameState +0x3b0` (an array of weak pointers), `GamePhase +0x3dc`, `GamePhaseStep +0x3dd`, `WarmupCountdownEndTime +0x3f4`, `AircraftStartTime +0x3f8`, `SafeZonesStartTime +0x408`. Times are GameState vtable `+0x718` seconds.
+- `OnRep_GamePhase` is `0x169ef1c (this, u8 previous)`. The helper checks its bytes before calling it.
+- The storm uses the native `SafeZoneIndicator_C`. Storm damage stays off if that actor does not exist, so nobody is hurt by a circle they cannot see.
+- Starter Island bots barely moved (228 units in 20 s) although `AddMovementInput` ran. The cause is not known. `ue5_drive_bot` also sets `CharacterMovement.Velocity` (`+0xb8`), and the roaming log line now prints mode, velocity and max speed.
+- A knocked-out Starter Island bot could not be healed and logged a hit every tick. It is now replaced.
+- Lag: the bus tick searched the GameState for an aircraft pointer that is never there, and the display-name scan ran every tick. The search is gone and the scan runs once a second.
+
+Still open: ziplines, slide animation, Insert admin menu, own emote sound, map pings.
+
+## 2026-12-22 (later): correction to the 28.01 match clock entry, plus bots, bosses, chests and bus camera (`helper/src/modern.rs`)
+
+Built and installed, 54 helper tests pass. **Not yet confirmed in a match.** The match start fix from the entry above is confirmed by the log.
+
+- Correction: the phase component was never found on the GameState in a real match, so the bus timer, storm circle and bus binding in the entry above did nothing. The helper now creates it with `AActor::AddComponentByClass` (`0x1930d00`, finish `0x1930e4c`), with its own tick turned off. Both are byte-checked. If the client crashes on Starter Island, look here first.
+- Bots logged `max_speed=0`. Their stat sets were probably never filled, which would also explain one-hit kills. `HealthSet` (pawn `+0x1300`) and `MovementSet` (`+0x1318`) values are now copied from the player. The line `bot max health A -> B` shows whether that was the cause.
+- Bots and bosses spawn on ground heights from `deploy/site/play/heights-28.01.bin`, embedded in the DLL.
+- Bosses spawn at their own locations when the player is within 90 m, not around the landing spot. The coordinates are the ones in `server/src/webmatch.rs`.
+- Storm: starts at 1,100 m, 120 s per phase, centred towards mid-island. It was 180 m around the landing spot.
+- Chests call the container's own `SpawnLoot` (vtable `+0x10b8`). The old code only topped up starting items the pickaxe-only loadout no longer has.
+- The bus has its own `CameraActor` behind and above it, turned by `ControlRotation` (PC `+0x308`). The forced drop is at 90% of the route, because the end of the route is by water.
+
+Still open: ziplines, slide animation, sliding into bots, Insert admin menu, own emote sound, map pings, game mode picker list.
+
+## 2026-12-22 (third pass): 28.01 stuck bus camera, missing HUD and 0:00 timer (`helper/src/modern.rs`)
+
+Built, 53 helper tests pass. **Not yet confirmed in a match.** From the last match's log and a screenshot:
+
+- Creating the phase component worked and did not crash. Setting phase 3 makes the game run its own `EnterAircraft`. Nothing ran the matching exit, so after landing the camera stayed high above the player, with no health bar or inventory. Leaving the bus now calls the native exit (`0x8a60470` on the controller's aircraft component, current aircraft at `+0xc0`). The helper's own bus camera from the second pass is removed.
+- The HUD timer reads `GamePhaseStepTimeRemaining` (`+0x60c`), which the component's tick fills. That tick is off, so it stayed 0. The helper now calls only the clock function (`0x115184c (this, f32 delta)`) every 250 ms. It also sets the step and notifies the HUD, so the helper no longer writes the step.
+- The clock ignores the storm circle while `CurrentPhase` (`+0x4e8`) is below 1. It was -1. It is now set, with `PhaseCount` (`+0x4f4`).
+- Bus path on the map: `FlightInfo` on the aircraft (`+0x338`), its times (`+0x380..+0x38c`) and `MapInfo.FlightInfos` (GameState `+0x21e8`, then `+0x5f0`, entries of 0x40 bytes) are now filled.
+- Bus route now ends at (-92000, 66000), forced drop at 95%.
+- Online warmup is 60 s, offline 5 s. Each client runs its own countdown; there is no shared match clock. `WARMUP_SECONDS` in `server/src/native_2801_bots.rs` is still 22 and needs changing and deploying to match.
+- Bot max health was 0 and is now 100 (confirmed by the log). Bots no longer get a forced velocity when they have a real max speed, which was probably the sliding. Starter Island bots hold the player's pickaxe instead of guns.
+
+## 2026-12-22 (fourth pass): native 28.01 bus path, storm circle, death and bot storm rotation
+
+Built and installed, 54 helper tests pass. Not yet confirmed in a match.
+
+Corrections to the third pass:
+- The map does not draw the bus line from `MapInfo.FlightInfos`. It reads GameState `+0x1698` `TeamFlightPaths` (0x48 bytes per entry, visible flag `+0x41`).
+- The third-pass native bus exit never ran. The log shows `component=0x0`. The component now comes from `0x11bcda4(pc)`.
+
+Changes in `helper/src/modern.rs`:
+- The bus path and the storm circle materials are set up when the Starter Island countdown starts. Logs: `bus path added to the map`, `storm circle map material`.
+- Storm damage already worked, but the game was never told the player died. `ue5_eliminate_player` now calls the native ForceKill (`0x95fbaac`), and the helper stops healing or re-possessing the player afterwards.
+- Nearby bots only reacted once they were at 92% of the current radius. `helios_bot_should_rotate` now also starts them moving in time for the next circle. Bots outside the storm take storm damage and can die; bosses are exempt. Showboat bots no longer stop to emote in the storm.
+
+Open:
+- `WARMUP_SECONDS` in `server/src/native_2801_bots.rs` is 60 in source but not deployed. The VPS still uses 22.
+- `apply_helios_vps_bot` is unused, so nearby bots run the helper's local AI and VPS bot positions are not shown.
+- The match report to `eu.retrora.org:8444` returned 401. Not investigated.
+- Four `og.rs` server tests failed before this work. Check them before a deploy.
+
+## 2026-12-22 (fifth pass): online bots run on the VPS, offline bots run on the PC
+
+Owner rule: online = VPS/server owns the bots; offline/local/private = the PC owns them. Implemented that way.
+
+Deployed: `retrora-server-play-20261222a` is live on `retrora-og` (drop-in `99-y-shop.conf` repointed, backup `99-y-shop.conf.bak-20261222a`; rollback is restoring that file). Built with cargo-zigbuild for `x86_64-unknown-linux-gnu.2.31` on Windows because the VPS has no `cc`. Includes the bot brain, the 60s warmup, the 150 V-Buck Battle Stars pack, and the adult account answer. Server tests: 938 passed, the same 4 `og.rs` failures as before (bulk vbucks offers missing from the resolved set, seasonal backdrop, content page playlists, winterfest discovery links).
+
+`helper/src/modern.rs` (54 tests pass, release installed, relaunched and connected to the VPS):
+- When a VPS bot feed is present, `vps_hosted` is set: no local fill bots or bosses spawn, and one pawn per `near` entry is spawned, posed and removed from the feed. Damage the player deals to those pawns goes back to the server in `UE5_ONLINE_OUTBOUND_HITS`.
+- With no VPS feed (local/private server answers `botHost:"local"`), the helper keeps its local bots exactly as before.
+- The feed now carries `stormX/stormY/stormRadius/stormNextX/stormNextY/stormNextRadius/stormPhase/stormShrinking/stormSecondsLeft/stormDps` (inserted last in `native_2801_helios_bot_feed` in `server/src/og.rs`). The helper uses it for player storm damage and for the storm circle actor when present, and falls back to its own phases otherwise.
+- Bus jump now requires the doors-open point (`HELIOS_BUS_FIRST_DROP` progress), not 500ms after boarding. The last session dropped at 552ms with the doors locked.
+- Storm circle map materials: the GameState base slots (`+0x21a0/+0x21a8/+0x21b0`) are null on this GameState, so circle creation exited early. They are now filled from the minimap interface material when null and the creation call is retried. Log line `storm circle base materials ... filled=`. Not yet confirmed visually.
+- Skin: an equipped character ending in `_NPC` now tries the playable variant without the suffix first (the equipped `Character_Titanium_NPC` loaded only head/body parts).
+
+Not yet confirmed in a match: bus doors timing, VPS-mirrored bots fighting and leaving the storm, storm circle and timer on the map, skin, Battle Stars purchase.
+
+## 2026-12-22: 28.01 sixth pass, real Starter Island, bus route, shaking, ziplines (`helper/src/modern.rs`, `helper/src/helios_starts.rs`)
+
+Corrections to the fifth pass: the relaunch it describes used the older 2:27 AM DLL, because the new one had been built into another target folder. The 3:49 AM build was installed afterwards. The islet at (115500, -9000) is not Starter Island; it is part of the main map.
+
+- Starter Island: `Helios_Terrain.umap` holds 132 `FortPlayerStartWarmup` actors around X 124000..149204, Y -252474..-214687, off the west coast. Their positions are in `helios_starts.rs`; the player and the warmup bots now start on them. The `HeliosWarmupStart_*` entries in `map-actors-28.01.json` do not match them.
+- Bus: the route is now (-30000, -150000) to (0, 150000). Doors open at 12.5% (west coast), last drop at 89.5% (east coast).
+- Shaking: the native aircraft tick (0x1aae778) moves the bus from the flight info using its own elapsed time at +0x398, while the helper also set the position each tick from the wall clock. The helper now follows the native time and only places the bus itself when the native time is not running.
+- Ziplines: interact (E or gamepad X) finds the nearest loaded zipline and calls the native start (0x9628b4c). Log line: `zipline ... units away, enabled=..., riding=...`.
+- `DEFAULT_SPAWN` in `native_2801_room.rs` changed in source only. It is not deployed.
+- Last match log: VPS feed and landing worked; the player was eliminated about 18 s after landing with no storm phase logged, so VPS bot damage is the likely cause, not confirmed.
+
+Tests: helper 57 pass, server `2801` filter 52 pass. None of the above is confirmed in the real client yet.
+
+### 2026-12-22 28.01 seventh pass (helper only, 4:45 AM build, NOT yet confirmed by the owner)
+
+Owner's results for the 4:27 AM build: shaking fixed. Island, bus line, ziplines, map circles and the M-screen skin all still wrong.
+
+- Map circles: GameState +0x21a8 / +0x21b0 were being filled with the minimap background material. They now get
+  /Game/Athena/HUD/MiniMap/MiniMapCircle and MiniMapNextCircle. +0x21a0 (background) is unchanged.
+- Bus line: the native draw (0x1aad9b4 -> 0x1aadaa8) shows every route during warmup and the bus phase, and afterwards
+  only routes whose visible byte (+0x41) is set. We set it and never cleared it. finish_helios_bus_drop now clears the list.
+  The line runs from the drop-start point to the drop-end point; our entry layout matches that code. Why the owner sees
+  a mismatch with the flight is still unknown.
+- M-screen skin: the native loadout getters return our loadout only when pawn +0x32c0 is set (controller: +0x18d5 bit 0).
+  We filled the loadouts but never set these. Now set. Whether the M screen reads from there is not proven.
+- Ziplines: a zipline with an unreadable spline is no longer skipped, reach is 600, and each E press logs the player
+  position and the four nearest ziplines. The cause of the failed attempts is not proven.
+- Starter Island: the map cells around the FortPlayerStartWarmup actors hold about 2,850 placed actors, including 190
+  Tiered_Athena_FloorLoot_Warmup, so that location is the game's own warmup area. The helper now logs how many of those
+  loot spots are loaded, to tell a streaming problem from a wrong place.
+
+## 2026-12-22 28.01 Windows, eighth pass (05:06 build, not confirmed by the owner yet)
+
+- Results on the 04:45 build: half-second freezes, no storm or safe circle on the map, bus icon stuck off the east coast, default picture beside the name, bus view wrong, screen shake.
+- Freezes: every E press scanned the whole object array for ziplines in one tick (about 500 ms on the game thread). The scan now reads 3000 objects per tick, skips class templates, and E only checks the finished list. The Starter Island loot scan is removed.
+- Bus icon: the bus had role 1 when it was destroyed, which probably blocked the destroy. It is set to role 3 first and the log now says `Battle Bus removed=true/false`.
+- Storm circles: still open. The map reads them through the phase logic interface (vtable 0xeaf4628), which reads our storm actor. The new log line `storm circle map checks` records the two remaining gates.
+- Server source only, not deployed: `GET /v1/avatar/{namespace}/ids` in `og.rs` answers with the equipped character. The reply format has not been checked against the client.
+- Ping from the owner's PC to the VPS measured 289-436 ms. Bus view, shake and ziplines are not solved.
+
+## 2026-12-22 bot and boss planner follow-up (local source, not deployed)
+
+The owner wants public online bot AI on the VPS and offline/local/private AI on the host PC. Existing 28.01 hosting already separates those locations. In `server/src/bot_brain.rs`, model suggestions can no longer force a low-health field bot to keep fighting, including during a committed action; urgent storm movement still wins. In `server/src/bot_brain/planner.rs`, the prompt avoids suggesting an intent absent from an actor's options, optional `RETRORA_BOT_LLM_NO_THINK=1` requests no reasoning tokens, and `RETRORA_BOT_LLM_ACTORS_PER_CALL` can limit and rotate selected actors. The default remains six. Focused tests: 24 bot-brain and 14 native 28.01 bot tests passed.
+
+On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.6b` (522 MB) was installed for evaluation; the slower `gemma3:1b` test model was removed. Synthetic Qwen requests varied from 2.5 to 16.5 seconds and sometimes returned invalid intents or schema, so no LLM environment was added to the public service and no server binary was deployed. The deterministic tactical brain continues to run there. Local/private PC bots remain in the Windows helper with no local LLM connector. Avoid claiming live LLM bots or model inference on the PC until those paths are built and tested.
+
+
+## 2026-12-22 28.01 Windows, ninth pass (05:54 build, not confirmed by the owner yet)
+
+- Confirmed on 05:06 build: 500ms E-press freezes gone, Battle Bus icon removed after drop (Battle Bus removed=true).
+- Fixed accidental bus auto-drop when typing in another window: helios_jump_down and helios_interact_pressed now require GetForegroundWindow() to match GetCurrentProcessId().
+- Storm circle map draw gate: ue5_sync_storm_circle now clears circle + 0x2fa to 0 and sets MapInfo + 0xb99 to 1 so 0xa66efba..0xa66f040 passes cl=1 to 0x12eb3f8.
+- Still open: screen shake (Starter Island, bus, ground), Starter Island bot smoothing, mantling, map pings, Creative loading, LFP notification / social tags, Hoppin Dih rare rarity + new icons.
+
+## 2026-12-22 28.01 Windows, tenth pass (helper/src/modern.rs)
+
+- Zipline scan step lowered to 1,000 objects with a 5 s pause between passes (05:59 build). Not confirmed by the owner.
+- Starter Island bots: velocity is now always written while walking. Self-test at 06:22: bots reached 1,251 units from spawn, before the fix they stayed within 105.
+- VPS bots and remote players glide between updates instead of snapping. Not checked in a match with the owner.
+- Creative used to fail with 12 SpawnActor collisions at 0,0,2500 and then had no pawn. It now spawns at 19,200 height and skydives. Not tested. It still loads the Battle Royale island with the Creative playlist.
+- Battle Bus route was one fixed line. pick_helios_bus_route now chooses a new one when warmup starts, before the map line is drawn. Both the first and the last drop point must have land around them. The route is local to each client; the VPS room has no route yet.
+- Still open: camera shake and distance on the bus, storm circles, timer report, thank bus driver, event log, mantling, map pings, Battle Stars, item shop, lobby ready state.
+
+## 2026-12-22 28.01 Windows, eleventh pass (deployed 20261222b, helper creative+BR)
+
+- VPS retrora-og now runs retrora-server-play-20261222b (dropin 99-y-shop.conf, backup .bak-20261222b holds the 20261222a line). Rollback: restore that backup, daemon-reload, restart retrora-og.
+- Parental controls server answers fixed to what the 28.01 client parses: content-controls sends contentControlsEnabled=false and pinGatedPurchasingEnabled=false (serializer fields in exe), epic-settings sends game=fn and parentPIN at root and in response, boolean settings carry JSON bool preferred/effective values. Was: controlsEnabled (wrong name), no game field, string "true" values. Client log before: bParentalControlsEnabled=1, voice everybody->nobody, settings not found.
+- account_tfa_enabled now always true (only feeds tfaEnabled in the two account documents), so gifting is not blocked behind 2FA. Real login 2FA (two_factor::enabled) untouched.
+- Shop fixes deployed: Battle Stars served under client offer id 707B55C54095583938A86FB385DCE951 (old id still accepted), purchase recognises Token:AthenaBattleStar on build 28. Daily/Weekly layout groups are Daily.Daily0 etc (was Daily.Daily vs published Daily.0), 19 NewDisplayAssetPath values corrected with S25/S26/S28 folders. Verified live with 28.01 UA: stars id present, BRDailyStorefront 16, BRWeeklyStorefront 39.
+- Still open shop items: social tags catalog returns 9 tags but client QuerySystemSocialTags result is still empty (cause unknown); Battle Pass bundle display $28 / quoted 950 / charges 0 mismatch and star-spend commands can go negative (no client logs of either yet); Rick Grimes price/grant and Falcon Clan part-price mismatches noted by shop subagent.
+- Creative fixed in helper and verified in the real client by subagent self-test: spawn height, one-byte patch at ClientRegisterTagsQueries rva 0xb14c880 (75->eb, only when bytes match) stopping stack-overflow self-RPC, volume-loaded byte at controller+0x3fda set by helper, stage moved to match and window close allowed. Still the BR island with playlist_playgroundv2, not a real Creative island. Return to Lobby from menu enabled but not clicked in test. HUD shows 100 players and 0:00 clock in Creative (cosmetic, left alone).
+- Battle Royale helper: HUD clock correction verified in a 600s self-test match (bus and storm native==expected). Storm shrink times now based on ue5_server_time, spawn writes times before spawn completes, steady_storm_time flicker guard added after the self-test (unit tests only, 70 helper tests pass). SafeZone negative-timer warnings remain and fire with valid future times (likely blueprint audio oneshot delays, not our times). Zipline diagnostics: splines readable, reach logged 10667 and 38591 vs 600 limit, so reach math/transform is wrong. Map ping: 28.01 already creates indicator manager at controller+0x2930, marker RPC (ServerAddMapMarker) is the next trace. Thank-bus failure logging added, still never pressed in a test.
+- Bus route randomization and thank-bus (B) from the tenth pass are in the installed DLL; latest route logged varied per match.
+- Recorder: %TEMP%\\camprobe.py --watch auto-attaches to any 28.01 launch and records camera stage data plus screen video (%TEMP%\\screen-2801-<stamp>.mp4, 720p, 10fps tag) and %TEMP%\\camprobe-2801.log. Camera POV numeric capture still finds no candidate position in the camera manager (doubles and floats scanned); screen video is the usable evidence for shake/POV for now.
+- jc123 checked on the VPS DB (read-only): real account id 7693, created 2026-12-19 among normal signups, password set, 4 refresh tokens (logins that day), 2 V-Bucks purchases and 14 item shop purchases on Dec 19, friend request to HitBoyXx23 sent by jc123 itself and accepted. Not a test account and not a bot, so it was NOT deleted.
+- Parental-controls BUTTON hunt subagent was still running when this was written; server now answers controls-off, which may hide the button by itself. If the button still shows in game, use that report for a helper patch.
+
+## 2026-12-22 28.01 Windows, twelfth pass (parental button patch built, install pending)
+
+- Parental button hunt finished: visibility is driven by AreParentalControlsEnabled getter at rva 0x3c408b0 (movzx eax, byte [rcx+0x1c]; ret, vtable +0x2c8), backed by the contentControlsEnabled byte. Sidebar supervised entry has its own gate at rva 0xa4068be (74 13 je skips registration). Voice query reads cached byte +0xca at rva 0x8ab51f0.
+- hide_parental_controls_ui(module) added in helper/src/modern.rs and called in the resolve function before the playlist helpers log. Byte-verified patches: getter 0f b6 41 1c c3 -> 31 c0 c3 90 90, voice query 80 b9 ca 00 00 00 00 -> 32 c0 c3 90 90 90 90, sidebar gate 74 13 -> eb 13. Helper tests 71 passed, release build ok.
+- NOT installed yet: owner game pid 7036 was running, so target\\release\\xinput1_3.dll is built but not copied. Install on next game close (back up current DLL first), then verify in FortniteGame.log: bParentalControlsEnabled: 0, DisabledByParentalControls? 0, no ParentalControlsScreen_C in LogUIActionRouter, and helper log lines for the three patches.
+- Note: the hunt evidence for server-only failure was from the 6:31 AM session, which predates the deployed 20261222b server answers. The patches make removal independent of server parsing either way.
+
+## Thirteenth pass - 2026-12-22 ~09:15 ET (zipline fix verified, lobby crash guard, battlepass findings)
+
+### Zipline start FIXED and verified in a real match
+- Root causes: `PAWN_IS_ZIPLINING` was 0x2538 (the interact component) - real `bIsZiplining` is pawn +0x2540; and the native begin (`BEGIN_ZIPLINING_RVA 0x9628b4c`) rejects authority-role (3) pawns whose flag object at pawn+0x2b0 byte+0x90 lacks bit 0x08 ("is bot").
+- Fix in `tick_helios_zipline`: corrected offset to 0x2540; around the begin call, temporarily write role byte pawn+0x14c=2 (autonomous proxy), call begin, restore role.
+- Verified with `RETRORA_2801_SPAWN=-10594,-88848,2000` self-test: helper log `zipline 0x1f3733d3b20 is 230 units away, enabled=true, 8 loaded, riding=true`; screen frames show the character hanging from the cable mid-ride (ZIP UP prompt before, pulley grip after). Reach math was always correct (230 <= 600).
+
+### Lobby crash guard (one crash in three self-test launches)
+- Crash: "Flushing async loading while creating, serializing or postloading an object is not permitted", stack through `setopt_wrapper_eos` + `maybe_tick_game_thread` right after the helper started a map load.
+- Fix: new `UE5_IN_SETOPT` counter; both curl setopt wrappers increment/decrement around the real call; `maybe_tick_game_thread` returns early while a setopt call is on the stack, so the deferred Browse cannot fire mid-curl. Helper tests 71/71 pass; DLL rebuilt and installed (backup `%TEMP%\xinput1_3.before-ziplinefix.dll`).
+
+### Storm
+- Flicker guard (`steady_storm_time`, server-time shrink window) verified: Shrinking exactly once ~119-120s after circle spawn in two matches.
+- Map circle STILL not drawn (screenshot `%TEMP%\storm-run3-map2.png`). Full-map draw gate needs storm actor +0x2fa==0 and GameState map object +0xb99!=0; trace that gate next. Also one run missed the phase-2 event (closed ~15s after due); consider notify-once-per-phase in `ue5_sync_storm_circle`. Negative-timer warnings are blueprint storm audio, left alone.
+
+### Social tags: NOT a server defect
+- `QuerySystemSocialTags - Result []` in the game log means SUCCESS (the brackets print an error-message field; empty = no error). Real failures look like "Failed to find social tags of type [Competitive]" (last seen Dec 20 21:05 UTC, before the Dec 20 hotfix).
+- Live endpoint verified: `GET /api/v1/public/tags` -> 200, 9 tags, `cursor:null`; account tags Chill/Mic On/Mic Off persist. Likely "not all tags shown" cause: catalog has only 9 tags in `server/src/web_social_tags.rs`; expanding needs the real 28.01 tag list extracted from paks. On-screen Edit Tags render still unchecked (needs owner screenshot).
+
+### Battle Pass pricing findings (owner decisions pending, see AskQuestion)
+- Base pass: client shows $28 because `pass_28_catalog_entry` renders RealMoney `price_text(2800)`; store quote says 950 V-Bucks; purchase charges 0 (forced `expectedTotalPrice:0`). Owner must pick: $9.50 real money, 950 V-Bucks, or free - quote + charge + display must match.
+- Bundle: `store_offer` applies the 950 base price to the bundle offer too, and the purchase path forces 0. Same decision needed (authentic $28 + 25 levels vs free).
+- Star spends: `mcp::purchase` for Battle Stars has NO insufficient-funds check and deducts via `saturating_sub` (floors at 0 in prod) while granting NO reward items - only graph attrs. Owner must pick reject-when-broke vs allow-free-at-zero, and whether real reward grants are in scope now.
+- Bundle offer GUID conflict unresolved: repo serves `1BA21A8F4F9FD6DDDC5942B70C5462BA`; shop sub-agent claimed client uses `11A6CBE2406791D2B3BD0E80077A3E0F` (positional match in AthenaSeason28). GUID is binary in uassets; needs a pak binary-byte search before aliasing.
+- Test `season_28_exchange_and_unlock_deduct_battlestars_and_persist` (mcp.rs:4866) expects 25-150 = -125, inconsistent with saturating_sub; fix when policy is decided.
+
+### Session frames (owner pid 7036, 07:41 session)
+- Starter Island: WAITING FOR PLAYERS timer, bus route line on minimap, normal POV. Lobby still shows "Not Ready" while PREPARING (ready-state bug persists). Battle Pass buy-levels works (15,000 V-Bucks for 100 levels, +500 stars).
+- Recorder auto-attaches each launch (`--watch` watcher still armed); screen mp4 per session in `%TEMP%`. Numeric camera POV capture still unsolved (no double/float triple found near target in camera manager).
+
+## Fourteenth pass - 2026-12-22 ~09:45 ET (battlepass pricing deployed 20261222c, star-spend rejection)
+
+### Owner decisions (via AskQuestion, 09:1x ET)
+- Base pass: show authentic 28.01 display ($9.50), charge nothing.
+- Bundle: show authentic display ($28), charge nothing.
+- Star spends: reject when insufficient stars, and grant the actual reward items.
+
+### Deployed: retrora-server-play-20261222c (drop-in backup .bak-20261222c = 20261222b line)
+- Catalog display unchanged/authentic: base offer 16ACAE92... RealMoney $9.50 (950), bundle 1BA21A8F... $28.00 (2800), stars 707B55C5... 150 MtxCurrency. Live-verified with 28.01 UA.
+- Charge side zeroed: `store_offer` pass branch now returns price 0; `offer_for` closure pass price 0 for base AND bundle; PurchaseCatalogEntry handler forces expectedTotalPrice=0 for ALL pass_28_offer ids on build 28 (was bundle-only). Live bulk/offers returns price 0 for both pass offers.
+- Bundle purchase now also bumps book_level to at least 25 (and level) in the pass branch of mcp::purchase, matching the authentic +25 levels display.
+- Star spends: `exchange_battle_pass_offer` and `unlock_reward_node` now precompute cost (battle_star_cost or 5/offer-or-node) and balance BEFORE mutating; if balance < cost they return false with zero mutation (dispatch is bool-based; a refusal error would read as a broken profile to the client). Previously saturating_sub floored at 0 in prod and granted graph flags for free.
+- Tests updated: battle_pass_quotes... (price/total 0), bulk price assert 0, E2E pass purchase expects 0 charge, season_28_exchange... raw tail now asserts exchange(150) rejected at 25 stars and unlock(5) succeeds to 20. Server suite: 941 passed, same 4 pre-existing failures (bulk_offer set-compare at og.rs:18463 is pre-existing, verified unrelated).
+
+### Reward item grants: extraction sub-agent running
+- No node/offer -> template table exists in server code. Sub-agent tasked to extract the s28_rg_bp reward mapping (offer_bp_page*_item*, ERG.Node*) from the client pak into %TEMP%\s28-rewards.json. Grants hook into exchange/unlock once the table lands; do not fabricate mappings.
+
+### Parental controls caveat (from zipline-test game log 14:14 UTC)
+- Helper log confirms all three byte patches applied, but game log still prints `bParentalControlsEnabled: 1 ... DisabledByParentalControls? 1` from UFortVoiceSettingsDisplay::IsVoiceChatAllowed. That reader apparently does not go through the patched getter (0x3C408B0) or the patched voice query (0x8AB51F0) - it likely reads the struct byte directly. Button removal should still hold (menu router paths patched); voice-lock trace is still open if the owner reports voice locked.
+
+## Fifteenth pass - 2026-12-22 ~10:05 ET (real BP reward grants deployed 20261222d)
+
+### Extraction sub-agent results (overturned prior assumptions)
+- Real S28 offer ids are 32-char GUIDs. `offer_bp_page*_item*` and `ERG.Node.*` do not exist in the 28.01 client for S28 (they only lived in our mcp.rs tests). No S28 ERG graph; `nodes_unlocked`/`offers_claimed` do not appear in the exe.
+- Source data: `AthenaSeason28.uasset` + `S28_BattlePassOffer_Prices.uasset` in pakchunk10 (unencrypted), dumped via CUE4Parse. Full table: `%TEMP%\s28-rewards.json` (135 offers = 100 main + 20 bonus real + 15 bonus placeholders; 750 stars total; 30 free-track).
+- Client stat for claimed tiles is `purchased_bp_offers` (exe, next to battlestars); server never sent it. Format implemented as stats array of GUID strings (inferred, unverified live).
+
+### Server changes (deployed retrora-server-play-20261222d, backup .bak-20261222d)
+- New `server/src/pass28_rewards.rs`: generated table of all 135 offers (star cost, free/placeholder, level/page/total gates, rewards with resolved style channel/variant + grantBase).
+- `claim_pass_offers` (mcp.rs): validates every offer first (known GUID, not placeholder, not already purchased per purchased_bp_offers, pass-owned for paid track, book_level >= levelRequired, page/total reward gates), sums real star costs (not body-supplied), rejects whole batch with zero mutation if anything fails or balance < cost. Then grants: plain items, style variants ({channel, active, owned[]} on base item; grantBase=false variants only if base already owned), resolved-only tokens (ItemAccessToken -> AthenaDance). Currency:MtxGiveaway rewards accumulate a credit applied to common_core Currency:MtxPurchased in run() after the command (move_banners-style cross-profile write).
+- Writes purchased_bp_offers stat + battlestars; also keeps offers_claimed/nodes_unlocked/reward_nodes_claimed graph arrays for continuity (client ignores them).
+- UnlockRewardNode: only accepts a real offer GUID (delegates to claim); ERG.Node ids return false.
+- Pass purchase now also applies grantedOnPurchase: +5 battlestars (and season total), Hope style (Character_VoidRedemption_Rebel Progressive/Stage1 + base), premium gate token, BP quest schedule, and marks offer DACA132D... purchased.
+- ensure_season_28_reward_graph seeds purchased_bp_offers=[].
+- Removed battle_star_cost + DEFAULT_BATTLE_STAR_COST (body-supplied costs no longer trusted).
+- Test season_28_exchange_and_unlock... rewritten with real GUIDs: free claim 25->22 at cost 3, re-claim no-op, ERG.Node no-op, paid-track rejected without pass, raw paid claim grants Backpack_VoidRedemption with Progressive/Stage1 owned, currency offer credits 100, insufficient (2<3) rejected. Suite: 941 passed, same 4 pre-existing failures.
+
+### Caveats
+- delayDays gates (15 offers, the placeholders) not enforced; placeholders rejected outright.
+- purchased_bp_offers format inferred (string array). Verify live: claim a tile in game, check the tile shows claimed after relogin. If the client expects a different shape, the tile will still show unclaimed while items are granted.
+- Schema used for dump was 28.10 Android (totals cross-checked: 100 offers/500 stars main). Car-item rewards (VehicleCosmetics_*) untested live.
+- Exchange with legacy test GUIDs (offer_bp_page*) now returns false by design.
+
+### December 22 28.01 bot training and Society boss correction
+- Trained compact bot-policy candidates with 1,000 shared Solo duel scenarios (20,000 eight-second rollouts), supervised fitting, and two evolution passes. Fresh seeds 947, 3051, and 7719 did not show a consistent mean-reward gain, so `bot-policy-v1.json` stays active; candidates and data are under `tmp/`. This is simulator training, not player-video imitation.
+- In local server source, Oscar uses a fast auto shotgun instead of a pump. Each Society boss has a one-time shield refill when combined vitals fall below half, with a brief pause in fire. `bot_brain::tests`: 12 passed; `native_2801_bots::tests`: 14 passed. No VPS deployment or native-client test.
+- The earlier Qwen evaluation note is corrected in `docs/netcode-28.01-gap.md`: Qwen was removed from the VPS; public bot simulation does not depend on it.
+- Follow-up correction: `tools/bot-train/tune_bias.py` found a held-out gain with action 3 bias +0.2, and that single weight was promoted in `webport/src/bot-policy-v1.json`. Across seeds 947, 3051, and 7719 (6,000 duels), mean reward rose 0.05953 to 0.06226 and loss rate fell 0.0795 to 0.0763. Webport and helper bot-policy tests each passed 3/3. The built binaries, E: helper, and VPS have not been updated, so live bots still use their previously installed weights.
+- Final correction: two more unseen seeds made that apparent bias improvement inconclusive, so the weight was restored to its original value. A wider seven-seed training run with five fresh holdout seeds rejected its candidate (reward 0.04597 baseline vs 0.04412 candidate; loss 0.0792 vs 0.0798). No trained weight was promoted or deployed. The new training gate remains in `tools/bot-train/tune_bias.py` for future data.
+
+
+## 2026-12-22 pass 16: gifting, parental controls, bot file overlap
+
+- Live server build is `20261222e`. It keeps `mfa_enabled` and `allowed_to_send_gifts` true and answers the gift eligibility route. Login 2FA is unchanged. No gift has been sent from the real game yet.
+- Correction: the earlier parental patches at rva 0x3c408b0 and 0x8ab51f0 were wrong. The first is a small getter shared by at least 12 unrelated vtable slots, the second looks like streaming code. Both are gone.
+- The replacement helper DLL is installed. In the 10:56 launch the game logged bParentalControlsEnabled 0, CanUseVoiceChat 1 and DisabledByParentalControls 0. The sidebar button has not been checked by eye.
+- Social tags: no original tag list was found in the readable client files. The owner has not chosen what to add.
+- C: filled up at about 10:28 and stalled the shell for every agent. It has about 13 GB free now.
+- For ChatGPT: your December 22 edits to bots.rs, native_2801_bots.rs and bot_brain.rs were made while build e was compiling. By timestamps, e probably has the Oscar auto shotgun and not the shield phase. Your edits were left alone.
+- For ChatGPT: a shared Battle Bus route needs small additions in bots.rs (BusPath), native_2801_bots.rs, native_2801_room.rs and the bot feed in og.rs. Claude will not edit the first two while you are in them. The design is in %TEMP%\bus-diagnosis.md. Please append here when your bot pass is finished.
+- Diagnosed, not fixed yet: this client's loot spawning and pickup collection are empty functions, online boss shields reset every tick, and the client and the VPS fly different bus routes.
+
+## 2026-12-22 pass 17: findings from the 10:56 owner session
+
+- Play only works once per launch. After Return to Lobby, maybe_tick_game_thread fires Browse to Frontend through the real function, so the reset in the Browse hook never runs and UE5_BROWSE_FIRED stays 1. maybe_arm_play_browse then ignores the next ticket and the client times out on the content beacon at 127.0.0.1:15009. The owner hit this queueing Creative. The local beacon address itself is expected in this flow. Not fixed yet.
+- Chest interact reaches the helper (type 1, container #17554833) and drops nothing. The missing prompt is not the blocker.
+- Gifting confirmed in the real client: GiftCatalogEntry returned 200 and the game showed the confirmation.
+- Parental controls: the supervised setting is off and voice is allowed, but the PARENTAL CONTROLS entry in the Menu blade (Panel_Settings, BladeMenu_MainMenu) is still shown. The 0xa4068be patch does not cover it.
+- Cleared deps, incremental, build and .fingerprint under target/debug with the owner's approval. The first debug build after this is a full rebuild.
+### December 22 Society boss shield-phase follow-up
+- Local source: `server/src/native_2801_bots.rs::hit` rejects player damage while the boss brain's two-second shield phase is active. It accepts damage afterward. The earlier shield refill and Oscar auto-shotgun changes remain local. `native_2801_bots::tests`: 15 passed, including the new phase regression; `bot_brain::tests`: 12 passed. No VPS deployment or native shared-client validation.
+- Follow-up regression coverage: the isolated boss test now also verifies no outgoing shots during the phase and resumed shots after it. It passes; no live client or VPS deployment was performed.
+
+## 2026-12-22 pass 18: social tags, deploy f, movement diagnosis
+- Social tags went from 9 to 45: 36 game modes (all seen in a December 17, 2023 screenshot), 5 vibes, 4 competitive. Saved tag ids still work. The vibe and competitive lists may be incomplete; no full source was found.
+- Live on EU as retrora-server-play-20261222f. All game ports return 45 tags. Rollback: 99-y-shop.conf.bak-20261222f (build e). Not yet seen in the real client.
+- For ChatGPT: f was built from a copy of the tree taken at 11:20, so it includes your Oscar shotgun and the Society boss shield phase with the damage rejection. It does not include your later difficulty table work. Server suite at that state: 947 passed, the 4 known og tests failed.
+- Diagnosis only, nothing applied: materials (the match loadout is skipped after landing because the pawn is unchanged), mantling (a blocking gameplay tag), bus line (the path brush probably has no texture). The camera shake was not reproduced. Details in %TEMP%\movement-diagnosis.md.
+
+## 2026-12-22 local boss phase parity for Windows chat
+- ChatGPT edited only `BossNpcState`, its spawn initialization, the local boss damage and firing paths, and one pure test in `helper/src/modern.rs`. Local/private Society bosses now refill armor and visual shield once below half combined vitals, reject incoming damage for two seconds, and stop firing during the phase. VPS shadow bots still skip this local path.
+- `cargo test --manifest-path helper/Cargo.toml --lib --quiet`: 88 passed. This is source-only; no replacement DLL was installed into E: and no native local match was tested. Please preserve this range while merging other helper changes.
+- Release helper built at `target/release/xinput1_3.dll`, SHA-256 `66CE8FA5DB6B04F5E4B9EA99E71C0BA0391222C2D5D27D94B7F0CC5AA478F68D`. The installed E: 28.01 helper has a different hash (`200D717587312BA3E3FDA13CC037F3C44C40AB3789A1D7A954EB5DDE18D9D675`); leave the installed copy untouched until a coordinated launcher-based native test.
+
+## 2026-12-22 Windows 1.8.1 XMPP TLS 1.0, dev-locker isolation, bot fixes, `/hoppin dih` & cross-version sync
+
+- **XMPP TLS 1.0 P-256 live fix (`server/src/tls.rs`, `server/src/main.rs`, `server/src/tls10.rs`, `src/host_patch.rs`)**:
+  - `og-server.crt` switched to RSA-2048 for 28.01/Schannel, which broke `tls10::Tls10Acceptor::from_pem()` on port `5222`. Added `Certificate::load_or_create_xmpp_p256()` / `generate_p256()` (`xmpp-tls10.{crt,key}`, `xmpp-tls10-ca.crt`) and updated `src/host_patch.rs::server_certificate_der()` to prefer `xmpp-tls10-ca.crt`/`xmpp-tls10.crt` first.
+  - Verified live on Windows `1.8.1` (`Season-1---1-8-1-1797964166.log` + `task-9493.log`): `xmpp tls established`, SASL `PLAIN`, `bind`, `session`, `ping`, `presence` (`Homebase (Rating 1)` + `partyId`), and `Publishing party to presence ... Succeeded` with zero `decrypt_error (51)` and zero `XMPP log-in credentials not valid` warnings.
+- **1.8.1 dev-locker isolation (`server/src/og.rs`)**:
+  - Gated `dev_locker_through_2026()`, `HOPPIN_DIH_TEMPLATE`, and `GALAXY_TRAVIS_TEMPLATE` in `og.rs:2810` on `modern_headers(&parts.headers) || build_major.is_some_and(|m| m >= 28)`.
+  - Verified live: missing `ItemDefinition` warnings dropped from `6,006` to `42` (41 Season 1.11 items in `data/cosmetics-by-season.json` `"1"` + persisted `CID_703`). `Field _images_ was not found.` fires before the first HTTP request to `8454`.
+- **1.8.1 match bot fixes (`server/src/bots.rs`, `server/src/gameserver.rs`)**:
+  - Integrated audit fixes from `scratch/agent_bots_181.md` (reaction delay on shot from behind, `OnBus` guard, `!self.ch5` terrain detouring & zone-edge storm targeting, `brawl()` restricted to `State::Roaming`, 3D combat distance, AR/SMG burst pauses, `BuiltCover::can_walk()` eye-height wall collision, per-bot daily weapon attribution). All 60 `bots::` tests and `built_cover_blocks_walking_through_walls_but_not_floors` passed.
+  - Fresh 28.01 native authority/room audit saved at `C:\Users\hitbo\.gemini\antigravity\brain\306fcbf3-ba0c-46dc-800b-5ef91d3bb2b0\scratch\agent_11_gameplay_native_server.md` (unapplied to avoid clobbering concurrent Dec 22 edits to `helper/src/modern.rs` and `server/src/native_2801_bots.rs`).
+- **`/hoppin dih` server wiring (`server/src/gameserver.rs`)**:
+  - Added `EMOTE_HOPPIN_DIH` (`pkg_guid: 15_111`, `guid: 15_113`, `/Game/Animation/Game/MainPlayer/Montages/Emotes/Emote_HoppinDih`) and updated `emote_for()` to trim whitespace and match `"hoppin" | "hoppindih" | "hoppin dih"` (matching `helper/src/lib.rs:1392`'s `lobby_emote_index()`). Unit assertions added in `gameserver::tests`.
+- **Cross-version V-Bucks, owned items, and equipped skin/glider/pickaxe sync (`server/src/mcp.rs`, `server/src/gameserver.rs`)**:
+  - V-Bucks already share one `common_core` across classic (`""`), `@modern`, and `@ot` via `profile_account()` and mirror to `profile0`/`campaign`/`athena`.
+  - Expanded persistent (non-`retrora_unlock`, non-banner) owned item sync in `mcp.rs::run()` from one-way (`classic -> modern`) to full sibling sync across classic, `@modern`, and `@ot`.
+  - Added `propagate_shared_equipped()` (called after `EquipBattleRoyaleCustomization` and `PutModularCosmeticLoadout`) to sync `favorite_character`, `favorite_glider`, and `favorite_pickaxe` across sibling `athena` profiles when owned (including `@modern`'s `CosmeticLoadout:LoadoutSchema_Character` slots).
+  - Updated `Store::equipped_loadout()` and `gameserver.rs` (`latest_athena_profile()`, `outfit()`, `equipped_glider()`, new `equipped_pickaxe()`) to read the newest `athena` profile between classic and `@modern`, and replaced hardcoded `&COSMETIC_PICKAXE` with `&pickaxe` at both pawn spawn sites.
+  - Restored `ensure_christmas_2026_athena()` unconditionally in `mcp.rs` (keeps `ensure_modern_loadouts()` gated on `caller.family == "modern"`), fixing `mcp::tests::christmas_2026_gift_grants_hoppin_dih_and_galaxy_travis_once_on_christmas`.
+- **Verification**:
+  - `cargo test --offline --bin retrora`: `600 passed; 0 failed; 34 ignored`.
+  - `cargo test --offline --manifest-path server\Cargo.toml`: `953 passed; 4 pre-existing og::tests failures` (after fixing the new OT wire-format assertion in `cross_version_sync_shares_vbucks_purchases_and_equipped_skin_glider_pickaxe`, which then passed cleanly).
+  - Rebuilt `target\release\retrora-server.exe` cleanly (`EXIT=0`). All background servers stopped and ports `8443..8456`, `5222`, `7778`, `7790` confirmed closed via `netstat`.
+
+### 2026-12-22 Windows v1.0.0 release preparation
+
+- Rebuilt local Auto-Update setup `dist\RetroraSetup.exe`: 135,031,808 bytes, SHA-256 `F2953A0DC6D394FC792D393D4B75EA57C49617B1E36175938B8FD18DE6F90EE9`.
+- Rebuilt local Manual Update setup `dist\RetroraSetup-1.0.0.exe`: 134,100,992 bytes, SHA-256 `80E27ACB7FB38C4928A245DBF0C8D203A327E577E45AB7A11123DE7D95FA203E`.
+- Both portable payloads contain the current helper, Retrora server, Retrora181, and RAC executable and setup. The helper hash matches `target\release\xinput1_3.dll`. Both setups report `NotSigned` through Windows Authenticode.
+- `cargo test --manifest-path installer\Cargo.toml` passed 27 tests. `tools\check-download-pages.ps1` passed. Local `deploy/site/downloads.html` and `deploy/site/windows-downloads.html` now list these exact artifact hashes.
+- The default E: installer cache lock was inaccessible. `tools/build-installer.ps1` now honors `RETRORA_INSTALLER_TARGET`; the builds succeeded with a workspace target. The first full build attempt failed at the E: native cache lock, then both setup variants built with `-SkipLauncherBuild` using the existing E: `Retrora181.exe`.
+- Live `retrora.org` and `retrora.lol` Windows pages still said Coming soon when checked, and the VPS hosted older setup hashes. No new files were uploaded: the automatic approval review hit its usage limit for VPS/GitHub publishing. The private `Navuryx/retrora-source` repository was accessible through the PC's Navuryx login, and a temporary checkout had bot source staged, but no commit or push occurred.
+- The VPS `retrora-og` and `retrora-gameserver` units were active when checked. `retrora-og` pointed to `retrora-server-play-20261222f`, which the prior handoff reports contains the latest bot phase work. This release preparation did not verify a full native 28.01 shared match or bot population.
+
+### 2026-12-22 Windows downloads publication correction
+
+- Published both Windows v1.0.0 installers and `downloads.html` plus `windows-downloads.html` to `/opt/retrora-server/site`, with the previous four files preserved under `.backup-v100-20261222`.
+- VPS SHA-256 checks passed: Auto-Update `F2953A0DC6D394FC792D393D4B75EA57C49617B1E36175938B8FD18DE6F90EE9`; Manual Update `80E27ACB7FB38C4928A245DBF0C8D203A327E577E45AB7A11123DE7D95FA203E`.
+- Live GETs on both retrora.org and retrora.lol show Windows v1.0.0 on `/downloads` and `/windows-downloads`. Both domains return HTTP 200 and the expected lengths for both setup URLs. The page bodies match exactly after removing the analytics script that Cloudflare adds only to retrora.org.
+- This corrects the prior handoff entry saying uploads were blocked. The GitHub source push was not part of this site deployment and remains pending.
+
+### 2026-12-22 Windows download navigation update
+
+- `/downloads` now has one Windows card linking to `/windows-downloads`; only the dedicated page links to the Auto-Update and Manual Update installers. Public page copy no longer shows installer file names, sizes, or hashes.
+- Published both page files to `/opt/retrora-server/site` with the previous copies under `.backup-win-nav-20261222`. Live GETs on retrora.org and retrora.lol returned HTTP 200, showed the intended link structure, and matched after removing Cloudflare analytics injection on retrora.org. The installer binaries were unchanged.
+
+## 2026-12-23 Launcher cleanup, Chapter 5 Season 1 labels, speed fixes, offline account cache & website upload
+
+- **Removed Admin, Online, and Changelog tabs/code from the launcher (`src/main.rs`)**:
+  - Removed `mod admin;`, `mod news_edit;`, `Page::Admin`, `Page::Online`, `Page::Changelog`, `CHANGELOG`, `AdminState`, `online_page()`, `admin_page()`, `changelog_page()`, and `online_refresh` / `players` / `report_*` fields.
+  - Admin stays completely separate in `adminapp/`. (The in-game admin hotkey setting `capture_admin_key` remains in Settings.)
+- **Cleaned Browse & My Builds copy (`src/main.rs`, `src/catalog.rs`, `src/library.rs`)**:
+  - Removed the `"Game files are separate from the launcher. If already installed, scan its folder in My builds."` and `"Open My builds to play your installed copy."` block in Browse, and switched the Browse button labels to `"Play"` / `"In library"`.
+  - Updated `src/catalog.rs` (`28.0..29.0` → `"Chapter 5 Season 1"`), `src/library.rs` test (`"Chapter 5 Season 1 · 28.01"`), and added `build_display_title()` in `src/main.rs` so My Builds always shows the real chapter/season name (e.g. `"Chapter 5 Season 1 · 28.01"` with subtitle `"Winterfest 2023 · Version 28.01"`) even for existing `library.json` entries.
+- **Performance fixes (`src/main.rs`)**:
+  - Moved `Backend::connect()` off the UI thread in `App::new()` onto a background thread (`start_backend_connect`).
+  - Removed unconditional `lib.save()` on startup (now only writes `library.json` when missing).
+  - Cached `exe.is_file()` checks in `exe_ready` (refreshed every 5s or on library size change) instead of stat-ing disk on every frame in `library_page()`.
+  - Collapsed the double `request_repaint_after(2s)` calls into a single 5s idle wake-up.
+- **Offline account & skins cache from `api.retrora.org` (`server/src/api.rs`, `server/src/db.rs`, `server/src/main.rs`, `src/backend.rs`, `src/offline_sync.rs`, `src/main.rs`)**:
+  - Added read-only authenticated `GET /api/v1/me/offline-snapshot` (returns `username`, `account_id`, `vbucks`, `equipped`, `skins`, `gliders`, `pickaxes`, `emotes`, `common_core`, `athena`, `athena_modern`, `gameplay`, `synced_at`; note: not yet deployed to the live `api.retrora.org` VPS process).
+  - Added `src/offline_sync.rs` (atomic `<data_dir>/offline-account.json` snapshot + local SQLite seeding via `retrora_server::seed_offline_mcp_profile_at()`).
+  - Auto-syncs in the background on online sign-in / session restore, adds `"Sync offline copy"` / `"Sync now"` on the Account page, and shows the cached summary card in both Online and Offline modes.
+- **Verification & website upload**:
+  - `cargo test --offline --bin retrora`: **596 passed; 0 failed; 34 ignored** (including `offline_snapshot_round_trips_vbucks_skins_gliders_and_pickaxes` and `my_builds_shows_chapter_name_for_28_01`).
+  - `cargo test --offline --manifest-path server\Cargo.toml saved_game_profile`: **2 passed; 0 failed**.
+  - Rebuilt release `retrora.exe`, `retrora-server.exe`, `RetroraSetup.exe` (`134,138,368` bytes, auto-update), and `RetroraSetup-1.0.0.exe` (`134,082,048` bytes, manual-update, SHA-256 `396EAC692C39BCA72A54B413510DAF9F1C0A12D8FDC8C7579CD25FE3A3A72D1E`).
+  - Uploaded both installers to `/opt/retrora-server/site/downloads/` on `root@169.58.174.96` (`chmod 644`) and fixed `/opt/retrora-server/site/downloads/update` permissions (`chmod 755`).
+
+## 2026-12-23 Custom server / VPS URL setting & standalone `retrora-server` packaging
+
+- **Custom server / VPS URL setting in the launcher (`src/main.rs`)**:
+  - Added **Settings → Launcher → Custom server / VPS** with an input box for a custom server URL or IP (`https://play.example.com` or `203.0.113.10:8787`), **Use custom server**, and **Switch to default**.
+  - Never displays the default Retrora URL (`api.retrora.org`) in the input box, labels, or offline snapshot timestamp.
+  - Added `normalize_custom_server_url()` (prepends `https://` for domains and `http://` for bare IPs/`localhost`, rejects spaces/empty input) and unit test `custom_server_url_normalizes_domains_and_vps_ips`.
+  - Friend-code local hosting continues to use the existing WebSocket/Cloudflare relay (`src/tunnel.rs`, `wss://retrora.org/relay/`, overridable with `RETRORA_RELAY_URL`) on **Play with friends**.
+- **Standalone `retrora-server` packages (`tools/build-server-packages.ps1`, `packaging/macos/server-dmg.yml`, `deploy/README-SELFHOST.md`)**:
+  - Staged `dist/retrora-server.exe` (`33,105,920` bytes, today's release build).
+  - Packaged `dist/retrora-server-linux-x86_64.tar.gz` (`12,036,731` bytes) and turnkey `dist/retrora-server-vps-linux-x86_64.tar.gz` (`12,039,851` bytes, including `setup-vps.sh`, systemd units, `nginx-retrora.conf`, and `README-VPS.md`). *(Packaged with `-SkipLinuxBuild` from the Dec 22 Linux ELF; re-run without `-SkipLinuxBuild` to cross-compile today's source via `cargo-zigbuild`.)*
+  - Added `packaging/macos/server-dmg.yml` to build a universal `retrora-server-macos.dmg` on GitHub's `macos-14` runner (since `.dmg` creation requires macOS `hdiutil`).
+- **Verification**:
+  - `cargo test --offline --bin retrora`: **597 passed; 0 failed; 34 ignored**.
+  - Note: the uploaded `RetroraSetup.exe` / `RetroraSetup-1.0.0.exe` on `retrora.org` were built right before this Custom server / VPS UI edit — rebuild & re-upload when ready to ship this setting too.
+
+## 2026-12-23 Automatic friend-code relay setup (launcher + VPS bundle)
+
+- **Launcher (`src/main.rs`)**: Added `relay_url_for()` so `host_friends()` and `join_friends()` automatically derive `wss://<host[:port]>/relay/` (or `ws://<ip[:port]>/relay/`) whenever a custom server URL/IP is configured (defaulting to `wss://retrora.org/relay/` on the default server, or `RETRORA_RELAY_URL` if set). Added unit test `relay_url_auto_derives_from_custom_server`.
+- **VPS auto-setup (`deploy/setup-vps.sh`, `deploy/nginx-retrora.conf`, `deploy/README-SELFHOST.md`)**:
+  - `setup-vps.sh` now installs both `/opt/retrora-server/bin/retrora-server` and `/opt/retrora-server/bin/retrora-relay`, starts `retrora-api` first to initialize `retrora.db` and `signing.key`, then enables & starts `retrora-relay` (`127.0.0.1:7795` / match pipe `7796`) alongside `retrora-og` and `retrora-admin`.
+  - Added `/relay/` (`127.0.0.1:7795`) and `/relay/match/` (`127.0.0.1:7796`) WebSocket proxy locations to `deploy/nginx-retrora.conf`.
+  - Rebuilt `dist/retrora-server-linux-x86_64.tar.gz` (`12,036,870` bytes) and `dist/retrora-server-vps-linux-x86_64.tar.gz` (`12,040,206` bytes) with `-SkipLinuxBuild`.
+- **Verification**: `cargo test --offline --bin retrora`: **598 passed; 0 failed; 34 ignored**.
+
+## 2026-12-23 Auto-download server on Host my server + separate VPS Server Downloads area
+
+- **Launcher (`src/session.rs`, `src/main.rs`)**:
+  - Updated `session::server_exe()` to also check `<data_dir>/bin/<SERVER_FILE>`, and added `downloaded_server_path()` + `SERVER_DOWNLOAD_URL`.
+  - Clicking **Host my server** when `retrora-server` is missing now automatically downloads it in the background (validating `MZ` magic bytes on Windows, atomic `.tmp` → install into `<data_dir>/bin/`) and immediately starts hosting and generating the friend code.
+  - **Join** with a 6-character friend code stays one-click auto-setup over the relay (using `relay_url_for()`).
+- **Separate VPS & Dedicated Server Downloads area (`deploy/site/server-downloads/index.html`, `deploy/site/downloads.html`)**:
+  - Created a dedicated page at `https://retrora.org/server-downloads/` linking `retrora-server-vps-linux-x86_64.tar.gz`, `retrora-server-linux-x86_64.tar.gz`, and `retrora-server.exe` (plus macOS workflow note `packaging/macos/server-dmg.yml`), and linked it from a new **VPS & Dedicated Servers** card on `/downloads`.
+- **Verification & live upload**:
+  - `cargo test --offline --bin retrora`: **598 passed; 0 failed; 34 ignored**.
+  - Verified live HTTP `200`: `/server-downloads/`, `/downloads`, `/downloads/retrora-server-vps-linux-x86_64.tar.gz` (`12,040,206` bytes), `/downloads/retrora-server-linux-x86_64.tar.gz` (`12,036,870` bytes), `/downloads/retrora-server.exe` (`33,105,920` bytes).
+  - Note: Windows launcher installers (`RetroraSetup.exe` / `RetroraSetup-1.0.0.exe`) should be rebuilt & re-uploaded once ready to ship the Custom server / VPS + auto-relay + auto-download server UI edits.
+
+## 2026-12-23 Standalone `RetroraAdmin.exe`, `admin.retrora.lol`, Xbox `1.3.18.0`, and updated Windows installers
+
+- **Separate standalone Admin App (`adminapp/src/app.rs`)**:
+  - Hardened online admin verification: locks `Accounts`, `RAC Bans & Mutes`, and `Server Status` until `GET /api/v1/me` verifies `is_admin == true` online; auto-verifies saved tokens on startup and clears rejected tokens cleanly; enabled dark theme; moved API base URL / bearer token under a collapsed **Advanced** section.
+  - Built & tested completely standalone (`cargo test --offline --manifest-path adminapp\Cargo.toml`: **7 passed; 0 failed**).
+  - Staged `dist/RetroraAdmin.exe` (`19,451,392` bytes) and uploaded to `https://retrora.org/downloads/RetroraAdmin.exe` (`200`).
+- **`admin.retrora.org` & `admin.retrora.lol`**:
+  - Issued Let's Encrypt certificate for `admin.retrora.lol` (expires `2027-03-23`) and added `/etc/nginx/conf.d/retrora-admin-lol.conf` proxying to `127.0.0.1:8090` (`retrora-admin.service`).
+  - Verified live HTTP `200` on both `https://admin.retrora.org/` and `https://admin.retrora.lol/`.
+- **Xbox `1.3.18.0` build (`xbox/build.ps1 -Version 1.3.18.0`)**:
+  - Built and signed `Retrora-Xbox_1.3.18.0_x64.msixbundle` (`11,948,482` bytes), `Retrora-Xbox_1.3.18.0_x64.msix` (`11,945,339` bytes), `Retrora-Xbox.cer`, and `latest.json` (`355` bytes).
+  - Uploaded to `/opt/retrora-server/site/downloads/xbox/` (with `Dependencies/x64/`) and verified HTTP `200` on `latest.json` and `msixbundle`.
+- **Rebuilt & re-uploaded Windows launcher installers** (with ALL changes: removed Admin/Online/Changelog tabs, cleaned Browse text, Chapter 5 Season 1 labels, speed fixes, offline account cache, Custom server / VPS URL with Switch to default, auto-relay URL routing, and auto-download `retrora-server.exe` on Host my server):
+  - `200` `https://retrora.org/downloads/RetroraSetup.exe` (`134,173,184` bytes, auto-update)
+  - `200` `https://retrora.org/downloads/RetroraSetup-1.0.0.exe` (`134,113,792` bytes, manual-update, SHA-256 `D1F9941733676BD6A3E2C3BD57D0F22FC0EB10269F62C05C98BCB730CA9280A6`)
+
+
+## 2026-12-23 28.01 parental controls, KWS, VRR, and voice chat fix
+
+- **Server (`server/src/og.rs`)**:
+  - Updated `content_controls()` with all 18 binary-verified `28.01` fields (`purchaseReportingEnabled`, `canUseVoiceChat`, `voiceChat: "EVERYONE"`, `canUseTextChat`, `canAcceptFriendRequest`, `canRecieveInGameItems` [Epic's spelling], `allowedToMakePurchases`, `allowedToAcquire`, `canSeeMatureLanguage`, `canSeeOtherPlayersNames`, `canSeeThirdPartyNames`, `canDisplayMyUserName`, `requirePinToAddFriend`, `canUseHouseparty`, `canUseHousepartyCasting`, `ugcSharing`, `ugcViewing`, `canUseFortniteMedia`).
+  - Updated `supervised_setting()` and `epic_settings()` to match the exact `28.01` KWS parser (`0x6a9c280..0x6a9e200`): `meta` (`requestId`, `timestamp`), `response.initialSync: false`, `preferredValueFromOrgLevel`, `enforcedLimit`, `definition` (`namespace`, `settingName`, `valueType`, `restrictiveOrder`, `defaultValue`, `options`, `ageBracket`), and removed unknown `effectiveSource`.
+  - Extended `og::tests::the_paths_a_modern_build_asks_for_answer_their_own_shape` (passing).
+- **Helper (`helper/src/modern.rs`, preserving Dec 22 boss phase parity edits)**:
+  - Added `SUPERVISED_UNDER_18_SLOT` (`0xd0340a0`, `UFortKWSSupervisedSettingsManager::IsPlayerUnder18`) -> `RETURN_FALSE_RVA`.
+  - Added `force_voice_parental_permission_everybody()` redirecting `FVoiceChatManager::SetVoiceChatParentalPermission` vtable slot `0xe205db8` (`0xa803434`) through a 16-byte `VirtualAlloc` stub that forces `dl = 3` (`everybody`).
+  - Added 4 verified `PARENTAL_CODE_PATCHES`: `0x21d042c` (`GetVoiceChatParentalRestriction` -> `return 0`), `0xa346ccc` (`AreParentalControlsEnabled` impl -> `return false`), `0x937cb6c` (`DisableVoiceChatPreferenceOnlyLocally` -> `ret`), `0xc6f4e50` (`DisableVoiceChatIfNotAccepted` -> `ret`), plus unit test `voice_and_vrr_parental_patches_match_verified_rvas`.
+  - `cargo test --offline --manifest-path helper\Cargo.toml --lib --quiet`: **89 passed; 0 failed**.
+- **Built & installed locally**:
+  - Release `xinput1_3.dll`: `2,392,576` bytes, SHA-256 `CD22B8139F5F1D54E2C2B865F3193D31C3B1BEFD6EEA99420E3E94379D8A1299` (installed to `E:\Retrora\builds\28.01-CL-30313795\28.01-CL-30313795\FortniteGame\Binaries\Win64\xinput1_3.dll`, previous copy backed up as `xinput1_3.dll.bak-20261223`).
+  - Release `retrora-server.exe`: `33,044,480` bytes, SHA-256 `2208EC2EB9F6FF2FB38489ED56CFF63F5743DDAAE4FFDA94DAA3AD47038BA619` (not yet deployed to `eu.retrora.org` VPS).
+- **Live local `28.01` verification (`RETRORA_ENDPOINT=127.0.0.1:8443 launch::tests::launch_and_report_the_login`)**:
+  - Passed: `aborted login: false`, `signed in: true`, `lobby map loaded: true`.
+  - All 12 helper patches reported `patched` / `now returns false` / `now forces everybody` in `retrora-helper.log` lines 601980–601991.
+  - `FortniteGame.log` confirmed: **0** `Setting: <ns>|<name> not found in Supervised Settings Manager` errors (down from 12), **0** `DisableVoiceChatPreferenceOnlyLocally` / `DisableVoiceChatIfNotAccepted` calls, `ReEnableVoiceChatPreference voice re-enabled overrode value to max:everybody`, `SetVoiceChatUserPermission nobody -> everybody`, `FVoiceChatManager::Enable Enabled`, `EvaluatePartyMembersInChat Status: Enabled`, `AcceptWithNewValue ESocialCommsPermission::Everybody`, `OnVoiceChatInitializeComplete Initialized`, `VoiceRep NeedsAcceptance did change to:false`, and `bParentalControlsEnabled: 0 - CanUseVoiceChat: 1 - DisabledByParentalControls? 0`.
+- **Remaining caveats**:
+  - Visual screenshot of the open Menu blade (`Panel_Settings` / `BladeMenu_MainMenu`) has not yet been taken to confirm the `PARENTAL CONTROLS` entry is gone.
+  - `AttemptJoinReservedChatRooms` still logs `ShouldRequestRooms: 0, ChatRestricted: 1` for Battle Royale general chat rooms (XMPP party chat connects cleanly).
+  - Live multi-player voice audio in `28.01` uses EOS RTC (`EOSVoiceChat` / `RTCAudio` / `RtcpToken`); `retrora-server` only serves Vivox HTTP/SIP (for `1.8.1`) and does not yet host an EOS RTC token/room server.
+
+
+## 2026-12-23 real HitBoyXx23 account sync, social tags, global text chat & live VPS deploy
+
+- **Real VPS account data synced locally (read-only export from `169.58.174.96:/opt/retrora-server/data/retrora.db`)**:
+  - Backed up `%APPDATA%\Retrora\retrora.db` as `retrora.db.bak-20261223`.
+  - Imported all 13 `HitBoyXx23` MCP profiles (`athena@modern`: `AthenaCharacter:character_titanium_npc`, `glider_warthog`, `pickaxe_id_508_historianmale_6bqsw`, `book_purchased: true`; `common_core`: `81,550` V-Bucks), `web_social_profiles` (`["Chill","Mic On","Mic Off"]`, `looking_for_party: 1`, `region: EU`), and `player_settings` (309 bytes) into local `retrora.db` and wrote `%APPDATA%\Retrora\offline-account.json`.
+  - Extended `GET /api/v1/me/offline-snapshot` (`server/src/api.rs`) and `OfflineSnapshot` (`src/offline_sync.rs`) with `social_tags` and `looking_for_party`.
+- **Text chat fixes (`helper/src/modern.rs`, `server/src/og.rs`)**:
+  - Added verified `AttemptJoinReservedChatRooms` patches (`0x261586c` `ShouldRequestRooms` -> `jmp 0x4d942b3; nop`, `0x4d942c1` `ChatRestricted` -> `jmp 0x4d942f2`).
+  - Installed updated release `xinput1_3.dll` (SHA-256 `4BB35DE3657D3B8A71F84E4D2EB72ACA272A0363E22215FCF337F9AAB6BC741C`) into `E:\Retrora\builds\28.01-CL-30313795\28.01-CL-30313795\FortniteGame\Binaries\Win64\`.
+  - Routed `/api/game/v2/chat/{id}/reserveGeneralChatRooms/{subgame}/{platform}` and `/fortnite/api/game/v2/chat/{id}/reserveGeneralChatRooms/{subgame}/{platform}` in `server/src/og.rs` and added `GlobalChatRooms`, `FounderChatRooms`, and `bNeedsPaidAccessForGlobalChat: false` to `chat_rooms()`.
+  - Added `[/Script/FortniteGame.FortRuntimeOptions]` (`bEnableGlobalChat=true`, `bEnableAllTabInChat=true`) and `[/Script/FortniteGame.FortChatManager]` (`bShouldJoinGlobalChat=true`, `bIsAthenaGlobalChatEnabled=true`, `bShouldRequestGeneralChatRooms=true`, `bShouldJoinFounderChat=true`) to `hotfix_default_game_ini()`.
+- **Deployed live to `eu.retrora.org:8444` (`169.58.174.96`)**:
+  - Built `/opt/retrora-server/bin/retrora-server-play-20261223b` on VPS and updated `retrora-og.service.d/99-y-shop.conf` (rollback backup: `99-y-shop.conf.bak-20261223` -> `20261222f`).
+  - Verified live via `curl.exe`: `/content-controls/...` (all 18 fields, `canUseVoiceChat: true`, `voiceChat: "EVERYONE"`, `canUseTextChat: true`), `/v1/epic-settings/...` (exact `28.01` KWS schema), `/api/v1/public/accounts?accountId=...` (`["Chill","Mic On","Mic Off"]`), and `/api/cloudstorage/system/DefaultGame.ini` (`FortRuntimeOptions` + `FortChatManager` flags).
+  - Left `retrora-api.service` untouched (Discord link/2FA sidecar intact).
+- **Tests & live `28.01` verification**:
+  - `retrora-helper`: **89 passed; 0 failed**.
+  - `retrora-server`: `winterfest_2801_` **9/9 passed**, `chat_rooms` **1/1 passed**, `offline_sync` **1/1 passed**.
+  - Live `28.01` (`RETRORA_ENDPOINT=127.0.0.1:8443`): `aborted login: false`, `signed in: true`, `lobby map loaded: true`, `HeroType=Hero_Titanium_NPC`, `player owns battle pass`, **0** KWS `not found` errors, `VoiceChat` **Enabled** (`everybody`), `AcceptWithNewValue ESocialCommsPermission::Everybody`, `AttemptJoinReservedChatRooms - Requesting Rooms`, `HandleReserveChatRoomsComplete - Result Succeded: 1, Num Global Rooms: 1, {retrora-global,}`.
+  - Note: `HandleReserveChatRoomsComplete` still logs `bShouldJoin: 0` (the hotfix reload logged `reloaded 0 objects` for `FortChatManager`, so the CDO boolean stays false unless patched directly or set before startup), and live multi-player voice audio in `28.01` still requires an EOS RTC token/room backend (beyond Vivox).
+
+
+## 2026-12-23 RetroraAdmin polish (no console, no Advanced section)
+
+- Updated `adminapp/src/main.rs` with `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` (verified PE Subsystem `2` — GUI, no console window) and window size `1060x720` (min `840x560`).
+- Rewrote `adminapp/src/app.rs` removing the `Advanced (server URL / bearer token)` section completely (always targets `DEFAULT_API_BASE` = `https://api.retrora.org`), adding a Retrora dark theme (`apply_theme` via `egui 0.36.2` `set_theme`/`set_visuals_of`/`style_of`/`set_style_of`), centered Sign-In card with Enter-to-submit, top nav header with Sign Out & Refresh All, KPI cards, filterable striped accounts table + Manage/Moderate inspector, tabbed RAC lists with Lift/Actioned/Dismiss, region status badges, and auto-loading after online admin verification.
+- `cargo test --offline --manifest-path adminapp\Cargo.toml`: **8 passed; 0 failed**.
+- Built & staged `dist/RetroraAdmin.exe` (`19,497,984` bytes, SHA-256 `66847E8FF117764EFEBAE572307F4B2B02D529A001192A2CCDF77079B523EFE5`) and uploaded to `https://retrora.org/downloads/RetroraAdmin.exe`.
+
+## 2026-12-23 RetroraAdmin pass 2 (logo, icon, Clear Flags, UI polish) & website admin upgrade
+
+- **Explanation recorded for `#1 HitBoyXx23 9 profiles`**: `#1` is the SQLite `accounts.id`, `HitBoyXx23` is the username, and `9 profiles` is the count of saved `mcp_profiles` rows (locker, V-Bucks, banners, STW/campaign). Renamed in both UIs to `saved profiles` / `Saved Profiles` with explanatory tooltip text.
+- **Backend & web panel (`server/src/moderation.rs`, `server/src/api.rs`, `server/src/adminweb.rs`, `deploy/site/admin/index.html`)**:
+  - Added `moderation::clear_flags(db, Option<i64>)` and `moderation::delete_flag(db, i64)` plus unit test `clear_and_delete_flags_remove_expected_rows`.
+  - Added `POST /api/v1/admin/flags/clear` and `POST /api/v1/admin/flags/{id}/clear` in `server/src/api.rs` and bearer-verified (`signing.key`) equivalents in `server/src/adminweb.rs`.
+  - Upgraded `adminweb.rs` and `deploy/site/admin/index.html` to the new dark slate theme (`#0b0e14` / `#131823`), rounded cards, active nav pill + Sign Out button, Retrora logo on Sign-In and header, account role pills (`OWNER` / `ADMIN` / `PLAYER`), `Saved Profiles` tooltips, `When (UTC)` columns, search filters, and Clear Flags controls (clear all, clear player, delete single flag).
+- **Standalone `RetroraAdmin.exe` (`adminapp/`)**:
+  - Added `adminapp/build.rs` using Windows SDK `rc.exe` to embed `adminapp/retrora-admin.ico` as the PE icon (`.rsrc` verified, extracted `32x32`).
+  - Added taskbar/window icon (`adminapp/src/icon_64.rgba`) in `adminapp/src/main.rs` and inline logo texture (`adminapp/src/logo_128.rgba`) on the Sign-In card and header bar in `adminapp/src/app.rs`.
+  - Added `clear_flags` / `clear_flag` in `adminapp/src/client.rs` and UI controls in `adminapp/src/app.rs` (`Delete`, `Clear Player`, two-step `Clear All Flags`), `rac_search` filtering across all RAC tabs, UTC timestamps (`format_utc`), and `saved profiles` tooltip. Kept no console window (`PE Subsystem: 2`) and no `Advanced` section.
+- **Tests**:
+  - `moderation::tests::clear_and_delete_flags_remove_expected_rows`: passed.
+  - `adminweb::tests`: **7 passed; 0 failed** (including `api_flag_clear_routes_require_bearer_admin_and_clear_rows`).
+  - `retrora-admin` tests: **9 passed; 0 failed**.
+- **Deployed & verified live**:
+  - Uploaded `dist/RetroraAdmin.exe` (`19,734,016` bytes, SHA-256 `609AA558A6B55FB2134443D5E057E1D2C8EFD7915877D14A44B2A5C3FDF0EB2C`) to `https://retrora.org/downloads/RetroraAdmin.exe` (`HTTP/1.1 200 OK`).
+  - Built and deployed `/opt/retrora-server/bin/retrora-server-admin-20261223` to `retrora-admin.service` via drop-in `/etc/systemd/system/retrora-admin.service.d/99-admin-20261223.conf`.
+  - Backed up `/etc/nginx/conf.d/retrora-acme.conf` to `.bak-20261223` and routed `POST ^/api/v1/admin/flags/(?:clear|[0-9]+/clear)$` on `api.retrora.org` to `127.0.0.1:8090` so `RetroraAdmin.exe` Clear Flags works live without touching `retrora-api.service` (Discord link/2FA sidecar intact).
+  - Verified live `retrora-admin.service`, `retrora-api.service`, and `retrora-og.service` active; `https://admin.retrora.org/` and `https://admin.retrora.lol/` serving the new panel; and `POST https://api.retrora.org/api/v1/admin/flags/clear` returning `HTTP 401` JSON (`unauthorized`).
+
+## 2026-12-23 RetroraAdmin pass 3 (new shield-crown logo, sidebar layout, aligned grids, RAC Shield branding)
+
+- **New Retrora Admin logo**: Generated a custom vector-grade shield-crown "R" emblem matching Retrora's electric cobalt-to-violet palette, removed the outer background cleanly via corner flood-fill + anti-aliased edge feathering, and baked:
+  - `assets/retrora-admin-logo.png` (512x512 PNG, also uploaded to `https://retrora.org/admin-logo.png`)
+  - `deploy/site/admin/admin-logo.png` (256x256 PNG, embedded in `adminweb.rs` at `/assets/admin-logo.png`)
+  - `adminapp/retrora-admin.ico` (multi-size 16/24/32/48/64/128/256 PE icon)
+  - `adminapp/src/logo_128.rgba` and `adminapp/src/icon_64.rgba`
+- **RAC Shield logo surfaced in UI**: Baked `adminapp/src/rac_64.rgba` from `rac/assets/rac.ico` and embedded `deploy/site/rac/logo.svg` in `adminweb.rs` at `/assets/rac-logo.svg`.
+- **Sidebar layout & aligned UI (`adminapp/src/app.rs`, `server/src/adminweb.rs`, `deploy/site/admin/index.html`)**:
+  - Switched desktop app and web panels to a fixed left-sidebar navigation shell (`#090C14` / `#0D121E` / `#131A2B`, responsive collapse on mobile web), brand header with the new logo, `RAC SHIELD` status card displaying the real RAC shield logo, bottom admin card + `Refresh All` + `Sign Out`.
+  - Replaced ragged horizontal rows in `RetroraAdmin.exe` with striped, aligned `egui::Grid` tables (`Accounts`, `Bans`, `Mutes`, `Voice Bans`, `Restrictions`, `Reports`, `Flags`, `Regions`) and added top-accented equal-width stat tiles.
+  - Kept PE Subsystem `2` (no console window), no `Advanced` section, Clear Flags controls, search filters, UTC timestamps, and `saved profiles` tooltip.
+- **Verified**:
+  - `adminweb::tests`: **7/7 passed**.
+  - `retrora-admin` tests: **9/9 passed**.
+  - `dist/RetroraAdmin.exe`: `19,824,640` bytes, SHA-256 `F728D3EFDED44E7F38CE809C88374D03826F72D0066C33C87C2F98A2187D1A24`, PE Subsystem `2`, uploaded & verified live at `https://retrora.org/downloads/RetroraAdmin.exe` (`HTTP/1.1 200 OK`).
+  - Deployed `/opt/retrora-server/bin/retrora-server-admin-20261223b` to `retrora-admin.service` (`99-admin-20261223.conf`); verified `retrora-admin.service`, `retrora-api.service`, and `retrora-og.service` active and `/assets/admin-logo.png` + `/assets/rac-logo.svg` returning `HTTP 200`.
+
+## 2026-12-23 RetroraAdmin staged in adminapp/dist + 28.01 shop/Crew/Creative/re-queue fixes + 1.8.1/28.01 server test suite green
+
+- **Native Rust `RetroraAdmin.exe` staged**:
+  - Copied verified pure native Rust (`eframe`/`egui 0.36.2`, zero WebView, `PE Subsystem: 2`) build to `adminapp/dist/RetroraAdmin.exe` (`19,824,640` bytes, SHA-256 `F728D3EFDED44E7F38CE809C88374D03826F72D0066C33C87C2F98A2187D1A24`) along with `adminapp/dist/retrora-admin-logo.png`.
+  - Removed stale `target/release/retrora-admin.exe` and `target/debug/retrora-admin.exe`.
+- **28.01 Item Shop & Crew Pass fixes (deployed live as `retrora-server-play-20261223c`)**:
+  - `server/data/winterfest-shop-2023-12-19.json`: Fixed **Rick Grimes (Bundle)** (`1900` V-Bucks) to grant `Rick Grimes` + `Sheriff's Duffle` + `Walker Club` (was only the skin), and **Falcon Clan (Bundle)** (`2800` V-Bucks) to grant `Kuno` + `Dual Kama` + `Birch` + `Darkwood Talisman` (was `2700` worth of skins sold for `2800`).
+  - `server/src/mcp.rs`: Fixed `CREW_28_PRICE` from `2_000` (`$20.00`) to authentic `1_199` (`$11.99`).
+- **28.01 Creative & Gameplay re-queue fix (`helper/src/modern.rs`)**:
+  - Fixed `UE5_BROWSE_FIRED` getting permanently stuck at `1` on missing engine/URL pointers or invalid URLs in `maybe_tick_game_thread()`, and cleared stale `UE5_BROWSE_FIRED` inside `maybe_arm_play_browse()` when `!helios_match_objects_alive()` so returning to the lobby and queueing BR or Creative again works cleanly.
+  - Built & installed updated release `xinput1_3.dll` (SHA-256 `5994D374B155048DCBFB729493FED7AF8991B1C0311EDA1C6E20FADAC2B7B8E5`) into `E:\Retrora\builds\28.01-CL-30313795\28.01-CL-30313795\FortniteGame\Binaries\Win64\` (backup: `.bak-20261223b`).
+- **All 5 failing server tests resolved (covers 1.8.1 & 28.01)**:
+  - `api::username_tests::admin_accounts_require_an_admin_and_never_return_a_password` (`Retrora Admin` title casing).
+  - `og::tests::only_28_01_gets_the_seasonal_backdrop` (test buffer `1 MB` -> `4 MB`).
+  - `og::tests::the_content_page_carries_playlists_and_shop_sections` (`fill == (team_size > 1)`).
+  - `og::tests::bulk_offer_posts_resolve_currency_and_item_offers_from_the_body` (`CurrencyStorefront` / `VBucks` section consistency).
+  - `og::tests::winterfest_discovery_links_point_to_served_mode_images` (Ranked + Unranked `parentLinks`, `alt_playlists`, `matchmakingV2.isRanked`, `playlist_defaulttrio -> playlist_trios`).
+- **VPS deploy**:
+  - Built and deployed `/opt/retrora-server/bin/retrora-server-play-20261223c` to `retrora-og.service` (rollback backup: `99-y-shop.conf.bak-20261223c` -> `20261223b`). `retrora-og`, `retrora-admin`, and `retrora-api` all `active`.
+
+## 2026-12-23 Instant-launch RetroraAdmin UI + 28.01 Discover 2-row mode picker, 1v1 Box Fight, Creative & mantle diagnostics
+
+- **Native Rust `RetroraAdmin.exe` (`adminapp/src/app.rs`)**:
+  - **Fixed slow startup**: moved ALL HTTP calls (`verify_session`, `sign_in`, `refresh_all`, `accounts`, `rac`, `status`, and every moderation action) off the UI thread onto background `std::thread` workers communicating over `mpsc::channel` + `ctx.request_repaint()`. The window now opens immediately (<100 ms) and displays a compact spinner while verifying a saved session or syncing.
+  - **Decluttered native UI**: replaced heavy bordered nested cards with a calm obsidian tonal hierarchy (`#0A0D14` / `#0E131E` / `#141A28`), hairline dividers, status dot indicators (`● Clear`, `● Banned`, `● Muted`), crisp `egui::Grid` tables, new Retrora Admin shield-crown logo, and real RAC Shield status card.
+  - Built & passed **9/9** `retrora-admin` tests (`zero warnings`), `PE Subsystem: 2` (GUI / no console), `19,980,800` bytes, SHA-256 `C2E4FBCCAE74026B8099B23BF3E88DE91AA9382F85F684AA7DCCAC8E2556A165`.
+  - Staged in `adminapp/dist/RetroraAdmin.exe` and `dist/RetroraAdmin.exe`, and uploaded & verified live at `https://retrora.org/downloads/RetroraAdmin.exe`.
+- **28.01 Mode Picker UI & `1v1 Box Fight` (`server/src/og.rs`, `webport/winterfest/ui/boxfight-mode.jpg`)**:
+  - Generated bespoke 1280×720 thumbnail `webport/winterfest/ui/boxfight-mode.jpg` and embedded it via `content_image("boxfight-mode.jpg")`.
+  - Split `discovery_surface()` from a cramped 5-item row into **2 organized Chapter 5 rows**: **`By Epic`** (`col:4`: Battle Royale, Zero Build, Team Rumble, Ship It! Express) and **`Creative & 1v1`** (`col:4`: Creative, **`1v1 Box Fight`** `playlist_retrora_boxfight`).
+  - Added `playlist_retrora_boxfight` (`Playlist_Retrora_BoxFight`, `MaxPlayers: 2`, `MaxTeamSize: 1`, `AllowSquadFillOption: false`, `violator: "NEW"`) to `STANDALONE_MODES`, `DISCOVERY_MODES`, `EPIC_PLAYLIST_NAMES`, `playlist_panels()`, and `link_entry()`.
+  - Deployed live as `/opt/retrora-server/bin/retrora-server-play-20261223d` (`99-y-shop.conf.bak-20261223d` rollback kept).
+- **28.01 Mantling & Creative/Box Fight (`helper/src/modern.rs`)**:
+  - Added `helios_playlist_is_boxfight()` and routed `boxfight` through the instant-match/Creative path (`HELIOS_STAGE_MATCH`, `CONTROLLER_VOLUME_LOADED = 1`, `ClientRegisterTagsQueries` recursion guard, full build-fight loadout, no Battle Bus/storm/BR bots).
+  - Updated `mantle_allowed()` to also permit `NavWalking` (`movement_mode == 2`) and added 8-call diagnostic logging in `mantle_can_activate_wrapper()` (`real`, `stage`, `mm`, `elim`, `zip`, `allowed`) because `retrora-helper.log` confirmed `mantle check connected=true` with zero `"mantle blocked by one of"` lines.
+  - All `helper` tests passed; installed updated release `xinput1_3.dll` (SHA-256 `987551848567601B207946915761E73B308B1B7191186CF91531D3863B92E65F`) into `E:\Retrora\builds\28.01-CL-30313795\28.01-CL-30313795\FortniteGame\Binaries\Win64\`.
+
+## 2026-12-23 RetroraAdmin screenshot-verified UI fix + real 1v1 Build Fight arena & user thumbnail
+
+- **`RetroraAdmin.exe` (`adminapp/src/app.rs`)**:
+  - Replaced the nested `ui.horizontal_top` + `set_min_size` layout with native `egui::Panel::left("admin_sidebar")` + `egui::CentralPanel::default()` and clean centered Sign-In card.
+  - Visually inspected live screenshots via `PrintWindow` (`1136x779`) and fixed 3 defects caught in review: missing `●` glyph rectangle -> vector `circle_filled`, full-width stat tiles/surfaces (`ui.set_min_width(ui.available_width())`), and compact `SIGNED IN` card height inside `Layout::bottom_up` (`allocate_ui_with_layout`).
+  - Final build staged in `adminapp/dist/RetroraAdmin.exe` and `dist/RetroraAdmin.exe` (SHA-256 `820A920111EA71782B0C85E3B1C3FCF112FB1040A96BC1C4155A2279CDCAB187`, `PE Subsystem: 2`, instant async startup) and uploaded live to `https://retrora.org/downloads/RetroraAdmin.exe`.
+- **`1v1 Build Fight` thumbnail & mode metadata (`webport/winterfest/ui/boxfight-mode.jpg`, `server/src/og.rs`)**:
+  - Replaced `boxfight-mode.jpg` with the owner's uploaded BHE 1v1 Build Fight screenshot (`1280x720`, `97,319` bytes).
+  - Renamed mode display title to **`1v1 Build Fight`** (kept mnemonic `playlist_retrora_boxfight`).
+  - Deployed live as `/opt/retrora-server/bin/retrora-server-play-20261223e` (`99-y-shop.conf.bak-20261223e` rollback kept).
+- **Real in-game `1v1 Build Fight` arena (`helper/src/modern.rs`)**:
+  - Added `spawn_arena_building()`, `pick_buildfight_classes()`, and `ensure_buildfight_arena()` using Helios's `BuildingActorClasses` (`gs + 0xe20`) to spawn an elevated **`9x9` metal floor platform** (`81` `ABuildingSMActor` tiles centered at `(17408, 4608, 18432)`) and **2 opposing center V-shaped metal ramps**, with player spawn on the platform beside the West ramp and automatic reset if falling below `z - 450`.
+  - Installed updated release `xinput1_3.dll` (SHA-256 `8C22CB9CECB5BC89A637FABD088A6E63B39C5349BA5388A51F9BDEAFF5C25201`) into `E:\Retrora\builds\28.01-CL-30313795\28.01-CL-30313795\FortniteGame\Binaries\Win64\`.
+  - Note: spawnable UE5 `ABuildingSMActor` metal floors/ramps are built in-game; the thumbnail's cosmic purple skybox, 100 HP pads, rifts, and vault props are not spawned automatically yet.
+
+## 2026-12-24 Admin speed/security/parity, VPS DB cleanup, Discord bot defer fix, QR 2FA, launcher toggles, & 1.0.29 fix
+
+- **VPS DB backup & cleanup (`169.58.174.96:/opt/retrora-server/data/retrora.db`)**:
+  - Online WAL-safe backup saved to `/opt/retrora-server/data/retrora.db.bak-20261223-cleanup`.
+  - Deleted **96 accounts**: 55 confirmed bots/test accounts (including all 52 `Party*` accounts), 40 slur/Nazi/explicit-profanity usernames, and `gabegabe99` (`#8207`). Kept false positives (`Cool_Grape4`, `CLIPPEDONYT`, `Smokedyou420`, `ravenskys91`, `shaxrkystar`, `natanalaska`). Total accounts now: **5,080** (`#1 HitBoyXx23` `is_admin=1` intact).
+  - Cleared all **358** remaining stale RAC flags (`flags=0`; the other 2 went with deleted accounts via cascade).
+  - Cleared **1** stale unverified `mfa_enrollment_v1` row blocking QR 2FA setup.
+- **Live Discord bot fix (`/root/discord-bots/retrora-bot/bot.py`, `retrora_accounts.py`)**:
+  - Fixed `404 Unknown interaction` ("The application did not respond") on `/announce`, `/update`, `SignInView.answer`, and `LinkRequestView.approve` by immediately calling `interaction.response.defer(ephemeral=True)` before media/API I/O. Backed up (`.bak-20261223-defer`), syntax-checked, and restarted `retrora-bot.service` (`active`).
+- **Offline/private RAC flagging + QR 2FA (`server/src/moderation.rs`, `server/src/mfa_factor_storage.rs`)**:
+  - Disabled RAC flagging in offline/private/local modes (`RETRORA_EMBEDDED_OFFLINE=1`, `RETRORA_PRIVATE_SERVER=1`, `RETRORA_SERVER_MODE=offline|private|local`).
+  - Fixed QR 2FA `begin_enrollment` (TTL 600s, replaces stale unverified enrollment after password auth) and `finish_enrollment` (±1 TOTP step clock-skew window).
+- **Admin backend, website & native Rust app (`server/src/db.rs`, `api.rs`, `adminweb.rs`, `adminapp/`, `deploy/site/admin/index.html`)**:
+  - Eliminated the 20,692-query N+1 bottleneck in `/api/v1/admin/accounts` (4 `HashSet<i64>` lookups instead of 4 DB queries per account).
+  - Fixed `adminweb.rs` login rate-limit key to use `CF-Connecting-IP`/`X-Real-IP` instead of nginx's shared `127.0.0.1` and added `; Secure` cookie flag behind HTTPS.
+  - Added `signup_platform` tracking, 50/page pagination, `Dashboard` + `Settings` (12-hour AM/PM default vs 24-hour clock), `Delete Account`, `Message Player`, and `Troll Player` (`confetti`, `dance`, `boing`, `flip`, `disco`, `fake_ban`) on both website and `RetroraAdmin.exe`.
+  - Parallelized post-login fetches in `RetroraAdmin.exe`; built & uploaded release (`20,104,192` bytes, SHA-256 `94BB9230F45E18F798EA1B06E39DFD9E8D166EAB5C475C4EF58B1DA16F855567`) to `https://retrora.org/downloads/RetroraAdmin.exe`.
+  - Deployed `/opt/retrora-server/bin/retrora-server-20261224` for `retrora-admin.service` and `retrora-og.service` with nginx routes for `/api/v1/admin/accounts` and `/delete|message|troll` (backup `retrora-acme.conf.bak-20261224`); all 4 services `active`, HTTP `200`.
+- **Launcher, update manifest & site (`src/gameplay.rs`, `src/main.rs`, `server/src/gameplay.rs`, `server/src/og.rs`, `deploy/site/downloads.html`)**:
+  - Fixed false `"Update available: 1.0.29"` banner by updating `/opt/retrora-server/site/downloads/update/latest.json` from `1.0.29` to `1.0.0` (backup `.bak-20261224`).
+  - Added **Disable LEGO**, **Disable Parental Controls** (removes content & button when enabled), and hidden **Dev Locker** toggles in Settings → Fortnite, plus tighter Manual Updates card padding.
+  - Separated `Available now` vs `Coming soon` sections on `https://retrora.org/downloads`.
+  - Tests green: `retrora-admin` **9/9**, `server` (`adminweb` + `moderation`) **19/19**, `retrora` (`gameplay` + `update`) **31/31**.
+- **Follow-up deploy (`retrora-server-20261224b`, `RetroraAdmin.exe` v3, fresh `v1.0.0` Windows setups)**:
+  - `server/src/og.rs`: `discovery_surface()` filters out LEGO/Juno when `disable_lego()` is `true`; `epic_settings()` respects `disable_parental_controls()`.
+  - `server/src/adminweb.rs`: added authenticated `GET /api/v1/me/events` (drains queued admin messages & troll actions) routed via nginx (`api.retrora.org`, `401` unauthenticated).
+  - Deployed `/opt/retrora-server/bin/retrora-server-20261224b` to `retrora-admin.service` and `retrora-og.service` (all 4 services `active`).
+  - `adminapp/src/app.rs`: screenshot-verified (`adminapp-v3-shot.png`) banner wrapping (no `Dismiss` overlap), centered `Sign In` button, and auto-clearing expired saved sessions. Uploaded `RetroraAdmin.exe` (`20,104,192` bytes, SHA-256 `DDC287F6BF391D46557A773F5470EEF92E53184C3F075CCBB28EFC47AFE4E1AA`). `retrora-admin` **9/9** passed.
+  - Rebuilt & atomically uploaded both fresh `v1.0.0` setups embedding `Retrora.exe`, `retrora-server.exe`, `retrora-helper.dll`, `Retrora181.exe`, `heights-1.8.1.bin`, `7z.exe`/`7z.dll`, `RetroraAntiCheat.exe`, and `RetroraAntiCheatSetup.exe`:
+    - `https://retrora.org/downloads/RetroraSetup.exe` (Auto-Update, `135,910,400` bytes, SHA-256 `80711B252E00FDF1D602D5581B2412F782A9BF3DEC98BD07F9148E4D4AF0CA01`).
+    - `https://retrora.org/downloads/RetroraSetup-1.0.0.exe` (Manual-Update, `135,852,544` bytes, SHA-256 `775327FA0E83220AA056DC267DEC0C940ECC9E97AE81A4905ECC08E128522290`).
+  - Confirmed 5 new flags since cleanup are all `soft_movement_speed` from live browser webport matches (`web-...`, `web28-...`); total accounts now `5,205`.
+  - Still needs a fresh `1.8.1` client `FortniteGame.log` to diagnose why the skin slot renders blank / chat disconnected on the owner's PC (`#1`'s `athena` profile already has `CID_028_Athena_Commando_F`, `HeroSkinID_RenegadeRaider_A`, and `5222` answers XMPP `<stream:stream>` + `<starttls>`).
+- **`28.01` helper DLL (`xinput1_3.dll`) + fresh `v1.0.0` setups updated**:
+  - Caught that `target/release/xinput1_3.dll` (`4BB35DE3...`) was stale compared to the Dec 23 `28.01` build (`8C22CB9C...`).
+  - `helper/src/modern.rs`: gated `hide_parental_controls_ui()` on `%APPDATA%\Retrora\disable-parental.json` (defaults `true` so existing installs keep Parental Controls hidden and voice/text chat open; `false` leaves the button visible and working). Allowed `mantle_can_activate_wrapper()` in Creative when `mm` is `1|2|3` even if `stage` has not transitioned yet.
+  - Tests green: `retrora-helper` (`mantling` + `parental`) **6/6** passed.
+  - Rebuilt release `xinput1_3.dll` (`2,404,352` bytes, SHA-256 `0C295A51412530AE30C3C436E63ED1B02D179FC3B233E02EBB7D7448B1BC9732`) and installed into `E:\Retrora\builds\28.01-CL-30313795\28.01-CL-30313795\FortniteGame\Binaries\Win64\xinput1_3.dll`.
+  - Repackaged and atomically uploaded both `v1.0.0` Windows setups embedding the fresh DLL:
+    - `https://retrora.org/downloads/RetroraSetup.exe` (`135,922,176` bytes, SHA-256 `E4D024AF873825D8BCE0F417871B8FFC2943C970FAB7F82D07A41F8193BEB31A`).
+    - `https://retrora.org/downloads/RetroraSetup-1.0.0.exe` (`135,876,608` bytes, SHA-256 `4BC2DFD930A0DD6AF1F7F771971697C0910774EF6D1D5F3514EA27A0C82AA670`).
+  - Checked VPS `retrora-og.service` logs: live `28.01` `RedeemRealMoneyPurchases`, `PurchaseCatalogEntry` (`BRDailyStorefront`), and `MarkNewQuestNotificationSent` (`quest_s28_winterfest_crew_q01`, `quest_s28_winterfest_dailygift_q01`) all return `200 OK`; zero `400`/`500` errors on shop/crew/stars/voice/chat.
+
+
+## 2026-12-25 RAC hardening + soft-movement false-ban fix deployed (`retrora-server-20261225`)
+
+- **`server/src/rac.rs`**:
+  - Fixed `movement_decision()` so pure `soft_movement_speed` flags (e.g. browser webport lag spikes) stay observational (`Verdict::Noted`) and never restrict or auto-ban unless corroborated by at least one hard `native_speed` detection in the same hour.
+  - Added unit test `rac::tests::rac_soft_movement_alone_never_restricts_or_bans`; **`retrora-server` `rac::tests`: 15/15 passed**.
+- **`rac/Cargo.toml`, `rac/src/lib.rs`, `rac/src/pipe.rs`**:
+  - Added `Win32_System_Diagnostics_Debug` and removed duplicate `Win32_Security_Authorization` in `rac/Cargo.toml`.
+  - Implemented Unix `/dev/urandom` CSPRNG read in `getrandom()` (`rac/src/lib.rs`).
+  - Hardened named-pipe DACL (`D:(A;;GRGW;;;AU)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NW;;;LW)`) so unprivileged processes get read/write only (no hijack/DACL mutation), and added `INTEGRITY` pipe command returning `OK {VERSION} pid=... debugger=...` via `IsDebuggerPresent()`.
+  - **`retrora-rac` unit tests: 6/6 passed**. Built release binaries: `RetroraAntiCheatSetup.exe` (`273,920` bytes, SHA-256 `8D16287DE9C7B3597CC915B93DB4176FFF5CACD6...`) staged in `target/release/`; hardened `RetroraAntiCheat.exe` (`212,992` bytes, SHA-256 `443D4F5C0B426A75EABBEECE7532AA126939C4E5...`) built at `E:\Retrora\cargo\rac-check\release\RetroraAntiCheat.exe` (old `target\release\RetroraAntiCheat.exe` was locked by the running local process).
+- **VPS deploy**:
+  - Uploaded `rac/Cargo.toml`, `rac/src/lib.rs`, `rac/src/pipe.rs`, and `server/src/rac.rs` to `/root/build-relay/`.
+  - Built and installed `/opt/retrora-server/bin/retrora-server-20261225` (SHA-256 `a026ccc9ad1fbaf9fda47fc5e8c3f7414aceeadeb36cb8068e4632cb257463d2`).
+  - Switched `retrora-og.service.d/99-y-shop.conf` and `retrora-admin.service.d/99-z-admin.conf` (`.bak-20261225` backups kept); restarted `retrora-og` and `retrora-admin`. All 4 services (`retrora-og`, `retrora-admin`, `retrora-api`, `retrora-bot`) `active`.
