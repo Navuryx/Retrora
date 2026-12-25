@@ -1,0 +1,60 @@
+{
+  "format": 1,
+  "season_id": "retrora-s1-custom",
+  "version": "1.0.15",
+  "display_name": "Retrora: Horizon Zero",
+  "tagline": "Custom Chapter 5-era season powered by Retrora.",
+  "base_build": "28.01",
+  "start_date": "2027-01-15",
+  "end_date": "2027-03-31",
+  "creator_codes": ["hitboyxx23"],
+  "mirrors": [
+    {
+      "id": "horizon-core-pack",
+      "kind": "cosmetic_pack",
+      "url": "https://retrora.org/downloads/packs/horizon-core-pack.zip",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "build": "28.01",
+      "platform": "windows",
+      "required": false
+    }
+  ],
+  "battle_pass": {
+    "max_tier": 100,
+    "xp_per_level": 80000,
+    "crew_price_vbucks": 1199,
+    "rewards": [
+      { "tier": 1, "template": "AthenaCharacter:CID_028_Athena_Commando_F", "label": "Starter Outfit" },
+      { "tier": 10, "template": "AthenaDance:EID_Hoppin", "label": "Hoppin Dih" },
+      { "tier": 100, "template": "AthenaCharacter:CID_Retrora_TravisScott_Galaxy", "label": "Galaxy Travis" }
+    ]
+  },
+  "shop": {
+    "rotation_mode": "rotating",
+    "featured": [
+      { "offer_id": "custom:galaxy_travis", "template": "AthenaCharacter:CID_Retrora_TravisScott_Galaxy", "price_vbucks": 1500 },
+      { "offer_id": "custom:hoppin_dih", "template": "AthenaDance:EID_Hoppin", "price_vbucks": 500 }
+    ],
+    "daily": []
+  },
+  "modes": [
+    { "playlist": "playlist_defaultsolo", "title": "Battle Royale", "max_players": 100, "team_size": 1, "enabled": true },
+    { "playlist": "playlist_nobuildbr_solo", "title": "Zero Build", "max_players": 100, "team_size": 1, "enabled": true },
+    { "playlist": "playlist_retrora_boxfight", "title": "1v1 Build Fight", "max_players": 2, "team_size": 1, "enabled": true }
+  ],
+  "ai": {
+    "boss_difficulty": "insane",
+    "bot_mode": "mixed",
+    "fnc_pro_chance_percent": 3,
+    "fill_to_players": 100
+  },
+  "live_events": [
+    {
+      "id": "horizon-finale",
+      "title": "Horizon Zero Finale",
+      "at_utc": "2027-03-30T20:00:00Z",
+      "skybox": "cosmic_galaxy",
+      "map_phase": "finale"
+    }
+  ]
+}
