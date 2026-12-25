@@ -17630,3 +17630,17 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - `og::tests::the_chat_rooms_answer_on_the_clients_own_path`: **ok**
   - `og::tests::the_paths_a_modern_build_asks_for_answer_their_own_shape`: **ok** (verifies all 6 MOTD envelopes and `/publickey/v2/publickey/`)
 - Deployed `/opt/retrora-server/bin/retrora-server-20261225d` (`4971797c388aeb5c354e2f5ba9333dca63c63d978f58665af0e76d094ddbd8ea`) to `retrora-og` and `retrora-admin` (`.bak-20261225d` backups kept; all 4 services `active`), and rebuilt local `target/release/retrora-server.exe`.
+
+## 2026-12-25 Live `28.01` test gate PASSED + `1v1 Build Fight` playlist & PRM MOTD fixes (`retrora-server-20261225e`)
+
+- **Live `28.01` run (`launch::tests::launch_and_report_the_login`, `RETRORA_TEST_BUILD=28.01`, `120s`, PID `8588`)**:
+  - Verdict: **`aborted login: false`**, **`signed in: true`**, **`lobby map loaded: true`**.
+  - Verified live against `eu.retrora.org` (`retrora-server-20261225d`):
+    - `POST /publickey/v2/publickey/` retry storm: **0** unhandled hits.
+    - **XMPP `28.01`** (`wss://xmpp-service-prod.ol.epicgames.com:5222`): **`LoginState=[LoggedIn]`**.
+    - `Presumed all rooms full` / `No rooms found`: **0**.
+- **2 live bugs caught & fixed in `server/src/og.rs`**:
+  1. `UFortPlaylistManager::GetPlaylist: Unable to find playlist playlist_retrora_boxfight` -> mapped `override_playlist` for `"playlist_retrora_boxfight"` to `"playlist_playgroundv2"` (same pattern as `playlist_defaulttrio -> playlist_trios`), keeping the `"1v1 Build Fight"` tile metadata and thumbnail intact.
+  2. `LogPrm: Error: *-motd Updated - Invalid Response - Response Code: 200` -> expanded `motd_surface_target()` with `contentHash`, `contentSchemaName: "DynamicMotd"`, `contentMeta`, and `response`.
+- **Tests green**: `the_paths_a_modern_build_asks_for_answer_their_own_shape` + `winterfest_discovery_links_point_to_served_mode_images` **2/2 passed**.
+- **Deploy**: `/opt/retrora-server/bin/retrora-server-20261225e` (`0a7e88d60c60f7a46bc3a20587dadfbc6baae18fe92c12183cf9479588b1f5b5`) live on `retrora-og` and `retrora-admin` (`.bak-20261225e` kept; all 4 services `active`); rebuilt local `target/release/retrora-server.exe`.

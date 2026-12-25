@@ -4491,10 +4491,10 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
         });
         ("ModeSet", metadata)
     } else if mnemonic.starts_with("playlist_") {
-        let override_playlist = if mnemonic == "playlist_defaulttrio" {
-            "playlist_trios"
-        } else {
-            mnemonic.as_str()
+        let override_playlist = match mnemonic.as_str() {
+            "playlist_defaulttrio" => "playlist_trios",
+            "playlist_retrora_boxfight" => "playlist_playgroundv2",
+            other => other,
         };
         let mut metadata = json!({
             "image_url": "",
@@ -10921,7 +10921,14 @@ async fn motd_surface_target(axum::extract::Path(surface): axum::extract::Path<S
         "contentType": "collection",
         "contentId": format!("{surface}-collection"),
         "tcId": "retrora-tc",
+        "contentHash": "00000000000000000000000000000000",
+        "contentSchemaName": "DynamicMotd",
+        "contentMeta": {},
         "contentItems": [],
+        "response": {
+            "contentItems": [],
+            "contentHash": "00000000000000000000000000000000",
+        },
     }))
     .into_response()
 }
