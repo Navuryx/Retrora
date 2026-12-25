@@ -10799,28 +10799,24 @@ fn hotfix_default_engine_ini(disable_oodle: bool) -> String {
     // it passes. `bUsePlatformProvidedCertificates=true` keeps the OS root store (with Retrora's root) loaded. 1.8.1 (UE 4.16, no
     // pinning) and the UE5 builds (redirected in libcurl) ignore this section, so it is safe to send to every build.
     out.push_str("\r\n[SSL]\r\n!PinnedPublicKeys=ClearArray\r\nbUsePlatformProvidedCertificates=true\r\n");
-    // Lock QoS region selection when only one matchmaking region is configured (default EU on Retrora)
-    // so 28.01 doesn't auto-pick NAW/NAE from Epic's hardcoded datacenter ping list and fail matchmaking.
-    let regions = configured_regions();
+    // Expose all standard Fortnite matchmaking regions in Settings so 28.01 shows Auto + every region
+    // instead of locking the dropdown to Europe only. Backend matchmaking still routes cleanly to our live EU
+    // server (`eu.retrora.org`) when only one region is hosted (`winterfest_single_region`).
+    const ALL_UI_REGIONS: [(&str, &str); 8] = [
+        ("EU", "Europe"),
+        ("NAE", "NA-East"),
+        ("NAW", "NA-West"),
+        ("NAC", "NA-Central"),
+        ("BR", "Brazil"),
+        ("ASIA", "Asia"),
+        ("OCE", "Oceania"),
+        ("ME", "Middle East"),
+    ];
     out.push_str("\r\n[/Script/Qos.QosRegionManager]\r\n!RegionDefinitions=ClearArray\r\n");
-    for region in &regions {
-        let display = match region.as_str() {
-            "EU" => "Europe",
-            "NAE" => "NA-East",
-            "NAW" => "NA-West",
-            "NAC" => "NA-Central",
-            "BR" => "Brazil",
-            "ASIA" => "Asia",
-            "OCE" => "Oceania",
-            "ME" => "Middle East",
-            _ => region.as_str(),
-        };
+    for (region, display) in ALL_UI_REGIONS {
         out.push_str(&format!(
             "+RegionDefinitions=(DisplayName=\"{display}\",RegionId=\"{region}\",bEnabled=true,bVisible=true,bAutoAssignable=true)\r\n"
         ));
-    }
-    if let [region] = regions.as_slice() {
-        out.push_str(&format!("ForceRegionId={region}\r\n"));
     }
     // Netcode experiments (see `docs/research-servers-and-voice.md`): the client's `PacketHandler` reads this list when a
     // connection is created. Removing Oodle and AES alone leaves the client silent after the handshake.
@@ -18945,7 +18941,11 @@ mod tests {
         // must never turn `bVerifyPeer` off (that would make the client trust any certificate), only empty the pin list.
         assert!(ini.contains("!PinnedPublicKeys=ClearArray"), "{ini}");
         assert!(!ini.to_lowercase().contains("verifypeer=false"), "{ini}");
-        assert!(ini.contains("[/Script/Qos.QosRegionManager]\r\n!RegionDefinitions=ClearArray\r\n+RegionDefinitions=(DisplayName=\"Europe\",RegionId=\"EU\",bEnabled=true,bVisible=true,bAutoAssignable=true)\r\nForceRegionId=EU\r\n"), "{ini}");
+        assert!(ini.contains("[/Script/Qos.QosRegionManager]\r\n!RegionDefinitions=ClearArray\r\n+RegionDefinitions=(DisplayName=\"Europe\",RegionId=\"EU\",bEnabled=true,bVisible=true,bAutoAssignable=true)\r\n"), "{ini}");
+        for expected in ["RegionId=\"NAE\"", "RegionId=\"NAW\"", "RegionId=\"NAC\"", "RegionId=\"BR\"", "RegionId=\"ASIA\"", "RegionId=\"OCE\"", "RegionId=\"ME\""] {
+            assert!(ini.contains(expected), "missing {expected} in {ini}");
+        }
+        assert!(!ini.contains("ForceRegionId="), "must not force-lock region dropdown: {ini}");
         assert!(hotfix_files().iter().any(|(n, _)| *n == "DefaultEngine.ini"));
     }
 

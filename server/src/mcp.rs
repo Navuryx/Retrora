@@ -397,6 +397,47 @@ fn sibling_athena_scopes(account: &str, current_scope: &str) -> Vec<String> {
         .collect()
 }
 
+fn is_syncable_banner_template(template: &str) -> bool {
+    let lowered = template.to_ascii_lowercase();
+    lowered.starts_with("homebasebannericon:")
+        || lowered.starts_with("homebasebannercolor:")
+        || lowered.starts_with("bannertoken:")
+}
+
+/// Copies earned banners (icons, colors, tokens) from sibling `common_core` profiles (e.g. `28.01` `@modern`
+/// -> `1.8.1`, and `1.8.1` -> `28.01` `common_core`). Unlocked-by-settings banners (`retrora_unlock`) are skipped.
+fn sync_shared_banners(store: &Store, caller: &Caller, profile_id: &str, profile: &mut Value) -> bool {
+    let wants_banners = matches!(profile_id, "common_core" | "profile0" | "campaign")
+        || (profile_id == "athena" && caller.family != "modern");
+    if !wants_banners {
+        return false;
+    }
+    let current = caller.scope();
+    let mut changed = false;
+    for sibling_scope in sibling_athena_scopes(caller.account, &current) {
+        let Some(mut sibling) = store.load(&sibling_scope, "common_core") else { continue };
+        normalise_items(&mut sibling["items"]);
+        let earned: serde_json::Map<String, Value> = sibling["items"]
+            .as_object()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter(|(_, item)| {
+                        item["attributes"]["retrora_unlock"].as_bool() != Some(true)
+                            && item["quantity"].as_i64().unwrap_or(1) > 0
+                            && item["templateId"].as_str().is_some_and(is_syncable_banner_template)
+                    })
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !earned.is_empty() {
+            changed |= merge_missing_seed(profile, &json!({}), &Value::Object(earned));
+        }
+    }
+    changed
+}
+
 /// Keeps equipped skin, glider, and pickaxe synced across classic, `@modern`, and `@ot` `athena`
 /// profiles whenever a sibling owns the equipped item (or when clearing the slot).
 fn propagate_shared_equipped(store: &Store, caller: &Caller, source: &Value) {
@@ -606,6 +647,8 @@ pub(crate) fn run_checked_with_dev_styles(
             }
         }
     }
+    // Sync earned banners (icons, colors, tokens) across `28.01` `@modern` `common_core` and `1.8.1` profiles.
+    shared_inventory_changed |= sync_shared_banners(store, caller, profile_id, &mut profile);
     // A story profile stored before heroes were seeded is given them, once.
     if matches!(profile_id, "campaign" | "profile0")
         && !profile["items"]
@@ -4580,6 +4623,44 @@ mod tests {
         let other = Caller { account: "other", ..modern };
         let reply = run(&store, &other, "athena", "QueryProfile", &json!({}), -1, &seed);
         assert!(reply["profileChanges"][0]["profile"]["items"].get(owned).is_none());
+    }
+
+    #[test]
+    fn modern_locker_syncs_pickaxes_gliders_skins_and_banners_to_181_without_overwriting_equipped() {
+        let store = Store::in_memory();
+        let classic = caller();
+        let modern = Caller { family: "modern", build_season: None, build_major: Some(28), ..caller() };
+        // Seed modern athena with a skin, pickaxe, and glider + modern common_core with an earned banner icon & color.
+        let mut modern_athena = run(&store, &modern, "athena", "QueryProfile", &json!({}), -1, &seed)["profileChanges"][0]["profile"].clone();
+        modern_athena["stats"]["attributes"]["favorite_character"] = json!("AthenaCharacter:CID_ModernSkin");
+        modern_athena["items"]["AthenaCharacter:CID_ModernSkin"] = json!({ "templateId": "AthenaCharacter:CID_ModernSkin", "attributes": {}, "quantity": 1 });
+        modern_athena["items"]["AthenaPickaxe:Pickaxe_Modern"] = json!({ "templateId": "AthenaPickaxe:Pickaxe_Modern", "attributes": {}, "quantity": 1 });
+        modern_athena["items"]["AthenaGlider:Glider_Modern"] = json!({ "templateId": "AthenaGlider:Glider_Modern", "attributes": {}, "quantity": 1 });
+        store.save(&modern.scope(), "athena", &modern_athena);
+
+        let mut modern_core = run(&store, &modern, "common_core", "QueryProfile", &json!({}), -1, &seed)["profileChanges"][0]["profile"].clone();
+        modern_core["items"]["HomebaseBannerIcon:Banner_S28Earned"] = json!({ "templateId": "HomebaseBannerIcon:Banner_S28Earned", "attributes": {}, "quantity": 1 });
+        modern_core["items"]["HomebaseBannerColor:Color_S28Earned"] = json!({ "templateId": "HomebaseBannerColor:Color_S28Earned", "attributes": {}, "quantity": 1 });
+        modern_core["items"]["HomebaseBannerIcon:Banner_UnlockOnly"] = json!({ "templateId": "HomebaseBannerIcon:Banner_UnlockOnly", "attributes": { "retrora_unlock": true }, "quantity": 1 });
+        store.save(&modern.scope(), "common_core", &modern_core);
+
+        // Classic 1.8.1 receives skin, pickaxe, glider in `athena` and earned banners in both `athena` and `common_core`.
+        let c_athena = run(&store, &classic, "athena", "QueryProfile", &json!({}), -1, &seed);
+        let items = &c_athena["profileChanges"][0]["profile"]["items"];
+        assert!(items.get("AthenaCharacter:CID_ModernSkin").is_some());
+        assert!(items.get("AthenaPickaxe:Pickaxe_Modern").is_some());
+        assert!(items.get("AthenaGlider:Glider_Modern").is_some());
+        assert!(items.get("HomebaseBannerIcon:Banner_S28Earned").is_some());
+        assert!(items.get("HomebaseBannerColor:Color_S28Earned").is_some());
+        assert!(items.get("HomebaseBannerIcon:Banner_UnlockOnly").is_none());
+        // Equipped skin stays per-version (not overwritten by @modern).
+        assert_ne!(c_athena["profileChanges"][0]["profile"]["stats"]["attributes"]["favorite_character"], json!("AthenaCharacter:CID_ModernSkin"));
+
+        let c_core = run(&store, &classic, "common_core", "QueryProfile", &json!({}), -1, &seed);
+        let core_items = &c_core["profileChanges"][0]["profile"]["items"];
+        assert!(core_items.get("HomebaseBannerIcon:Banner_S28Earned").is_some());
+        assert!(core_items.get("HomebaseBannerColor:Color_S28Earned").is_some());
+        assert!(core_items.get("HomebaseBannerIcon:Banner_UnlockOnly").is_none());
     }
 
     #[test]

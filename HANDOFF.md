@@ -17797,3 +17797,22 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - `retrora-helper` unit tests: **89/89 passed** (`xinput1_3.dll` `5D87DAE5...` installed into `target\release\` & `28.01`).
   - `retrora-server` targeted tests (`rac::tests`, `mcp::tests`, `all_2801_modes_appear_in_discovery_and_matchmaking`, `the_paths_a_modern_build_asks_for_answer_their_own_shape`, `winterfest_`, `party_`): **126/126 passed** (`--test-threads=1` due to shared global `PENDING_VBUCKS` across parallel temp DBs).
   - Deployed `/opt/retrora-server/bin/retrora-server-20261225k` (`EC5AFD38...`) to `retrora-og` & `retrora-admin` (all 4 services `active`; `retrora-api` untouched).
+
+## 2026-12-25 `1.8.1` Banner/Locker Sync from `28.01`, Full `28.01` Region Dropdown, & `1.8.1` Webport Verification
+
+- **`1.8.1` Locker & Banner Sync (`server/src/mcp.rs`)**:
+  - Added `is_syncable_banner_template` and `sync_shared_banners` to copy earned banners (`HomebaseBannerIcon:*`, `HomebaseBannerColor:*`, `BannerToken:*`, excluding `retrora_unlock`) from sibling `common_core` profiles (e.g. `28.01` `@modern` `common_core` -> `1.8.1` `athena`/`common_core`/`profile0`/`campaign`, and `1.8.1` -> `28.01` `common_core`).
+  - Previously `athena` sync explicitly stripped banners and never checked sibling `common_core`, leaving `1.8.1` missing every banner owned on `28.01`.
+  - Owned pickaxes, gliders, and skins continue syncing from `@modern` `athena` to `1.8.1` `athena` without overwriting per-version equipped slots when `sync-equipped` is `false`.
+  - Added unit test `modern_locker_syncs_pickaxes_gliders_skins_and_banners_to_181_without_overwriting_equipped`.
+- **`28.01` Matchmaking Region Selector (`server/src/og.rs`)**:
+  - `hotfix_default_engine_ini()` previously cleared `RegionDefinitions`, emitted only `EU`, and set `ForceRegionId=EU`, locking the `28.01` Settings dropdown to Europe only.
+  - Now emits all 8 standard regions (`EU`, `NAE`, `NAW`, `NAC`, `BR`, `ASIA`, `OCE`, `ME`) with `bEnabled=true, bVisible=true, bAutoAssignable=true` and omits `ForceRegionId=` so players see `Auto` + every region in Settings.
+  - Backend matchmaking (`winterfest_single_region`) still routes cleanly to `eu.retrora.org` while only EU is hosted, and `region_served()` accurately reports served regions.
+- **`1.8.1` Webport Check (`webport/`, `retrora-webmatch`)**:
+  - Verified live `https://retrora.org/play/` (`HTTP 200`, `BUILD = "a4903cdce990"`), `world-1.8.1.json` / `world-1.8.1.bin` (`126,956,221` bytes, `HTTP 200`), and `pkg-gl/retrora_web_bg.wasm` (`HTTP 200`).
+  - Confirmed `retrora-webmatch.service` is `active` and actively hosting live `1.8.1` browser matches (`dxfcgfd`, `worstcompplayer`, `Halal_guy`); checked `web_daily_receipts` (`42,283` rows, healthy schema — the single `09:44:59` log line was transient SQLite contention).
+  - `retrora-web` Rust unit tests: **478/478 passed** (`0 failed`, `2 ignored`). Note: `webport/tests/frontend.test.mjs` had `171` passed / `16` failed due to deleted local `qa/` extracted PNG fixtures and older site-packaging assertions.
+- **Verification**:
+  - `retrora-server` tests: `modern_locker_syncs_pickaxes_gliders_skins_and_banners_to_181_without_overwriting_equipped`, `only_europe_is_served_by_default`, `winterfest_auto_can_queue_when_the_client_prefers_na_west`, `the_paths_a_modern_build_asks_for_answer_their_own_shape` (**4/4 passed**).
+  - Built local Windows `target\release\retrora-server.exe` (`A3EA9D07...`) and Linux `/opt/retrora-server/bin/retrora-server-20261225l` (`0CA802D5...`), deployed to `retrora-og` & `retrora-admin` (all 5 services `active`).
