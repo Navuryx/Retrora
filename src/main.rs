@@ -2484,6 +2484,60 @@ impl eframe::App for App {
                                 }
                             }
                         });
+                    ui.add_space(6.0);
+                    // Fill the remaining sidebar height cleanly with real v1.0.0 changelog highlights
+                    // so there is zero dead vertical gap between GAME, the update card, and the footer.
+                    let footer_reserve = 68.0;
+                    let notes_h = (ui.available_height() - footer_reserve).max(0.0);
+                    if notes_h >= 76.0 {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), notes_h),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_max_height(notes_h);
+                                egui::Frame::new()
+                                    .fill(theme::SURFACE_HIGH)
+                                    .stroke(egui::Stroke::new(1.0, theme::OUTLINE))
+                                    .corner_radius(egui::CornerRadius::same(10))
+                                    .inner_margin(8.0)
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.set_max_height((notes_h - 16.0).max(40.0));
+                                        ui.spacing_mut().item_spacing.y = 4.0;
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new("What's new").color(ROYAL_PURPLE_BRIGHT).strong());
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                ui.label(theme::muted(format!("v{LAUNCHER_DISPLAY_VERSION}")));
+                                            });
+                                        });
+                                        egui::ScrollArea::vertical()
+                                            .id_salt("sidebar_whats_new")
+                                            .auto_shrink([false, false])
+                                            .max_height((notes_h - 46.0).max(24.0))
+                                            .show(ui, |ui| {
+                                                ui.spacing_mut().item_spacing.y = 4.0;
+                                                for note in [
+                                                    "28.01 Shop, V-Bucks, Battle Pass, Stars & Crew",
+                                                    "Creative BR world & Retrora 1v1 Build Fight",
+                                                    "Insert admin menu (Offline / Host / Admin)",
+                                                    "1.8.1 syncs skins, pickaxes, gliders & banners",
+                                                    "All 8 regions shown in 28.01 Settings",
+                                                    "RAC chat, voice & gameplay protection",
+                                                ] {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(format!("• {note}"))
+                                                                .color(TEXT_DIM)
+                                                                .size(11.5),
+                                                        )
+                                                        .wrap(),
+                                                    );
+                                                }
+                                            });
+                                    });
+                            },
+                        );
+                    }
                     ui.add_space(4.0);
                     if theme::nav_row(ui, "Join the Discord", false).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(setup::DISCORD));
