@@ -17744,3 +17744,16 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
 - **`server/src/webmatch.rs`**: added non-admin anti-noclip check (`feet_z < ground - 350.0` when `!p.admin && !p.cheats.noclip && !p.cheats.fly`); server-authoritative health/damage and admin-only `cheats.god`/`cheats.fly` already block non-admin godmode/fly.
 - **`server/src/rac.rs`**: added `native_fly` and `native_noclip` to `is_movement()` / `movement_decision()`; admins/owner remain shielded on `native_fly`, `native_noclip`, and `native_godmode`.
 - **Verification**: `native_integrity::tests` **7/7**, `rac::tests` **17/17**, `aim_guard::tests` **8/8**. Deployed `/opt/retrora-server/bin/retrora-server-20261225h` (`E972C710...`) to `retrora-og` & `retrora-admin` (all 4 services `active`); pushed `0bf21287` to `origin master`.
+
+## 2026-12-25 Expanded EAC/BattlEye-parity RAC checks + `retrora-source` remote sync
+
+- **Client-side RAC (`rac/Cargo.toml`, `rac/src/integrity.rs`, `rac/src/pipe.rs`)**:
+  - Expanded `KNOWN_CHEAT_PROCESSES` with known Fortnite/UE5 dumpers, HWID spoofers, injectors, debuggers, and packet interceptors (`dumper7.exe`, `dumper-7.exe`, `unrealdumper.exe`, `gobjects-dumper.exe`, `hwidspoofer.exe`, `spoofer.exe`, `drvmap.exe`, `mmap.exe`, `manualmap.exe`, `sinjector.exe`, `scylla_x64/x86.exe`, `httpdebuggerui.exe`, `fiddler.exe`, `charles.exe`, `ida64/ida.exe`, `dnspy.exe`, `ilspy.exe`).
+  - Added read-only **BYOVD / cheat kernel driver** check (`cheat_drivers` via `EnumDeviceDrivers` + `GetDeviceDriverBaseNameW` — `iqvw64e.sys`, `capcom.sys`, `dbutil_2_3.sys`, `dbk64.sys`, `dbk32.sys`, `blackbone.sys`, `blackbonedrv10.sys`, `gdrv.sys`, `ksdumper.sys`, `ksdumperdriver.sys`, `kdmapper.sys`, `eneio64.sys`; zero driver loading, zero BSOD risk).
+  - Added **soft observational** macro/auto-clicker detection (`macro_tools`: `tinytask.exe`, `autohotkey*.exe`, `jitbit.exe`, `macrorecorder.exe`, `keyran.exe`, `gsautoclicker.exe`, `opautoclicker.exe` -> `soft_rac_macro_tool`, never auto-bans).
+- **Server-side (`server/src/rac.rs`, `server/src/native_integrity.rs`)**:
+  - Wired `rac_cheat_driver` (hard tamper, public online non-admin only, admins shielded) and `soft_rac_macro_tool` (observational `Verdict::Noted`).
+  - Added `ActionRateGuard` (caps build/edit macro spam at `25/s`) and `invalid_damage()` (rejects `NaN`/`Inf`/`< 0`/`> 250.0` single-hit damage multipliers).
+- **Honest boundary**: Pure user-mode + server-authoritative anti-cheat cannot guarantee stopping external PCIe DMA hardware cards or custom undetected Ring-0 firmware/drivers.
+- **Verification**: `retrora-rac` **9/9**, `native_integrity::tests` **8/8**, `rac::tests` **17/17**, `aim_guard::tests` **8/8**. Rebuilt `RetroraAntiCheat.exe` (`FF49816F...`) & `RetroraAntiCheatSetup.exe` (`53FA9875...`); deployed `/opt/retrora-server/bin/retrora-server-20261225i` (`2E3F17B0...`) to VPS (`retrora-og` & `retrora-admin`).
+- **Git remotes**: Added `source` = `https://github.com/Navuryx/retrora-source.git` (`main`). Always push updates cleanly to `source main` (via worktree sync preserving existing snapshot files) as well as `origin master`.

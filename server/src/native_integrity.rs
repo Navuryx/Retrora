@@ -27,6 +27,10 @@ pub const MAX_BELOW_GROUND: f32 = 350.0;
 pub const MAX_VITAL_VALUE: f32 = 100.5;
 /// Consecutive ignored server-confirmed hits (>= 15 dmg) within 30s before flagging godmode.
 pub const GODMODE_IGNORED_HIT_THRESHOLD: usize = 4;
+/// Maximum build/edit actions a human player may submit per second before macro spam protection trips.
+pub const MAX_BUILD_EDITS_PER_SECOND: usize = 25;
+/// Maximum single-hit damage allowed (blocks one-shot / damage-multiplier hacks).
+pub const MAX_SINGLE_HIT_DAMAGE: f32 = 250.0;
 
 /// What the server does with a move.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -176,6 +180,35 @@ impl HealthGuard {
         }
         false
     }
+}
+
+/// Limits build/edit macro spam and impossible single-hit damage multipliers.
+#[derive(Default)]
+pub struct ActionRateGuard {
+    actions: VecDeque<f32>,
+    pub strikes: u32,
+}
+
+impl ActionRateGuard {
+    pub fn allow(&mut self, now: f32, max_per_sec: usize) -> bool {
+        if !now.is_finite() {
+            return false;
+        }
+        while self.actions.front().is_some_and(|t| now - *t > 1.0) {
+            self.actions.pop_front();
+        }
+        if self.actions.len() >= max_per_sec {
+            self.strikes += 1;
+            return false;
+        }
+        self.actions.push_back(now);
+        true
+    }
+}
+
+/// Rejects impossible single-hit damage values (`NaN`, `Inf`, negative, or above weapon max).
+pub fn invalid_damage(damage: f32) -> bool {
+    !damage.is_finite() || damage < 0.0 || damage > MAX_SINGLE_HIT_DAMAGE
 }
 
 /// Most hits a second any 1.8.1 weapon lands (the minigun and SMG fire about 12 to 13 a second; a shotgun's pellets come in one batch).
@@ -367,5 +400,19 @@ mod tests {
         assert!(!hg.observe_damage(5.0, 30.0, 100.0, 50.0, 100.0, 50.0));
         assert!(hg.observe_damage(6.0, 30.0, 100.0, 50.0, 100.0, 50.0));
         assert_eq!(hg.strikes, 3);
+    }
+
+    #[test]
+    fn macro_rate_limit_and_damage_cap_block_exploits() {
+        let mut guard = ActionRateGuard::default();
+        let allowed = (0..60).filter(|i| guard.allow(*i as f32 / 60.0, MAX_BUILD_EDITS_PER_SECOND)).count();
+        assert_eq!(allowed, MAX_BUILD_EDITS_PER_SECOND);
+        assert!(guard.strikes > 0);
+        assert!(guard.allow(2.0, MAX_BUILD_EDITS_PER_SECOND));
+
+        assert!(!invalid_damage(200.0));
+        assert!(invalid_damage(9_999.0));
+        assert!(invalid_damage(-5.0));
+        assert!(invalid_damage(f32::NAN));
     }
 }

@@ -88,6 +88,8 @@ pub fn request_integrity(game_pid: Option<u32>) -> Result<crate::integrity::Inte
         cheat_processes: Vec::new(),
         suspicious_modules: Vec::new(),
         esp_overlays: Vec::new(),
+        cheat_drivers: Vec::new(),
+        macro_tools: Vec::new(),
     })
 }
 

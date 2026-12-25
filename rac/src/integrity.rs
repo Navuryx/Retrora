@@ -44,6 +44,54 @@ const KNOWN_CHEAT_PROCESSES: &[&str] = &[
     "reclassex.exe",
     "processhacker.exe",
     "systeminformer.exe",
+    "dumper7.exe",
+    "dumper-7.exe",
+    "unrealdumper.exe",
+    "gobjects-dumper.exe",
+    "hwidspoofer.exe",
+    "spoofer.exe",
+    "drvmap.exe",
+    "mmap.exe",
+    "manualmap.exe",
+    "sinjector.exe",
+    "scylla_x64.exe",
+    "scylla_x86.exe",
+    "httpdebuggerui.exe",
+    "fiddler.exe",
+    "charles.exe",
+    "ida64.exe",
+    "ida.exe",
+    "dnspy.exe",
+    "ilspy.exe",
+];
+
+/// Macro / auto-clicker / automation tools reported as **soft observational only** (never auto-bans).
+const KNOWN_MACRO_TOOLS: &[&str] = &[
+    "tinytask.exe",
+    "autohotkey.exe",
+    "autohotkeyu64.exe",
+    "autohotkey64.exe",
+    "jitbit.exe",
+    "macrorecorder.exe",
+    "keyran.exe",
+    "gsautoclicker.exe",
+    "opautoclicker.exe",
+];
+
+/// Known vulnerable BYOVD / cheat kernel driver filenames checked read-only via `EnumDeviceDrivers`.
+const KNOWN_CHEAT_DRIVERS: &[&str] = &[
+    "iqvw64e.sys",
+    "capcom.sys",
+    "dbutil_2_3.sys",
+    "dbk64.sys",
+    "dbk32.sys",
+    "blackbone.sys",
+    "blackbonedrv10.sys",
+    "gdrv.sys",
+    "ksdumper.sys",
+    "ksdumperdriver.sys",
+    "kdmapper.sys",
+    "eneio64.sys",
 ];
 
 /// Lowercase substrings in a loaded game module filename that indicate an injected cheat DLL.
@@ -121,16 +169,24 @@ pub struct IntegrityReport {
     pub cheat_processes: Vec<String>,
     pub suspicious_modules: Vec<String>,
     pub esp_overlays: Vec<String>,
+    pub cheat_drivers: Vec<String>,
+    pub macro_tools: Vec<String>,
 }
 
 impl IntegrityReport {
     pub fn has_hard_tamper(&self) -> bool {
-        self.debugger || !self.cheat_processes.is_empty() || !self.suspicious_modules.is_empty()
+        self.debugger
+            || !self.cheat_processes.is_empty()
+            || !self.suspicious_modules.is_empty()
+            || !self.cheat_drivers.is_empty()
     }
 
     pub fn tamper_reason(&self) -> Option<String> {
         if self.debugger {
             return Some("A debugger is attached to Retrora Anti-Cheat or the game. Close it before entering public online play.".into());
+        }
+        if let Some(driver) = self.cheat_drivers.first() {
+            return Some(format!("A flagged kernel cheat/vulnerable driver ({driver}) is loaded. Unload it or reboot before public online play."));
         }
         if let Some(proc_name) = self.cheat_processes.first() {
             return Some(format!("Close {proc_name} before entering public online play."));
@@ -160,6 +216,10 @@ impl IntegrityReport {
         push_str_array(&mut out, "suspicious_modules", &self.suspicious_modules);
         out.push(',');
         push_str_array(&mut out, "esp_overlays", &self.esp_overlays);
+        out.push(',');
+        push_str_array(&mut out, "cheat_drivers", &self.cheat_drivers);
+        out.push(',');
+        push_str_array(&mut out, "macro_tools", &self.macro_tools);
         out.push('}');
         out
     }
@@ -178,6 +238,8 @@ impl IntegrityReport {
         let cheat_processes = extract_json_str_array(s, "cheat_processes");
         let suspicious_modules = extract_json_str_array(s, "suspicious_modules");
         let esp_overlays = extract_json_str_array(s, "esp_overlays");
+        let cheat_drivers = extract_json_str_array(s, "cheat_drivers");
+        let macro_tools = extract_json_str_array(s, "macro_tools");
         Some(Self {
             version,
             rac_pid,
@@ -188,6 +250,8 @@ impl IntegrityReport {
             cheat_processes,
             suspicious_modules,
             esp_overlays,
+            cheat_drivers,
+            macro_tools,
         })
     }
 }
@@ -195,6 +259,16 @@ impl IntegrityReport {
 pub fn is_known_cheat_process(exe_name: &str) -> bool {
     let lower = basename(exe_name).to_ascii_lowercase();
     KNOWN_CHEAT_PROCESSES.contains(&lower.as_str())
+}
+
+pub fn is_known_macro_tool(exe_name: &str) -> bool {
+    let lower = basename(exe_name).to_ascii_lowercase();
+    KNOWN_MACRO_TOOLS.contains(&lower.as_str())
+}
+
+pub fn is_known_cheat_driver(driver_name: &str) -> bool {
+    let lower = basename(driver_name).to_ascii_lowercase();
+    KNOWN_CHEAT_DRIVERS.contains(&lower.as_str())
 }
 
 pub fn is_allowlisted_overlay_process(exe_name: &str) -> bool {
@@ -421,6 +495,8 @@ pub fn collect(game_pid: Option<u32>) -> IntegrityReport {
             cheat_processes: Vec::new(),
             suspicious_modules: Vec::new(),
             esp_overlays: Vec::new(),
+            cheat_drivers: Vec::new(),
+            macro_tools: Vec::new(),
         }
     }
 }
@@ -476,14 +552,15 @@ mod win {
         }
     }
 
-    fn scan_cheat_processes() -> Vec<String> {
-        let mut found = Vec::new();
+    fn scan_processes() -> (Vec<String>, Vec<String>) {
+        let mut cheats = Vec::new();
+        let mut macros = Vec::new();
         unsafe {
             let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-                return found;
+                return (cheats, macros);
             };
             if snap == INVALID_HANDLE_VALUE {
-                return found;
+                return (cheats, macros);
             }
             let mut entry = PROCESSENTRY32W {
                 dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
@@ -493,7 +570,9 @@ mod win {
                 loop {
                     let name = utf16_to_string(&entry.szExeFile);
                     if is_known_cheat_process(&name) {
-                        push_unique(&mut found, name, MAX_ITEMS);
+                        push_unique(&mut cheats, name, MAX_ITEMS);
+                    } else if is_known_macro_tool(&name) {
+                        push_unique(&mut macros, name, MAX_ITEMS);
                     }
                     if Process32NextW(snap, &mut entry).is_err() {
                         break;
@@ -501,6 +580,39 @@ mod win {
                 }
             }
             let _ = CloseHandle(snap);
+        }
+        (cheats, macros)
+    }
+
+    fn scan_cheat_drivers() -> Vec<String> {
+        use windows::Win32::System::ProcessStatus::{EnumDeviceDrivers, GetDeviceDriverBaseNameW};
+        let mut found = Vec::new();
+        let mut drivers = vec![std::ptr::null_mut::<core::ffi::c_void>(); 1024];
+        let mut needed = 0u32;
+        let ok = unsafe {
+            EnumDeviceDrivers(
+                drivers.as_mut_ptr(),
+                (drivers.len() * std::mem::size_of::<*mut core::ffi::c_void>()) as u32,
+                &mut needed,
+            )
+            .is_ok()
+        };
+        if !ok {
+            return found;
+        }
+        let count = (needed as usize / std::mem::size_of::<*mut core::ffi::c_void>()).min(drivers.len());
+        let mut name_buf = [0u16; 260];
+        for base in &drivers[..count] {
+            if base.is_null() {
+                continue;
+            }
+            let len = unsafe { GetDeviceDriverBaseNameW(*base, &mut name_buf) };
+            if len > 0 {
+                let name = String::from_utf16_lossy(&name_buf[..len as usize]);
+                if is_known_cheat_driver(&name) {
+                    push_unique(&mut found, name, MAX_ITEMS);
+                }
+            }
         }
         found
     }
@@ -628,7 +740,8 @@ mod win {
             .and_then(|exe| exe.parent().map(|dir| dir.join("xinput1_3.dll")))
             .filter(|dll| dll.is_file())
             .and_then(|dll| sha256_file(&dll));
-        let cheat_processes = scan_cheat_processes();
+        let (cheat_processes, macro_tools) = scan_processes();
+        let cheat_drivers = scan_cheat_drivers();
         let suspicious_modules = game_pid.map(scan_game_modules).unwrap_or_default();
         let esp_overlays = game_pid.map(scan_esp_overlays).unwrap_or_default();
         IntegrityReport {
@@ -641,6 +754,8 @@ mod win {
             cheat_processes,
             suspicious_modules,
             esp_overlays,
+            cheat_drivers,
+            macro_tools,
         }
     }
 }
@@ -661,12 +776,19 @@ mod tests {
             cheat_processes: vec!["x64dbg.exe".into()],
             suspicious_modules: vec!["aimbot.dll".into()],
             esp_overlays: vec!["overlay\"test.exe".into()],
+            cheat_drivers: vec!["iqvw64e.sys".into()],
+            macro_tools: vec!["tinytask.exe".into()],
         };
         let encoded = report.to_json();
         let parsed = IntegrityReport::from_json(&encoded).expect("valid json");
         assert_eq!(parsed, report);
         assert!(parsed.has_hard_tamper());
         assert!(parsed.tamper_reason().unwrap().contains("debugger"));
+        assert!(is_known_cheat_driver("iqvw64e.sys"));
+        assert!(is_known_cheat_driver("dbk64.sys"));
+        assert!(!is_known_cheat_driver("ntoskrnl.exe"));
+        assert!(is_known_macro_tool("AutoHotkeyU64.exe"));
+        assert!(!is_known_macro_tool("Discord.exe"));
     }
 
     #[test]

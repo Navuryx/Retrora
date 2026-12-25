@@ -141,6 +141,10 @@ pub struct IntegritySubmission {
     pub suspicious_modules: Vec<String>,
     #[serde(default)]
     pub esp_overlays: Vec<String>,
+    #[serde(default)]
+    pub cheat_drivers: Vec<String>,
+    #[serde(default)]
+    pub macro_tools: Vec<String>,
 }
 
 fn env_hash_list(var: &str) -> Vec<String> {
@@ -178,6 +182,18 @@ pub fn evaluate_integrity(
         let clean = overlay.trim();
         if !clean.is_empty() {
             findings.push(("soft_rac_esp_overlay", format!("external overlay window: {clean}{pid_note}")));
+        }
+    }
+    for driver in report.cheat_drivers.iter().take(4) {
+        let clean = driver.trim();
+        if !clean.is_empty() {
+            findings.push(("rac_cheat_driver", format!("flagged kernel driver loaded: {clean}{pid_note}")));
+        }
+    }
+    for tool in report.macro_tools.iter().take(4) {
+        let clean = tool.trim();
+        if !clean.is_empty() {
+            findings.push(("soft_rac_macro_tool", format!("macro/automation tool running: {clean}{pid_note}")));
         }
     }
     if !allowed_rac_hashes.is_empty() {
@@ -642,6 +658,8 @@ mod tests {
             cheat_processes: vec!["x64dbg.exe".into()],
             suspicious_modules: vec!["internal_esp.dll".into()],
             esp_overlays: vec!["mystery_overlay.exe".into()],
+            cheat_drivers: vec!["iqvw64e.sys".into()],
+            macro_tools: vec!["tinytask.exe".into()],
         };
         let findings = evaluate_integrity(&report, &["expected_rac".into()], &["expected_helper".into()]);
         let kinds: Vec<&str> = findings.iter().map(|(k, _)| *k).collect();
@@ -652,6 +670,8 @@ mod tests {
                 "rac_cheat_process",
                 "rac_injected_module",
                 "soft_rac_esp_overlay",
+                "rac_cheat_driver",
+                "soft_rac_macro_tool",
                 "soft_rac_hash_mismatch",
                 "soft_rac_hash_mismatch",
             ]
@@ -667,6 +687,8 @@ mod tests {
             cheat_processes: Vec::new(),
             suspicious_modules: Vec::new(),
             esp_overlays: vec!["unknown_overlay.exe".into()],
+            cheat_drivers: Vec::new(),
+            macro_tools: vec!["autohotkey.exe".into()],
         };
         for _ in 0..30 {
             let (_, verdict) = record_integrity_report(&db, player, &overlay_only);
