@@ -17868,3 +17868,22 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - `retrora-server` targeted tests (`winterfest_`, `web_social_tags`, `all_2801_modes_appear_in_discovery_and_matchmaking`): **55/55 passed**.
   - `cargo check --bin retrora`: **0 errors**; rebuilt `target\release\retrora.exe` (`6BB76B97...`) & `retrora-server.exe` (`39B7BC10...`).
   - Deployed `/opt/retrora-server/bin/retrora-server-20261225m` (`0776723D...`) to `retrora-og` & `retrora-admin` (all 5 services `active`).
+
+## 2026-12-25 Download Pages Cleanup, Hybrid Separation, Sidebar Polish, & Offline Mode Verification
+
+- **Retrora download pages cleaned & redesigned (`deploy/site/downloads.html`, `windows-downloads.html`, `xbox-downloads.html`, `linux-downloads/index.html`, `macos-downloads/index.html`, `server-downloads/index.html`)**:
+  - Removed **Retrora Hybrid** completely from Retrora's downloads pages — Hybrid remains separate at `https://retrora.org/hybrid/` and `https://retrora.org/hybrid-downloads` (both `HTTP 200`).
+  - Changed header navigation from `Back home` to **`Back`** (`href="/"` on `/downloads`, `href="/downloads"` on all platform/server subpages).
+  - Removed **`All downloads`** and **`Status`** buttons/links across all download pages.
+  - Applied a consistent clean dark glass theme and noted clearly that offline/local mode runs inside the launcher with no external server required.
+  - Backed up live originals to `/opt/retrora-server/site/.backup-20261225-site/`. Verified all 6 download URLs return `HTTP 200` with `forbidden_hits=0`; `retrora.lol` mirror returns `HTTP 200` on `/downloads`, `/windows-downloads`, `/hybrid/`, and `/hybrid-downloads`.
+- **Hybrid planning doc (`docs/hybrid-plan.md`)**:
+  - Added dedicated EZFN-style Retrora Hybrid roadmap (`retrora.org/hybrid` & `retrora.org/hybrid-downloads`, decoupled from core Retrora `v1.0.0`) for the upcoming dedicated Hybrid chat.
+- **Launcher sidebar polish & offline wording (`src/main.rs`)**:
+  - Tightened `Auto updates` and `Manual updates` cards (`inner_margin(7.0)`, `item_spacing.y = 2.5`, compact button heights), tuned `footer_reserve = 66.0`, bounded `What's new · v1.0.0` `ScrollArea` (`min_scrolled_height(18.0)`, `max_height = (notes_h - 44.0).max(18.0)`), and shortened bullets so both launchers have zero dead space and zero footer clipping at `1060x720`.
+  - Updated `Settings -> Launcher` offline wording to state: `"Runs locally right inside Retrora — no external server needed. Matches run on this device with bots."` (confirmed `src/session.rs` runs `--offline-service` embedded inside `Retrora.exe`).
+  - Visually inspected both fresh `PrintWindow` screenshots (`retrora-manual-v3.png` and `retrora-auto-v3.png`).
+  - Republished Windows `v1.0.0` auto-update (`publish-update.ps1 -Upload -AllowSameVersion` -> `https://retrora.org/downloads/update/latest.json`).
+- **Live server & 1v1 artwork verification**:
+  - All 5 VPS services (`retrora-og`, `retrora-admin`, `retrora-api`, `retrora-bot`, `retrora-webmatch`) are `active`; `https://api.retrora.org/api/v1/status` returns `HTTP 200` (`{"maintenance":false,"message":"","notice":""}`).
+  - Confirmed `webport/winterfest/ui/boxfight-mode.jpg` (97,319 B) is embedded in `retrora-server` via `account_bin_asset!` for `playlist_retrora_boxfight` (`1v1 Build Fight`).

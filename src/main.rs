@@ -2376,18 +2376,18 @@ impl eframe::App for App {
 
                 // Keep the update card, Discord link, and build count directly beneath GAME
                 // so there is no dead vertical gap in the sidebar.
-                ui.add_space(12.0);
-                theme::rule(ui);
                 ui.add_space(8.0);
+                theme::rule(ui);
+                ui.add_space(6.0);
                 {
                     egui::Frame::new()
                         .fill(theme::SURFACE_HIGH)
                         .stroke(egui::Stroke::new(1.0, theme::OUTLINE))
                         .corner_radius(egui::CornerRadius::same(10))
-                        .inner_margin(8.0)
+                        .inner_margin(7.0)
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.spacing_mut().item_spacing.y = 3.0;
+                            ui.spacing_mut().item_spacing.y = 2.5;
                             if !update::REMOTE_UPDATES {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new("Manual updates").color(ROYAL_PURPLE_BRIGHT).strong());
@@ -2407,7 +2407,7 @@ impl eframe::App for App {
                                 } else {
                                     ui.label(RichText::new("Up to date").color(OK).size(12.0));
                                 }
-                                ui.add_space(4.0);
+                                ui.add_space(2.0);
                                 let dl_label = match (cfg!(windows), &self.newer_version) {
                                     (true, Some(_)) => "Get the new installer".to_string(),
                                     (false, Some(version)) => format!("Download v{version}"),
@@ -2415,9 +2415,9 @@ impl eframe::App for App {
                                     (false, None) => "Open downloads".to_string(),
                                 };
                                 let dl_btn = if self.newer_version.is_some() {
-                                    theme::primary(&dl_label).min_size(egui::vec2(ui.available_width(), 28.0))
+                                    theme::primary(&dl_label).min_size(egui::vec2(ui.available_width(), 25.0))
                                 } else {
-                                    theme::secondary(&dl_label).min_size(egui::vec2(ui.available_width(), 26.0))
+                                    theme::secondary(&dl_label).min_size(egui::vec2(ui.available_width(), 23.0))
                                 };
                                 if ui.add(dl_btn).clicked() {
                                     ui.ctx().open_url(egui::OpenUrl::new_tab(update::DOWNLOADS_PAGE));
@@ -2427,7 +2427,7 @@ impl eframe::App for App {
                                     .add_enabled(
                                         !checking,
                                         theme::secondary("Check for updates")
-                                            .min_size(egui::vec2(ui.available_width(), 26.0)),
+                                            .min_size(egui::vec2(ui.available_width(), 23.0)),
                                     )
                                     .clicked()
                                 {
@@ -2447,7 +2447,7 @@ impl eframe::App for App {
                                     let button = ui.add_enabled(
                                         !playing,
                                         theme::primary("Restart to update")
-                                            .min_size(egui::vec2(ui.available_width(), 28.0)),
+                                            .min_size(egui::vec2(ui.available_width(), 26.0)),
                                     );
                                     if playing {
                                         ui.label(theme::muted("Closes and updates after your game exits."));
@@ -2464,7 +2464,7 @@ impl eframe::App for App {
                                     if ui
                                         .add(
                                             theme::primary("Get the new installer")
-                                                .min_size(egui::vec2(ui.available_width(), 28.0)),
+                                                .min_size(egui::vec2(ui.available_width(), 26.0)),
                                         )
                                         .clicked()
                                     {
@@ -2475,7 +2475,7 @@ impl eframe::App for App {
                                     if ui
                                         .add(
                                             theme::secondary("Check for updates")
-                                                .min_size(egui::vec2(ui.available_width(), 26.0)),
+                                                .min_size(egui::vec2(ui.available_width(), 23.0)),
                                         )
                                         .clicked()
                                     {
@@ -2484,12 +2484,13 @@ impl eframe::App for App {
                                 }
                             }
                         });
-                    ui.add_space(6.0);
+                    ui.add_space(5.0);
                     // Fill the remaining sidebar height cleanly with real v1.0.0 changelog highlights
-                    // so there is zero dead vertical gap between GAME, the update card, and the footer.
-                    let footer_reserve = 68.0;
+                    // so there is zero dead vertical gap in either Auto or Manual update launchers.
+                    let footer_reserve = 66.0;
                     let notes_h = (ui.available_height() - footer_reserve).max(0.0);
-                    if notes_h >= 76.0 {
+                    if notes_h >= 62.0 {
+                        let scroll_h = (notes_h - 44.0).max(18.0);
                         ui.allocate_ui_with_layout(
                             egui::vec2(ui.available_width(), notes_h),
                             egui::Layout::top_down(egui::Align::Min),
@@ -2499,11 +2500,11 @@ impl eframe::App for App {
                                     .fill(theme::SURFACE_HIGH)
                                     .stroke(egui::Stroke::new(1.0, theme::OUTLINE))
                                     .corner_radius(egui::CornerRadius::same(10))
-                                    .inner_margin(8.0)
+                                    .inner_margin(7.0)
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
-                                        ui.set_max_height((notes_h - 16.0).max(40.0));
-                                        ui.spacing_mut().item_spacing.y = 4.0;
+                                        ui.set_max_height((notes_h - 14.0).max(32.0));
+                                        ui.spacing_mut().item_spacing.y = 3.0;
                                         ui.horizontal(|ui| {
                                             ui.label(RichText::new("What's new").color(ROYAL_PURPLE_BRIGHT).strong());
                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2513,22 +2514,23 @@ impl eframe::App for App {
                                         egui::ScrollArea::vertical()
                                             .id_salt("sidebar_whats_new")
                                             .auto_shrink([false, false])
-                                            .max_height((notes_h - 46.0).max(24.0))
+                                            .min_scrolled_height(18.0)
+                                            .max_height(scroll_h)
                                             .show(ui, |ui| {
-                                                ui.spacing_mut().item_spacing.y = 4.0;
+                                                ui.spacing_mut().item_spacing.y = 2.5;
                                                 for note in [
-                                                    "28.01 Shop, V-Bucks, Battle Pass, Stars & Crew",
-                                                    "Creative BR world & Retrora 1v1 Build Fight",
-                                                    "Insert admin menu (Offline / Host / Admin)",
-                                                    "1.8.1 syncs skins, pickaxes, gliders & banners",
-                                                    "All 8 regions shown in 28.01 Settings",
-                                                    "RAC chat, voice & gameplay protection",
+                                                    "28.01 Shop, V-Bucks, BP & Crew",
+                                                    "Creative BR & 1v1 Build Fight",
+                                                    "Insert admin menu (all modes)",
+                                                    "1.8.1 locker & banner sync",
+                                                    "All 8 regions in 28.01 Settings",
+                                                    "RAC chat, voice & game shield",
                                                 ] {
                                                     ui.add(
                                                         egui::Label::new(
                                                             RichText::new(format!("• {note}"))
                                                                 .color(TEXT_DIM)
-                                                                .size(11.5),
+                                                                .size(10.8),
                                                         )
                                                         .wrap(),
                                                     );
@@ -2538,7 +2540,7 @@ impl eframe::App for App {
                             },
                         );
                     }
-                    ui.add_space(4.0);
+                    ui.add_space(3.0);
                     if theme::nav_row(ui, "Join the Discord", false).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(setup::DISCORD));
                     }
@@ -3370,7 +3372,7 @@ impl App {
             });
             ui.add_space(4.0);
             if session::offline_mode() {
-                theme::note(ui, "Use Play to open the installed game's lobby. Matches run on this device with bots.");
+                theme::note(ui, "Runs locally right inside Retrora — no external server needed. Matches run on this device with bots.");
             } else if !self.secrets.backend_url().eq_ignore_ascii_case(auth::DEFAULT_BACKEND_URL)
                 && !self.secrets.backend_url().is_empty()
             {
