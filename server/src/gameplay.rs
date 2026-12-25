@@ -336,6 +336,19 @@ pub fn dev_locker_enabled() -> bool {
         .unwrap_or(false)
 }
 
+/// Optional launcher toggle: sync equipped cosmetics (skin/glider/pickaxe) across Fortnite versions
+/// (`sync-equipped.json`, default `false`). Owned items and V-Bucks always sync regardless.
+pub fn sync_equipped_loadout() -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    std::fs::read_to_string(path().with_file_name("sync-equipped.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["enabled"].as_bool())
+        .unwrap_or(false)
+}
+
 /// Turns the Founder's Pack on or off (`founder.json` beside the settings file); what the `/founder` chat command does.
 pub fn set_founder_pack(on: bool) -> Result<(), String> {
     if cfg!(test) {

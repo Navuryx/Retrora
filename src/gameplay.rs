@@ -690,6 +690,28 @@ pub fn set_disable_parental_controls(disable: bool) -> Result<(), String> {
     std::fs::write(&path, format!("{{\"disable\":{disable}}}")).map_err(|e| format!("Couldn't save {}: {e}", path.display()))
 }
 
+fn sync_equipped_path() -> PathBuf {
+    crate::auth::data_dir().join("sync-equipped.json")
+}
+
+/// Optional toggle: sync equipped skin/glider/pickaxe across Fortnite versions (default `false`).
+/// Owned locker items and V-Bucks always sync across versions.
+pub fn sync_equipped_loadout() -> bool {
+    std::fs::read_to_string(sync_equipped_path())
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v["enabled"].as_bool())
+        .unwrap_or(false)
+}
+
+pub fn set_sync_equipped_loadout(enabled: bool) -> Result<(), String> {
+    let path = sync_equipped_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+    }
+    std::fs::write(&path, format!("{{\"enabled\":{enabled}}}")).map_err(|e| format!("Couldn't save {}: {e}", path.display()))
+}
+
 fn dev_locker_path() -> PathBuf {
     crate::auth::data_dir().join("dev-locker.json")
 }

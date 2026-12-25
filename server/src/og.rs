@@ -5482,8 +5482,8 @@ async fn keychain(State(state): State<OgState>, request: Request) -> Response {
 }
 
 const ADULT_SUPERVISED: &[(&str, &str, &str)] = &[
-    ("chat", "voice", "everyone"),
-    ("chat", "text", "everyone"),
+    ("chat", "voice", "everybody"),
+    ("chat", "text", "everybody"),
     ("chat", "filter-out-mature-language", "false"),
     ("chat", "enhanced-voice-reporting", "false"),
     ("profile", "player-surveys", "true"),
@@ -5510,7 +5510,8 @@ fn supervised_setting(namespace: &str, name: &str, value: &str) -> Value {
             "option",
             "firstPermissive",
             json!([
-                { "value": "everyone", "label": "Everyone" },
+                { "value": "everybody", "label": "Everybody" },
+                { "value": "friends-and-teammates", "label": "Friends and Teammates" },
                 { "value": "friends", "label": "Friends" },
                 { "value": "nobody", "label": "Nobody" },
             ]),
@@ -5599,7 +5600,7 @@ async fn content_controls(Path(id): Path<String>) -> Json<Value> {
         "hasPin": false,
         "pinExists": false,
         "canUseVoiceChat": true,
-        "voiceChat": "EVERYONE",
+        "voiceChat": "EVERYBODY",
         "canUseTextChat": true,
         "canAcceptFriendRequest": true,
         "canRecieveInGameItems": true,
@@ -10728,6 +10729,9 @@ fn hotfix_default_game_ini() -> String {
         out.push_str(&format!("{key}=\"http://127.0.0.1:8457/checkout\"\r\n"));
     }
     out.push_str("\r\n[/Script/FortniteGame.FortRuntimeOptions]\r\nbEnableGlobalChat=true\r\nbEnableAllTabInChat=true\r\n");
+    if crate::gameplay::disable_parental_controls() {
+        out.push_str("bEnableContentControls=false\r\nbEnableSqueegee=false\r\n");
+    }
     out.push_str("\r\n[/Script/FortniteGame.FortChatManager]\r\nbShouldJoinGlobalChat=true\r\nbIsAthenaGlobalChatEnabled=true\r\nbShouldRequestGeneralChatRooms=true\r\nbShouldJoinFounderChat=true\r\n");
     out
 }
@@ -19355,7 +19359,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["contentControlsEnabled"], json!(false), "content-controls answered {body}");
         assert_eq!(body["canUseVoiceChat"], json!(true), "content-controls answered {body}");
-        assert_eq!(body["voiceChat"], json!("EVERYONE"), "content-controls answered {body}");
+        assert_eq!(body["voiceChat"], json!("EVERYBODY"), "content-controls answered {body}");
         assert_eq!(body["canUseTextChat"], json!(true), "content-controls answered {body}");
         assert_eq!(body["canRecieveInGameItems"], json!(true), "content-controls answered {body}");
         assert_eq!(body["ugcSharing"], json!("EVERYONE"), "content-controls answered {body}");
@@ -19368,7 +19372,7 @@ mod tests {
         let voice = body["response"]["settings"].as_array().and_then(|list| {
             list.iter().find(|s| s["namespace"] == "chat" && s["settingName"] == "voice")
         }).expect("chat|voice missing in epic-settings");
-        assert_eq!(voice["effectiveValue"], json!("everyone"));
+        assert_eq!(voice["effectiveValue"], json!("everybody"));
         assert_eq!(voice["definition"]["valueType"], json!("option"));
         assert_eq!(voice["definition"]["restrictiveOrder"], json!("firstPermissive"));
         assert!(voice.get("effectiveSource").is_none());

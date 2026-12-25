@@ -2273,10 +2273,16 @@ const PARENTAL_CODE_PATCHES: &[ParentalCodePatch] = &[
         replacement: &[0x32, 0xc0, 0xc3],
     },
     ParentalCodePatch {
-        name: "are parental controls enabled",
-        rva: 0xa346ccc,
-        original: &[0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18],
-        replacement: &[0x32, 0xc0, 0xc3],
+        name: "runtime options bEnableContentControls=false",
+        rva: 0x20462f1,
+        original: &[0x41, 0xc6, 0x85, 0xec, 0x05, 0x00, 0x00, 0x01],
+        replacement: &[0x41, 0xc6, 0x85, 0xec, 0x05, 0x00, 0x00, 0x00],
+    },
+    ParentalCodePatch {
+        name: "runtime options bEnableSqueegee=false",
+        rva: 0x204639d,
+        original: &[0x41, 0xc6, 0x85, 0x60, 0x06, 0x00, 0x00, 0x01],
+        replacement: &[0x41, 0xc6, 0x85, 0x60, 0x06, 0x00, 0x00, 0x00],
     },
     ParentalCodePatch {
         name: "kws disable voice chat locally",
@@ -2301,12 +2307,6 @@ const PARENTAL_CODE_PATCHES: &[ParentalCodePatch] = &[
         rva: 0xa7a10e0,
         original: &[0x48, 0x85, 0xc9, 0x0f, 0x84, 0x6d, 0x01, 0x00, 0x00],
         replacement: &[0xc3, 0x90, 0x90],
-    },
-    ParentalCodePatch {
-        name: "social sidebar button",
-        rva: 0xa4068be,
-        original: &[0x74, 0x13],
-        replacement: &[0xeb, 0x13],
     },
     ParentalCodePatch {
         name: "text chat request rooms",
@@ -3275,13 +3275,35 @@ fn should_disable_parental_controls() -> bool {
     }
 }
 
+fn clear_runtime_content_controls_cdo(module: usize) {
+    // UFortRuntimeOptions::GetRuntimeOptions() (rva 0x1156b30) — clears bEnableContentControls (+0x5ec)
+    // and bEnableSqueegee (+0x660) so WBP_BladeMenu_MainMenu hides the Parental Controls button even if
+    // cooked DefaultGame.ini or a remote hotfix ran earlier.
+    let getter = module + 0x1156b30;
+    let sig = &[0x48, 0x83, 0xec, 0x28, 0xe8, 0x0f, 0x00, 0x00, 0x00, 0xb2, 0x01, 0x48, 0x8b, 0xc8, 0x48, 0x83];
+    if super::read_bytes(getter, sig.len()) != sig {
+        return;
+    }
+    let get_opts: extern "C" fn() -> usize = unsafe { std::mem::transmute(getter) };
+    let cdo = get_opts();
+    if cdo > 0x10000 {
+        unsafe {
+            std::ptr::write_volatile((cdo + 0x5ec) as *mut u8, 0);
+            std::ptr::write_volatile((cdo + 0x660) as *mut u8, 0);
+        }
+        super::log("modern build: cleared UFortRuntimeOptions bEnableContentControls & bEnableSqueegee");
+    }
+}
+
 fn hide_parental_controls_ui(module: usize) {
     let disable_parental = should_disable_parental_controls();
     if disable_parental {
         disable_supervised_manager_slot(module, SUPERVISED_CONTROLS_ACTIVE_SLOT, SUPERVISED_CONTROLS_ACTIVE_RVA);
         disable_supervised_manager_slot(module, SUPERVISED_CONTROLS_ENABLED_SLOT, SUPERVISED_CONTROLS_ENABLED_RVA);
+        disable_supervised_manager_slot(module, 0x2d0, 0x1d81040);
         disable_supervised_manager_slot(module, SUPERVISED_UNDER_18_SLOT, SUPERVISED_UNDER_18_RVA);
         force_voice_parental_permission_everybody(module);
+        clear_runtime_content_controls_cdo(module);
     } else {
         super::log("modern build: Parental Controls UI kept enabled per launcher setting (disable-parental.json); still enabling Retrora voice/text chat routes");
     }
@@ -13966,7 +13988,8 @@ mod tests {
     fn voice_and_vrr_parental_patches_match_verified_rvas() {
         let cases: &[(usize, &[u8])] = &[
             (0x21d042c, &[0x32, 0xc0, 0xc3]),
-            (0xa346ccc, &[0x32, 0xc0, 0xc3]),
+            (0x20462f1, &[0x41, 0xc6, 0x85, 0xec, 0x05, 0x00, 0x00, 0x00]),
+            (0x204639d, &[0x41, 0xc6, 0x85, 0x60, 0x06, 0x00, 0x00, 0x00]),
             (0x937cb6c, &[0xc3]),
             (0xc6f4e50, &[0xc3]),
             (0x261586c, &[0xe9, 0x42, 0xea, 0x77, 0x02, 0x90]),

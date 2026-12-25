@@ -17757,3 +17757,18 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
 - **Honest boundary**: Pure user-mode + server-authoritative anti-cheat cannot guarantee stopping external PCIe DMA hardware cards or custom undetected Ring-0 firmware/drivers.
 - **Verification**: `retrora-rac` **9/9**, `native_integrity::tests` **8/8**, `rac::tests` **17/17**, `aim_guard::tests` **8/8**. Rebuilt `RetroraAntiCheat.exe` (`FF49816F...`) & `RetroraAntiCheatSetup.exe` (`53FA9875...`); deployed `/opt/retrora-server/bin/retrora-server-20261225i` (`2E3F17B0...`) to VPS (`retrora-og` & `retrora-admin`).
 - **Git remotes**: Added `source` = `https://github.com/Navuryx/retrora-source.git` (`main`). Always push updates cleanly to `source main` (via worktree sync preserving existing snapshot files) as well as `origin master`.
+
+## 2026-12-25 `28.01` Voice Chat `{option}`, Parental Controls button hide, & Optional Sync Equipped Loadout
+
+- **Voice Chat `{option}` fix (`server/src/og.rs`)**:
+  - `28.01`'s `LexFromString` (`rva 0x69fe62c`) and UI discrete option tables only accept `"everybody"`, `"friends-and-teammates"`, `"friends"`, and `"nobody"` — **not `"everyone"`**.
+  - Updated `ADULT_SUPERVISED` (`"chat"|"voice"` & `"chat"|"text"` -> `"everybody"`), `supervised_setting` option definitions (added `"friends-and-teammates"`, changed `"everyone"` -> `"everybody"`), `content_controls` (`"voiceChat": "EVERYBODY"`), and test expectations.
+- **Parental Controls button hide (`helper/src/modern.rs`, `server/src/og.rs`)**:
+  - `WBP_BladeMenu_MainMenu` gates the Parental Controls button on `UFortRuntimeOptions::bEnableContentControls` (`+0x5ec`), initialized to `1` at `rva 0x20462f1` (and `bEnableSqueegee` at `+0x660` / `rva 0x204639d`).
+  - Added ctor patches (`0x20462f1`, `0x204639d`), vtable slot `+0x2d0` (`0x1d81040 -> RETURN_FALSE_RVA`), and `clear_runtime_content_controls_cdo()` via `GetRuntimeOptions()` (`0x1156b30`). Removed the two misidentified old patches (`0xa346ccc` = `AreModalsConfirmationsErrorsActive`, `0xa4068be` = `UFortSocialPanelView_Sidebar::OnDeactivated`).
+  - Added `bEnableContentControls=false` and `bEnableSqueegee=false` to `hotfix_default_game_ini()` in `server/src/og.rs` when `disable_parental_controls()` is `true`.
+- **Optional Sync Equipped Loadout toggle (`server/src/gameplay.rs`, `server/src/mcp.rs`, `src/gameplay.rs`, `src/main.rs`)**:
+  - Owned locker items and V-Bucks continue syncing across all Fortnite versions unconditionally.
+  - Equipped slot propagation (`propagate_shared_equipped()`) is now gated behind `sync-equipped.json` (`default: false`) so equipping e.g. Renegade Raider on `1.8.1` or webport does not overwrite Midas on `28.01`.
+  - Added **Sync Equipped Loadout** toggle (`Off (per-version loadout)` / `On (sync equipped)`) in Retrora Settings → Fortnite.
+- **Verification**: Deployed `/opt/retrora-server/bin/retrora-server-20261225j` (`F79BA141...`) to `retrora-og` & `retrora-admin`; built `xinput1_3.dll` (`EB179E63...`).

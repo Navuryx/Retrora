@@ -4275,6 +4275,22 @@ impl App {
             });
 
             ui.add_space(18.0);
+            ui.label(heading("Sync Equipped Loadout"));
+            theme::prose(ui, "Your owned skins, emotes, pickaxes, gliders, and V-Bucks always sync across versions. Turn this on only if you also want equipping a skin on one version (e.g. 1.8.1) to overwrite what you have equipped on others (e.g. 28.01).");
+            ui.add_space(6.0);
+            let sync_eq = gameplay::sync_equipped_loadout();
+            ui.horizontal(|ui| {
+                for (label, on) in [("Off (per-version loadout)", false), ("On (sync equipped)", true)] {
+                    if ui.add(theme::segment(label, sync_eq == on)).clicked() && sync_eq != on {
+                        self.status = match gameplay::set_sync_equipped_loadout(on) {
+                            Ok(()) => if on { "Equipped loadout will sync across versions.".into() } else { "Each version keeps its own equipped loadout.".into() },
+                            Err(e) => e,
+                        };
+                    }
+                }
+            });
+
+            ui.add_space(18.0);
             let reveal_id = egui::Id::new("retrora_hidden_dev_locker_open");
             let mut show_dev_locker = ui.ctx().data(|d| d.get_temp::<bool>(reveal_id).unwrap_or(false));
             let dev_now = gameplay::dev_locker();

@@ -856,7 +856,10 @@ pub(crate) fn run_checked_with_dev_styles(
         } else {
             store.save(&caller.scope(), profile_id, &profile);
         }
-        if profile_id == "athena" && matches!(command, "EquipBattleRoyaleCustomization" | "PutModularCosmeticLoadout") {
+        if profile_id == "athena"
+            && matches!(command, "EquipBattleRoyaleCustomization" | "PutModularCosmeticLoadout")
+            && crate::gameplay::sync_equipped_loadout()
+        {
             propagate_shared_equipped(store, caller, &profile);
         }
     } else if store.load(&caller.scope(), profile_id).is_none() {
@@ -4337,11 +4340,19 @@ mod tests {
         assert_eq!(ot_reply["profileChanges"][0]["profile"]["items"][skin]["templateId"], "AthenaCharacter.CID_028_Athena_Commando_F");
         assert_eq!(store.load("sync-user@ot", "athena").unwrap()["items"][skin]["templateId"], skin);
 
-        // Equip skin, glider, pickaxe in classic -> syncs to @modern (stats + LoadoutSchema_Character) & @ot!
+        // With optional sync_equipped_loadout off (default), equipping in classic does NOT overwrite @modern or @ot!
         let equip_classic = Caller { now: "2026-12-22T12:03:00.000Z", ..classic };
         for (slot, item) in [("Character", skin), ("Glider", glider), ("Pickaxe", pickaxe)] {
             run(&store, &equip_classic, "athena", "EquipBattleRoyaleCustomization", &json!({ "slotName": slot, "itemToSlot": item }), -1, &seed);
         }
+        let isolated_modern = store.load("sync-user@modern", "athena").unwrap();
+        assert_ne!(isolated_modern["stats"]["attributes"]["favorite_character"], skin);
+        let isolated_ot = store.load("sync-user@ot", "athena").unwrap();
+        assert_ne!(isolated_ot["stats"]["attributes"]["favorite_character"], skin);
+
+        // When the optional sync-equipped toggle is enabled (`propagate_shared_equipped`), equipped slots sync across versions!
+        let classic_after = store.load("sync-user", "athena").unwrap();
+        propagate_shared_equipped(&store, &equip_classic, &classic_after);
         let synced_modern = store.load("sync-user@modern", "athena").unwrap();
         assert_eq!(synced_modern["stats"]["attributes"]["favorite_character"], skin);
         assert_eq!(synced_modern["stats"]["attributes"]["favorite_glider"], glider);
