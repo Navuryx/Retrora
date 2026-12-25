@@ -6179,11 +6179,82 @@ fn helios_fly_bus_during_drop(now: usize) {
     }
 }
 
+fn parse_admin_event_actions(raw: &str) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    let mut rest = raw;
+    while let Some(open) = rest.find('{') {
+        let slice = &rest[open + 1..];
+        let Some(close) = slice.find('}') else { break };
+        let obj = &slice[..close];
+        let kind = json_extract_string(obj, "kind");
+        let payload = json_extract_string(obj, "payload");
+        let sent_by = json_extract_string(obj, "sent_by");
+        if !kind.is_empty() && !payload.is_empty() {
+            out.push((
+                kind.to_ascii_lowercase(),
+                payload,
+                if sent_by.is_empty() { "Admin".into() } else { sent_by },
+            ));
+        }
+        rest = &slice[close + 1..];
+    }
+    out
+}
+
+fn poll_admin_troll_events(pc: usize, pawn: usize) {
+    static LAST_POLL_MS: AtomicUsize = AtomicUsize::new(0);
+    let now = crate::now_ms();
+    let prev = LAST_POLL_MS.load(Ordering::Relaxed);
+    if now.saturating_sub(prev) < 3_000 {
+        return;
+    }
+    if LAST_POLL_MS
+        .compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    let Some(appdata) = std::env::var_os("APPDATA") else { return };
+    let path = std::path::PathBuf::from(appdata).join("Retrora").join("admin-events.json");
+    if !path.exists() {
+        return;
+    }
+    let Ok(raw) = std::fs::read_to_string(&path) else { return };
+    let _ = std::fs::remove_file(&path);
+    for (kind, payload, sent_by) in parse_admin_event_actions(&raw) {
+        if kind == "troll" {
+            match payload.to_ascii_lowercase().as_str() {
+                "dance" => {
+                    let asset = load_helios_emote_def("EID_Floss");
+                    let chosen = if asset > 0x10000 { asset } else { load_helios_emote_def("EID_DanceMoves") };
+                    if chosen > 0x10000 {
+                        ue5_activate_emote_item(pc, chosen, "admin_troll_dance");
+                    }
+                    super::log(&format!("modern build: admin troll 'dance' triggered by {sent_by}"));
+                }
+                "boing" => {
+                    if let Some(mut at) = ue5_actor_location(pawn) {
+                        at[2] += 950.0;
+                        ue5_set_actor_location_only(pawn, at);
+                    }
+                    super::log(&format!("modern build: admin troll 'boing' launch triggered by {sent_by}"));
+                }
+                other => {
+                    super::log(&format!("modern build: admin troll '{other}' received from {sent_by}"));
+                }
+            }
+        } else {
+            super::log(&format!("modern build: admin message from {sent_by}: {payload}"));
+        }
+    }
+}
+
 fn ue5_keep_local_player_playing(pc: usize, pawn: usize) {
     if pc <= 0x10000 || pawn <= 0x10000 || helios_player_eliminated() {
         return;
     }
     ue5_keep_player_alive(pawn);
+    poll_admin_troll_events(pc, pawn);
     unsafe {
         std::ptr::write_volatile((pawn + 0x14c) as *mut u8, 3);
         std::ptr::write_volatile((pc + 0x14c) as *mut u8, 3);
@@ -14285,6 +14356,12 @@ mod tests {
         assert!(parse_disable_parental_json(r#"{"disable":true}"#));
         assert!(!parse_disable_parental_json(r#"{"disable":false}"#));
         assert!(!parse_disable_parental_json(r#"{"disable": false}"#));
+        let parsed = parse_admin_event_actions(
+            r#"[{"kind":"message","payload":"hi there","sent_by":"HitBoyXx23"},{"kind":"troll","payload":"dance","sent_by":"Admin"}]"#,
+        );
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0], ("message".into(), "hi there".into(), "HitBoyXx23".into()));
+        assert_eq!(parsed[1], ("troll".into(), "dance".into(), "Admin".into()));
     }
 
     #[test]

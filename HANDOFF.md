@@ -17582,3 +17582,13 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
 - **Launcher live `/api/v1/me/events` polling (`src/backend.rs`, `src/main.rs`)**:
   - Added `Backend::events_credentials()`, `Backend::fetch_my_events()`, and background `App::poll_admin_events()` (every 15s while signed in). Surfacing admin `"message"` and `"troll"` notices immediately in `remote_notice` and persisting drained events to `%APPDATA%\Retrora\admin-events.json` for optional in-game hooks.
   - `retrora` tests (`gameplay::tests` + `update::tests`): **31/31 passed**.
+
+## 2026-12-25 In-game admin troll/event hooks (`xinput1_3.dll`) + stale web flags cleared
+
+- **`helper/src/modern.rs`**:
+  - Added `parse_admin_event_actions()` (pure Rust reusing `json_extract_string`) and throttled `poll_admin_troll_events(pc, pawn)` (every 3s inside `ue5_keep_local_player_playing`).
+  - Atomically consumes `%APPDATA%\Retrora\admin-events.json` written by the launcher's `/api/v1/me/events` poller: `"dance"` triggers `EID_Floss`/`EID_DanceMoves` via `ue5_activate_emote_item()`, `"boing"` launches the player upward (`+950.0` Z), and all other troll actions and admin messages log cleanly to `retrora-helper.log`.
+  - Unit tests (`mantling`, `parental`, `admin_event`): **6/6 passed**.
+  - Rebuilt release `xinput1_3.dll` (`2,414,592` bytes, SHA-256 `3C71FA9F2D1BB2CCA27F9593C01F6F182C3FBB2E90A78D08E7985811C34BEA47`) and installed into `target/release/xinput1_3.dll` and `E:\Retrora\builds\28.01-CL-30313795\28.01-CL-30313795\FortniteGame\Binaries\Win64\xinput1_3.dll`.
+- **VPS DB (`flags`)**:
+  - Cleared the 5 stale pre-fix webport `soft_movement_speed` flags (`id=362..366`); **`remaining flags=0`**.
