@@ -17839,3 +17839,12 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - `android/patcher/test_patch_apk.py`: **passed** (`stored APK: OK`, `deflated APK: OK`).
   - `android/app/build.gradle` already configured at `retroraVersionName = '1.0.0'` with `updates` / `manualUpdate` flavors (`Updater.java` SHA-256 + `retrora.org` origin check) and live web tabs for both `1.8.1` (`/play/`, `HTTP 200`) and `28.01` (`/play/28.01/`, `HTTP 200`).
   - Blocked locally: Android SDK (`%LOCALAPPDATA%\Android\Sdk`) and keystore (`~/.retrora/android.keystore`) are not present on this PC, so APK signing/packaging still runs via `android/ci/android.yml` (`downloads/android/latest.json` is currently `404`).
+
+## 2026-12-25 Sidebar Update Card Layout Fix (Auto Updates & Manual Updates)
+
+- **Root cause (`src/main.rs`)**: Placing `ui.allocate_ui_with_layout(..., top_down, ...)` inside `Layout::bottom_up` caused the Auto Updates card to overlap/hide `Join the Discord` and clip the bottom-left corner; the older `3:32 AM` portable Manual Update binary still showed the tall empty gap below `Check for updates`.
+- **Fix (`src/main.rs`)**: Replaced the `bottom_up` block with a clean normal `top_down` footer positioned at the bottom via measured height (`sidebar_footer_h` in `egui` context data + `request_repaint()` on height change). Zero stretching, zero overlap, zero clipped corners on both Auto and Manual builds.
+- **Rebuilt & visually verified**:
+  - Auto Updates (`target\release\retrora.exe`): `2DE906E948BBCCCC9C3EA351E0D34A0070998D9236DAA4D2D4F5AC9018EA54DD`
+  - Manual Update (`dist\Retrora-Portable-ManualUpdate-1.0.0\Retrora.exe`): `835BDB9CB139D683BF077DA0743EAA83DBE814229C556DE678A44FDDF97440A5` (also updated `retrora-server.exe` & `retrora-helper.dll` in the portable folder).
+  - Visually inspected both `PrintWindow` screenshots: compact cards, `Join the Discord`, divider rule, and `N builds installed` all cleanly aligned.

@@ -2374,71 +2374,108 @@ impl eframe::App for App {
                     }
                 });
 
-                // Pushed to the bottom, so what changes the list stays at the top where
-                // the eye starts.
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    let count = self.lib.builds.len();
-                    ui.label(theme::muted(format!(
-                        "{} installed",
-                        count_noun(count, "build")
-                    )));
-                    theme::rule(ui);
-                    if theme::nav_row(ui, "Join the Discord", false).clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(setup::DISCORD));
-                    }
-                    ui.add_space(4.0);
-                    // Switch to top_down before drawing the Frame so `egui`'s bottom_up layout
-                    // does not stretch the update card into a tall empty box.
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(ui.available_width(), 0.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            egui::Frame::new()
-                                .fill(theme::SURFACE_HIGH)
-                                .stroke(egui::Stroke::new(1.0, theme::OUTLINE))
-                                .corner_radius(egui::CornerRadius::same(10))
-                                .inner_margin(8.0)
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.spacing_mut().item_spacing.y = 3.0;
-                                if !update::REMOTE_UPDATES {
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new("Manual updates").color(ROYAL_PURPLE_BRIGHT).strong());
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            ui.label(theme::muted(format!("v{LAUNCHER_DISPLAY_VERSION}")));
-                                        });
+                // Pushed to the bottom using normal top_down layout + measured height so neither
+                // the Auto/Manual update card nor the footer links stretch or overlap.
+                let footer_id = egui::Id::new("sidebar_footer_h");
+                let default_h = if update::REMOTE_UPDATES { 148.0 } else { 200.0 };
+                let est_h = ui.ctx().data(|d| d.get_temp::<f32>(footer_id)).unwrap_or(default_h);
+                let slack = (ui.available_height() - est_h).max(0.0);
+                ui.add_space(slack);
+                let footer = ui.scope(|ui| {
+                    egui::Frame::new()
+                        .fill(theme::SURFACE_HIGH)
+                        .stroke(egui::Stroke::new(1.0, theme::OUTLINE))
+                        .corner_radius(egui::CornerRadius::same(10))
+                        .inner_margin(8.0)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            if !update::REMOTE_UPDATES {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("Manual updates").color(ROYAL_PURPLE_BRIGHT).strong());
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.label(theme::muted(format!("v{LAUNCHER_DISPLAY_VERSION}")));
                                     });
-                                    if self.newer_check.is_some() {
-                                        ui.label(theme::muted("Checking for updates..."));
-                                    } else if let Some(version) = &self.newer_version {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(format!("Update available: v{version}")).color(OK).strong(),
-                                            )
-                                            .wrap(),
-                                        );
-                                    } else {
-                                        ui.label(RichText::new("Up to date").color(OK).size(12.0));
+                                });
+                                if self.newer_check.is_some() {
+                                    ui.label(theme::muted("Checking for updates..."));
+                                } else if let Some(version) = &self.newer_version {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(format!("Update available: v{version}")).color(OK).strong(),
+                                        )
+                                        .wrap(),
+                                    );
+                                } else {
+                                    ui.label(RichText::new("Up to date").color(OK).size(12.0));
+                                }
+                                ui.add_space(4.0);
+                                let dl_label = match (cfg!(windows), &self.newer_version) {
+                                    (true, Some(_)) => "Get the new installer".to_string(),
+                                    (false, Some(version)) => format!("Download v{version}"),
+                                    (true, None) => "Windows downloads".to_string(),
+                                    (false, None) => "Open downloads".to_string(),
+                                };
+                                let dl_btn = if self.newer_version.is_some() {
+                                    theme::primary(&dl_label).min_size(egui::vec2(ui.available_width(), 28.0))
+                                } else {
+                                    theme::secondary(&dl_label).min_size(egui::vec2(ui.available_width(), 26.0))
+                                };
+                                if ui.add(dl_btn).clicked() {
+                                    ui.ctx().open_url(egui::OpenUrl::new_tab(update::DOWNLOADS_PAGE));
+                                }
+                                let checking = self.newer_check.is_some();
+                                if ui
+                                    .add_enabled(
+                                        !checking,
+                                        theme::secondary("Check for updates")
+                                            .min_size(egui::vec2(ui.available_width(), 26.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    self.trigger_update_check();
+                                }
+                            } else {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("Auto updates").color(OK).strong());
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.label(theme::muted(format!("v{LAUNCHER_DISPLAY_VERSION}")));
+                                    });
+                                });
+                                if let Some(ver) = self.updated_to.clone() {
+                                    ui.label(RichText::new(format!("v{ver} is ready")).color(OK).strong());
+                                    ui.add_space(2.0);
+                                    let playing = !self.running.is_empty();
+                                    let button = ui.add_enabled(
+                                        !playing,
+                                        theme::primary("Restart to update")
+                                            .min_size(egui::vec2(ui.available_width(), 28.0)),
+                                    );
+                                    if playing {
+                                        ui.label(theme::muted("Closes and updates after your game exits."));
                                     }
-                                    ui.add_space(4.0);
-                                    let dl_label = match (cfg!(windows), &self.newer_version) {
-                                        (true, Some(_)) => "Get the new installer".to_string(),
-                                        (false, Some(version)) => format!("Download v{version}"),
-                                        (true, None) => "Windows downloads".to_string(),
-                                        (false, None) => "Open downloads".to_string(),
-                                    };
-                                    let dl_btn = if self.newer_version.is_some() {
-                                        theme::primary(&dl_label).min_size(egui::vec2(ui.available_width(), 28.0))
-                                    } else {
-                                        theme::secondary(&dl_label).min_size(egui::vec2(ui.available_width(), 26.0))
-                                    };
-                                    if ui.add(dl_btn).clicked() {
+                                    if button.clicked() {
+                                        if let Err(e) = update::restart() {
+                                            self.status = format!("Close and reopen Retrora to finish the update ({e}).");
+                                        }
+                                    }
+                                } else if self.update_check.is_some() || self.newer_check.is_some() {
+                                    ui.label(theme::muted("Checking for updates..."));
+                                } else if let Some(version) = &self.newer_version {
+                                    ui.label(RichText::new(format!("Retrora v{version} is out")).color(OK).strong());
+                                    if ui
+                                        .add(
+                                            theme::primary("Get the new installer")
+                                                .min_size(egui::vec2(ui.available_width(), 28.0)),
+                                        )
+                                        .clicked()
+                                    {
                                         ui.ctx().open_url(egui::OpenUrl::new_tab(update::DOWNLOADS_PAGE));
                                     }
-                                    let checking = self.newer_check.is_some();
+                                } else {
+                                    ui.label(RichText::new("Up to date").color(OK).size(12.0));
                                     if ui
-                                        .add_enabled(
-                                            !checking,
+                                        .add(
                                             theme::secondary("Check for updates")
                                                 .min_size(egui::vec2(ui.available_width(), 26.0)),
                                         )
@@ -2446,60 +2483,25 @@ impl eframe::App for App {
                                     {
                                         self.trigger_update_check();
                                     }
-                                } else {
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new("Auto updates").color(OK).strong());
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            ui.label(theme::muted(format!("v{LAUNCHER_DISPLAY_VERSION}")));
-                                        });
-                                    });
-                                    if let Some(ver) = self.updated_to.clone() {
-                                        ui.label(RichText::new(format!("v{ver} is ready")).color(OK).strong());
-                                        ui.add_space(2.0);
-                                        let playing = !self.running.is_empty();
-                                        let button = ui.add_enabled(
-                                            !playing,
-                                            theme::primary("Restart to update")
-                                                .min_size(egui::vec2(ui.available_width(), 28.0)),
-                                        );
-                                        if playing {
-                                            ui.label(theme::muted("Closes and updates after your game exits."));
-                                        }
-                                        if button.clicked() {
-                                            if let Err(e) = update::restart() {
-                                                self.status = format!("Close and reopen Retrora to finish the update ({e}).");
-                                            }
-                                        }
-                                    } else if self.update_check.is_some() || self.newer_check.is_some() {
-                                        ui.label(theme::muted("Checking for updates..."));
-                                    } else if let Some(version) = &self.newer_version {
-                                        ui.label(RichText::new(format!("Retrora v{version} is out")).color(OK).strong());
-                                        if ui
-                                            .add(
-                                                theme::primary("Get the new installer")
-                                                    .min_size(egui::vec2(ui.available_width(), 28.0)),
-                                            )
-                                            .clicked()
-                                        {
-                                            ui.ctx().open_url(egui::OpenUrl::new_tab(update::DOWNLOADS_PAGE));
-                                        }
-                                    } else {
-                                        ui.label(RichText::new("Up to date").color(OK).size(12.0));
-                                        if ui
-                                            .add(
-                                                theme::secondary("Check for updates")
-                                                    .min_size(egui::vec2(ui.available_width(), 26.0)),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.trigger_update_check();
-                                        }
-                                    }
                                 }
-                            });
-                        },
-                    );
+                            }
+                        });
+                    ui.add_space(4.0);
+                    if theme::nav_row(ui, "Join the Discord", false).clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(setup::DISCORD));
+                    }
+                    theme::rule(ui);
+                    let count = self.lib.builds.len();
+                    ui.label(theme::muted(format!(
+                        "{} installed",
+                        count_noun(count, "build")
+                    )));
                 });
+                let actual_h = footer.response.rect.height();
+                if (actual_h - est_h).abs() > 0.5 {
+                    ui.ctx().data_mut(|d| d.insert_temp(footer_id, actual_h));
+                    ui.ctx().request_repaint();
+                }
             });
 
         if let Some(notice) = self.remote_notice.clone() {
