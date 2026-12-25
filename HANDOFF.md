@@ -17592,3 +17592,15 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - Rebuilt release `xinput1_3.dll` (`2,414,592` bytes, SHA-256 `3C71FA9F2D1BB2CCA27F9593C01F6F182C3FBB2E90A78D08E7985811C34BEA47`) and installed into `target/release/xinput1_3.dll` and `E:\Retrora\builds\28.01-CL-30313795\28.01-CL-30313795\FortniteGame\Binaries\Win64\xinput1_3.dll`.
 - **VPS DB (`flags`)**:
   - Cleared the 5 stale pre-fix webport `soft_movement_speed` flags (`id=362..366`); **`remaining flags=0`**.
+
+## 2026-12-25 `v1.0.15` custom season foundation + fresh `v1.0.0` Windows setups uploaded
+
+- **`v1.0.15` custom season foundation (`ac0037c1`, `fd9d65ef`)**:
+  - Added `docs/custom-season-v1.0.15.md` architecture & milestone roadmap (`v1.0.10` mirrors -> `v1.0.12` custom map/skybox/loot -> `v1.0.15` full custom season).
+  - Added `data/custom-season.example.json` starter template (force-added past `data/` gitignore so validator unit tests pass from clean clones).
+  - Added `server/src/custom_season.rs` (format `1` loader & validator enforcing `https://` mirrors without userinfo/`..`, 64-hex `sha256`, valid dates, Battle Pass tier bounds, shop non-negative prices, mode limits, boss difficulty `easy|hard|insane`, bot/pro chance bounds); wired into `server/src/main.rs`. **`custom_season::tests`: 2/2 passed**.
+- **Fresh `v1.0.0` Windows setups rebuilt & uploaded atomically to `retrora.org/downloads/`**:
+  - Embeds fresh `retrora.exe` (`/api/v1/me/events` live polling, Disable LEGO, Disable Parental Controls, hidden Dev Locker), fresh `retrora-server.exe` (`1.8.1` blank-skin guard, `soft_movement_speed` non-banning fix, offline/private RAC disable, `custom_season.rs`), fresh `xinput1_3.dll` (`2,414,592` bytes, SHA-256 `3C71FA9F...`, in-game `dance`/`boing` troll hooks, `disable-parental.json` gating, Creative mantling), and hardened `RetroraAntiCheat.exe` (`443D4F5C...`) + `RetroraAntiCheatSetup.exe` (`8D16287D...`) staged via `-RacInstaller` without disrupting running PID `1116`.
+  - `https://retrora.org/downloads/RetroraSetup.exe` (`136,043,520` bytes, remote SHA-256 verified `8585873b4ea5dac948ec6253194defe342dc2e55a9af080f11b9bc7635197c5f`).
+  - `https://retrora.org/downloads/RetroraSetup-1.0.0.exe` (`136,031,232` bytes, remote SHA-256 verified `dbfdd502744bcf0e6e21525a9829222a95d61df09f37ad714781b075471ff159`).
+  - Also produced `dist/Retrora-Portable-1.0.0.zip` (`4D4651AF...`) and `dist/Retrora-Portable-ManualUpdate-1.0.0.zip` (`76C847C7...`).
