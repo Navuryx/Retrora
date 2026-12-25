@@ -1285,6 +1285,44 @@ pub fn seed_offline_mcp_profile_at(
     }
     Ok(())
 }
+
+/// Reads an offline MCP profile JSON body from `db_path` (used to sync safe loadout preferences back online).
+pub fn read_offline_mcp_profile_at(
+    db_path: &Path,
+    username: &str,
+    account_id: &str,
+    profile_id: &str,
+    modern: bool,
+) -> Option<String> {
+    let conn = open(db_path).ok()?;
+    let mut keys = Vec::new();
+    if !account_id.is_empty() {
+        keys.push(account_id.to_string());
+    }
+    if !username.is_empty() {
+        if let Ok(id) = conn.query_row(
+            "SELECT id FROM accounts WHERE lower(username) = lower(?1)",
+            [username],
+            |row| row.get::<_, i64>(0),
+        ) {
+            let local_key = format!("{id:032x}");
+            if !keys.contains(&local_key) {
+                keys.push(local_key);
+            }
+        }
+    }
+    for base in keys {
+        let key = if modern { format!("{base}@modern") } else { base };
+        if let Ok(raw) = conn.query_row(
+            "SELECT body FROM mcp_profiles WHERE account = ?1 AND profile_id = ?2",
+            rusqlite::params![key, profile_id],
+            |row| row.get::<_, String>(0),
+        ) {
+            return Some(raw);
+        }
+    }
+    None
+}
 #[cfg(test)]
 mod display_name_tests {
     use super::valid_display_name;

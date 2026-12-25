@@ -185,7 +185,7 @@ let acctPage = 1;
 const PAGE_SIZE = 50;
 let use24h = localStorage.getItem("retrora_clock") === "24";
 function fmtTime(unix) {
-  if (!unix || unix <= 0) return "—";
+  if (!unix || unix <= 0) return "-";
   const d = new Date(unix * 1000);
   const pad = (n) => String(n).padStart(2, "0");
   const date = d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate());

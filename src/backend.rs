@@ -54,6 +54,15 @@ struct ProblemBody {
     message: String,
 }
 
+/// Active TOTP QR enrollment data returned by `POST /api/v1/me/authenticator/begin`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AuthenticatorSetup {
+    pub epoch: u64,
+    pub secret: String,
+    pub otpauth: String,
+    pub qr_svg: String,
+}
+
 /// This account's Discord (`Backend::discord_status`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DiscordState {
@@ -312,6 +321,66 @@ impl Backend {
             .send()
             .map_err(friendly)?;
         decode(response)
+    }
+
+    /// Pushes safe offline preferences (owned equipped loadout & gameplay settings) back online
+    /// and returns the fresh authoritative account snapshot.
+    pub fn push_offline_snapshot(&self, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let token = self.access().ok_or("Sign in to sync your account online.")?;
+        let response = self
+            .client
+            .post(format!("{}/api/v1/me/offline-snapshot", self.base))
+            .bearer_auth(token)
+            .json(payload)
+            .send()
+            .map_err(friendly)?;
+        decode(response)
+    }
+
+    /// Checks whether QR authenticator (TOTP 2FA) is enabled for the signed-in account.
+    pub fn authenticator_status(&self) -> Result<bool, String> {
+        let token = self.access().ok_or("Sign in first.")?;
+        let response = self
+            .client
+            .get(format!("{}/api/v1/me/authenticator", self.base))
+            .bearer_auth(token)
+            .send()
+            .map_err(friendly)?;
+        let body: serde_json::Value = decode(response)?;
+        Ok(body["enabled"].as_bool().unwrap_or(false))
+    }
+
+    /// Starts QR authenticator enrollment and returns `(epoch, secret, otpauth, qr_svg)`.
+    pub fn authenticator_begin(&self, password: &str) -> Result<AuthenticatorSetup, String> {
+        let token = self.access().ok_or("Sign in first.")?;
+        let response = self
+            .client
+            .post(format!("{}/api/v1/me/authenticator/begin", self.base))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "password": password }))
+            .send()
+            .map_err(friendly)?;
+        let body: serde_json::Value = decode(response)?;
+        Ok(AuthenticatorSetup {
+            epoch: body["epoch"].as_u64().unwrap_or(1),
+            secret: body["secret"].as_str().unwrap_or("").to_string(),
+            otpauth: body["otpauth"].as_str().unwrap_or("").to_string(),
+            qr_svg: body["qr_svg"].as_str().unwrap_or("").to_string(),
+        })
+    }
+
+    /// Confirms the 6-digit TOTP code to finish turning on QR authenticator 2FA.
+    pub fn authenticator_confirm(&self, code: &str, epoch: u64) -> Result<(), String> {
+        let token = self.access().ok_or("Sign in first.")?;
+        let response = self
+            .client
+            .post(format!("{}/api/v1/me/authenticator/confirm", self.base))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "code": code.trim(), "epoch": epoch }))
+            .send()
+            .map_err(friendly)?;
+        let _: serde_json::Value = decode(response)?;
+        Ok(())
     }
 
     /// Returns `(base_url, bearer_token)` for polling `/api/v1/me/events` off the UI thread.

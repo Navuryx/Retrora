@@ -17901,3 +17901,22 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - Rebuilt `xinput1_3.dll` (SHA-256 `7F1108D3B4A13B79BD5709E4D89228E4854D9E63DBB542D0D26ED9403018DA2E`), installed to all 5 paths, launched `28.01` online through Retrora with `RetroraAntiCheat --console` active (`PID 5548` alive, redirects to `eu.retrora.org:8444`, purchase webview & `Insert` admin panel ready).
 - **Download pages reverted to square UI (`4ff57f33` / `57a9192e`)**:
   - Reverted all 6 download pages (`downloads`, `windows-downloads`, `xbox-downloads`, `linux-downloads`, `macos-downloads`, `server-downloads`) to `border-radius: 0` flat `#0b0d15` square UI while keeping Hybrid removed, `Back` navigation, zero `All downloads`/`Status`, and offline/local wording. Verified live (`HTTP 200 | border-radius=0 | forbidden=0`).
+
+## 2026-12-25 Dev Locker Counts, Single Sync, Native QR 2FA, Em-Dash Removal, & Offline-to-Online Accounts
+
+- **Dev locker counts fixed across all 18 categories (`src/offline_sync.rs`, `server/src/api.rs`, `src/main.rs`)**:
+  - `OfflineSnapshot::locker_counts()` scans `athena_modern` union `athena` (deduped by lowercase template ID), fixing the `0 skins · 0 gliders · 0 pickaxes · 0 emotes` bug on `HitBoyXx23` (`offline-account.json` now displays **`81,550 V-Bucks · 17,269 total items`** across `3,149 skins · 2,769 back blings · 2,431 pickaxes · 772 gliders · 2,231 emotes · 1,259 wraps · 1,177 loading screens · 1,286 sprays · 922 emoticons · 429 kicks · 281 contrails · 224 music · 103 banners · 99 companions · 49 auras · 27 buses · 24 toys · 35 pets`).
+  - Added full `counts` JSON object to `GET /api/v1/me/offline-snapshot`.
+- **Single Sync button & bidirectional offline/online sync (`src/main.rs`, `src/backend.rs`, `server/src/api.rs`, `server/src/db.rs`)**:
+  - Removed duplicate `Sync offline copy` button from the Account hero card, leaving one **`Sync now`** button in `Offline account copy`.
+  - Added `POST /api/v1/me/offline-snapshot` and `read_offline_mcp_profile_at()` to push safe offline preferences (owned equipped loadout & `PlayerSettings`, never client-forged V-Bucks/grants) UP to the server before pulling the fresh authoritative snapshot DOWN.
+  - Note: live `retrora-api.service` (`/opt/retrora-account-release-link-v1/account-service-20261220`) predates `/api/v1/me/offline-snapshot` (returns `404`, so launcher cleanly falls back to cached `offline-account.json` until `retrora-api` is rebuilt/swapped while keeping `account-link-sidecar` running).
+- **Create offline account -> Turn into online account (`src/main.rs`)**:
+  - Offline mode Account page now lets players create a local offline account and later click **`Turn into online account`** to register online, push local preferences/loadout UP, save refresh token, pull authoritative snapshot DOWN, and switch to online mode.
+- **Native QR 2FA setup (`src/backend.rs`, `src/main.rs`)**:
+  - Replaced `"Not available yet"` with full native TOTP QR setup wired to live `/api/v1/me/authenticator`, `/begin`, `/confirm`, and `/api/v1/auth/mfa/verify` (verified live returning `401` when unauth). Renders server `qr_svg` `<rect>` modules directly into an `egui::ColorImage` texture with copyable Base32 key and 6-digit confirmation.
+- **Em dashes removed across launcher & website**:
+  - Removed all `143` em dashes across `src/*.rs` and all em dashes on `downloads.html`, `windows-downloads.html`, `server-downloads/index.html`, `portal/index.html`, `admin/index.html`, and `play/index.html`. Deployed live and verified `HTTP 200 | em_dashes=0` on all 5 main site pages.
+- **Verification**:
+  - `cargo test --bin retrora offline_sync::tests`: **2/2 passed**; `cargo check --manifest-path server\Cargo.toml`: **0 errors**.
+  - Rebuilt Manual Update (`3A73A9CB...`) & Auto Updates (`52C9D019...`) and visually verified `retrora-manual-v4.png`, `retrora-auto-v4.png`, and `retrora-account-v6.png`.

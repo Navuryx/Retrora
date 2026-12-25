@@ -4,7 +4,7 @@
 //! been done by hand: the server was started from a second terminal, the runtime DLLs were
 //! copied across from another build, the hosts had been rewritten by a test, and the
 //! `Game.ini` was typed in. Every one of those is invisible from the launcher, and every one of
-//! them is required. A build that is missing any of them does not fail loudly — it opens a
+//! them is required. A build that is missing any of them does not fail loudly - it opens a
 //! window, fails to sign in, and sits there.
 //!
 //! So the launch path asks for them here, in one place, every time. Nothing is done twice and
@@ -54,7 +54,7 @@ static START_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Makes `build` ready to start, or explains what is missing.
 ///
 /// Called from [`crate::launch::launch`] rather than from the download path, on purpose. The
-/// download path has several branches and a build can arrive from any of them — a mirror, a
+/// download path has several branches and a build can arrive from any of them - a mirror, a
 /// repository, a folder the player moved by hand, a second copy on another drive. Fixing it
 /// once at install time left every one of those other routes broken, silently. Here there is
 /// one door, and everything that starts a game goes through it.
@@ -545,8 +545,8 @@ pub fn register_xaudio(_exe: &Path) -> Option<String> {
 
 /// Another installed build to take missing runtime files from.
 ///
-/// The 2017 installs do not all ship the same set of Windows runtime DLLs — `XINPUT1_3.dll`
-/// and `XAudio2_7.dll` are the two that decide whether a build starts or exits — and the
+/// The 2017 installs do not all ship the same set of Windows runtime DLLs - `XINPUT1_3.dll`
+/// and `XAudio2_7.dll` are the two that decide whether a build starts or exits - and the
 /// archives are inconsistent about including them. So a build that is missing one borrows it
 /// from a build that has it, which is only possible if another build is installed.
 ///
@@ -711,7 +711,7 @@ fn plural(n: usize, noun: &str) -> String {
 /// Starts the services and makes sure the account can actually sign in to them.
 ///
 /// The account half is not a convenience. A server with no accounts accepts *any* login, which
-/// it says on its console and nowhere else — so from the player's side a wrong password, a
+/// it says on its console and nowhere else - so from the player's side a wrong password, a
 /// typo in the name, or a different database entirely all look like the same thing: the game
 /// signs in and something is subtly wrong. Checking here turns that into a sentence.
 pub const OFFLINE_MODE_ENV: &str = "RETRORA_EMBEDDED_OFFLINE";
@@ -783,7 +783,7 @@ fn ensure_services_using(what: &str, creds: &crate::launch::Credentials, embedde
         // stopped and replaced. Anything else on the port is left alone.
         let stale = executable.as_ref().filter(|_| !embedded).map(|exe| stop_stale_servers(exe)).unwrap_or(0);
         if stale == 0 {
-            // Already up, but the account still has to exist — a server left running from an
+            // Already up, but the account still has to exist - a server left running from an
             // earlier session may be serving an empty database.
             if let Some(exe) = &executable {
                 if !embedded {
@@ -960,7 +960,7 @@ fn hide_console(_cmd: &mut Command) {}
 /// Makes a Roblox client runnable.
 ///
 /// Two things, and both were silent. The client imports five Visual C++ 2008 runtime files
-/// that no Roblox archive ships — they are Microsoft's, not Roblox's — and without them the
+/// that no Roblox archive ships - they are Microsoft's, not Roblox's - and without them the
 /// loader gives up before a window appears, so there is nothing on screen and nothing in a log
 /// to describe it. And the client takes its base URL from `AppSettings.xml` beside the
 /// executable, which is how it is pointed at Retrora without touching a binary.
@@ -1034,7 +1034,7 @@ fn prepare_roblox(build: &Build) -> Result<(), String> {
 /// And a database with no accounts makes the server accept **any** login. It prints that on
 /// its console, which a player never sees, so the symptom is a game that signs in with a
 /// password nobody chose. The account is therefore created from the credentials the launch was
-/// given — the same ones about to be passed to the game — so they cannot disagree.
+/// given - the same ones about to be passed to the game - so they cannot disagree.
 ///
 /// Taken from the caller rather than read back out of the secrets file, which is encrypted and
 /// exists for exactly the reason that reading it back would be a poor idea.
@@ -1087,7 +1087,7 @@ fn ensure_account(server: &Path, creds: &crate::launch::Credentials) {
 ///
 /// Inherited is wrong in a way that only shows up on someone else's machine: a value left over
 /// in the launcher's own environment from a debugging session silently changes what the server
-/// serves. The display name is the one genuine exception — it is the account's, and the
+/// serves. The display name is the one genuine exception - it is the account's, and the
 /// launcher knows it.
 /// The account that hosts this PC's own server: its owner there, so the host is admin of their own server (the owner,
 /// 2026-10-22: "for the local retrora server allows those people to have admin panel since they host the server themselves").
@@ -1310,7 +1310,7 @@ static RELAY: std::sync::Mutex<Option<Child>> = std::sync::Mutex::new(None);
 ///
 /// `retrora host` runs it so a friend on the same network can be given a relay address without
 /// Retrora's own service: the relay only passes frames between the two launchers and never looks
-/// inside them. A failure is a note, not an error — hosting still works without it.
+/// inside them. A failure is a note, not an error - hosting still works without it.
 pub fn ensure_relay() -> Result<u16, String> {
     let exe = server_exe().ok_or_else(|| format!("{SERVER_FILE} is not next to the launcher"))?;
     let port = relay_port();
@@ -1466,7 +1466,7 @@ pub fn server_exe() -> Option<PathBuf> {
                 // server changes it had never been given (2026-10-31).
                 dir.join("..").join(SERVER_FILE),
                 // `cargo run` puts the launcher in `target/debug`, and a workspace builds the
-                // server beside it, so this is the same directory in practice — but the parent
+                // server beside it, so this is the same directory in practice - but the parent
                 // is checked too, for a release folder holding both.
                 dir.join("../debug").join(SERVER_FILE),
                 dir.join("../release").join(SERVER_FILE),
@@ -1525,13 +1525,13 @@ pub fn port_listening(port: u16) -> bool {
 /// Writes the client's own config file, if this build does not already have it.
 ///
 /// Two separate problems are solved by this one file, and they were originally solved by two
-/// writes to the same path — where the second silently deleted the first.
+/// writes to the same path - where the second silently deleted the first.
 ///
 /// * **The in-game web views.** The client names a website that Epic has since decommissioned.
 /// It still resolves, to something that answers nothing, so every login pays a thirty second
 /// timeout for the news panel. It is a **CEF web view**, which validates certificates like a
 /// browser and so refuses a self-signed one with a blank white rectangle and nothing in the
-/// log — which is why it has to be plain HTTP and not the service's own TLS.
+/// log - which is why it has to be plain HTTP and not the service's own TLS.
 ///
 /// * **Chat and notifications.** Off by default in these builds, which is the reason the lobby
 /// says it is not connected before it ever opens a socket. They are read from this file, so
@@ -1637,7 +1637,7 @@ fn native_web_configuration(current: &str, content: &str) -> String {
 /// The config file's contents.
 ///
 /// One string, built once, so the two copies above cannot disagree about what the client is
-/// being told — which is the bug that put this file in the state it was in.
+/// being told - which is the bug that put this file in the state it was in.
 fn game_ini_body() -> String {
     game_ini_body_for(&content_base(&crate::host_patch::Endpoint::from_env()))
 }
@@ -1885,7 +1885,7 @@ mod tests {
     /// The launcher can bring the services up by itself.
     ///
     /// Ignored by default because it starts a real server process and needs the one currently
-    /// running to be stopped first — which is the state that has to be tested, since the
+    /// running to be stopped first - which is the state that has to be tested, since the
     /// complaint it answers is that pressing Play does nothing while nothing is listening.
     /// Run it with `cargo test bring_the_services_up -- --ignored`, after stopping any
     /// `retrora-server` already running.

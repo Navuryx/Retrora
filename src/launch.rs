@@ -48,9 +48,9 @@ pub fn launch_with(build: &Build, creds: &Credentials, options: &LaunchOptions) 
     // Everything the build needs in order to start, done here rather than at install time.
     //
     // This is the single point every launch goes through, which is the only reason it is a
-    // reliable place for it. Each of these had been done by hand during development — the
+    // reliable place for it. Each of these had been done by hand during development - the
     // server started from a second terminal, the runtime DLLs copied across from another
-    // build, the config typed in — and none of it is visible from the launcher. A build
+    // build, the config typed in - and none of it is visible from the launcher. A build
     // missing any of them does not fail: it opens a window, never signs in, and sits there.
     //
     // Called after the checks above, so a wrong setting is still reported ahead of a missing
@@ -197,11 +197,11 @@ pub fn launch_with(build: &Build, creds: &Credentials, options: &LaunchOptions) 
     // A 1.7.2 build puts up an EULA panel that it waits on before showing the frontend.
     // Clear it, so pressing Play gets to a playable state rather than a dialog.
     //
-    // Only for that build, and the restriction is not caution — it is the difference between
+    // Only for that build, and the restriction is not caution - it is the difference between
     // a build that logs in and one that does not. 1.8.1 answers the EULA over the service
     // like every other request, so no panel ever appears, and the keystrokes intended for the
     // panel were landing in the login flow instead. Every 1.8.1 launch stopped at
-    // `Login Failed — Rejoin check failed`, while an identical launch without them completed
+    // `Login Failed - Rejoin check failed`, while an identical launch without them completed
     // sign-in. A launcher that presses a key into a game that is already busy is worse than
     // one that does nothing.
     if build.game == Game::Fortnite && needs_eula_dismissal(build) {
@@ -442,8 +442,8 @@ fn note_active_build(build: &Build) {
 
 /// Points a child process's output at a log file, and returns where it went.
 ///
-/// The games write their diagnostics to stdout and stderr rather than to a file — 1.8.1 has no
-/// `Saved\Logs` folder at all after a full login — so a launcher that does not capture them
+/// The games write their diagnostics to stdout and stderr rather than to a file - 1.8.1 has no
+/// `Saved\Logs` folder at all after a full login - so a launcher that does not capture them
 /// has nothing to show when something goes wrong. That was the state of this: every failure
 /// had to be reproduced by hand with a shell redirect before it could be read at all.
 ///
@@ -553,18 +553,18 @@ pub fn fortnite_install_root(exe: &Path) -> Option<PathBuf> {
 
 /// The version a build is, as a number, from wherever it can be recovered.
 ///
-/// The executable of a 2017 client does not contain the marketing version at all — it reports
-/// only `3700114.0 - CL-3700114` — so the string the library holds is a bare `CL-` number and
+/// The executable of a 2017 client does not contain the marketing version at all - it reports
+/// only `3700114.0 - CL-3700114` - so the string the library holds is a bare `CL-` number and
 /// carries no season. That is not a detail: the arguments below used to be chosen by testing
 /// that string for `1.7` and `1.8`, which is **never** true for a build found on disk. So a
 /// real install was launched without the content store it needs and the game stopped at
-/// `Login Failed — Rejoin check failed`, while the tests passed, because they built their
+/// `Login Failed - Rejoin check failed`, while the tests passed, because they built their
 /// fixture with the version spelled out.
 ///
 /// The version is therefore recovered from every place it can be, in order of how much it can
 /// be trusted: the parsed build string, the install folder's name, then the label. A folder
-/// called `Build 1.8.1` is reliable — the archives and this launcher both name folders after the
-/// version they came from — and it is the only place a discovered build carries a season.
+/// called `Build 1.8.1` is reliable - the archives and this launcher both name folders after the
+/// version they came from - and it is the only place a discovered build carries a season.
 pub fn marketing_version(build: &Build) -> Option<crate::catalog::BuildVersion> {
     use crate::catalog::BuildVersion;
 
@@ -576,15 +576,15 @@ pub fn marketing_version(build: &Build) -> Option<crate::catalog::BuildVersion> 
         }
     }
     // The folder name, which is the only season a discovered build records. And the label, for
-    // a build whose folder is not named after its version — `build_root_for` returns the folder
+    // a build whose folder is not named after its version - `build_root_for` returns the folder
     // *above* `FortniteGame`, which for a 1.8.1 install is called `Fortnite` and carries no
     // version at all, so the label is often the only place left.
     //
     // Both are read with [`dotted_version`], which insists on a dot. A bare number is a build
     // number, not a version, and accepting one is how `installed CL-3729133` became "season
-    // 3729133" — which then failed every check that compares against 1.x, so the build was
+    // 3729133" - which then failed every check that compares against 1.x, so the build was
     // launched without the content store it needs and stopped at
-    // `Login Failed — Rejoin check failed`.
+    // `Login Failed - Rejoin check failed`.
     for text in [
         build.folder.file_name().and_then(|n| n.to_str()),
         Some(build.label.as_str()),
@@ -602,7 +602,7 @@ pub fn marketing_version(build: &Build) -> Option<crate::catalog::BuildVersion> 
 /// The first `1.2`-shaped number in a piece of text, and nothing else.
 ///
 /// A dot is required, and the number has to start one. `Build 1.8.1` gives 1.8.1,
-/// `Build 1.8.1 (CL-3729133)` gives 1.8.1, and `installed CL-3729133` gives nothing — which is
+/// `Build 1.8.1 (CL-3729133)` gives 1.8.1, and `installed CL-3729133` gives nothing - which is
 /// the point. A build number is not a version, and reading one as a version produces an answer
 /// that is confidently wrong.
 fn dotted_version(text: &str) -> Option<crate::catalog::BuildVersion> {
@@ -890,7 +890,7 @@ pub fn fortnite_args(build: &Build, creds: &Credentials) -> Vec<String> {
         args.push(format!("-AUTH_PASSWORD={}", creds.epic_password));
     }
     // Creations-era builds want the original content store, decided from the recovered version
-    // rather than from the build string — see [`marketing_version`] for why the string cannot
+    // rather than from the build string - see [`marketing_version`] for why the string cannot
     // be used here.
     if needs_original_store(build) {
         args.push("-CustomStore=/Game/GameItems/GameItems".to_string());
@@ -907,7 +907,7 @@ fn is_domain_pinned(exe: &Path) -> bool {
 ///
 /// `UNetworkSettings` stores a bitfield `bVerifyPeer` with `meta=(ConsoleVariable="n.VerifyPeer")`.
 /// Writing `n.VerifyPeer=0` or `VerifyPeer=0` under `[/Script/Engine.NetworkSettings]` does not bind
-/// that bitfield, so the CDO default (1) is what gets pushed to the CVar — the log shows
+/// that bitfield, so the CDO default (1) is what gets pushed to the CVar - the log shows
 /// `Setting CVar [[n.VerifyPeer:1]]` while the file said `0`. The property key is `bVerifyPeer=False`.
 /// 12.41 also applies `[ConsoleVariables]` (not `[SystemSettings]`) for raw CVar names, so
 /// `n.VerifyPeer=0` goes there too. `[HTTP]` / `[HTTP.Curl] bVerifyPeer=False` cover FCurlHttpManager.
@@ -1115,7 +1115,7 @@ pub fn roblox_args(build: &Build, _creds: &Credentials) -> Vec<String> {
 /// Whether a build puts up an EULA panel that has to be dismissed with a keystroke.
 ///
 /// Only the 1.7.x clients. They render the panel from a web view whose runtime is not in the
-/// archive, so it cannot be answered by serving the page a different way — the panel waits on
+/// archive, so it cannot be answered by serving the page a different way - the panel waits on
 /// a keypress and nothing else. The 1.8 clients ask the service instead and never show one.
 ///
 /// Decided from the recovered version rather than the build string, for the reason given on
@@ -1133,8 +1133,8 @@ pub fn needs_eula_dismissal(build: &Build) -> bool {
 /// Sends Enter to the game window once it has one, to clear the EULA panel.
 ///
 /// Why this is needed: the panel is a browser widget, and the 2017 installs ship without the
-/// browser runtime. Every CEF file it needs to render is absent — no `libcef.dll`, no
-/// `icudtl.dat`, no V8 snapshots — while the resource paks are all present. A widget with no
+/// browser runtime. Every CEF file it needs to render is absent - no `libcef.dll`, no
+/// `icudtl.dat`, no V8 snapshots - while the resource paks are all present. A widget with no
 /// renderer draws its background for any URL, so the panel is a blank white rectangle with a
 /// `Confirm` button no matter what the server sends it. Four different response shapes were
 /// tried, including a `data:` URL carrying the text as HTML, and all four produced the
@@ -1142,7 +1142,7 @@ pub fn needs_eula_dismissal(build: &Build) -> bool {
 ///
 /// Enter is what clears it, because the button is the focused control and the widget handles
 /// the default key. A keypress rather than a click on a coordinate, so it does not depend on
-/// the window size or the display's scale factor — both of which move the button.
+/// the window size or the display's scale factor - both of which move the button.
 ///
 /// The thread gives up if the build exits, and stops after one attempt, because there is only
 /// ever one panel and a second keypress at the frontend would be an input the player did not
@@ -2025,11 +2025,11 @@ mod tests {
     /// The same requirement, for a build the way it really arrives.
     ///
     /// This is the case that was broken and it is worth being exact about why. A 2017 client
-    /// does not carry its marketing version in the executable — it reports only
-    /// `3729133.0 - CL-3729133` — so a build discovered on disk has `version` set to a bare
+    /// does not carry its marketing version in the executable - it reports only
+    /// `3729133.0 - CL-3729133` - so a build discovered on disk has `version` set to a bare
     /// `CL-` number. The flag was decided by `version.starts_with("1.8")`, which is never true
     /// of that string, so every real install was launched without the content store it needs
-    /// and stopped at `Login Failed — Rejoin check failed`. The test above passed the whole
+    /// and stopped at `Login Failed - Rejoin check failed`. The test above passed the whole
     /// time, because it spelled the version out in its fixture.
     #[test]
     fn a_discovered_build_is_still_given_the_original_content_store() {
@@ -2133,7 +2133,7 @@ mod tests {
     ///
     /// This is the bug that made every 1.8.1 launch fail. The press was unconditional, because
     /// it was written for a 1.7.2 panel; 1.8.1 has no panel, so the keypresses landed in the
-    /// login and the game stopped at `Login Failed — Rejoin check failed`. An identical launch
+    /// login and the game stopped at `Login Failed - Rejoin check failed`. An identical launch
     /// without them completed sign-in, so the press was the whole of the difference.
     #[test]
     fn only_the_builds_with_a_panel_are_sent_a_keystroke() {
@@ -2185,8 +2185,8 @@ mod tests {
         }
     }
 
-    /// A build whose folder is named `Fortnite` — which is what a 1.8.1 install's is, because
-    /// it is the folder above `FortniteGame` — and whose label carries only a build number.
+    /// A build whose folder is named `Fortnite` - which is what a 1.8.1 install's is, because
+    /// it is the folder above `FortniteGame` - and whose label carries only a build number.
     /// This is the shape that actually reaches the launcher, and it is why the label matters.
     #[test]
     fn a_build_with_no_version_anywhere_is_reported_as_unknown() {
@@ -2272,7 +2272,7 @@ mod tests {
     /// A Roblox client installed, preferring one that can actually start.
     ///
     /// Newest first, but a client that is missing its Visual C++ runtime is skipped in favour
-    /// of one that has it. Both shapes are installed on a normal machine — the archives ship
+    /// of one that has it. Both shapes are installed on a normal machine - the archives ship
     /// clients with `Microsoft.VC90.MFC/` beside the executable, and a couple of repositories
     /// ship the same era's client with five loose DLLs and no assembly folders, which dies with
     /// error 14001 on anything but a machine that has the runtime installed system-wide.
@@ -2379,7 +2379,7 @@ mod tests {
         // Services must come up first. Do not treat that as sign-in: the account port answers as
         // soon as `ensure_server` starts, long before the client has written Completing Sign-in
         // (the 2026-11-20 E2E failure: break on services_reachable, then assert login ~5s later
-        // against an almost-empty stdout capture — "(no login steps logged)").
+        // against an almost-empty stdout capture - "(no login steps logged)").
         let services_deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             std::thread::sleep(std::time::Duration::from_secs(2));
@@ -2396,7 +2396,7 @@ mod tests {
 
         // Wait the same watch window as `launch_and_report_the_login` for Completing Sign-in.
         // 1.8.1 writes it to the launcher stdout capture; Chapter 2 / some UE5 builds only put it
-        // in FortniteGame.log — check both, same as the login gate.
+        // in FortniteGame.log - check both, same as the login gate.
         let signin_deadline =
             std::time::Instant::now() + std::time::Duration::from_secs(watch);
         let mut said = String::new();
@@ -2473,7 +2473,7 @@ mod tests {
     /// What the client said on its last launch, from the log the launcher kept.
     ///
     /// A launcher that discarded this has nothing to show when a launch goes wrong, and these
-    /// clients write no log file of their own — stdout is the only record there is. The most
+    /// clients write no log file of their own - stdout is the only record there is. The most
     /// recent file for the build is the last launch, which is the one being judged.
     fn read_launch_log(label: &str) -> String {
         let dir = crate::auth::data_dir().join("logs");
@@ -2560,8 +2560,8 @@ mod tests {
         folders.sort();
         folders.reverse();
         // The game is filtered *before* one is chosen. Choosing first and filtering after throws
-        // away the answer rather than looking further, so a machine with a Roblox build in it —
-        // which is the normal case — finds the Roblox build, discards it for being the wrong
+        // away the answer rather than looking further, so a machine with a Roblox build in it -
+        // which is the normal case - finds the Roblox build, discards it for being the wrong
         // game, and reports that no Fortnite build is installed.
         let discovered: Vec<Build> = folders
             .iter()
@@ -2573,7 +2573,7 @@ mod tests {
                         // The folder the build was found in, which is what the library stores
                         // and the only place a discovered build records its season. Deriving it
                         // from the executable instead gives the folder *above* `FortniteGame`,
-                        // which is called `Fortnite` and says nothing — and a test built that
+                        // which is called `Fortnite` and says nothing - and a test built that
                         // way hides the version being unavailable.
                         folder: folder.clone(),
                         exe: found.exe,

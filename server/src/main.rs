@@ -64,7 +64,7 @@ mod custom_season;
 mod account_only_catalog;
 mod cosmetics;
 mod db;
-pub use db::seed_offline_mcp_profile_at;
+pub use db::{read_offline_mcp_profile_at, seed_offline_mcp_profile_at};
 mod gameplay;
 mod gameserver;
 mod match_family;

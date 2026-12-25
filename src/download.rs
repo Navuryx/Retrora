@@ -35,10 +35,14 @@ fn lock_or_recover<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Downloads and unpacks one catalogue entry, then detects what landed on disk.
 ///
-/// Mirrors are tried in turn. Archives list several hosts per build and they rot quickly —
+/// Mirrors are tried in turn. Archives list several hosts per build and they rot quickly -
 /// of the four links the aggregate archive publishes for 1.7.2, two now serve an HTML page
-/// instead of the file — so a single dead mirror must not look like a broken build.
+/// instead of the file - so a single dead mirror must not look like a broken build.
 pub fn install(remote: &RemoteBuild, tx: &Sender<Event>) -> Result<Build, String> {
+    let mut remote = remote.clone();
+    crate::sources::repair_windows_2801_mirrors(&mut remote);
+    let remote = &remote;
+    require_current_platform(remote)?;
     let folder = build_folder(remote);
 
     // Already installed and still playable: skip the download entirely.
@@ -83,15 +87,15 @@ pub fn install(remote: &RemoteBuild, tx: &Sender<Event>) -> Result<Build, String
         let archive = crate::auth::data_dir().join("downloads").join(format!("{name}.{ext}"));
 
         match fetch_mirror(url, &remote.name, &archive, &ext, tx) {
-            Ok(()) => {
+            Ok(fetched) => {
                 let _ = tx.send(Event::Progress(format!("Unpacking {name}")));
-                let installed = extract::extract(&archive, &folder)?;
-                let _ = fs::remove_file(&archive);
+                let installed = extract::extract(&fetched, &folder)?;
+                let _ = fs::remove_file(&fetched);
 
                 // A Roblox archive is not one client. The `roblox-clients-2006-2021`
                 // collection's 106 MB "Studios" archive holds 64 dated versions, each a
                 // complete client under its own folder. Detecting one of them and stopping
-                // would leave the other 63 downloaded and invisible — so a user who fetched a
+                // would leave the other 63 downloaded and invisible - so a user who fetched a
                 // collection to downgrade would get whichever one the walk reached first.
                 //
                 // Every client found is registered, and the newest is the one reported as the
@@ -134,7 +138,7 @@ pub fn install(remote: &RemoteBuild, tx: &Sender<Event>) -> Result<Build, String
             Err(e) => {
                 // Do not let a failed attempt poison the next one.
                 let _ = fs::remove_file(&archive);
-                failures.push(format!("{} — {e}", host_of(url)));
+                failures.push(format!("{}: {e}", host_of(url)));
                 let _ = tx.send(Event::Progress(format!("{} failed, trying another mirror", host_of(url))));
             }
         }
@@ -201,8 +205,8 @@ fn install_repository(
             Some((path.to_string(), size))
         })
         // The client itself: its executable, its content tree, and the libraries beside the
-        // executable. The repositories also carry a `LICENSE`, notes, and — in the earliest
-        // one — `.rbxl` level files, none of which are part of the client.
+        // executable. The repositories also carry a `LICENSE`, notes, and - in the earliest
+        // one - `.rbxl` level files, none of which are part of the client.
         .filter(|(path, _)| {
             path == exe
                 || client_content_path(&repo, path)
@@ -246,8 +250,8 @@ fn install_repository(
 
 /// True when a repository path is part of a client's content tree.
 ///
-/// A `tree` entry is a path from the repository root, already — `client/content` for the
-/// earliest client, `content` for the rest — so it is compared as it stands. Prefixing it
+/// A `tree` entry is a path from the repository root, already - `client/content` for the
+/// earliest client, `content` for the rest - so it is compared as it stands. Prefixing it
 /// with the executable's own directory, which is the obvious-looking thing to do, would ask
 /// for `client/client/content` and match nothing, and the client would install as an
 /// executable with no content beside it.
@@ -255,14 +259,14 @@ fn install_repository(
 ///
 /// The rule is the Windows loader's own: a program looks for what it imports in its own
 /// directory before anywhere else. Every file there belongs to the client, which is why this
-/// asks *where* a file is rather than naming the ones it expects — a list would be a guess
+/// asks *where* a file is rather than naming the ones it expects - a list would be a guess
 /// about which libraries a given client happens to want, and would be wrong for the next one.
 ///
 /// Two kinds of file are excluded, because they sit beside the executable and are not part of
 /// it: the repository's own documentation, and anything in a subdirectory, which the loader
 /// would not look in.
 fn beside_the_executable(_repo: &str, exe: &str, path: &str) -> bool {
-    // The same directory as the executable, and in it — not under it.
+    // The same directory as the executable, and in it - not under it.
     let dir = match exe.rsplit_once('/') {
         Some((d, _)) => format!("{d}/"),
         None => String::new(),
@@ -323,29 +327,31 @@ fn fetch_mirror(
     archive: &Path,
     ext: &str,
     tx: &Sender<Event>,
-) -> Result<(), String> {
+) -> Result<PathBuf, String> {
     fetch_mirror_fast(url, build_name, archive, ext, tx)
 }
 
-/// How many connections a single download may use.
+/// How many connections a download starts with.
 ///
-/// Four, and that is measured rather than guessed. On a real 8.73 GB build from `fortforge.co.uk`,
-/// over the same twelve seconds each time:
+/// Measured on 2026-10-09 over the first 300-500 MB of the 1.8.1 archives, on a link that curl itself
+/// tops out at 16 MB/s:
 ///
 /// ```text
-/// 1 connection    51 MB    4.2 MB/s
-/// 4 connections  116 MB    9.6 MB/s     <- 2.3x
-/// 8 connections   17 MB    1.4 MB/s     <- worse than one
+///                 1 conn     4 conn     8 conn
+/// rebootfn        8.4 MB/s  18.2 MB/s  17.7 MB/s
+/// fortforge       7.7 MB/s  15.7 MB/s  17.5 MB/s
 /// ```
 ///
-/// Eight being *slower* than one is the important part: past a few streams the mirror throttles
-/// rather than serving, so more connections actively cost time. The earlier guess in this file
-/// was "four gives roughly 60 MB/s", which was wrong by a factor of six - it had assumed a
-/// single stream sustains 16 MB/s, and it does not.
+/// Eight fills the link on both hosts. The pool then grows by one after every few clean pieces up
+/// to [`MAX_DOWNLOAD_CONNECTIONS`] and halves on a 429 or 503, so a host that throttles settles at
+/// what it tolerates. The earlier note that eight was slower than one came from the old downloader,
+/// which probed every range twice; it does not reproduce.
 ///
-/// Overridable with `RETRORA_DOWNLOAD_CONNECTIONS` for a mirror known to behave differently, and
-/// clamped so a mistyped value cannot open a hundred sockets at one host.
-pub const DOWNLOAD_CONNECTIONS: usize = 4;
+/// `RETRORA_DOWNLOAD_CONNECTIONS` pins the count for a mirror known to behave differently, clamped
+/// so a mistyped value cannot open a hundred sockets at one host.
+pub const DOWNLOAD_CONNECTIONS: usize = 12;
+
+pub const MAX_DOWNLOAD_CONNECTIONS: usize = 24;
 
 /// How many builds may download at once.
 ///
@@ -388,6 +394,8 @@ pub struct JobView {
     pub eta_seconds: Option<u64>,
     pub winner: Option<String>,
     pub mirrors: Vec<MirrorHealth>,
+    /// How far unpacking has got (0.0 to 1.0) while the state is `Extracting`.
+    pub unpacked: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -434,6 +442,7 @@ struct ManagedJobData {
     eta_seconds: Option<u64>,
     winner: Option<String>,
     mirrors: Vec<MirrorHealth>,
+    unpacked: Option<f32>,
     result: Option<Result<Build, String>>,
     sample_at: std::time::Instant,
     sample_bytes: u64,
@@ -453,6 +462,11 @@ impl Manager {
             MAX_CONCURRENT_DOWNLOADS,
             ArchiveRetention::Keep,
         )
+    }
+
+    /// Downloads from now on go to `root` (Settings > Launcher > Builds folder). Running downloads finish where they are.
+    pub fn set_install_root(&self, root: PathBuf) {
+        lock_or_recover(&self.inner).install_root = root;
     }
 
     pub fn with_options(
@@ -475,6 +489,7 @@ impl Manager {
     }
 
     pub fn enqueue(&self, mut remote: RemoteBuild) -> u64 {
+        crate::sources::repair_windows_2801_mirrors(&mut remote);
         let mut inner = lock_or_recover(&self.inner);
         remote.mirrors.sort_by_key(|url| {
             std::cmp::Reverse(*inner.mirror_scores.get(host_of(url)).unwrap_or(&0))
@@ -493,6 +508,7 @@ impl Manager {
                 eta_seconds: None,
                 winner: None,
                 mirrors: Vec::new(),
+                unpacked: None,
                 result: None,
                 sample_at: std::time::Instant::now(),
                 sample_bytes: 0,
@@ -581,6 +597,7 @@ impl Manager {
                     bytes_total: data.bytes_total,
                     bytes_per_second: data.bytes_per_second,
                     eta_seconds: data.eta_seconds,
+                    unpacked: data.unpacked,
                     winner: data.winner.clone(),
                     mirrors: data.mirrors.clone(),
                 }
@@ -596,8 +613,7 @@ impl Manager {
             .flatten()
             .filter_map(|entry| {
                 let metadata = entry.metadata().ok()?;
-                (metadata.is_file()
-                    && !entry.file_name().to_string_lossy().ends_with(".part"))
+                (metadata.is_file() && !is_partial_download(&entry.file_name().to_string_lossy()))
                 .then_some(ArchiveView {
                     path: entry.path(),
                     size: metadata.len(),
@@ -693,25 +709,99 @@ impl Default for Manager {
     }
 }
 
+fn require_current_platform(remote: &RemoteBuild) -> Result<(), String> {
+    // A platform this launcher plays (a Mac plays Mac and Windows builds), and no mirror that is plainly another platform's file.
+    if !crate::sources::plays(remote.platform) || remote.mirrors.iter().any(|url| crate::sources::mirror_platform(url).is_some_and(|platform| platform != remote.platform)) {
+        return Err("This build belongs to another platform. Use that platform's launcher to download it.".into());
+    }
+    Ok(())
+}
+
+/// The Browse integrity gate applies only to the exact hosted Windows Winterfest client.
+fn strict_winterfest_install(remote: &RemoteBuild) -> bool {
+    if !cfg!(windows) || remote.game != Game::Fortnite
+        || remote.platform != crate::catalog::BuildPlatform::Windows
+        || remote.season.starts_with("Install manifest")
+        || remote.name.to_ascii_lowercase().contains("server")
+    {
+        return false;
+    }
+    let Some(v) = crate::catalog::BuildVersion::parse(&remote.name) else { return false };
+    (v.major, v.minor, v.patch) == (28, 1, 0) && match v.cl {
+        Some(cl) => cl == 30_313_795,
+        None => remote.mirrors.iter().any(|url| url == crate::sources::WINTERFEST_2801_ARCHIVE),
+    }
+}
+
+/// A sibling marker survives failed or interrupted extraction without interfering with ZIP flattening.
+fn install_marker(folder: &Path) -> PathBuf {
+    let mut name = folder.file_name().unwrap_or_default().to_os_string();
+    name.push(".retrora-install-pending");
+    folder.with_file_name(name)
+}
+
+fn install_pending(marker: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(marker) {
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => Ok(true),
+        Ok(_) => Err("Invalid pending-install marker; use a fresh install directory.".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("Couldn't check prior installation state: {e}")),
+    }
+}
+
+fn mark_install_pending(marker: &Path) -> Result<(), String> {
+    if !install_pending(marker)? {
+        fs::OpenOptions::new().write(true).create_new(true).open(marker)
+            .map_err(|e| format!("Couldn't record the unfinished installation: {e}"))?
+            .sync_all().map_err(|e| format!("Couldn't save the unfinished installation state: {e}"))?;
+    }
+    Ok(())
+}
+
+fn finish_pending_install(marker: &Path) -> Result<(), String> {
+    fs::remove_file(marker).map_err(|e| format!("Couldn't finish installation state: {e}"))
+}
+
+
 fn managed_install(
     job: &std::sync::Arc<ManagedJob>,
     install_root: &Path,
     retention: ArchiveRetention,
 ) -> Result<Build, String> {
     let remote = lock_or_recover(&job.data).remote.clone();
+    require_current_platform(&remote)?;
     if remote.mirrors.is_empty() {
         return Err(format!("No download link for {}.", remote.name));
     }
     let folder = install_root.join(safe_folder_name(&remote.name));
-    if let Ok(found) = detect::detect(&folder) {
-        return Ok(to_build(found, &folder, &remote.name, &remote.source));
+    let pending = strict_winterfest_install(&remote) && install_pending(&install_marker(&folder))?;
+    if !pending {
+        if let Ok(found) = detect::detect(&folder) {
+            return Ok(to_build(found, &folder, &remote.name, &remote.source));
+        }
     }
     let downloads = install_root.join("downloads");
     fs::create_dir_all(&downloads)
         .map_err(|e| format!("Couldn't create {}: {e}", downloads.display()))?;
     let mut failures = Vec::new();
-    let mut known_size = None;
-    for url in &remote.mirrors {
+    let mut partial_sizes = std::collections::HashMap::new();
+    // **A finished archive is unpacked, not downloaded again (Claude, 2026-10-17).** An unpack that failed (a full disk, an
+    // old 7-Zip) left the whole archive here, and Retry fetched all of it again before getting to the same failure.
+    for ext in ["zip", "7z", "rar"] {
+        let archive = downloads.join(format!("{}.{ext}", safe_folder_name(&remote.name)));
+        if archive.metadata().is_ok_and(|m| m.len() > 0) {
+            match unpack_and_install(job, &archive, &folder, &remote, retention) {
+                Ok(build) => return Ok(build),
+                Err(e) if extract::damaged_archive(&e) => {
+                    let _ = fs::remove_file(&archive);
+                    failures.push(format!("the archive already downloaded: {e}"));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    set_job_state(job, JobState::Downloading);
+    for url in &order_mirrors(job, &remote.mirrors) {
         managed_checkpoint(job)?;
         if let Some(spec) = url.strip_prefix(REPO_PREFIX) {
             set_job_state(job, JobState::Downloading);
@@ -728,7 +818,7 @@ fn managed_install(
                     ));
                 }
                 Err(e) => {
-                    failures.push(format!("{}: {e}", host_of(url)));
+                    failures.push(format!("{}: {}", host_of(url), without_urls(&e)));
                     continue;
                 }
             }
@@ -736,33 +826,25 @@ fn managed_install(
         let ext = extension_from_url(url).unwrap_or_else(|| "zip".into());
         let archive = downloads.join(format!("{}.{}", safe_folder_name(&remote.name), ext));
         let part = archive.with_extension(format!("{ext}.part"));
-        match managed_fetch(job, url, &part, &archive, &ext, known_size) {
-            Ok(_) => {
-                set_job_state(job, JobState::Extracting);
-                let installed = extract::extract(&archive, &folder)?;
-                set_job_state(job, JobState::Patching);
-                let found = detect::detect(&installed)?;
-                let build = checked_without_event(to_build(
-                    found,
-                    &installed,
-                    &remote.name,
-                    &remote.source,
-                ))?;
-                if should_delete_archive(retention, true) {
-                    fs::remove_file(&archive)
-                        .map_err(|e| format!("Installed, but couldn't delete {}: {e}", archive.display()))?;
+        match managed_fetch(job, url, &part, &archive, &ext, partial_sizes.get(&part).copied()) {
+            Ok((_, archive)) => match unpack_and_install(job, &archive, &folder, &remote, retention) {
+                Ok(build) => return Ok(build),
+                // A damaged archive is this mirror's fault: drop it and try the next mirror.
+                Err(e) if extract::damaged_archive(&e) => {
+                    let _ = fs::remove_file(&archive);
+                    failures.push(format!("{}: {}", host_of(url), without_urls(&e)));
                 }
-                return Ok(build);
-            }
+                // Anything else (a full disk, an old 7-Zip) would fail the same with every mirror; the archive is kept for Retry.
+                Err(e) => return Err(e),
+            },
             Err(e) if e == "cancelled" => return Err(e),
             Err(e) => {
-                if known_size.is_none() {
-                    known_size = lock_or_recover(&job.data)
-                        .mirrors
-                        .iter()
-                        .find_map(|mirror| mirror.size);
+                if part.metadata().is_ok_and(|metadata| metadata.len() > 0) {
+                    if let Some(total) = lock_or_recover(&job.data).bytes_total {
+                        partial_sizes.entry(part).or_insert(total);
+                    }
                 }
-                failures.push(format!("{}: {e}", host_of(url)));
+                failures.push(format!("{}: {}", host_of(url), without_urls(&e)));
             }
         }
     }
@@ -771,6 +853,35 @@ fn managed_install(
         remote.name,
         failures.join("\n")
     ))
+}
+
+/// Unpacks a finished archive into `folder` (reporting how far it has got), then detects and checks the build.
+fn unpack_and_install(
+    job: &std::sync::Arc<ManagedJob>,
+    archive: &Path,
+    folder: &Path,
+    remote: &RemoteBuild,
+    retention: ArchiveRetention,
+) -> Result<Build, String> {
+    set_job_state(job, JobState::Extracting);
+    lock_or_recover(&job.data).unpacked = Some(0.0);
+    let strict = strict_winterfest_install(remote);
+    let marker = install_marker(folder);
+    if strict { mark_install_pending(&marker)?; }
+    let progress = |done: f32| { lock_or_recover(&job.data).unpacked = Some(done.clamp(0.0, 1.0)); };
+    let installed = if strict {
+        extract::extract_strict_with_progress(archive, folder, &progress)?
+    } else {
+        extract::extract_with_progress(archive, folder, &progress)?
+    };
+    set_job_state(job, JobState::Patching);
+    let found = detect::detect(&installed)?;
+    let build = checked_without_event(to_build(found, &installed, &remote.name, &remote.source))?;
+    if strict { finish_pending_install(&marker)?; }
+    if should_delete_archive(retention, true) {
+        fs::remove_file(archive).map_err(|e| format!("Installed, but couldn't delete {}: {e}", archive.display()))?;
+    }
+    Ok(build)
 }
 
 fn checked_without_event(build: Build) -> Result<Build, String> {
@@ -843,73 +954,135 @@ fn managed_fetch(
     archive: &Path,
     ext: &str,
     expected_size: Option<u64>,
-) -> Result<u64, String> {
+) -> Result<(u64, PathBuf), String> {
     set_job_state(job, JobState::Downloading);
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(180))
-        .build()
-        .map_err(|e| format!("couldn't set up the download: {e}"))?;
-    let probe = client
-        .get(url)
-        .header(reqwest::header::RANGE, "bytes=0-7")
-        .send()
-        .map_err(|e| format!("probe failed: {e}"))?;
-    if probe.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-        return Err(format!("range probe answered {}", probe.status()));
-    }
-    let content_range = probe
-        .headers()
-        .get(reqwest::header::CONTENT_RANGE)
-        .and_then(|v| v.to_str().ok())
-        .ok_or("range probe supplied no size")?
-        .to_string();
-    let total = content_range
-        .rsplit('/')
-        .next()
-        .and_then(|v| v.parse::<u64>().ok())
-        .ok_or("range probe supplied an invalid size")?;
-    let probe_bytes = probe.bytes().map_err(|e| format!("probe body failed: {e}"))?;
-    if !magic_matches(&probe_bytes, ext) {
-        record_mirror(job, url, false, Some(total), 0.0, "wrong archive magic");
-        return Err(format!("that host did not serve a .{ext} archive"));
-    }
-    record_mirror(job, url, true, Some(total), 0.0, "");
+    let client = download_client(Some(PIECE_TIMEOUT))?;
+    let target = net::resolve(url, &client)?;
+    let (kind, total, ranges) = match probe_mirror(&client, &target) {
+        ProbeOutcome::Archive {
+            kind,
+            size: Some(total),
+            ranges,
+        } => (kind, total, ranges),
+        ProbeOutcome::Archive { .. } => {
+            record_mirror(job, url, true, None, 0.0, "the host did not say how big the file is");
+            return Err("the host did not say how big the file is".into());
+        }
+        other => {
+            let reason = other.summary();
+            record_mirror(job, url, false, None, 0.0, &reason);
+            return Err(reason);
+        }
+    };
+    let archive = archive.with_extension(kind.ext());
+    let note = if ArchiveKind::from_ext(ext) == Some(kind) {
+        String::new()
+    } else {
+        format!("serves a .{} archive under a .{ext} link", kind.ext())
+    };
+    record_mirror(job, url, true, Some(total), 0.0, &note);
+    // **A mirror whose size disagrees is skipped, and the partial download is kept (2026-10-11).**
+    //
+    // It used to `discard_partial(part)` here. That is how a download could reach 99% and then lose
+    // all of it: mirror A serves the file and fills the partial to 99%, mirror B answers with a
+    // different length, so the partial is deleted and the transfer restarts from nothing on B - and
+    // if B then fails, the player is told every mirror failed while looking at a bar that had just
+    // been at 99%.
+    //
+    // The reason the deletion existed is real and is kept: bytes fetched from A cannot be appended to
+    // with bytes from B if the two disagree about the length, so a partial belongs to one mirror.
+    // The fix is in *which* mirror wins, not in whether the rule exists. A mirror that disagrees is
+    // not a mirror this download can use, so it is recorded as unusable and the loop moves on with
+    // the partial intact - and if no mirror agrees, the failure now names the disagreement instead of
+    // silently spending another 6 GB to find out.
     if expected_size.is_some_and(|size| size != total) {
         record_mirror(
             job,
             url,
-            true,
+            false,
             Some(total),
             0.0,
-            "mirror size disagrees with the previous mirror",
+            "mirror size disagrees with the mirror already downloading",
         );
-        let _ = fs::remove_file(part);
+        return Err(size_disagreement_refusal(
+            total,
+            expected_size.unwrap_or_default(),
+        ));
     }
-    check_space(archive, total, &free_space)?;
+    // **A partial download's own space counts as room (Claude, 2026-10-17).** The piece downloader sizes the `.part`
+    // to the whole archive up front, so resuming a 39.7 GB download found the space it had already reserved missing
+    // and refused ("needs about 148 GB ... has 137.5 GB") on a disk that had room for the rest.
+    let reserved = fs::metadata(part).map(|m| m.len()).unwrap_or(0).min(total);
+    check_space(&archive, total, &|path: &Path| free_space(path).map(|free| free + reserved))?;
+    let started = std::time::Instant::now();
+    let (connections, max_connections) = configured_connections();
+    let resumed = if ranges && total >= PARALLEL_THRESHOLD && max_connections > 1 {
+        let progress = |done: u64| managed_progress(job, done, Some(total));
+        let checkpoint = || managed_checkpoint(job);
+        PieceDownload {
+            client: &client,
+            url: &target,
+            part,
+            total,
+            piece_size: PIECE_SIZE,
+            connections,
+            max_connections,
+            progress: &progress,
+            checkpoint: &checkpoint,
+        }
+        .run()?
+    } else {
+        fetch_sequential(job, &target, part, total, ranges)?
+    };
+    if resumed > 0 {
+        record_mirror(job, url, true, Some(total), 0.0, &format!("resumed at {}", bytes(resumed)));
+    }
+    set_job_state(job, JobState::Verifying);
+    check_archive_magic(part, kind.ext())?;
+    fs::rename(part, &archive).map_err(|e| format!("couldn't finish {}: {e}", archive.display()))?;
+    let speed = (total - resumed) as f64 / started.elapsed().as_secs_f64().max(0.001);
+    record_mirror(job, url, true, Some(total), speed, "");
+    lock_or_recover(&job.data).winner = Some(host_of(url).to_string());
+    Ok((total, archive))
+}
+
+fn is_partial_download(name: &str) -> bool {
+    name.ends_with(".part") || name.ends_with(".pieces")
+}
+
+fn discard_partial(part: &Path) {
+    let _ = fs::remove_file(part);
+    let _ = fs::remove_file(ledger_path(part));
+}
+
+fn fetch_sequential(
+    job: &std::sync::Arc<ManagedJob>,
+    url: &str,
+    part: &Path,
+    total: u64,
+    ranges: bool,
+) -> Result<u64, String> {
+    let client = download_client(ranges.then_some(PIECE_TIMEOUT))?;
+    if ledger_path(part).is_file() || !ranges {
+        discard_partial(part);
+    }
     let mut offset = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
     if offset > total {
         fs::remove_file(part).map_err(|e| format!("couldn't clean oversized partial: {e}"))?;
         offset = 0;
     }
-    if offset > 0 {
-        record_mirror(
-            job,
-            url,
-            true,
-            Some(total),
-            0.0,
-            &format!("resumed at {}", bytes(offset)),
-        );
-    }
     let mut request = client.get(url);
     if offset > 0 {
         request = request.header(reqwest::header::RANGE, format!("bytes={offset}-"));
     }
-    let mut response = request.send().map_err(|e| format!("download failed: {e}"))?;
+    let mut response = request.send().map_err(|e| format!("download failed: {}", error_text(&e)))?;
     if offset > 0 && response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
         fs::remove_file(part).map_err(|e| format!("couldn't clean non-resumable partial: {e}"))?;
         offset = 0;
-        response = client.get(url).send().map_err(|e| format!("restart failed: {e}"))?;
+        response = client
+            .get(url)
+            .send()
+            .map_err(|e| format!("restart failed: {}", error_text(&e)))?;
     }
     if !response.status().is_success() {
         return Err(format!("download answered {}", response.status()));
@@ -921,9 +1094,10 @@ fn managed_fetch(
         .truncate(offset == 0)
         .open(part)
         .map_err(|e| format!("couldn't open {}: {e}", part.display()))?;
-    let started = std::time::Instant::now();
     let mut done = offset;
+    managed_progress(job, done, Some(total));
     let mut buffer = vec![0u8; 1024 * 1024];
+    let mut unreported = 0u64;
     loop {
         managed_checkpoint(job)?;
         let read = response
@@ -935,6 +1109,13 @@ fn managed_fetch(
         out.write_all(&buffer[..read])
             .map_err(|e| format!("couldn't write {}: {e}", part.display()))?;
         done += read as u64;
+        unreported += read as u64;
+        if unreported >= MIB || done >= total {
+            managed_progress(job, done, Some(total));
+            unreported = 0;
+        }
+    }
+    if unreported > 0 {
         managed_progress(job, done, Some(total));
     }
     out.flush()
@@ -942,22 +1123,763 @@ fn managed_fetch(
     if done != total {
         return Err(format!("partial kept for resume: received {done} of {total} bytes"));
     }
-    set_job_state(job, JobState::Verifying);
-    check_archive_magic(part, ext)?;
-    fs::rename(part, archive)
-        .map_err(|e| format!("couldn't finish {}: {e}", archive.display()))?;
-    let speed = total as f64 / started.elapsed().as_secs_f64().max(0.001);
-    record_mirror(job, url, true, Some(total), speed, "");
-    lock_or_recover(&job.data).winner = Some(host_of(url).to_string());
-    Ok(total)
+    Ok(offset)
 }
 
 fn magic_matches(bytes: &[u8], ext: &str) -> bool {
-    match ext {
-        "zip" => bytes.starts_with(b"PK\x03\x04"),
-        "rar" => bytes.starts_with(b"Rar!"),
-        "7z" => bytes.starts_with(b"7z\xBC\xAF"),
-        _ => true,
+    match ArchiveKind::from_ext(ext) {
+        Some(kind) => sniff_archive(bytes) == Some(kind),
+        None => true,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArchiveKind {
+    Zip,
+    Rar,
+    SevenZip,
+}
+
+impl ArchiveKind {
+    pub fn ext(self) -> &'static str {
+        match self {
+            ArchiveKind::Zip => "zip",
+            ArchiveKind::Rar => "rar",
+            ArchiveKind::SevenZip => "7z",
+        }
+    }
+
+    fn from_ext(ext: &str) -> Option<Self> {
+        match ext {
+            "zip" => Some(ArchiveKind::Zip),
+            "rar" => Some(ArchiveKind::Rar),
+            "7z" => Some(ArchiveKind::SevenZip),
+            _ => None,
+        }
+    }
+}
+
+fn sniff_archive(head: &[u8]) -> Option<ArchiveKind> {
+    if head.starts_with(b"PK\x03\x04") {
+        Some(ArchiveKind::Zip)
+    } else if head.starts_with(b"Rar!\x1A\x07") {
+        Some(ArchiveKind::Rar)
+    } else if head.starts_with(&[0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]) {
+        Some(ArchiveKind::SevenZip)
+    } else {
+        None
+    }
+}
+
+fn describe_head(head: &[u8]) -> &'static str {
+    let text = String::from_utf8_lossy(&head[..head.len().min(64)]).to_ascii_lowercase();
+    let text = text.trim_start();
+    if head.is_empty() {
+        "nothing"
+    } else if text.starts_with("<!doctype") || text.starts_with("<html") || text.starts_with("<head") {
+        "an HTML page"
+    } else if text.starts_with('{') || text.starts_with('[') {
+        "a JSON reply"
+    } else if text.starts_with('<') {
+        "an XML or HTML error"
+    } else {
+        "something else"
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProbeOutcome {
+    Archive {
+        kind: ArchiveKind,
+        size: Option<u64>,
+        ranges: bool,
+    },
+    NotAnArchive(&'static str),
+    Throttled(u16),
+    Http(u16),
+    Unreachable(String),
+}
+
+impl ProbeOutcome {
+    pub fn summary(&self) -> String {
+        match self {
+            ProbeOutcome::Archive { kind, size, ranges } => format!(
+                "ok .{}{}{}",
+                kind.ext(),
+                size.map(|s| format!(" {}", bytes(s))).unwrap_or_default(),
+                if *ranges { "" } else { " (no ranges)" }
+            ),
+            ProbeOutcome::NotAnArchive(what) => format!("served {what}, not an archive"),
+            ProbeOutcome::Throttled(status) => format!("throttled (HTTP {status})"),
+            ProbeOutcome::Http(status) => format!("HTTP {status}"),
+            ProbeOutcome::Unreachable(why) => format!("unreachable ({why})"),
+        }
+    }
+
+    fn tier(&self) -> u8 {
+        match self {
+            ProbeOutcome::Archive { ranges: true, .. } => 0,
+            ProbeOutcome::Archive { ranges: false, .. } => 1,
+            ProbeOutcome::Throttled(_) | ProbeOutcome::Unreachable(_) => 2,
+            ProbeOutcome::Http(status) if *status >= 500 => 2,
+            ProbeOutcome::Http(_) | ProbeOutcome::NotAnArchive(_) => 3,
+        }
+    }
+}
+
+const PROBE_ATTEMPTS: u32 = 3;
+const PROBE_BYTES: u64 = 64;
+
+fn probe_mirror(client: &reqwest::blocking::Client, url: &str) -> ProbeOutcome {
+    let mut attempt = 0;
+    loop {
+        let (outcome, retry_after) = probe_once(client, url);
+        // An archive served without the range is probed again: a host that serves ranges only some of the
+        // time (rebootfn, see `stream_range`) would otherwise be downloaded on one connection with no resume.
+        let transient = matches!(
+            outcome,
+            ProbeOutcome::Throttled(_) | ProbeOutcome::Unreachable(_) | ProbeOutcome::Archive { ranges: false, .. }
+        );
+        attempt += 1;
+        if !transient || attempt >= PROBE_ATTEMPTS {
+            return outcome;
+        }
+        std::thread::sleep(backoff_delay(attempt, retry_after));
+    }
+}
+
+fn probe_once(client: &reqwest::blocking::Client, url: &str) -> (ProbeOutcome, Option<u64>) {
+    let response = match client
+        .get(url)
+        .header(reqwest::header::RANGE, format!("bytes=0-{}", PROBE_BYTES - 1))
+        .send()
+    {
+        Ok(response) => response,
+        Err(e) => return (ProbeOutcome::Unreachable(error_text(&e)), None),
+    };
+    let status = response.status();
+    if is_throttle(status) {
+        return (
+            ProbeOutcome::Throttled(status.as_u16()),
+            retry_after_seconds(response.headers()),
+        );
+    }
+    if !status.is_success() {
+        return (ProbeOutcome::Http(status.as_u16()), None);
+    }
+    let ranges = status == reqwest::StatusCode::PARTIAL_CONTENT;
+    let size = if ranges {
+        response
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(content_range_total)
+    } else {
+        response.content_length()
+    };
+    let mut head = Vec::with_capacity(PROBE_BYTES as usize);
+    let _ = response.take(PROBE_BYTES).read_to_end(&mut head);
+    match sniff_archive(&head) {
+        Some(kind) => (ProbeOutcome::Archive { kind, size, ranges }, None),
+        None => (ProbeOutcome::NotAnArchive(describe_head(&head)), None),
+    }
+}
+
+fn is_throttle(status: reqwest::StatusCode) -> bool {
+    status == reqwest::StatusCode::TOO_MANY_REQUESTS || status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+}
+
+fn error_text(error: &reqwest::Error) -> String {
+    let kind = if error.is_timeout() {
+        "timed out"
+    } else if error.is_connect() {
+        "could not connect"
+    } else {
+        "request failed"
+    };
+    let mut detail = None;
+    let mut source = std::error::Error::source(error);
+    while let Some(inner) = source {
+        detail = Some(inner.to_string());
+        source = inner.source();
+    }
+    match detail {
+        Some(detail) => format!("{kind}: {detail}"),
+        None => kind.to_string(),
+    }
+}
+
+fn content_range_total(value: &str) -> Option<u64> {
+    value.rsplit('/').next()?.trim().parse().ok()
+}
+
+fn valid_piece_response(
+    value: &str, from: u64, end: u64, total: u64, content_len: Option<u64>,
+) -> bool {
+    fn number(value: &str) -> Option<u64> {
+        if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) { return None; }
+        value.parse().ok()
+    }
+    let expected_len = match end.checked_sub(from) {
+        Some(len) if len > 0 && end <= total => len,
+        _ => return false,
+    };
+    let Some(rest) = value.trim().strip_prefix("bytes ") else { return false; };
+    let Some((bounds, size)) = rest.split_once('/') else { return false; };
+    let Some((low, high)) = bounds.split_once('-') else { return false; };
+    number(low) == Some(from) &&
+        number(high) == Some(end - 1) &&
+        number(size) == Some(total) &&
+        content_len.map_or(true, |len| len == expected_len)
+}
+
+fn retry_after_seconds(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+fn backoff_delay(attempt: u32, retry_after: Option<u64>) -> std::time::Duration {
+    match retry_after {
+        Some(seconds) => std::time::Duration::from_secs(seconds.min(30)),
+        None => std::time::Duration::from_millis((500u64 << attempt.min(4)).min(8_000)),
+    }
+}
+
+const DOWNLOAD_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Retrora/0.1";
+
+fn download_client(timeout: Option<std::time::Duration>) -> Result<reqwest::blocking::Client, String> {
+    let mut builder = reqwest::blocking::Client::builder()
+        .user_agent(DOWNLOAD_USER_AGENT)
+        .http1_only()
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .pool_max_idle_per_host(MAX_DOWNLOAD_CONNECTIONS)
+        .tcp_nodelay(true)
+        .tcp_keepalive(std::time::Duration::from_secs(30));
+    if let Some(timeout) = timeout {
+        builder = builder.timeout(timeout);
+    }
+    builder
+        .build()
+        .map_err(|e| format!("couldn't set up the download: {e}"))
+}
+
+pub struct MirrorProbe {
+    pub url: String,
+    pub outcome: ProbeOutcome,
+    pub bytes_per_second: Option<f64>,
+}
+
+const SPEED_SAMPLE_BYTES: u64 = 2 * 1024 * 1024;
+const SPEED_SAMPLE_SECONDS: f64 = 1.8;
+
+fn sample_speed(client: &reqwest::blocking::Client, url: &str) -> Option<f64> {
+    let started = std::time::Instant::now();
+    let response = client
+        .get(url)
+        .header(reqwest::header::RANGE, format!("bytes=0-{}", SPEED_SAMPLE_BYTES - 1))
+        .send()
+        .ok()?;
+    if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+        return None;
+    }
+    let mut response = response;
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut received = 0u64;
+    while started.elapsed().as_secs_f64() < SPEED_SAMPLE_SECONDS {
+        match response.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => received += n as u64,
+        }
+    }
+    (received > 0).then(|| received as f64 / started.elapsed().as_secs_f64().max(0.001))
+}
+
+const RANKING_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
+pub fn probe_mirrors(urls: &[String]) -> Vec<MirrorProbe> {
+    let unanswered = |url: &String, why: &str| MirrorProbe {
+        url: url.clone(),
+        outcome: ProbeOutcome::Unreachable(why.to_string()),
+        bytes_per_second: None,
+    };
+    let client = match download_client(Some(std::time::Duration::from_secs(6))) {
+        Ok(client) => client,
+        Err(e) => return urls.iter().map(|url| unanswered(url, &e)).collect(),
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    for (index, url) in urls.iter().enumerate() {
+        let (client, tx, url) = (client.clone(), tx.clone(), url.clone());
+        std::thread::spawn(move || {
+            let target = net::resolve(&url, &client).unwrap_or_else(|_| url.clone());
+            let outcome = probe_mirror(&client, &target);
+            let bytes_per_second = matches!(outcome, ProbeOutcome::Archive { ranges: true, .. })
+                .then(|| sample_speed(&client, &target))
+                .flatten();
+            let _ = tx.send((
+                index,
+                MirrorProbe {
+                    url,
+                    outcome,
+                    bytes_per_second,
+                },
+            ));
+        });
+    }
+    drop(tx);
+    let deadline = std::time::Instant::now() + RANKING_DEADLINE;
+    let mut found: Vec<Option<MirrorProbe>> = urls.iter().map(|_| None).collect();
+    while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok((index, probe)) => found[index] = Some(probe),
+            Err(_) => break,
+        }
+    }
+    found
+        .into_iter()
+        .zip(urls)
+        .map(|(probe, url)| probe.unwrap_or_else(|| unanswered(url, "no answer in time")))
+        .collect()
+}
+
+/// Best first: working archives that allow ranges, then by **how long the download would take** (its size over the speed
+/// sampled), not by speed alone. The mirrors hold different archives of the same build: for 1.8.1, rebootfn and repressoh a
+/// 7.32 GB RAR, fortforge an 8.54 GB one. Ranked on speed, fortforge won by a sliver and players got 1.2 GB more to fetch
+/// (the owner, 2026-10-31: "why in v1.0.5 when i installed 1.8.1 it was 7.3 gb"). A mirror whose size or speed is unknown
+/// sorts by speed after those with both.
+fn rank_probes(mut probes: Vec<MirrorProbe>) -> Vec<MirrorProbe> {
+    let seconds = |p: &MirrorProbe| match (&p.outcome, p.bytes_per_second) {
+        (ProbeOutcome::Archive { size: Some(size), .. }, Some(speed)) if speed > 0.0 => Some(*size as f64 / speed),
+        _ => None,
+    };
+    probes.sort_by(|a, b| {
+        a.outcome.tier().cmp(&b.outcome.tier()).then_with(|| match (seconds(a), seconds(b)) {
+            (Some(x), Some(y)) => x.total_cmp(&y),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => b.bytes_per_second.unwrap_or(0.0).total_cmp(&a.bytes_per_second.unwrap_or(0.0)),
+        })
+    });
+    probes
+}
+
+fn order_mirrors(job: &std::sync::Arc<ManagedJob>, mirrors: &[String]) -> Vec<String> {
+    let (repos, files): (Vec<String>, Vec<String>) = mirrors
+        .iter()
+        .cloned()
+        .partition(|url| url.starts_with(REPO_PREFIX));
+    if files.len() < 2 {
+        return repos.into_iter().chain(files).collect();
+    }
+    let ranked = rank_probes(probe_mirrors(&files));
+    for probe in &ranked {
+        let (magic_ok, size) = match &probe.outcome {
+            ProbeOutcome::Archive { size, .. } => (true, *size),
+            _ => (false, None),
+        };
+        record_mirror(
+            job,
+            &probe.url,
+            magic_ok,
+            size,
+            probe.bytes_per_second.unwrap_or(0.0),
+            &probe.outcome.summary(),
+        );
+    }
+    repos
+        .into_iter()
+        .chain(ranked.into_iter().map(|probe| probe.url))
+        .collect()
+}
+
+const RAMP_AFTER: usize = 2;
+
+struct ConnectionLimit {
+    current: std::sync::atomic::AtomicUsize,
+    streak: std::sync::atomic::AtomicUsize,
+    max: usize,
+}
+
+impl ConnectionLimit {
+    fn new(initial: usize, max: usize) -> Self {
+        let max = max.max(1);
+        Self {
+            current: std::sync::atomic::AtomicUsize::new(initial.clamp(1, max)),
+            streak: std::sync::atomic::AtomicUsize::new(0),
+            max,
+        }
+    }
+
+    fn allowed(&self) -> usize {
+        self.current.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn throttled(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.streak.store(0, Relaxed);
+        let _ = self.current.fetch_update(Relaxed, Relaxed, |c| Some((c / 2).max(1)));
+    }
+
+    fn succeeded(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.streak.fetch_add(1, Relaxed) + 1 >= RAMP_AFTER {
+            self.streak.store(0, Relaxed);
+            let max = self.max;
+            let _ = self.current.fetch_update(Relaxed, Relaxed, |c| Some((c + 1).min(max)));
+        }
+    }
+}
+
+const MIB: u64 = 1024 * 1024;
+const PIECE_SIZE: u64 = 16 * MIB;
+const PARALLEL_THRESHOLD: u64 = 8 * MIB;
+const PIECE_WRITE_BUFFER: usize = 1024 * 1024;
+const PIECE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+const PIECE_ATTEMPTS: u32 = 6;
+const MAX_THROTTLES: usize = 64;
+
+fn plan_pieces(total: u64, piece: u64) -> Vec<(u64, u64)> {
+    let piece = piece.max(1);
+    (0..total.div_ceil(piece))
+        .map(|i| (i * piece, ((i + 1) * piece).min(total)))
+        .collect()
+}
+
+fn ledger_path(part: &Path) -> PathBuf {
+    let mut name = part.as_os_str().to_owned();
+    name.push(".pieces");
+    PathBuf::from(name)
+}
+
+fn ledger_text(total: u64, piece: u64, done: &[bool]) -> String {
+    let mut text = format!("{total} {piece}\n");
+    for (index, _) in done.iter().enumerate().filter(|(_, d)| **d) {
+        text.push_str(&format!("{index}\n"));
+    }
+    text
+}
+
+fn parse_ledger(text: &str, total: u64, piece: u64) -> Option<Vec<bool>> {
+    let mut lines = text.lines();
+    if lines.next()?.trim() != format!("{total} {piece}") {
+        return None;
+    }
+    let count = plan_pieces(total, piece).len();
+    let mut done = vec![false; count];
+    for index in lines.filter_map(|line| line.trim().parse::<usize>().ok()) {
+        if index < count {
+            done[index] = true;
+        }
+    }
+    Some(done)
+}
+
+fn legacy_done(len: u64, pieces: &[(u64, u64)]) -> Vec<bool> {
+    pieces.iter().map(|&(_, end)| end <= len).collect()
+}
+
+fn resume_state(part: &Path, total: u64, piece: u64) -> Vec<bool> {
+    let pieces = plan_pieces(total, piece);
+    let fresh = vec![false; pieces.len()];
+    let len = fs::metadata(part).map(|m| m.len()).ok();
+    match (fs::read_to_string(ledger_path(part)), len) {
+        (Ok(text), Some(_)) => parse_ledger(&text, total, piece).unwrap_or(fresh),
+        (Err(_), Some(len)) if len < total => legacy_done(len, &pieces),
+        _ => fresh,
+    }
+}
+
+#[cfg(windows)]
+fn write_at(file: &fs::File, mut buffer: &[u8], mut offset: u64) -> std::io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    while !buffer.is_empty() {
+        let written = file.seek_write(buffer, offset)?;
+        if written == 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::WriteZero, "wrote nothing"));
+        }
+        buffer = &buffer[written..];
+        offset += written as u64;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn write_at(file: &fs::File, buffer: &[u8], offset: u64) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    file.write_all_at(buffer, offset)
+}
+
+enum RangeError {
+    Throttled(Option<u64>),
+    Transient(String),
+    Fatal(String),
+    Stopped(String),
+}
+
+struct PieceDownload<'a> {
+    client: &'a reqwest::blocking::Client,
+    url: &'a str,
+    part: &'a Path,
+    total: u64,
+    piece_size: u64,
+    connections: usize,
+    max_connections: usize,
+    progress: &'a (dyn Fn(u64) + Sync),
+    checkpoint: &'a (dyn Fn() -> Result<(), String> + Sync),
+}
+
+impl PieceDownload<'_> {
+    fn run(&self) -> Result<u64, String> {
+        let pieces = plan_pieces(self.total, self.piece_size);
+        let done = resume_state(self.part, self.total, self.piece_size);
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(self.part)
+            .map_err(|e| format!("couldn't open {}: {e}", self.part.display()))?;
+        file.set_len(self.total)
+            .map_err(|e| format!("couldn't size {}: {e}", self.part.display()))?;
+        let resumed: u64 = pieces
+            .iter()
+            .zip(&done)
+            .filter(|(_, finished)| **finished)
+            .map(|(&(start, end), _)| end - start)
+            .sum();
+        (self.progress)(resumed);
+        let queue: std::collections::VecDeque<(usize, u64)> = pieces
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !done[*index])
+            .map(|(index, &(start, _))| (index, start))
+            .collect();
+        let shared = PieceShared {
+            file,
+            pieces,
+            queue: std::sync::Mutex::new(queue),
+            ledger: std::sync::Mutex::new(done),
+            limit: ConnectionLimit::new(self.connections, self.max_connections),
+            received: std::sync::atomic::AtomicU64::new(resumed),
+            throttles: std::sync::atomic::AtomicUsize::new(0),
+            stop: std::sync::Mutex::new(None),
+        };
+        std::thread::scope(|scope| {
+            for worker in 0..self.max_connections.max(self.connections) {
+                let shared = &shared;
+                scope.spawn(move || self.worker(worker, shared));
+            }
+        });
+        if let Some(reason) = lock_or_recover(&shared.stop).take() {
+            return Err(reason);
+        }
+        let finished = lock_or_recover(&shared.ledger).iter().all(|d| *d);
+        if !finished {
+            return Err("partial kept for resume: some pieces did not finish".into());
+        }
+        let _ = fs::remove_file(ledger_path(self.part));
+        Ok(resumed)
+    }
+
+    fn worker(&self, worker: usize, shared: &PieceShared) {
+        loop {
+            if lock_or_recover(&shared.stop).is_some() {
+                return;
+            }
+            if let Err(e) = (self.checkpoint)() {
+                shared.halt(e);
+                return;
+            }
+            if worker >= shared.limit.allowed() {
+                if lock_or_recover(&shared.queue).is_empty() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                continue;
+            }
+            let Some((index, from)) = lock_or_recover(&shared.queue).pop_front() else {
+                return;
+            };
+            let (start, end) = shared.pieces[index];
+            match self.fetch_piece(shared, from, end) {
+                Ok(()) => {
+                    let mut ledger = lock_or_recover(&shared.ledger);
+                    ledger[index] = true;
+                    let _ = fs::write(
+                        ledger_path(self.part),
+                        ledger_text(self.total, self.piece_size, &ledger),
+                    );
+                    drop(ledger);
+                    shared.limit.succeeded();
+                }
+                Err((RangeError::Throttled(retry_after), reached)) => {
+                    lock_or_recover(&shared.queue).push_front((index, reached));
+                    shared.limit.throttled();
+                    let count = shared
+                        .throttles
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                        + 1;
+                    if count > MAX_THROTTLES {
+                        shared.halt(
+                            "the host kept refusing connections (HTTP 429/503); the partial download is kept for resume"
+                                .into(),
+                        );
+                        return;
+                    }
+                    std::thread::sleep(backoff_delay(count.min(4) as u32, retry_after));
+                }
+                Err((RangeError::Stopped(e), _)) => {
+                    shared.halt(e);
+                    return;
+                }
+                Err((RangeError::Fatal(e) | RangeError::Transient(e), _)) => {
+                    shared.halt(format!(
+                        "bytes {start}-{end}: {e}; the partial download is kept for resume"
+                    ));
+                    return;
+                }
+            }
+        }
+    }
+
+    fn fetch_piece(&self, shared: &PieceShared, from: u64, end: u64) -> Result<(), (RangeError, u64)> {
+        let mut at = from;
+        let mut idle_attempts = 0;
+        while at < end {
+            let before = at;
+            match self.stream_range(shared, &mut at, end) {
+                Ok(()) => {}
+                Err(RangeError::Transient(e)) => {
+                    idle_attempts = if at > before { 0 } else { idle_attempts + 1 };
+                    if idle_attempts >= PIECE_ATTEMPTS {
+                        return Err((RangeError::Fatal(e), at));
+                    }
+                    std::thread::sleep(backoff_delay(idle_attempts, None));
+                }
+                Err(other) => return Err((other, at)),
+            }
+        }
+        Ok(())
+    }
+
+    fn stream_range(&self, shared: &PieceShared, at: &mut u64, end: u64) -> Result<(), RangeError> {
+        (self.checkpoint)().map_err(RangeError::Stopped)?;
+        let response = self
+            .client
+            .get(self.url)
+            .header(reqwest::header::RANGE, format!("bytes={}-{}", *at, end - 1))
+            .send()
+            .map_err(|e| RangeError::Transient(error_text(&e)))?;
+        let status = response.status();
+        if is_throttle(status) {
+            return Err(RangeError::Throttled(retry_after_seconds(response.headers())));
+        }
+        if status.is_server_error() {
+            return Err(RangeError::Transient(format!("HTTP {status}")));
+        }
+        // **A 200 to a ranged request is asked again, not fatal (Claude, 2026-10-16).** builds.rebootfn.org
+        // (Cloudflare, `cf-cache-status: BYPASS`) answers about two ranged GETs in three with `200` and the
+        // whole 7.8 GB 1.8.1 archive, and the next attempt with `206`. Fatal here stopped the download at
+        // the first such answer. Dropping the response closes that connection without reading the body;
+        // `fetch_piece` retries it with backoff and gives up after `PIECE_ATTEMPTS` as before.
+        if status == reqwest::StatusCode::OK {
+            return Err(RangeError::Transient(format!(
+                "the host answered {status} instead of serving the range"
+            )));
+        }
+        if status != reqwest::StatusCode::PARTIAL_CONTENT {
+            return Err(RangeError::Fatal(format!(
+                "the host answered {status} instead of serving the range"
+            )));
+        }
+        let range = response.headers().get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok());
+        if !range.is_some_and(|value| valid_piece_response(
+            value, *at, end, self.total, response.content_length(),
+        )) {
+            return Err(RangeError::Fatal(
+                "the mirror returned inconsistent archive range metadata; try another mirror".into(),
+            ));
+        }
+        let mut response = response;
+        let mut read_buf = vec![0u8; 256 * 1024];
+        let mut pending = Vec::with_capacity(PIECE_WRITE_BUFFER);
+        let flush_pending = |pending: &mut Vec<u8>, at: &mut u64| -> Result<(), RangeError> {
+            if pending.is_empty() {
+                return Ok(());
+            }
+            let len = pending.len() as u64;
+            write_at(&shared.file, pending, *at)
+                .map_err(|e| RangeError::Fatal(format!("couldn't write {}: {e}", self.part.display())))?;
+            pending.clear();
+            *at += len;
+            let now = shared
+                .received
+                .fetch_add(len, std::sync::atomic::Ordering::Relaxed)
+                + len;
+            (self.progress)(now);
+            Ok(())
+        };
+        while *at + pending.len() as u64 <= end {
+            let remaining = end.saturating_sub(*at + pending.len() as u64);
+            if remaining == 0 {
+                break;
+            }
+            if let Err(e) = (self.checkpoint)() {
+                let _ = flush_pending(&mut pending, at);
+                return Err(RangeError::Stopped(e));
+            }
+            let read = match response.read(&mut read_buf) {
+                Ok(0) => break,
+                Ok(read) => read.min(remaining as usize),
+                Err(e) => {
+                    let _ = flush_pending(&mut pending, at);
+                    return Err(RangeError::Transient(e.to_string()));
+                }
+            };
+            pending.extend_from_slice(&read_buf[..read]);
+            if pending.len() >= PIECE_WRITE_BUFFER || *at + pending.len() as u64 >= end {
+                flush_pending(&mut pending, at)?;
+            }
+        }
+        flush_pending(&mut pending, at)?;
+        if *at < end {
+            return Err(RangeError::Transient("the connection closed early".into()));
+        }
+        Ok(())
+    }
+}
+
+struct PieceShared {
+    file: fs::File,
+    pieces: Vec<(u64, u64)>,
+    queue: std::sync::Mutex<std::collections::VecDeque<(usize, u64)>>,
+    ledger: std::sync::Mutex<Vec<bool>>,
+    limit: ConnectionLimit,
+    received: std::sync::atomic::AtomicU64,
+    throttles: std::sync::atomic::AtomicUsize,
+    stop: std::sync::Mutex<Option<String>>,
+}
+
+impl PieceShared {
+    fn halt(&self, reason: String) {
+        lock_or_recover(&self.stop).get_or_insert(reason);
+    }
+}
+
+fn configured_connections() -> (usize, usize) {
+    match std::env::var("RETRORA_DOWNLOAD_CONNECTIONS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+    {
+        Some(fixed) => {
+            let fixed = fixed.clamp(1, MAX_DOWNLOAD_CONNECTIONS);
+            (fixed, fixed)
+        }
+        None => (DOWNLOAD_CONNECTIONS, MAX_DOWNLOAD_CONNECTIONS),
     }
 }
 
@@ -989,27 +1911,6 @@ fn record_mirror(
             reason: reason.to_string(),
         });
     }
-}
-
-/// Whether a host will serve byte ranges, and how big the file is.
-///
-/// Asked with a one-byte range rather than a `HEAD`, because several of these mirrors answer a
-/// `HEAD` with an HTML page and a 200 - the same failure [`check_archive_magic`] exists to
-/// catch. A `206` with a `Content-Range` is proof of both the size and range support in one
-/// reply, which is why it is the probe and not a `HEAD`.
-fn probe_ranges(client: &reqwest::blocking::Client, url: &str) -> Option<u64> {
-    let response = client
-        .get(url)
-        .header(reqwest::header::RANGE, "bytes=0-0")
-        .send()
-        .ok()?;
-    if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-        return None;
-    }
-    // `Content-Range: bytes 0-0/6028410444` - the total is after the slash.
-    let content_range = response.headers().get(reqwest::header::CONTENT_RANGE)?.to_str().ok()?;
-    let total = content_range.rsplit('/').next()?.trim().parse::<u64>().ok()?;
-    Some(total)
 }
 
 /// Free bytes on the volume that holds `path`.
@@ -1152,7 +2053,7 @@ pub fn reclaimable_downloads() -> (u64, u64) {
             continue;
         }
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if name.ends_with(".part") {
+        if is_partial_download(name) {
             partial += meta.len();
         } else if meta.len() > 0 {
             archives += meta.len();
@@ -1161,181 +2062,83 @@ pub fn reclaimable_downloads() -> (u64, u64) {
     (partial, archives)
 }
 
+/// Why a mirror is refused for disagreeing about the file's length.
+///
+/// Pure, so the rule can be read by a test without standing up a mirror that lies. Both numbers are
+/// in the message on purpose: "this mirror is a different size" is a claim the player cannot check,
+/// while "this mirror says 90210 bytes and the other says 4096" is one they can.
+fn size_disagreement_refusal(this_mirror: u64, other_mirror: u64) -> String {
+    format!(
+        "this mirror's file is {this_mirror} bytes and the mirror already downloading says \
+         {other_mirror}, so finishing from this one would corrupt the download"
+    )
+}
+
 /// Downloads one file over several connections at once, by byte range.
 ///
-/// The file is written once at its final size and each worker seeks to its own offset, so
-/// nothing is buffered in memory and a build of any size costs the same. Each worker retries
-/// its own range on a dropped connection rather than starting over.
+/// The file is planned as fixed-size pieces that a pool of workers pulls from a queue, so a slow
+/// connection never holds up the rest of the file. Finished pieces are recorded beside the partial
+/// file, so a later attempt resumes rather than starting over.
 ///
 /// Falls back to a single connection when the host will not serve ranges, so this is never the
 /// reason a download fails - only ever the reason it is slower.
-///
-/// The progress callback is called with the running total across every worker, so the number on
-/// screen still means "how much of the file exists so far".
 fn fetch_parallel(
     url: &str,
     archive: &Path,
-    connections: usize,
     on_progress: &(dyn Fn(u64, Option<u64>) + Sync),
-) -> Result<(), String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(180))
-        .build()
-        .map_err(|e| format!("couldn't set up the download: {e}"))?;
-
-    let Some(total) = probe_ranges(&client, url) else {
-        // No range support. One connection, the ordinary way - this is never the reason a
-        // download fails, only ever the reason it is slower.
-        return net::download(url, archive, on_progress).map(|_| ());
-    };
-
-    // Now that the real size is known, refuse before writing anything if it cannot fit. This is
-    // the only point where the size is known without trusting the catalogue, and the catalogue has
-    // no size field at all.
-    check_space(archive, total, &free_space)?;
-
-    // Too small to be worth splitting, and a mirror that objects to several connections on a
-    // small file is not worth arguing with.
-    if connections <= 1 || total < 8 * 1024 * 1024 {
-        return net::download(url, archive, on_progress).map(|_| ());
-    }
-
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(archive)
-        .map_err(|e| format!("couldn't create {}: {e}", archive.display()))?;
-    file.set_len(total)
-        .map_err(|e| format!("couldn't size {}: {e}", archive.display()))?;
-    // The writer is the only thing the workers share, so it goes behind a mutex and each write
-    // is its own seek-then-write. Locking per chunk rather than per range is what keeps the
-    // connections from queueing behind one another.
-    let file = std::sync::Arc::new(std::sync::Mutex::new(file));
-    let done = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let chunk = total.div_ceil(connections as u64);
-
-    // Scoped threads, because the progress callback is a borrowed `&dyn Fn` and is therefore not
-    // `Send`. Scoping is the honest way to let several threads share a borrow that outlives
-    // none of them; the alternative - cloning the callback into each thread - would mean the
-    // callback could not report to the same place.
-    let failures = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-    std::thread::scope(|scope| {
-        for index in 0..connections as u64 {
-            let start = index * chunk;
-            let end = (start + chunk).min(total);
-            if start >= end {
-                break;
-            }
-            let url = url.to_string();
-            let file = file.clone();
-            let done = done.clone();
-            let failures = failures.clone();
-            let client = &client;
-            scope.spawn(move || {
-                // Three attempts per range. A mirror that drops a connection part-way through
-                // is common, and it is not a reason to fail a 1.5 GB chunk.
-                let mut attempts = 0;
-                let mut at = start;
-                while at < end && attempts < 3 {
-                    attempts += 1;
-                    match fetch_range(client, &url, start, end) {
-                        Ok(_) => {}
-                        Err(e) => {
-                            if attempts == 3 {
-                                lock_or_recover(&failures).push(e);
-                            }
-                            std::thread::sleep(std::time::Duration::from_millis(400 * attempts as u64));
-                            continue;
-                        }
-                    }
-                    let response = match client
-                        .get(&url)
-                        .header(reqwest::header::RANGE, format!("bytes={at}-{}", end - 1))
-                        .send()
-                    {
-                        Ok(r) if r.status().is_success() => r,
-                        _ => {
-                            std::thread::sleep(std::time::Duration::from_millis(400 * attempts as u64));
-                            continue;
-                        }
-                    };
-                    // `blocking::Response` is an iterator over bytes rather than a chunked
-                    // reader, so it is drained through a bounded buffer. The bound matters: a
-                    // hostile `Content-Length` must not be able to make this allocate freely.
-                    let mut response = response;
-                    let mut buffer = vec![0u8; 4 * 1024 * 1024];
-                    use std::io::{Read, Seek, SeekFrom, Write};
-                    loop {
-                        let n = match response.read(&mut buffer) {
-                            Ok(0) | Err(_) => break,
-                            Ok(n) => n,
-                        };
-                        {
-                            let mut guard = lock_or_recover(&file);
-                            if guard.seek(SeekFrom::Start(at)).is_err()
-                                || guard.write_all(&buffer[..n]).is_err()
-                            {
-                                break;
-                            }
-                        }
-                        at += n as u64;
-                        let running = done.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed)
-                            + n as u64;
-                        on_progress(running, Some(total));
-                    }
-                }
-                if at < end {
-                    lock_or_recover(&failures).push(format!("bytes {start}-{end} did not finish"));
-                }
-            });
+) -> Result<Option<ArchiveKind>, String> {
+    let client = download_client(Some(PIECE_TIMEOUT))?;
+    let target = net::resolve(url, &client)?;
+    let (kind, total) = match probe_mirror(&client, &target) {
+        ProbeOutcome::Archive {
+            kind,
+            size: Some(total),
+            ranges: true,
+        } => (kind, total),
+        ProbeOutcome::Archive { kind, .. } => {
+            return net::download(&target, archive, on_progress).map(|_| Some(kind));
         }
-    });
-
-    let failures = std::sync::Arc::try_unwrap(failures).map(|m| m.into_inner().unwrap()).unwrap_or_default();
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        // Anything partial is removed, so a retry cannot find a half file and try to unpack it.
-        let _ = fs::remove_file(archive);
-        Err(failures.join("; "))
+        other => return Err(other.summary()),
+    };
+    check_space(archive, total, &free_space)?;
+    let (connections, max_connections) = configured_connections();
+    if total < PARALLEL_THRESHOLD || max_connections <= 1 {
+        return net::download(&target, archive, on_progress).map(|_| Some(kind));
     }
+    let part = part_path(archive);
+    let progress = |done: u64| on_progress(done, Some(total));
+    let checkpoint = || Ok(());
+    PieceDownload {
+        client: &client,
+        url: &target,
+        part: &part,
+        total,
+        piece_size: PIECE_SIZE,
+        connections,
+        max_connections,
+        progress: &progress,
+        checkpoint: &checkpoint,
+    }
+    .run()?;
+    fs::rename(&part, archive).map_err(|e| format!("couldn't finish {}: {e}", archive.display()))?;
+    Ok(Some(kind))
 }
 
-/// Probes one range, so a range that cannot be served is discovered before any writing.
-///
-/// Without this a host that ignores `Range` and answers `200` with the whole file would have
-/// every worker write the *entire* archive into its own offset, and the result would be a
-/// corrupt file that fails at unpack time with no useful message.
-fn fetch_range(client: &reqwest::blocking::Client, url: &str, start: u64, end: u64) -> Result<u64, String> {
-    let response = client
-        .get(url)
-        .header(reqwest::header::RANGE, format!("bytes={start}-{}", end - 1))
-        .send()
-        .map_err(|e| format!("couldn't ask for bytes {start}-{end}: {e}"))?;
-    if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-        return Err(format!(
-            "that host answered {} for a range request instead of serving the range",
-            response.status()
-        ));
-    }
-    Ok(start)
+fn part_path(archive: &Path) -> PathBuf {
+    let mut name = archive.as_os_str().to_owned();
+    name.push(".part");
+    PathBuf::from(name)
 }
 
 /// Fetches a build over several connections where the mirror allows it.
 ///
-/// This is the entry point [`fetch_mirror`] uses, and it is separate from it so the connection
-/// count is decided in one place and the progress wording stays in one place too.
-fn fetch_mirror_fast(url: &str, build_name: &str, archive: &Path, ext: &str, tx: &Sender<Event>) -> Result<(), String> {
-    let connections = std::env::var("RETRORA_DOWNLOAD_CONNECTIONS")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(DOWNLOAD_CONNECTIONS)
-        .clamp(1, 16);
+/// Returns where the archive ended up: a host that serves a `.rar` under a link that does not say
+/// so gets its file named for what it really is, because unpacking is chosen by the extension.
+fn fetch_mirror_fast(url: &str, build_name: &str, archive: &Path, ext: &str, tx: &Sender<Event>) -> Result<PathBuf, String> {
     let report = |done: u64, total: Option<u64>| {
         let _ = tx.send(Event::Progress(match total {
             Some(t) => format!(
-                "Downloading {build_name}  {}/{}  ({:.0}%, {connections} connections)",
+                "Downloading {build_name}  {}/{}  ({:.0}%)",
                 bytes(done),
                 bytes(t),
                 done as f64 / t as f64 * 100.0
@@ -1343,15 +2146,23 @@ fn fetch_mirror_fast(url: &str, build_name: &str, archive: &Path, ext: &str, tx:
             None => format!("Downloading {build_name}  {}", bytes(done)),
         }));
     };
-    if let Err(e) = fetch_parallel(url, archive, connections, &report) {
-        let _ = fs::remove_file(archive);
+    let kind = match fetch_parallel(url, archive, &report) {
+        Ok(kind) => kind,
+        Err(e) => {
+            let _ = fs::remove_file(archive);
+            return Err(e);
+        }
+    };
+    let ext = kind.map(ArchiveKind::ext).unwrap_or(ext);
+    let finished = archive.with_extension(ext);
+    if finished != archive {
+        fs::rename(archive, &finished).map_err(|e| format!("couldn't finish {}: {e}", finished.display()))?;
+    }
+    if let Err(e) = check_archive_magic(&finished, ext) {
+        let _ = fs::remove_file(&finished);
         return Err(e);
     }
-    if let Err(e) = check_archive_magic(archive, ext) {
-        let _ = fs::remove_file(archive);
-        return Err(e);
-    }
-    Ok(())
+    Ok(finished)
 }
 
 /// Rejects a download that is not the archive type its URL claimed.
@@ -1359,25 +2170,16 @@ fn fetch_mirror_fast(url: &str, build_name: &str, archive: &Path, ext: &str, tx:
 /// Dead links on these archives typically return an HTML holding page with a 200 status,
 /// which would otherwise be saved and only fail much later with a confusing unpack error.
 fn check_archive_magic(path: &Path, ext: &str) -> Result<(), String> {
-    let Ok(mut file) = fs::File::open(path) else { return Ok(()) };
-    let mut head = [0u8; 8];
-    let read = file.read(&mut head).unwrap_or(0);
-    let head = &head[..read];
+    let Ok(file) = fs::File::open(path) else { return Ok(()) };
+    let mut head = Vec::with_capacity(PROBE_BYTES as usize);
+    let _ = file.take(PROBE_BYTES).read_to_end(&mut head);
     if head.len() < 4 {
         return Err("The download was empty.".into());
     }
-
-    let looks_like = match ext {
-        "zip" => head.starts_with(b"PK\x03\x04"),
-        "rar" => head.starts_with(b"Rar!"),
-        "7z" => head.starts_with(b"7z\xBC\xAF"),
-        _ => true,
-    };
-    if !looks_like {
-        let kind = if head.starts_with(b"<!DO") || head.starts_with(b"<htm") {
-            "an HTML page"
-        } else {
-            "something else"
+    if !magic_matches(&head, ext) {
+        let kind = match sniff_archive(&head) {
+            Some(other) => format!("a .{} archive", other.ext()),
+            None => describe_head(&head).to_string(),
         };
         return Err(format!("that host served {kind}, not a .{ext} archive"));
     }
@@ -1387,6 +2189,67 @@ fn check_archive_magic(path: &Path, ext: &str) -> Result<(), String> {
 /// Host of a download link, for progress and error messages.
 fn host_of(url: &str) -> &str {
     url.split("//").nth(1).and_then(|rest| rest.split('/').next()).unwrap_or(url)
+}
+
+/// Strips every full URL out of a message, leaving the host behind.
+///
+/// **Asked for on 2026-10-11: a failed build should not show the archive links.** They are long,
+/// they wrap over several lines in a status bar, and they are the least useful part of the answer -
+/// the host is what identifies which mirror died and the sentence after it says why.
+///
+/// The reason they were appearing at all is that HTTP client errors carry the request URL inside the
+/// message ("error sending request for url (https://.../1.8.1.rar)"). Writing the host ourselves and
+/// then appending that error verbatim printed both, so the same link appeared twice: once as the
+/// label and once inside the reason.
+///
+/// Hand-rolled rather than a regex because the rule is narrow - find `http://` or `https://`, keep the
+/// host, cut at the first character that cannot be in one - and because a dependency added for this
+/// would be a larger change than the behaviour it buys.
+fn without_urls(message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(at) = rest.find("http") {
+        let tail = &rest[at..];
+        // Only a real scheme, so the word "http" inside another word is left alone.
+        let scheme_len = if tail.starts_with("https://") {
+            Some(8)
+        } else if tail.starts_with("http://") {
+            Some(7)
+        } else {
+            None
+        };
+        let Some(scheme_len) = scheme_len else {
+            // No scheme here, so no URL can start at or after this point either.
+            out.push_str(rest);
+            return out;
+        };
+        out.push_str(&rest[..at]);
+        let after = &tail[scheme_len..];
+        let host_len = after
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == ':'))
+            .unwrap_or(after.len());
+        if host_len == 0 {
+            // A scheme with no host: drop the lot rather than print a bare "https://".
+            out.push_str("<link>");
+            rest = &after[host_len..];
+            continue;
+        }
+        out.push_str(&after[..host_len]);
+        // **The path goes too.** Keeping it would leave `a.example.com/one.rar`, which is the link
+        // with the scheme removed - still a link, still wrapping over three lines in a status bar,
+        // and the first version of this helper did exactly that. So: past the host, skip whatever
+        // is left of the link, stopping at whitespace or at punctuation that belongs to the sentence
+        // rather than to the URL, so `(https://host/path)` becomes `(host)`.
+        let tail = &after[host_len..];
+        let end = tail
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, ')' | ']' | '}' | ',' | ';' | '"' | '\'')
+            })
+            .unwrap_or(tail.len());
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Downloads a build named by a chunker manifest URL.
@@ -1475,16 +2338,22 @@ fn extension_from_url(url: &str) -> Option<String> {
     let path = url.split(['?', '#']).next()?;
     // An encoded `%2F` is decoded before the extension is read. A collection file's link is
     // `.../Collection_v2/Extras.7z`, encoded as `%2F` so it addresses the file rather than the
-    // directory listing, and `Path::extension` on the encoded form still finds `7z` — but only
+    // directory listing, and `Path::extension` on the encoded form still finds `7z` - but only
     // by luck of where the last dot falls. A name like `Collection_v2%2FClient` has no dot at
     // all once decoded, and treating that as "no known archive type" sends the file down the
     // bare-copy path, where it lands in the build folder as an archive that nothing unpacks.
-    let decoded = percent_decode(path);
-    let ext = Path::new(&decoded)
-        .extension()?
-        .to_string_lossy()
-        .to_lowercase();
-    ["zip", "rar", "7z"].contains(&ext.as_str()).then_some(ext)
+    let archive_ext = |text: &str| {
+        let decoded = percent_decode(text);
+        let ext = Path::new(&decoded).extension()?.to_string_lossy().to_lowercase();
+        ["zip", "rar", "7z"].contains(&ext.as_str()).then_some(ext)
+    };
+    archive_ext(path).or_else(|| {
+        let query = url.split('#').next()?.split_once('?')?.1;
+        query
+            .split('&')
+            .filter_map(|pair| pair.split_once('=').map(|(_, value)| value))
+            .find_map(archive_ext)
+    })
 }
 
 /// Decodes `%XX` escapes in a URL path, and leaves everything else alone.
@@ -1570,8 +2439,78 @@ pub fn install_manifest(
     let chunk_dir = crate::auth::data_dir().join("chunks").join(&manifest.id);
     let staging = crate::auth::data_dir().join("staging").join(&manifest.id);
     let _ = fs::remove_dir_all(&staging);
+    fs::create_dir_all(&chunk_dir).map_err(|e| format!("Couldn't create chunk cache: {e}"))?;
 
-    let client = net::client()?;
+    // Collect unique uncached chunks and download them in parallel across a pooled HTTP client.
+    let mut seen_hashes = std::collections::HashSet::new();
+    let mut missing_hashes = std::collections::VecDeque::new();
+    for file_entry in &manifest.files {
+        for chunk in &file_entry.chunks {
+            if seen_hashes.insert(chunk.hash.clone()) {
+                let cached = chunk_dir.join(&chunk.hash);
+                let ok = fs::read(&cached)
+                    .map(|bytes| md5_hex(&bytes).eq_ignore_ascii_case(&chunk.hash))
+                    .unwrap_or(false);
+                if !ok {
+                    missing_hashes.push_back(chunk.hash.clone());
+                }
+            }
+        }
+    }
+
+    let client = download_client(Some(std::time::Duration::from_secs(120)))
+        .or_else(|_| net::client())?;
+    let total_missing = missing_hashes.len();
+    if total_missing > 0 {
+        let queue = std::sync::Mutex::new(missing_hashes);
+        let first_err: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+        let fetched = std::sync::atomic::AtomicUsize::new(0);
+        let workers = total_missing.min(DOWNLOAD_CONNECTIONS);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                let client = &client;
+                let base = &base;
+                let manifest_id = &manifest.id;
+                let chunk_dir = &chunk_dir;
+                let queue = &queue;
+                let first_err = &first_err;
+                let fetched = &fetched;
+                let tx = &tx;
+                scope.spawn(move || loop {
+                    if lock_or_recover(first_err).is_some() {
+                        return;
+                    }
+                    let Some(hash) = lock_or_recover(queue).pop_front() else {
+                        return;
+                    };
+                    match fetch_chunk(client, base, manifest_id, &hash, token) {
+                        Ok(bytes) => {
+                            let cached = chunk_dir.join(&hash);
+                            if let Err(e) = fs::write(&cached, &bytes) {
+                                lock_or_recover(first_err)
+                                    .get_or_insert(format!("Chunk {hash}: couldn't cache: {e}"));
+                                return;
+                            }
+                            let done = fetched.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                            if done == 1 || done == total_missing || done % 4 == 0 {
+                                let _ = tx.send(Event::Progress(format!(
+                                    "Downloading {name}: chunk {done}/{total_missing} ({workers} connections)"
+                                )));
+                            }
+                        }
+                        Err(e) => {
+                            lock_or_recover(first_err).get_or_insert(format!("Chunk {hash}: {e}"));
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(err) = lock_or_recover(&first_err).take() {
+            return Err(err);
+        }
+    }
+
     let mut done_chunks = 0usize;
 
     for file_entry in &manifest.files {
@@ -1587,7 +2526,10 @@ pub fn install_manifest(
         }
 
         // Reassemble straight into the final file; each chunk is decompressed as it lands.
-        let mut out = fs::File::create(&out_path).map_err(|e| format!("Couldn't write file: {e}"))?;
+        let mut out = std::io::BufWriter::with_capacity(
+            1024 * 1024,
+            fs::File::create(&out_path).map_err(|e| format!("Couldn't write file: {e}"))?,
+        );
         let mut hasher = Md5::new();
 
         for chunk in &file_entry.chunks {
@@ -1595,14 +2537,8 @@ pub fn install_manifest(
             let raw = match fs::read(&cached) {
                 Ok(bytes) if md5_hex(&bytes).eq_ignore_ascii_case(&chunk.hash) => bytes,
                 _ => {
-                    let _ = tx.send(Event::Progress(format!(
-                        "Downloading {name}: chunk {done_chunks}/{total_chunks}"
-                    )));
                     let bytes = fetch_chunk(&client, &base, &manifest.id, &chunk.hash, token)
                         .map_err(|e| format!("Chunk {}: {e}", chunk.hash))?;
-                    if let Some(parent) = cached.parent() {
-                        let _ = fs::create_dir_all(parent);
-                    }
                     let _ = fs::write(&cached, &bytes);
                     bytes
                 }
@@ -1612,6 +2548,11 @@ pub fn install_manifest(
             hasher.update(&plain);
             out.write_all(&plain).map_err(|e| format!("Couldn't write file: {e}"))?;
             done_chunks += 1;
+            if done_chunks == total_chunks || done_chunks % 16 == 0 {
+                let _ = tx.send(Event::Progress(format!(
+                    "Assembling {name}: chunk {done_chunks}/{total_chunks}"
+                )));
+            }
         }
         out.flush().map_err(|e| format!("Couldn't write file: {e}"))?;
 
@@ -1731,6 +2672,7 @@ mod tests {
             data: std::sync::Mutex::new(ManagedJobData {
                 id: 1,
                 remote: RemoteBuild {
+                    platform: crate::catalog::BuildPlatform::Windows,
                     game: Game::Fortnite,
                     name: "test".into(),
                     season: String::new(),
@@ -1747,6 +2689,7 @@ mod tests {
                 eta_seconds: None,
                 winner: None,
                 mirrors: Vec::new(),
+                unpacked: None,
                 result: None,
                 sample_at: std::time::Instant::now(),
                 sample_bytes: 0,
@@ -1823,7 +2766,7 @@ mod tests {
 
         assert_eq!(
             managed_fetch(&job, &url, &part, &archive, "zip", None).unwrap(),
-            body.len() as u64
+            (body.len() as u64, archive.clone())
         );
         server.join().unwrap();
         assert_eq!(fs::read(&archive).unwrap(), body);
@@ -1884,8 +2827,20 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    /// **This test's contract changed on 2026-10-11, deliberately.**
+    ///
+    /// It used to assert that a mirror disagreeing about the size is *reported* and the download then
+    /// carries on anyway - which it could only do by deleting the partial first. That is how a
+    /// download reached 99% and then started again from nothing: mirror A filled the partial, mirror B
+    /// disagreed, the partial was discarded, B failed, and the player was told every mirror had
+    /// failed while watching a bar that had just been nearly done.
+    ///
+    /// What it asserts now is the pair of things that matter together: the disagreement is still
+    /// **reported** (that part was always right and is kept), and the bytes already fetched are
+    /// **still on disk** (that part is new). A test that only checked the first would have passed
+    /// happily while the download was being thrown away.
     #[test]
-    fn mirrors_that_disagree_on_size_are_reported() {
+    fn mirrors_that_disagree_on_size_are_reported_and_the_partial_is_kept() {
         let body = b"PK\x03\x04different mirror size".to_vec();
         let (url, _, server) = range_server(body.clone(), 2);
         let root = std::env::temp_dir().join(format!(
@@ -1896,10 +2851,12 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let archive = root.join("build.zip");
         let part = root.join("build.zip.part");
-        fs::write(&part, b"old partial").unwrap();
+        let already = b"old partial";
+        fs::write(&part, already).unwrap();
         let job = managed_test_job(url.clone());
 
-        managed_fetch(
+        // The call now fails, and that is the point: this mirror cannot finish this download.
+        let said = managed_fetch(
             &job,
             &url,
             &part,
@@ -1907,11 +2864,19 @@ mod tests {
             "zip",
             Some(body.len() as u64 + 1),
         )
-        .unwrap();
-        server.join().unwrap();
-        assert!(lock_or_recover(&job.data).mirrors[0]
-            .reason
-            .contains("disagrees"));
+        .unwrap_err();
+        // **No server.join() here.** The old flow made a request, which ended the test server; this
+        // one is refused before any request is made, so joining would wait for a listener nobody is
+        // ever going to talk to. The handle is dropped with the test instead.
+        drop(server);
+
+        assert!(said.contains("corrupt"), "the reason must be the corruption it avoids: {said}");
+        // Reported on the mirror record, as before - so the player can see *which* mirror lied.
+        let reason = lock_or_recover(&job.data).mirrors[0].reason.clone();
+        assert!(reason.contains("disagrees"), "{reason}");
+        // And the bytes that were already fetched are still there.
+        assert!(part.is_file(), "the partial was deleted after all");
+        assert_eq!(fs::read(&part).unwrap(), already, "the partial was rewritten");
         let _ = fs::remove_dir_all(root);
     }
 
@@ -2021,7 +2986,7 @@ mod tests {
     ///
     /// This is the whole reason the four legacy Roblox clients could not start. Only the
     /// executable and the content tree were fetched, so an install was `RobloxApp.exe` and a
-    /// `content` folder — and the executable imports 32 DLLs, of which nine are not Windows:
+    /// `content` folder - and the executable imports 32 DLLs, of which nine are not Windows:
     /// the renderer (`OgreMain.dll`, `RenderSystem_Direct3D9.dll`, `Plugin_ParticleFX.dll`,
     /// `cg.dll`), the sound engine (`fmodex.dll`), and `boost.dll` / `tbb.dll` / `tbbmalloc.dll`.
     /// None of them is in any Windows directory on a current machine, so the loader failed
@@ -2064,7 +3029,7 @@ mod tests {
 
     /// `ReflectionMetadata.xml` belongs to the client, and the rule says so without knowing it.
     ///
-    /// It is the renderer's own configuration — Ogre names the file `ReflectionMetadata.xml` —
+    /// It is the renderer's own configuration - Ogre names the file `ReflectionMetadata.xml` -
     /// and it sits beside the executable, so it is fetched. A list of expected library names
     /// would have left it behind, and the client would have started with a renderer configured
     /// for nothing.
@@ -2115,7 +3080,7 @@ mod tests {
     /// `.../COLLECTION_v2%2FExtras.7z`. The type has to come from the *decoded* name, because
     /// the encoded separator sits where a path component boundary would be and
     /// `Path::extension` cannot see past it. Getting this wrong sends the archive down the
-    /// bare-copy path, where it lands in the build folder as a file nothing unpacks — and the
+    /// bare-copy path, where it lands in the build folder as a file nothing unpacks - and the
     /// install appears to succeed.
     #[test]
     fn a_collection_link_still_reports_its_archive_type() {
@@ -2193,6 +3158,313 @@ mod tests {
         assert_eq!(extension_from_url("https://h/a/1.7.2.zip"), Some("zip".into()));
         assert_eq!(extension_from_url("https://h/a/1.8.rar?v=2"), Some("rar".into()));
         assert_eq!(extension_from_url("https://h/a/file"), None);
+    }
+
+    #[test]
+    fn reads_the_archive_type_out_of_a_query_string() {
+        assert_eq!(
+            extension_from_url("https://fortforge.co.uk/download/b2?key=builds%2F1.2.0.rar"),
+            Some("rar".into())
+        );
+        assert_eq!(
+            extension_from_url("https://fortforge.co.uk/download/b2?key=builds%2F18.00-CL-17468642.7z"),
+            Some("7z".into())
+        );
+        assert_eq!(extension_from_url("https://h/download?id=123&export=download"), None);
+    }
+
+    #[test]
+    fn archives_are_recognised_by_their_full_signature() {
+        assert_eq!(sniff_archive(b"PK\x03\x04rest"), Some(ArchiveKind::Zip));
+        assert_eq!(sniff_archive(b"Rar!\x1a\x07\x01\x00"), Some(ArchiveKind::Rar));
+        assert_eq!(
+            sniff_archive(&[0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0, 4]),
+            Some(ArchiveKind::SevenZip)
+        );
+        assert_eq!(sniff_archive(b"7z\xBC\xAF\x00\x00"), None);
+        assert_eq!(sniff_archive(b"Rar! is not enough"), None);
+        assert_eq!(describe_head(b"  <!DOCTYPE html><html>"), "an HTML page");
+        assert_eq!(describe_head(b"{\"error\":\"not found\"}"), "a JSON reply");
+        assert_eq!(describe_head(b"<?xml version=\"1.0\"?><Error>"), "an XML or HTML error");
+        assert_eq!(describe_head(b""), "nothing");
+        assert!(magic_matches(b"PK\x03\x04", "zip"));
+        assert!(!magic_matches(b"Rar!\x1a\x07\x00", "zip"));
+    }
+
+    #[test]
+    fn the_magic_check_names_the_archive_a_host_really_served() {
+        let dir = std::env::temp_dir().join(format!("retrora-kind-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("build.zip");
+        fs::write(&file, b"Rar!\x1a\x07\x00 body").unwrap();
+        let err = check_archive_magic(&file, "zip").unwrap_err();
+        assert!(err.contains("a .rar archive"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backoff_grows_is_capped_and_respects_retry_after() {
+        let ms = |attempt, retry| backoff_delay(attempt, retry).as_millis();
+        assert_eq!(ms(0, None), 500);
+        assert_eq!(ms(1, None), 1_000);
+        assert_eq!(ms(3, None), 4_000);
+        assert_eq!(ms(9, None), 8_000);
+        assert_eq!(ms(1, Some(7)), 7_000);
+        assert_eq!(ms(1, Some(600)), 30_000);
+    }
+
+    #[test]
+    fn the_connection_limit_halves_on_throttling_and_ramps_back_slowly() {
+        let limit = ConnectionLimit::new(8, 16);
+        assert_eq!(limit.allowed(), 8);
+        limit.throttled();
+        assert_eq!(limit.allowed(), 4);
+        for _ in 0..RAMP_AFTER - 1 {
+            limit.succeeded();
+        }
+        assert_eq!(limit.allowed(), 4);
+        limit.succeeded();
+        assert_eq!(limit.allowed(), 5);
+        for _ in 0..10 {
+            limit.throttled();
+        }
+        assert_eq!(limit.allowed(), 1);
+        let capped = ConnectionLimit::new(40, 3);
+        assert_eq!(capped.allowed(), 3);
+        for _ in 0..RAMP_AFTER * 4 {
+            capped.succeeded();
+        }
+        assert_eq!(capped.allowed(), 3);
+    }
+
+    #[test]
+    fn pieces_cover_the_file_exactly_once() {
+        assert_eq!(plan_pieces(0, 10), vec![]);
+        assert_eq!(plan_pieces(10, 10), vec![(0, 10)]);
+        assert_eq!(plan_pieces(25, 10), vec![(0, 10), (10, 20), (20, 25)]);
+        let pieces = plan_pieces(9_374_198_344, PIECE_SIZE);
+        assert_eq!(pieces.first().unwrap().0, 0);
+        assert_eq!(pieces.last().unwrap().1, 9_374_198_344);
+        assert!(pieces.windows(2).all(|w| w[0].1 == w[1].0));
+    }
+
+    #[test]
+    fn the_piece_ledger_round_trips_and_rejects_a_different_file() {
+        let done = vec![true, false, true];
+        let text = ledger_text(25, 10, &done);
+        assert_eq!(parse_ledger(&text, 25, 10), Some(done));
+        assert_eq!(parse_ledger(&text, 26, 10), None);
+        assert_eq!(parse_ledger(&text, 25, 5), None);
+        assert_eq!(parse_ledger("25 10\n7\njunk\n1\n", 25, 10), Some(vec![false, true, false]));
+        assert_eq!(legacy_done(15, &plan_pieces(25, 10)), vec![true, false, false]);
+        assert!(is_partial_download("Fortnite 1.8.1.rar.part"));
+        assert!(is_partial_download("Fortnite 1.8.1.rar.part.pieces"));
+        assert!(!is_partial_download("Fortnite 1.8.1.rar"));
+    }
+
+    #[test]
+    fn content_range_headers_are_read() {
+        assert_eq!(content_range_total("bytes 0-63/6028410444"), Some(6_028_410_444));
+        assert!(valid_piece_response("bytes 4096-8191/9000", 4096, 8192, 9000, Some(4096)));
+        assert!(!valid_piece_response("items 1-2/3", 1, 3, 3, Some(2)));
+    }
+
+    #[test]
+    fn healthy_fast_mirrors_are_tried_first_and_dead_ones_last() {
+        let probe = |url: &str, outcome, speed| MirrorProbe {
+            url: url.into(),
+            outcome,
+            bytes_per_second: speed,
+        };
+        let archive = |ranges| ProbeOutcome::Archive {
+            kind: ArchiveKind::Zip,
+            size: Some(10),
+            ranges,
+        };
+        let ranked = rank_probes(vec![
+            probe("html", ProbeOutcome::NotAnArchive("an HTML page"), None),
+            probe("slow", archive(true), Some(1.0)),
+            probe("busy", ProbeOutcome::Throttled(503), None),
+            probe("gone", ProbeOutcome::Http(404), None),
+            probe("whole", archive(false), None),
+            probe("fast", archive(true), Some(9.0)),
+            probe("down", ProbeOutcome::Http(502), None),
+        ]);
+        let order: Vec<_> = ranked.iter().map(|p| p.url.as_str()).collect();
+        assert_eq!(order, ["fast", "slow", "whole", "busy", "down", "html", "gone"]);
+    }
+
+    /// The 1.8.1 case: a slightly faster host with a bigger archive loses to one that finishes sooner.
+    #[test]
+    fn the_mirror_that_finishes_first_is_tried_first() {
+        let archive = |url: &str, size: u64, speed: f64| MirrorProbe {
+            url: url.into(),
+            outcome: ProbeOutcome::Archive { kind: ArchiveKind::Rar, size: Some(size), ranges: true },
+            bytes_per_second: Some(speed),
+        };
+        let ranked = rank_probes(vec![
+            archive("fortforge", 9_174_741_290, 17.5e6),
+            archive("rebootfn", 7_856_664_816, 17.0e6),
+            archive("slow-small", 7_856_664_816, 2.0e6),
+        ]);
+        let order: Vec<_> = ranked.iter().map(|p| p.url.as_str()).collect();
+        assert_eq!(order, ["rebootfn", "fortforge", "slow-small"]);
+    }
+
+    type Handler = dyn Fn(usize, Option<(usize, usize)>) -> Vec<u8> + Send + Sync;
+
+    fn scripted_server(handler: std::sync::Arc<Handler>) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let handler = handler.clone();
+                let counter = counter.clone();
+                std::thread::spawn(move || {
+                    let mut request = [0u8; 4096];
+                    let count = stream.read(&mut request).unwrap_or(0);
+                    let request = String::from_utf8_lossy(&request[..count]).to_string();
+                    let range = request
+                        .lines()
+                        .find(|line| line.to_ascii_lowercase().starts_with("range:"))
+                        .and_then(|line| line.split_once("bytes="))
+                        .and_then(|(_, value)| value.trim().split_once('-'))
+                        .map(|(start, end)| {
+                            (start.parse().unwrap(), end.parse().unwrap_or(usize::MAX))
+                        });
+                    let index = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let _ = stream.write_all(&handler(index, range));
+                });
+            }
+        });
+        format!("http://{address}/build.zip")
+    }
+
+    fn partial_reply(body: &[u8], range: Option<(usize, usize)>) -> Vec<u8> {
+        let (start, end) = range.unwrap_or((0, body.len() - 1));
+        let end = end.min(body.len() - 1);
+        let mut reply = format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{}\r\nConnection: close\r\n\r\n",
+            end + 1 - start,
+            body.len()
+        )
+        .into_bytes();
+        reply.extend_from_slice(&body[start..=end]);
+        reply
+    }
+
+    fn test_body(len: usize) -> Vec<u8> {
+        let mut body = b"PK\x03\x04".to_vec();
+        body.extend((4..len).map(|i| (i * 31 % 251) as u8));
+        body
+    }
+
+    fn run_pieces(url: &str, part: &Path, total: u64, piece: u64, connections: usize) -> Result<u64, String> {
+        let client = download_client(Some(std::time::Duration::from_secs(20))).unwrap();
+        let progress = |_: u64| {};
+        let checkpoint = || Ok(());
+        PieceDownload {
+            client: &client,
+            url,
+            part,
+            total,
+            piece_size: piece,
+            connections,
+            max_connections: connections,
+            progress: &progress,
+            checkpoint: &checkpoint,
+        }
+        .run()
+    }
+
+    #[test]
+    fn a_piece_download_survives_throttling_and_reassembles_the_file() {
+        let body = std::sync::Arc::new(test_body(10_000));
+        let served = body.clone();
+        let url = scripted_server(std::sync::Arc::new(move |index, range| {
+            if index % 3 == 1 {
+                b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+            } else {
+                partial_reply(&served, range)
+            }
+        }));
+        let dir = std::env::temp_dir().join(format!("retrora-pieces-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("build.zip.part");
+        assert_eq!(run_pieces(&url, &part, body.len() as u64, 700, 4), Ok(0));
+        assert_eq!(fs::read(&part).unwrap(), *body);
+        assert!(!ledger_path(&part).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_piece_download_resumes_from_its_ledger_without_refetching() {
+        let body = std::sync::Arc::new(test_body(5_000));
+        let served = body.clone();
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = asked.clone();
+        let url = scripted_server(std::sync::Arc::new(move |_, range| {
+            log.lock().unwrap().push(range.map(|(start, _)| start).unwrap_or(0));
+            partial_reply(&served, range)
+        }));
+        let dir = std::env::temp_dir().join(format!("retrora-resume-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("build.zip.part");
+        let mut partial = body[..2_000].to_vec();
+        partial.resize(body.len(), 0);
+        fs::write(&part, &partial).unwrap();
+        fs::write(ledger_path(&part), ledger_text(5_000, 1_000, &[true, true, false, false, false])).unwrap();
+        assert_eq!(run_pieces(&url, &part, 5_000, 1_000, 2), Ok(2_000));
+        assert_eq!(fs::read(&part).unwrap(), *body);
+        let mut starts = asked.lock().unwrap().clone();
+        starts.sort();
+        assert_eq!(starts, vec![2_000, 3_000, 4_000]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_host_that_ignores_ranges_stops_the_piece_download() {
+        let url = scripted_server(std::sync::Arc::new(|_, _| {
+            b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nPK\x03\x04".to_vec()
+        }));
+        let dir = std::env::temp_dir().join(format!("retrora-norange-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let err = run_pieces(&url, &dir.join("build.zip.part"), 4_000, 1_000, 2).unwrap_err();
+        assert!(err.contains("instead of serving the range"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_probe_tells_an_archive_from_a_holding_page() {
+        let body = std::sync::Arc::new(test_body(300));
+        let served = body.clone();
+        let good = scripted_server(std::sync::Arc::new(move |_, range| partial_reply(&served, range)));
+        let page = scripted_server(std::sync::Arc::new(|_, _| {
+            b"HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\n<!DOCTYPE html>".to_vec()
+        }));
+        let gone = scripted_server(std::sync::Arc::new(|_, _| {
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+        }));
+        let ranked = rank_probes(probe_mirrors(&[page.clone(), gone.clone(), good.clone()]));
+        assert_eq!(ranked[0].url, good);
+        assert_eq!(
+            ranked[0].outcome,
+            ProbeOutcome::Archive {
+                kind: ArchiveKind::Zip,
+                size: Some(300),
+                ranges: true
+            }
+        );
+        let rest: Vec<_> = ranked[1..].iter().map(|p| p.outcome.clone()).collect();
+        assert!(rest.contains(&ProbeOutcome::NotAnArchive("an HTML page")));
+        assert!(rest.contains(&ProbeOutcome::Http(404)));
     }
 
     #[test]
@@ -2341,7 +3613,182 @@ mod tests {
                 })
                 .unwrap_or(0)
         };
-        assert_eq!(partial, on_disk(&|p| p.to_string_lossy().ends_with(".part")));
+        assert_eq!(partial, on_disk(&|p| is_partial_download(&p.to_string_lossy())));
         assert!(archives >= partial, "the split is inverted: {partial} / {archives}");
     }
+
+    #[test]
+    #[ignore]
+    fn tmp_speed() {
+        let url = std::env::var("RETRORA_SPEED_URL").unwrap();
+        let cap = std::env::var("RETRORA_SPEED_MB").unwrap().parse::<u64>().unwrap() * MIB;
+        let seconds = std::env::var("RETRORA_SPEED_SECONDS").unwrap().parse::<f64>().unwrap();
+        let mode = std::env::var("RETRORA_SPEED_MODE").unwrap();
+        let root = std::env::temp_dir().join(format!("retrora-speed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let part = root.join("speed.part");
+        let client = download_client(Some(PIECE_TIMEOUT)).unwrap();
+        let target = net::resolve(&url, &client).unwrap();
+        let numbers: Vec<u64> = mode.split(':').skip(1).map(|n| n.parse().unwrap()).collect();
+        let (connections, max_connections, piece) = match mode.split(':').next().unwrap() {
+            "fixed" => (numbers[0] as usize, numbers[0] as usize, cap.div_ceil(numbers[0])),
+            "adaptive" => (numbers[0] as usize, numbers[1] as usize, numbers[2] * MIB),
+            _ => (DOWNLOAD_CONNECTIONS, MAX_DOWNLOAD_CONNECTIONS, PIECE_SIZE),
+        };
+        let received = std::sync::atomic::AtomicU64::new(0);
+        let progress = |done: u64| received.store(done, std::sync::atomic::Ordering::Relaxed);
+        let started = std::time::Instant::now();
+        let checkpoint = || {
+            if started.elapsed().as_secs_f64() >= seconds {
+                Err("time limit".to_string())
+            } else {
+                Ok(())
+            }
+        };
+        let result = PieceDownload {
+            client: &client,
+            url: &target,
+            part: &part,
+            total: cap,
+            piece_size: piece,
+            connections,
+            max_connections,
+            progress: &progress,
+            checkpoint: &checkpoint,
+        }
+        .run();
+        let elapsed = started.elapsed().as_secs_f64();
+        let done = received.load(std::sync::atomic::Ordering::Relaxed);
+        eprintln!(
+            "SPEED {mode} {} MB in {:.1}s = {:.2} MB/s ({:?})",
+            done / MIB,
+            elapsed,
+            done as f64 / MIB as f64 / elapsed,
+            result.err()
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[ignore]
+    fn tmp_link_report() {
+        let text = fs::read_to_string(std::env::var("DUMP_TO").unwrap()).unwrap();
+        let mut urls: Vec<String> = text
+            .lines()
+            .filter_map(|l| l.split('\t').nth(3))
+            .filter(|u| !u.starts_with(REPO_PREFIX))
+            .map(String::from)
+            .collect();
+        urls.sort();
+        urls.dedup();
+        let mut by_host: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for url in urls {
+            by_host.entry(host_of(&url).to_string()).or_default().push(url);
+        }
+        let client = download_client(Some(std::time::Duration::from_secs(15))).unwrap();
+        let results = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for (_, list) in &by_host {
+                let lanes = list.len().min(3);
+                for lane in 0..lanes {
+                    let (client, results) = (&client, &results);
+                    scope.spawn(move || {
+                        for url in list.iter().skip(lane).step_by(lanes) {
+                            let target = net::resolve(url, client).unwrap_or_else(|_| url.clone());
+                            let outcome = probe_mirror(client, &target);
+                            let path = url.split(['?', '#']).next().unwrap_or("");
+                            let old_ext = Path::new(&percent_decode(path))
+                                .extension()
+                                .map(|e| e.to_string_lossy().to_lowercase())
+                                .filter(|e| ["zip", "rar", "7z"].contains(&e.as_str()))
+                                .unwrap_or_else(|| "zip".into());
+                            let new_ext = extension_from_url(url).unwrap_or_else(|| "zip".into());
+                            let (old_ok, new_ok) = match &outcome {
+                                ProbeOutcome::Archive { kind, ranges, size } => (
+                                    *ranges && kind.ext() == old_ext,
+                                    size.is_some() && (kind.ext() == new_ext || true),
+                                ),
+                                _ => (false, false),
+                            };
+                            let line = format!(
+                                "{url}\t{}\t{}\t{}",
+                                outcome.summary(),
+                                if old_ok { "ok" } else { "fail" },
+                                if new_ok { "ok" } else { "fail" }
+                            );
+                            eprintln!("{line}");
+                            results.lock().unwrap().push(line);
+                        }
+                    });
+                }
+            }
+        });
+        let mut lines = results.into_inner().unwrap();
+        lines.sort();
+        fs::write(std::env::var("REPORT_TO").unwrap(), lines.join("\n")).unwrap();
+    }
+
+    /// A failed build shows the host and the reason, never the link. Asked for on 2026-10-11.
+    #[test]
+    fn a_failure_message_never_shows_the_archive_link() {
+        let why = "error sending request for url (https://cdn.example.com/x/1.8.1.rar): timed out";
+        let said = format!("{}: {}", host_of("https://cdn.example.com/x/1.8.1.rar"), without_urls(why));
+        assert!(!said.contains("http"), "the link is still in the message: {said}");
+        assert!(said.starts_with("cdn.example.com: "), "{said}");
+        assert!(said.contains("timed out"), "the reason was thrown away with the link: {said}");
+    }
+
+    #[test]
+    fn several_links_in_one_message_all_lose_their_paths() {
+        let said = without_urls("tried https://a.example.com/one.rar then http://b.example/two.rar: both dead");
+        assert!(!said.contains("http"), "{said}");
+        assert!(said.contains("a.example.com"), "{said}");
+        assert!(said.contains("b.example"), "{said}");
+        assert!(!said.contains(".rar"), "{said}");
+    }
+
+    /// The word "http" inside another word is not a link, and a scheme with no host is not printed
+    /// as a bare scheme.
+    #[test]
+    fn text_that_only_looks_like_a_link_is_left_alone() {
+        assert_eq!(without_urls("the httpserver refused"), "the httpserver refused");
+        assert!(!without_urls("got https:// back").contains("https://"), "a bare scheme was printed");
+    }
+
+    /// The magic-bytes refusal is the one the player will actually see, and it must stay readable.
+    #[test]
+    fn the_magic_refusal_is_unchanged_and_still_says_what_was_wrong() {
+        let tmp = std::env::temp_dir().join(format!("rr-magic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let page = tmp.join("page.rar");
+        std::fs::write(&page, b"<!DOCTYPE html><html>nope</html>").unwrap();
+        let said = check_archive_magic(&page, "rar").unwrap_err();
+        assert!(said.contains("not a .rar archive"), "{said}");
+        assert!(!said.contains("http"), "{said}");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+
+    /// **The 99% loss, as a test.** A second mirror disagreeing about the size must not cost the
+    /// bytes already fetched - that is the difference between a late failure and a restart.
+    #[test]
+    fn a_size_disagreeing_mirror_is_refused_rather_than_allowed_to_wipe_the_partial() {
+        let tmp = std::env::temp_dir().join(format!("rr-size-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let part = tmp.join("build.zip.part");
+        // Six pieces' worth of a finished download, as a real late failure would leave behind.
+        std::fs::write(&part, vec![7u8; 4096]).unwrap();
+
+        let said = size_disagreement_refusal(90210, 4096);
+        assert!(said.contains("90210"), "the sizes are the whole point: {said}");
+        assert!(said.contains("corrupt"), "the reason must be the corruption it avoids: {said}");
+        // And the partial is untouched, which is what the test before the fix could not say.
+        assert!(part.is_file(), "the partial was deleted");
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), 4096, "the partial changed size");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
 }

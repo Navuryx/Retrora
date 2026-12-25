@@ -199,6 +199,13 @@ struct App {
     discord_challenge: Option<String>,
     authenticator_challenge: Option<String>,
     authenticator_code: String,
+    auth_enabled: Option<bool>,
+    auth_setup_pass: String,
+    auth_setup: Option<backend::AuthenticatorSetup>,
+    auth_setup_code: String,
+    auth_qr_tex: Option<egui::TextureHandle>,
+    auth_qr_for: String,
+    promote_pass: String,
     discord_pending_password: String,
     discord_state: Option<backend::DiscordState>,
     discord_link_code: Option<String>,
@@ -251,7 +258,7 @@ fn install_crash_log() {
 /// copy will not fit (1.8.1 is a 7.8 GB archive and asks for about 31 GB). The owner read it as the
 /// mirrors being broken. That reason names a folder and two sizes, no URL, so it is passed through.
 fn download_failure_text(name: &str, error: &str) -> String {
-    // Each mirror's line is "host: reason" or "host — reason"; the reason is taken from where it starts.
+    // Each mirror's line is "host: reason" or "host - reason"; the reason is taken from where it starts.
     let room = error.lines().find_map(|line| line.find("not enough room").map(|at| &line[at..]));
     match room {
         Some(reason) => format!("{name} can't download: {reason}"),
@@ -363,8 +370,8 @@ fn make_ios_build() -> bool {
 
 /// `retrora host`: hosting for friends without the window.
 ///
-/// The same work the Play with friends page does when Host my server is pressed — the game services
-/// and the match server on this PC's ports — but from a terminal, so a PC or laptop on Windows, macOS
+/// The same work the Play with friends page does when Host my server is pressed - the game services
+/// and the match server on this PC's ports - but from a terminal, so a PC or laptop on Windows, macOS
 /// or Linux can host with nothing but the launcher binary. It prints the address a friend on the same
 /// network joins and stays up until Ctrl-C.
 fn run_host_command() -> bool {
@@ -587,7 +594,15 @@ fn start_backend_connect(url: String, refresh: String) -> Receiver<Result<(Backe
 fn start_offline_sync(backend: Backend) -> Receiver<Result<offline_sync::OfflineSnapshot, String>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let result = backend.offline_snapshot().and_then(|value| {
+        let local_name = backend.username().unwrap_or("").to_string();
+        let cached = offline_sync::load();
+        let push_payload = offline_sync::local_sync_payload(&local_name, cached.as_ref());
+        // Push safe offline preferences (owned equipped loadout & gameplay settings) up first,
+        // falling back to a plain GET if the server rejects or doesn't support POST yet.
+        let value_res = backend
+            .push_offline_snapshot(&push_payload)
+            .or_else(|_| backend.offline_snapshot());
+        let result = value_res.and_then(|value| {
             let snapshot = offline_sync::from_api_value(value)?;
             offline_sync::save(&snapshot)?;
             offline_sync::seed_local_profiles(&snapshot);
@@ -596,6 +611,73 @@ fn start_offline_sync(backend: Backend) -> Receiver<Result<offline_sync::Offline
         let _ = tx.send(result);
     });
     rx
+}
+
+/// Parses a `qrcode` SVG `<rect>` string into a crisp high-contrast RGBA image for `egui`.
+fn qr_svg_to_image(svg: &str) -> Option<egui::ColorImage> {
+    let vb_start = svg.find("viewBox=\"")? + 9;
+    let vb_end = svg[vb_start..].find('"')? + vb_start;
+    let dims: Vec<f32> = svg[vb_start..vb_end]
+        .split_whitespace()
+        .filter_map(|s| s.parse::<f32>().ok())
+        .collect();
+    if dims.len() != 4 || dims[2] <= 0.0 || dims[3] <= 0.0 {
+        return None;
+    }
+    let (gw, gh) = (dims[2].round() as usize, dims[3].round() as usize);
+    if gw == 0 || gh == 0 || gw > 256 || gh > 256 {
+        return None;
+    }
+    let scale = (220 / gw.max(gh)).clamp(3, 8);
+    let (pw, ph) = (gw * scale, gh * scale);
+    let mut pixels = vec![egui::Color32::WHITE; pw * ph];
+
+    let attr = |tag: &str, name: &str| -> Option<f32> {
+        let needle = format!("{name}=\"");
+        let i = tag.find(&needle)? + needle.len();
+        let j = tag[i..].find('"')? + i;
+        tag[i..j].parse::<f32>().ok()
+    };
+    let mut rest = svg;
+    while let Some(idx) = rest.find("<rect ") {
+        rest = &rest[idx + 6..];
+        let Some(end) = rest.find("/>").or_else(|| rest.find('>')) else { break };
+        let tag = &rest[..end];
+        rest = &rest[end + 1..];
+        if tag.contains("fill=\"#fff") || tag.contains("fill=\"white") || tag.contains("fill=\"#FFF") {
+            continue;
+        }
+        let Some(x) = attr(tag, "x") else { continue };
+        let Some(y) = attr(tag, "y") else { continue };
+        let w = attr(tag, "width").unwrap_or(1.0);
+        let h = attr(tag, "height").unwrap_or(1.0);
+        if w >= dims[2] && h >= dims[3] {
+            continue;
+        }
+        let x0 = (x.floor() as isize).clamp(0, gw as isize) as usize * scale;
+        let y0 = (y.floor() as isize).clamp(0, gh as isize) as usize * scale;
+        let x1 = ((x + w).ceil() as isize).clamp(0, gw as isize) as usize * scale;
+        let y1 = ((y + h).ceil() as isize).clamp(0, gh as isize) as usize * scale;
+        for py in y0..y1 {
+            let row = py * pw;
+            for px in x0..x1 {
+                pixels[row + px] = egui::Color32::BLACK;
+            }
+        }
+    }
+    Some(egui::ColorImage { size: [pw, ph], source_size: egui::vec2(pw as f32, ph as f32), pixels })
+}
+
+fn format_count(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, ch) in s.chars().rev().enumerate() {
+        if i > 0 && i % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out.chars().rev().collect()
 }
 
 /// One step of "Move my builds here".
@@ -884,6 +966,13 @@ impl App {
             discord_challenge: None,
             authenticator_challenge: None,
             authenticator_code: String::new(),
+            auth_enabled: None,
+            auth_setup_pass: String::new(),
+            auth_setup: None,
+            auth_setup_code: String::new(),
+            auth_qr_tex: None,
+            auth_qr_for: String::new(),
+            promote_pass: String::new(),
             discord_pending_password: String::new(),
             discord_state: None,
             discord_link_code: None,
@@ -1012,7 +1101,7 @@ impl App {
     ///
     /// The season leads because that is what someone recognises a build by. The version
     /// shown is the parsed one, which for a 2017 client comes from the install folder name
-    /// rather than the executable — the executable carries only a build number, and
+    /// rather than the executable - the executable carries only a build number, and
     /// `3700114.0` beside `Chapter 1 · Season 1` reads as a mistake.
     fn label_for(&self, d: &detect::Detected) -> String {
         let season = detect::season_label(d, &self.lib.catalogue);
@@ -1278,7 +1367,7 @@ impl App {
                                     "boing" => format!("🪐 {sent_by} activated low-gravity bounce!"),
                                     "flip" => format!("🙃 {sent_by} flipped your screen!"),
                                     "disco" => format!("🪩 {sent_by} started a disco strobe!"),
-                                    "fake_ban" => format!("Just kidding — you got trolled by {sent_by}!"),
+                                    "fake_ban" => format!("Just kidding - you got trolled by {sent_by}!"),
                                     other => format!("Admin troll from {sent_by}: {other}"),
                                 }
                             } else {
@@ -1525,7 +1614,7 @@ impl App {
 
     /// Points a build at another client that came out of the same archive.
     ///
-    /// The other clients are already unpacked — that is the point of a collection archive — so
+    /// The other clients are already unpacked - that is the point of a collection archive - so
     /// this only re-detects and re-points. Nothing is downloaded and nothing is removed, so a
     /// downgrade and an upgrade are the same action and neither costs anything.
     fn switch_version(&mut self, folder: PathBuf, version: String) {
@@ -1783,7 +1872,7 @@ impl App {
 /// The install root is searched first and on its own budget. It is the one place builds
 /// are known to be, while the user folders are whatever happens to be on the machine and
 /// can be slow enough on their own to use up the whole sweep before the install root is
-/// ever reached — which is how a downloaded build ends up invisible in a library that
+/// ever reached - which is how a downloaded build ends up invisible in a library that
 /// reports none.
 fn auto_scan_roots() -> Vec<(PathBuf, u32)> {
     // Every builds folder Retrora uses, deep: the one in use, the default, and `<drive>:\Retrora\builds` on every drive (where the
@@ -2232,7 +2321,7 @@ impl eframe::App for App {
                             ui.add_space(8.0);
                         } else if session::offline_mode() {
                             if theme::status_chip(ui, "Offline mode", theme::WARN)
-                                .on_hover_text("Matches run locally with bots — click to change in Settings")
+                                .on_hover_text("Matches run locally with bots - click to change in Settings")
                                 .clicked()
                             {
                                 self.page = Page::Settings;
@@ -3372,7 +3461,7 @@ impl App {
             });
             ui.add_space(4.0);
             if session::offline_mode() {
-                theme::note(ui, "Runs locally right inside Retrora — no external server needed. Matches run on this device with bots.");
+                theme::note(ui, "Runs locally right inside Retrora - no external server needed. Matches run on this device with bots.");
             } else if !self.secrets.backend_url().eq_ignore_ascii_case(auth::DEFAULT_BACKEND_URL)
                 && !self.secrets.backend_url().is_empty()
             {
@@ -4634,22 +4723,57 @@ impl App {
         self.page_header(
             ui,
             "Account",
-            "Username only — no email. The same name shows in-game on mode select.",
+            "Username only - no email. The same name shows in-game on mode select.",
         );
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.add_space(4.0);
             if session::offline_mode() {
                 ui.label(heading("Local account"));
                 if let Some(name) = self.secrets.offline_username() {
-                    ui.label(format!("Signed in locally as {name}"));
-                    if ui.add(theme::secondary("Sign out")).clicked() {
-                        self.status = match self.secrets.set_offline_account(None) {
-                            Ok(()) => "Signed out of the local account.".into(),
-                            Err(error) => error,
-                        };
-                    }
+                    let local_name = name.to_string();
+                    theme::hero_card().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(theme::label("LOCAL OFFLINE ACCOUNT"));
+                                ui.label(
+                                    RichText::new(&local_name)
+                                        .size(20.0)
+                                        .strong()
+                                        .color(theme::ROYAL_BLUE_BRIGHT),
+                                );
+                                theme::note(ui, "Saved on this device. Plays offline without an external server.");
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.add(theme::secondary("Sign out")).clicked() {
+                                    self.status = match self.secrets.set_offline_account(None) {
+                                        Ok(()) => "Signed out of the local account.".into(),
+                                        Err(error) => error,
+                                    };
+                                }
+                            });
+                        });
+                    });
+                    ui.add_space(10.0);
+                    theme::card().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(heading("Turn into online account"));
+                        theme::note(ui, "Register this local account on Retrora online servers and keep your saved loadout and settings.");
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.promote_pass)
+                                    .desired_width(220.0)
+                                    .hint_text("Password (leave blank to reuse local)")
+                                    .password(true),
+                            );
+                            if ui.add(theme::primary("Turn into online account")).clicked() {
+                                self.promote_offline_account_online(&local_name);
+                            }
+                        });
+                    });
                 } else {
-                    theme::note(ui, "Sign in or create a username and password on this device to play offline.");
+                    theme::note(ui, "Create an offline username and password on this device. You can turn it into an online account anytime.");
                     ui.add_space(8.0);
                     theme::card().show(ui, |ui| {
                         ui.set_max_width(480.0);
@@ -4680,9 +4804,6 @@ impl App {
                                 if ui.add(theme::secondary("Sign out")).clicked() {
                                     self.online_sign_out();
                                 }
-                                if ui.add(theme::secondary("Sync offline copy")).clicked() {
-                                    self.start_offline_account_sync();
-                                }
                             });
                         });
                     });
@@ -4690,12 +4811,7 @@ impl App {
                     self.offline_cache_card(ui, true);
                     ui.add_space(12.0);
                     self.discord_section(ui);
-                    #[cfg(windows)]
-                    {
-                        ui.add_space(16.0);
-                        ui.label(heading("Authenticator app (QR 2FA)"));
-                        theme::note(ui, "Not available yet. Discord sign-in and Discord two-factor settings are unchanged.");
-                    }
+                    self.authenticator_section(ui);
                     ui.add_space(16.0);
                     egui::CollapsingHeader::new("Switch account")
                         .default_open(false)
@@ -4819,35 +4935,158 @@ impl App {
         }
     }
 
+    fn promote_offline_account_online(&mut self, local_name: &str) {
+        let local_pass = self.secrets.offline_credentials().map(|c| c.epic_password).unwrap_or_default();
+        let password = if !self.promote_pass.trim().is_empty() {
+            self.promote_pass.trim().to_string()
+        } else {
+            local_pass
+        };
+        if password.len() < 8 {
+            self.status = "Enter a password with at least 8 characters to turn this account online.".into();
+            return;
+        }
+        let target_url = if !self.secrets.backend_url().trim().is_empty() {
+            self.secrets.backend_url().to_string()
+        } else {
+            auth::DEFAULT_BACKEND_URL.to_string()
+        };
+        let mut backend = match Backend::connect(&target_url, &mut self.secrets) {
+            Ok(b) => b,
+            Err(e) => {
+                self.status = format!("Could not reach online server: {e}");
+                return;
+            }
+        };
+        if let Err(e) = backend.register(local_name, &password) {
+            self.status = format!("Could not register {local_name} online: {e}");
+            return;
+        }
+        if let Some(session) = backend.session() {
+            let refresh = session.refresh.clone();
+            self.lib.username = session.username.clone();
+            self.secrets.set_backend_refresh(&refresh);
+            let _ = self.secrets.save();
+            self.lib.save();
+        }
+        let cached = offline_sync::load();
+        let payload = offline_sync::local_sync_payload(local_name, cached.as_ref());
+        let _ = backend.push_offline_snapshot(&payload);
+        self.save_in_game_account(local_name, &password);
+        self.promote_pass.clear();
+        self.backend = Some(backend.clone());
+        self.select_server_mode(false);
+        self.offline_sync_rx = Some(start_offline_sync(backend));
+        self.status = format!("{local_name} is now an online account and switched to online mode.");
+    }
+
+    fn authenticator_section(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(16.0);
+        ui.label(heading("Authenticator app (QR 2FA)"));
+        if self.auth_enabled.is_none() {
+            if let Some(backend) = self.backend.as_ref().filter(|b| b.is_signed_in()) {
+                self.auth_enabled = backend.authenticator_status().ok();
+            }
+        }
+        match self.auth_enabled {
+            Some(true) => {
+                theme::note(ui, "QR authenticator 2FA is active. Password sign-in asks for your 6-digit app code.");
+            }
+            Some(false) => {
+                if let Some(setup) = self.auth_setup.clone() {
+                    theme::note(ui, "Scan this QR code in Google Authenticator, Authy, 1Password, or Apple Passwords, or enter the key manually.");
+                    ui.add_space(6.0);
+                    if self.auth_qr_for != setup.secret && !setup.qr_svg.is_empty() {
+                        if let Some(img) = qr_svg_to_image(&setup.qr_svg) {
+                            self.auth_qr_tex = Some(ui.ctx().load_texture("retrora_2fa_qr", img, egui::TextureOptions::NEAREST));
+                            self.auth_qr_for = setup.secret.clone();
+                        }
+                    }
+                    if let Some(tex) = &self.auth_qr_tex {
+                        ui.add(egui::Image::new(tex).fit_to_exact_size(egui::vec2(172.0, 172.0)));
+                    }
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(theme::label("KEY"));
+                        ui.label(RichText::new(&setup.secret).monospace().strong());
+                        if ui.add(theme::secondary("Copy key")).clicked() {
+                            ui.ctx().copy_text(setup.secret.clone());
+                            self.status = "Copied authenticator key.".into();
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut self.auth_setup_code).desired_width(120.0).char_limit(6).hint_text("6-digit code"));
+                        let can_confirm = self.auth_setup_code.trim().len() == 6;
+                        if ui.add_enabled(can_confirm, theme::primary("Confirm & turn on")).clicked() {
+                            if let Some(backend) = self.backend.as_ref() {
+                                match backend.authenticator_confirm(&self.auth_setup_code, setup.epoch) {
+                                    Ok(()) => {
+                                        self.auth_enabled = Some(true);
+                                        self.auth_setup = None;
+                                        self.auth_setup_code.clear();
+                                        self.auth_qr_tex = None;
+                                        self.auth_qr_for.clear();
+                                        self.status = "QR authenticator 2FA is now enabled.".into();
+                                    }
+                                    Err(e) => self.status = e,
+                                }
+                            }
+                        }
+                        if ui.add(theme::secondary("Cancel")).clicked() {
+                            self.auth_setup = None;
+                            self.auth_setup_code.clear();
+                            self.auth_qr_tex = None;
+                            self.auth_qr_for.clear();
+                        }
+                    });
+                } else {
+                    theme::note(ui, "Optional TOTP 2FA using any authenticator app. Enter your current password to generate a QR code.");
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.auth_setup_pass)
+                                .desired_width(220.0)
+                                .hint_text("Current password")
+                                .password(true),
+                        );
+                        let can_start = !self.auth_setup_pass.is_empty();
+                        if ui.add_enabled(can_start, theme::secondary("Set up QR 2FA")).clicked() {
+                            let pw = std::mem::take(&mut self.auth_setup_pass);
+                            if let Some(backend) = self.backend.as_ref() {
+                                match backend.authenticator_begin(&pw) {
+                                    Ok(setup) => {
+                                        self.auth_setup = Some(setup);
+                                        self.auth_qr_tex = None;
+                                        self.auth_qr_for.clear();
+                                        self.status = "Scan the QR code in your authenticator app and enter the 6-digit code.".into();
+                                    }
+                                    Err(e) => self.status = e,
+                                }
+                            }
+                        }
+                    });
+                }
+            }
+            None => {
+                theme::note(ui, "Sign in online to manage QR authenticator 2FA.");
+                if ui.add(theme::secondary("Check status")).clicked() {
+                    if let Some(backend) = self.backend.as_ref().filter(|b| b.is_signed_in()) {
+                        match backend.authenticator_status() {
+                            Ok(on) => self.auth_enabled = Some(on),
+                            Err(e) => self.status = e,
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn offline_cache_card(&mut self, ui: &mut egui::Ui, can_sync: bool) {
         theme::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(heading("Offline account copy"));
-                    match &self.offline_snapshot {
-                        Some(snap) => {
-                            theme::note(
-                                ui,
-                                format!(
-                                    "{} · {} V-Bucks · {} skins · {} gliders · {} pickaxes · {} emotes",
-                                    snap.username,
-                                    snap.vbucks,
-                                    snap.skins.len(),
-                                    snap.gliders.len(),
-                                    snap.pickaxes.len(),
-                                    snap.emotes.len(),
-                                ),
-                            );
-                            if !snap.synced_at.is_empty() {
-                                ui.label(muted(format!("Synced at {}", snap.synced_at)).small());
-                            }
-                        }
-                        None => {
-                            theme::note(ui, "No offline copy saved yet. Sign in online once to cache your account, V-Bucks, and locker for offline play.");
-                        }
-                    }
-                });
+                ui.label(heading("Offline account copy"));
                 if can_sync {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let syncing = self.offline_sync_rx.is_some();
@@ -4857,6 +5096,56 @@ impl App {
                     });
                 }
             });
+            match &self.offline_snapshot {
+                Some(snap) => {
+                    let c = snap.locker_counts();
+                    theme::note(
+                        ui,
+                        format!(
+                            "{} · {} V-Bucks · {} total items",
+                            snap.username,
+                            format_count(snap.vbucks.max(0) as usize),
+                            format_count(c.total()),
+                        ),
+                    );
+                    let mut parts = Vec::new();
+                    for (n, lbl) in [
+                        (c.skins, "skins"),
+                        (c.back_blings, "back blings"),
+                        (c.pickaxes, "pickaxes"),
+                        (c.gliders, "gliders"),
+                        (c.emotes, "emotes"),
+                        (c.wraps, "wraps"),
+                        (c.loading_screens, "loading screens"),
+                        (c.sprays, "sprays"),
+                        (c.emoticons, "emoticons"),
+                        (c.kicks, "kicks"),
+                        (c.contrails, "contrails"),
+                        (c.music_packs, "music"),
+                        (c.banners, "banners"),
+                        (c.companions, "companions"),
+                        (c.auras, "auras"),
+                        (c.battle_buses, "buses"),
+                        (c.toys, "toys"),
+                        (c.pets, "pets"),
+                    ] {
+                        if n > 0 {
+                            parts.push(format!("{} {lbl}", format_count(n)));
+                        }
+                    }
+                    if !parts.is_empty() {
+                        ui.add_space(3.0);
+                        ui.add(egui::Label::new(muted(parts.join(" · ")).small()).wrap());
+                    }
+                    if !snap.synced_at.is_empty() {
+                        ui.add_space(2.0);
+                        ui.label(muted(format!("Synced at {}", snap.synced_at)).small());
+                    }
+                }
+                None => {
+                    theme::note(ui, "No offline copy saved yet. Sign in online once to cache your account, V-Bucks, and locker for offline play.");
+                }
+            }
         });
     }
 }

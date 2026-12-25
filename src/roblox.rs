@@ -1,6 +1,6 @@
 //! Making a legacy Roblox client startable.
 //!
-//! The four old clients — 2007, 2008, 2009 and 0.3.368 — were all in the same state, and all
+//! The four old clients - 2007, 2008, 2009 and 0.3.368 - were all in the same state, and all
 //! for the same reason. The installer fetched the executable and the content tree and nothing
 //! else, so an install was one `.exe` and a `content` folder. Those clients import 32
 //! DLLs, nine of which are not Windows and are not in any Windows directory on a current
@@ -16,13 +16,13 @@
 //! `src/download.rs` now fetches everything beside the executable, which is where the loader
 //! looks, so those arrive with the client. What is left is this module's job:
 //!
-//! * The **Visual C++ 2008 runtime** — `mfc90.dll`, `MSVCP90.dll`, `MSVCR90.dll`,
+//! * The **Visual C++ 2008 runtime** - `mfc90.dll`, `MSVCP90.dll`, `MSVCR90.dll`,
 //!   `VCOMP90.DLL`, `atl90.dll`. These are Microsoft's, not Roblox's, and they are not in the
 //!   client's own repository. `MSVCP90` and `MSVCR90` are usually already on the machine in
 //!   the side-by-side store; the MFC and OpenMP ones usually are not.
 //! * The **renderer configuration**, without which the client starts and then draws nothing.
 //! * **A way to point the client at Retrora**, which for Roblox is a settings file rather than
-//!   a binary patch — see [`write_settings`].
+//!   a binary patch - see [`write_settings`].
 //!
 //! Nothing here is copied from a third-party project. The client files come from the archives
 //! the launcher already downloads, and the C++ runtime is Microsoft's own redistributable.
@@ -48,7 +48,7 @@ pub const VC90_RUNTIME: &[(&str, &str)] = &[
 /// The plain-HTTP port the Roblox endpoints are served on.
 ///
 /// The 2007-2010 clients take their base URL from `AppSettings.xml` and use the scheme they are
-/// given — no redirect, no TLS of their own. The Epic account port cannot be used: it speaks TLS,
+/// given - no redirect, no TLS of their own. The Epic account port cannot be used: it speaks TLS,
 /// a plain-HTTP request to it is refused, and the client waits forever without saying why. This
 /// port is plain on purpose, and must agree with the server's `RETRORA_OG_CONTENT_HTTP`.
 pub const PLAIN_HTTP_PORT: u16 = 8455;
@@ -127,6 +127,9 @@ pub fn runtime_dir() -> PathBuf {
 /// about it at download time. A file already beside the executable or in a Windows directory
 /// is not reported, and is never overwritten.
 pub fn missing_runtime(exe: &Path) -> Vec<&'static str> {
+    if !runtime_check_applies(exe) || carries_own_runtime(exe) {
+        return Vec::new();
+    }
     let Some(dir) = exe.parent() else {
         return VC90_RUNTIME.iter().map(|(name, _)| *name).collect();
     };
@@ -148,7 +151,7 @@ fn beside(exe_dir: &Path, name: &str) -> bool {
 /// The side-by-side store is searched as well as `System32`, because that is where the C++
 /// runtime actually lives on a machine that has it. `System32` holds the 64-bit copies and
 /// these clients are 32-bit, so a 64-bit machine can have `System32\MSVCR90.dll` and no
-/// 32-bit copy at all — a real case, and the reason this is a search and not a couple of
+/// 32-bit copy at all - a real case, and the reason this is a search and not a couple of
 /// `exists()` calls.
 ///
 /// `SysWOW64` is the 32-bit directory on a 64-bit machine. The name makes this look wrong and
@@ -193,6 +196,9 @@ fn in_windows_store(name: &str) -> bool {
 pub fn supply_runtime(exe: &Path) -> (Vec<&'static str>, Vec<&'static str>) {
     let mut added = Vec::new();
     let mut missing = Vec::new();
+    if !runtime_check_applies(exe) || carries_own_runtime(exe) {
+        return (added, missing);
+    }
     let Some(dir) = exe.parent() else {
         return (added, missing);
     };
@@ -214,7 +220,7 @@ pub fn supply_runtime(exe: &Path) -> (Vec<&'static str>, Vec<&'static str>) {
 ///
 /// Microsoft's own download, verified by Authenticode signature and by the `MZ` header before
 /// it is opened. The payload is a cabinet inside it, so the four runtime files can be taken
-/// without running an installer — which matters, because installing redistributables system
+/// without running an installer - which matters, because installing redistributables system
 /// wide is a change to the machine that a launcher should not make on its own.
 pub fn extract_vc90(redistributable: &Path, dest: &Path) -> Result<Vec<PathBuf>, String> {
     let staging = dest.join("staging");
@@ -283,7 +289,7 @@ pub const VC90_ASSEMBLIES: &[&str] = &[
 ///
 /// A client that ships its own runtime needs nothing installed and nothing in the store. The
 /// `roblox-clients-2006-2021` collection's clients each carry `Microsoft.VC90.CRT/` and
-/// `Microsoft.VC90.MFC/` beside the executable — a private side-by-side assembly, which is
+/// `Microsoft.VC90.MFC/` beside the executable - a private side-by-side assembly, which is
 /// exactly what the loader looks for when the client's own manifest names it. One of them was
 /// launched on a machine whose side-by-side store has **no** `Microsoft.VC90.MFC` at all, and
 /// it came up with its window, menu bar and renderer.
@@ -359,8 +365,8 @@ pub fn carries_own_runtime(exe: &Path) -> bool {
 /// Whether this executable's application manifest claims the Visual C++ 2008 assemblies.
 ///
 /// Read out of the file rather than assumed from its date. The manifests are stored as plain
-/// ASCII next to the `assemblyIdentity` elements — verified at `0x641D57` and `0x641E77` in the
-/// 2008 client and `0x7FD643` in the 2009 one — so a substring search is enough and no
+/// ASCII next to the `assemblyIdentity` elements - verified at `0x641D57` and `0x641E77` in the
+/// 2008 client and `0x7FD643` in the 2009 one - so a substring search is enough and no
 /// resource parser is needed.
 ///
 /// This is the distinction that matters between two clients that look identical from the
@@ -436,7 +442,7 @@ fn in_store_for_x86(assembly: &str) -> bool {
 ///
 /// The official download, not a mirror. It is a self-extracting cabinet rather than an
 /// installer, so the four files can be taken from it and placed beside a client without
-/// changing anything else on the machine — which is the only acceptable way for a launcher to
+/// changing anything else on the machine - which is the only acceptable way for a launcher to
 /// deal with a system-wide redistributable.
 ///
 /// SHA-256 of the file this was written against, checked before it is unpacked. A runtime is
@@ -448,7 +454,7 @@ pub const VC90_REDIST_URL: &str =
 
 /// What `VC90_REDIST_URL` is expected to hash to, in lowercase hex.
 ///
-/// Recorded from the file itself and to be re-checked if the link ever serves something else —
+/// Recorded from the file itself and to be re-checked if the link ever serves something else -
 /// a changed hash means either a different package or a corrupted download, and both should
 /// stop the unpack rather than proceed.
 pub const VC90_REDIST_SHA256: &str =
@@ -552,6 +558,21 @@ fn settings_body(base: &str) -> String {
     )
 }
 
+/// Launcher ↔ server probe contract (Phase 0). Must stay in lockstep with
+/// `server/src/og.rs::roblox_response` and `server/src/roblox_server.rs`.
+///
+/// | arrangement | env | port | GET path | body must |
+/// |---|---|---|---|---|
+/// | unsplit | `RETRORA_ROBLOX_SPLIT` unset | 8455 (`PLAIN_HTTP_PORT`) | `/game/keepalivepinger` | exactly `1` |
+/// | split | `RETRORA_ROBLOX_SPLIT` set | 8470 or `RETRORA_ROBLOX_BIND` | `/health` | contains `"service":"roblox"` |
+pub fn probe_for(split: bool) -> (&'static str, fn(&str) -> bool) {
+    if split {
+        ("/health", |b: &str| b.contains("\"service\":\"roblox\""))
+    } else {
+        ("/game/keepalivepinger", |b: &str| b.trim() == "1")
+    }
+}
+
 /// Asks whatever is on `port` a question only the Roblox side answers, and says whether that is
 /// what answered.
 ///
@@ -564,13 +585,7 @@ fn settings_body(base: &str) -> String {
 /// it, and the one case a retry would cover - a listener that is up but not yet accepting - is a
 /// server still starting, which the launcher's start-up already waits for.
 pub fn endpoint_answers(port: u16, split: bool) -> bool {
-    let (path, is_ours): (&str, fn(&str) -> bool) = if split {
-        ("/health", |b: &str| b.contains("\"service\":\"roblox\""))
-    } else {
-        // `roblox_response` answers this with the single character `1`, and nothing else on the
-        // content listener does.
-        ("/game/keepalivepinger", |b: &str| b.trim() == "1")
-    };
+    let (path, is_ours) = probe_for(split);
     ask(port, path).map(|body| is_ours(&body)).unwrap_or(false)
 }
 
@@ -671,6 +686,35 @@ pub fn endpoint_refusal(label: &str, port: u16, split: bool, bind: Option<&str>)
          endpoints. It would if {said}. The client's base URL is a file next to its executable, so \
          it waits for a server that is not there instead of saying so."
     )
+}
+
+/// Whether Retrora's Roblox services are answering, and why not when they are not.
+///
+/// **A report rather than a boolean, because the two failure states need different sentences.** "Not
+/// answering" on its own tells a player nothing they can act on; what they need is which of the two
+/// arrangements was assumed and what to start. The Settings > Roblox tab shows this verbatim.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum EndpointReport {
+    Answering,
+    NotAnswering(String),
+}
+
+/// Asks the Roblox endpoint whether it is there, in the arrangement this process is configured for.
+pub fn endpoint_report() -> EndpointReport {
+    let split = split_from_env();
+    let port = port_from(split, bind_from_env().as_deref());
+    if endpoint_answers(port, split) {
+        return EndpointReport::Answering;
+    }
+    let (probe_path, _) = probe_for(split);
+    let said = match (split, bind_from_env().as_deref()) {
+        (true, Some(b)) => format!("the Roblox server on {b} is not running ({BIND_ENV})"),
+        (true, None) => format!("the Roblox server on port {SPLIT_DEFAULT_PORT} is not running"),
+        (false, _) => format!("Retrora's services on port {PLAIN_HTTP_PORT} are not running"),
+    };
+    EndpointReport::NotAnswering(format!(
+        "{said}; probed GET http://127.0.0.1:{port}{probe_path}"
+    ))
 }
 
 /// The `*.roblox.com` hosts baked into a client image.
@@ -775,7 +819,7 @@ mod tests {
     #[test]
     fn the_manifest_assemblies_are_all_listed() {
         // These four come out of the 2009 client's own embedded manifest. If a new client
-        // names a fifth, this test will not catch it — the client's event log will, and it says
+        // names a fifth, this test will not catch it - the client's event log will, and it says
         // exactly which assembly is missing.
         for name in [
             "Microsoft.VC90.CRT",
@@ -810,7 +854,7 @@ mod tests {
     ///
     /// This is the bug that gate ordering hides. A collection client was launched on a machine
     /// whose side-by-side store has no `Microsoft.VC90.MFC`, and it came up with its window,
-    /// menu bar and renderer — because it carries `Microsoft.VC90.MFC/` beside the executable,
+    /// menu bar and renderer - because it carries `Microsoft.VC90.MFC/` beside the executable,
     /// which is what its own manifest names. Asking the store first refuses exactly the client
     /// that did not need it.
     #[test]
@@ -864,9 +908,10 @@ mod tests {
         dir
     }
 
+    #[test]
     fn loose_dlls_are_not_enough_for_a_client_with_a_manifest() {
         let dir = unique_dir("loose-vs-manifest");
-        // Five loose runtime libraries and no assembly folders — exactly the shape that died
+        // Five loose runtime libraries and no assembly folders - exactly the shape that died
         // with error 14001 on a machine whose store has no MFC.
         for f in ["msvcp90.dll", "msvcr90.dll", "mfc90.dll", "vcomp90.dll", "atl90.dll"] {
             std::fs::write(dir.join(f), b"MZ").unwrap();
@@ -891,7 +936,7 @@ mod tests {
 
     /// The counterweight: a client with no manifest loads loose libraries the ordinary way.
     ///
-    /// Together with the test above this is the whole distinction — the same five files beside
+    /// Together with the test above this is the whole distinction - the same five files beside
     /// the executable, and whether they are any use comes down to the manifest.
     #[test]
     fn loose_dlls_are_enough_for_a_client_without_a_manifest() {
@@ -914,6 +959,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
     fn the_runtime_files_are_named_as_the_loader_expects() {
         // The case matters: the loader looks up what the import table says, which is
         // `VCOMP90.DLL` and `mfc90.dll` and not the same for both.
@@ -1094,6 +1140,23 @@ mod tests {
         assert!(!endpoint_answers(1, true));
     }
 
+    /// Pins the Phase 0 probe/URL matrix so a future body change on the server fails here first.
+    #[test]
+    fn the_probe_matrix_matches_the_server_contract() {
+        let (unsplit_path, unsplit_ok) = probe_for(false);
+        assert_eq!(unsplit_path, "/game/keepalivepinger");
+        assert!(unsplit_ok("1"));
+        assert!(unsplit_ok(" 1\n"));
+        assert!(!unsplit_ok("{\"service\":\"roblox\",\"status\":\"UP\"}"));
+        assert!(!unsplit_ok("11"));
+
+        let (split_path, split_ok) = probe_for(true);
+        assert_eq!(split_path, "/health");
+        assert!(split_ok("{\"service\":\"roblox\",\"status\":\"UP\"}"));
+        assert!(!split_ok("1"));
+        assert!(!split_ok("{\"service\":\"fortnite\",\"status\":\"UP\"}"));
+    }
+
     // ---------------------------------------------------------------- baked hosts
     #[test]
     fn baked_hosts_are_read_out_of_the_image_not_assumed() {
@@ -1113,6 +1176,21 @@ mod tests {
     /// The two shapes that look like mistakes and are not. Pinned so a future reader does not
     /// "fix" them: a `%s.roblox.com` template is a name the client composes at run time, and
     /// reporting it as a plain host would claim an address that is never resolved as written.
+    /// The report and the gate must agree, or the Settings page says "answering" while Play refuses.
+    #[test]
+    fn the_report_agrees_with_the_probe() {
+        let port = loopback("1");
+        assert_ne!(port, 0, "could not bind a loopback port");
+        assert!(endpoint_answers(port, false));
+        assert!(!endpoint_answers(port, true), "the wrong question must still fail");
+        // And the failure text names the port and the arrangement, never just "not answering".
+        let said = match endpoint_refusal("Roblox 2009", port, false, None) {
+            s => s,
+        };
+        assert!(said.contains(&format!(":{port}")), "{said}");
+        assert!(said.contains("retrora-server og"), "{said}");
+    }
+
     #[test]
     fn a_runtime_template_is_reported_as_the_bytes_hold_it() {
         assert_eq!(baked_hosts(b"\x00%s.roblox.com\x00"), vec!["s.roblox.com"]);

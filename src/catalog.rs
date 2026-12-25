@@ -6,16 +6,63 @@ use std::cmp::Ordering;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Platform {
     Pc,
+    Xbox,
+    Xbox360,
+    Ps4,
     Ps5,
     Switch,
+    Ios,
+    Android,
 }
 
 impl Platform {
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_uppercase().as_str() {
-            "WIN" | "XB1" => Some(Self::Pc),
-            "PS4" | "PS5" => Some(Self::Ps5),
+            "WIN" | "WINDOWS" | "PC" => Some(Self::Pc),
+            "XB1" | "XSX" | "XBOX" => Some(Self::Xbox),
+            "XBOX360" | "XBOX 360" | "X360" => Some(Self::Xbox360),
+            "PS4" => Some(Self::Ps4),
+            "PS5" => Some(Self::Ps5),
             "SWITCH" => Some(Self::Switch),
+            "IOS" => Some(Self::Ios),
+            "ANDROID" => Some(Self::Android),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildPlatform {
+    #[default]
+    Windows,
+    MacOs,
+    Linux,
+    Android,
+    Ios,
+    XboxOne,
+    XboxSeries,
+    Xbox360,
+    Ps4,
+    Ps5,
+    Switch,
+    Console,
+}
+
+impl BuildPlatform {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().replace([' ', '-'], "_").as_str() {
+            "pc" | "win" | "windows" | "win64" => Some(Self::Windows),
+            "mac" | "macos" | "mac_os" | "osx" => Some(Self::MacOs),
+            "linux" => Some(Self::Linux),
+            "ios" | "iphone" | "ipad" => Some(Self::Ios),
+            "android" => Some(Self::Android),
+            "xb1" | "xbox" | "xboxone" | "xbox_one" => Some(Self::XboxOne),
+            "xsx" | "xboxseries" | "xbox_series" | "xbox_series_x" | "xbox_series_s" => Some(Self::XboxSeries),
+            "x360" | "xbox360" | "xbox_360" => Some(Self::Xbox360),
+            "ps4" | "playstation_4" => Some(Self::Ps4),
+            "ps5" | "playstation_5" => Some(Self::Ps5),
+            "switch" => Some(Self::Switch),
             _ => None,
         }
     }
@@ -37,8 +84,8 @@ impl Game {
 
     /// What this game's builds are grouped by, for filter headings and column labels.
     ///
-    /// Roblox has no seasons, so its clients are grouped by era — the year, and which part
-    /// of it — which is how the archives label them.
+    /// Roblox has no seasons, so its clients are grouped by era - the year, and which part
+    /// of it - which is how the archives label them.
     pub fn grouping_label(self) -> &'static str {
         match self {
             Game::Fortnite => "SEASON",
@@ -51,6 +98,8 @@ impl Game {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemoteBuild {
     pub game: Game,
+    #[serde(default)]
+    pub platform: BuildPlatform,
     /// Build string as the archive spells it, e.g. `1.7.2-CL-3700114`.
     pub name: String,
     /// Normalised season, e.g. `Chapter 1 · Season 1`.
@@ -171,7 +220,7 @@ pub fn roblox_era_label(name: &str) -> String {
 /// The era a Roblox build is grouped under.
 ///
 /// An explicit tag in the name (`2016E`) is the most precise thing an archive says, so it
-/// wins. Failing that the release date gives the year — and only the year: a date carries
+/// wins. Failing that the release date gives the year - and only the year: a date carries
 /// no early/mid/late tag, and inventing where those boundaries fall would be a guess that
 /// looks like data.
 ///
@@ -781,6 +830,38 @@ const KNOWN_SEASONS: &[(BuildVersion, BuildVersion, &str)] = &[
         (v(3, 0, 0), v(4, 0, 0), "Season 3"),
         (v(4, 0, 0), v(5, 0, 0), "Season 4"),
         (v(5, 0, 0), v(6, 0, 0), "Season 5"),
+        // From Season 6 on, Epic's own names (the owner, 2026-10-31: "fix the names for the downloaded builds"; they read
+        // "Version 28.1 · 28.1.0"). Rows stay contiguous, so 28.01 splits Chapter 5 Season 1 around it.
+        (v(6, 0, 0), v(7, 0, 0), "Season 6"),
+        (v(7, 0, 0), v(8, 0, 0), "Season 7"),
+        (v(8, 0, 0), v(9, 0, 0), "Season 8"),
+        (v(9, 0, 0), v(10, 0, 0), "Season 9"),
+        (v(10, 0, 0), v(11, 0, 0), "Season X"),
+        (v(11, 0, 0), v(12, 0, 0), "Chapter 2 Season 1"),
+        (v(12, 0, 0), v(13, 0, 0), "Chapter 2 Season 2"),
+        (v(13, 0, 0), v(14, 0, 0), "Chapter 2 Season 3"),
+        (v(14, 0, 0), v(15, 0, 0), "Chapter 2 Season 4"),
+        (v(15, 0, 0), v(16, 0, 0), "Chapter 2 Season 5"),
+        (v(16, 0, 0), v(17, 0, 0), "Chapter 2 Season 6"),
+        (v(17, 0, 0), v(18, 0, 0), "Chapter 2 Season 7"),
+        (v(18, 0, 0), v(19, 0, 0), "Chapter 2 Season 8"),
+        (v(19, 0, 0), v(20, 0, 0), "Chapter 3 Season 1"),
+        (v(20, 0, 0), v(21, 0, 0), "Chapter 3 Season 2"),
+        (v(21, 0, 0), v(22, 0, 0), "Chapter 3 Season 3"),
+        (v(22, 0, 0), v(23, 0, 0), "Chapter 3 Season 4"),
+        (v(23, 0, 0), v(24, 0, 0), "Chapter 4 Season 1"),
+        (v(24, 0, 0), v(25, 0, 0), "Chapter 4 Season 2"),
+        (v(25, 0, 0), v(26, 0, 0), "Chapter 4 Season 3"),
+        (v(26, 0, 0), v(27, 0, 0), "Chapter 4 Season 4"),
+        (v(27, 0, 0), v(28, 0, 0), "Chapter 4 Season OG"),
+        // 28.01 is the Winterfest 2023 Chapter 5 Season 1 build Retrora plays (`winterfest-2023-priority`).
+        (v(28, 0, 0), v(29, 0, 0), "Chapter 5 Season 1"),
+        (v(29, 0, 0), v(30, 0, 0), "Chapter 5 Season 2"),
+        (v(30, 0, 0), v(31, 0, 0), "Chapter 5 Season 3"),
+        (v(31, 0, 0), v(32, 0, 0), "Chapter 5 Season 4"),
+        (v(32, 0, 0), v(33, 0, 0), "Chapter 5 Remix"),
+        (v(33, 0, 0), v(34, 0, 0), "Chapter 6 Season 1"),
+        (v(34, 0, 0), v(35, 0, 0), "Chapter 6 Season 2"),
     ];
 
 const fn v(major: u32, minor: u32, patch: u32) -> BuildVersion {
@@ -853,6 +934,7 @@ mod f9_tests {
 
     fn row(name: &str, season: &str, date: &str, engine: &str, mirrors: usize) -> RemoteBuild {
         RemoteBuild {
+            platform: BuildPlatform::Windows,
             game: Game::Fortnite,
             name: name.into(),
             season: season.into(),
@@ -1048,11 +1130,11 @@ mod tests {
     #[test]
     fn parses_service_platform_strings() {
         assert_eq!(Platform::parse("WIN"), Some(Platform::Pc));
-        assert_eq!(Platform::parse("XB1"), Some(Platform::Pc));
-        assert_eq!(Platform::parse("PS4"), Some(Platform::Ps5));
+        assert_eq!(Platform::parse("XB1"), Some(Platform::Xbox));
+        assert_eq!(Platform::parse("PS4"), Some(Platform::Ps4));
         assert_eq!(Platform::parse("PS5"), Some(Platform::Ps5));
         assert_eq!(Platform::parse("SWITCH"), Some(Platform::Switch));
-        assert_eq!(Platform::parse("android"), None);
+        assert_eq!(Platform::parse("android"), Some(Platform::Android));
     }
 
     #[test]
@@ -1079,6 +1161,7 @@ mod tests {
 
     fn row(game: Game, name: &str, season: &str, date: &str) -> RemoteBuild {
         RemoteBuild {
+            platform: BuildPlatform::Windows,
             game,
             name: name.into(),
             season: season.into(),
@@ -1100,7 +1183,7 @@ mod tests {
     }
 
     /// The old formula divided by ten, which is how a season 19 build came to be filed as
-    /// `Chapter 2 · Season 9` — a season that does not exist.
+    /// `Chapter 2 · Season 9` - a season that does not exist.
     #[test]
     fn chapters_are_not_ten_seasons_long() {
         assert_eq!(season_label("19"), "Chapter 3 · Season 1");
@@ -1212,6 +1295,7 @@ mod tests {
     #[test]
     fn a_row_is_grouped_by_season_or_era_as_the_game_requires() {
         let roblox = RemoteBuild {
+            platform: BuildPlatform::Windows,
             game: Game::Roblox,
             name: "2014M".into(),
             season: String::new(),
@@ -1223,6 +1307,7 @@ mod tests {
         assert_eq!(roblox.grouping(), "2014 · Mid");
 
         let fortnite = RemoteBuild {
+            platform: BuildPlatform::Windows,
             game: Game::Fortnite,
             name: "5.41-CL-4363240".into(),
             season: "Chapter 1 · Season 5".into(),
@@ -1301,8 +1386,8 @@ mod tests {
     /// the version itself is shown rather than a guess.
     #[test]
     fn falls_back_when_nothing_matches() {
-        let v = BuildVersion::parse("12.00").unwrap();
-        assert_eq!(season_for_version(&v, &[]), "Version 12.0");
+        let v = BuildVersion::parse("40.00").unwrap();
+        assert_eq!(season_for_version(&v, &[]), "Version 40.0");
     }
 
     /// The whole point of the built-in table: a build the user just installed reads as its
@@ -1377,10 +1462,10 @@ fn every_season_boundary_lands_on_the_right_side() {
     /// rather than inventing an answer.
     #[test]
     fn versions_past_the_table_defer_to_the_catalogue() {
-        let v = BuildVersion::parse("12.00-CL-12905909").unwrap();
-        assert_eq!(season_for_version(&v, &[]), "Version 12.0");
+        let v = BuildVersion::parse("40.00-CL-40000000").unwrap();
+        assert_eq!(season_for_version(&v, &[]), "Version 40.0");
 
-        let catalogue = vec![build("12.00-CL-12905909", "Chapter 2 · Season 8")];
+        let catalogue = vec![build("40.00-CL-40000000", "Chapter 2 · Season 8")];
         assert_eq!(season_for_version(&v, &catalogue), "Chapter 2 · Season 8");
     }
 
@@ -1408,6 +1493,7 @@ fn every_season_boundary_lands_on_the_right_side() {
 
     fn build(name: &str, season: &str) -> RemoteBuild {
         RemoteBuild {
+            platform: BuildPlatform::Windows,
             game: Game::Fortnite,
             name: name.into(),
             season: season.into(),

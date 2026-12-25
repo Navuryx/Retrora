@@ -38,7 +38,7 @@ pub fn router() -> Router<AppState> {
         .merge(crate::two_factor::router())
         .merge(crate::authenticator_http::router())
         .route("/api/v1/me", get(me))
-        .route("/api/v1/me/offline-snapshot", get(get_offline_snapshot))
+        .route("/api/v1/me/offline-snapshot", get(get_offline_snapshot).post(push_offline_snapshot))
         .route("/api/v1/me/username", post(rename_username))
         .route("/api/v1/game/profile", get(get_game_profile))
         .route("/api/v1/game/chapter5/progression", get(get_chapter5_progress))
@@ -810,16 +810,45 @@ async fn get_offline_snapshot(State(state): State<AppState>, headers: HeaderMap)
     let mut gliders = std::collections::BTreeSet::new();
     let mut pickaxes = std::collections::BTreeSet::new();
     let mut emotes = std::collections::BTreeSet::new();
+    let mut back_blings = std::collections::BTreeSet::new();
+    let mut contrails = std::collections::BTreeSet::new();
+    let mut wraps = std::collections::BTreeSet::new();
+    let mut loading_screens = std::collections::BTreeSet::new();
+    let mut music_packs = std::collections::BTreeSet::new();
+    let mut sprays = std::collections::BTreeSet::new();
+    let mut emoticons = std::collections::BTreeSet::new();
+    let mut banners = std::collections::BTreeSet::new();
+    let mut kicks = std::collections::BTreeSet::new();
+    let mut companions = std::collections::BTreeSet::new();
+    let mut toys = std::collections::BTreeSet::new();
+    let mut auras = std::collections::BTreeSet::new();
+    let mut pets = std::collections::BTreeSet::new();
+    let mut battle_buses = std::collections::BTreeSet::new();
     for profile in [athena.as_ref(), athena_modern.as_ref()].into_iter().flatten() {
         if let Some(items) = profile["items"].as_object() {
             for (k, v) in items {
                 let template = v["templateId"].as_str().unwrap_or(k.as_str());
                 if let Some((kind, _)) = template.split_once(':') {
+                    let norm = template.to_ascii_lowercase();
                     match kind {
                         "AthenaCharacter" => { skins.insert(template.to_string()); }
                         "AthenaGlider" => { gliders.insert(template.to_string()); }
                         "AthenaPickaxe" => { pickaxes.insert(template.to_string()); }
                         "AthenaDance" => { emotes.insert(template.to_string()); }
+                        "AthenaBackpack" => { back_blings.insert(norm); }
+                        "AthenaSkyDiveContrail" => { contrails.insert(norm); }
+                        "AthenaItemWrap" => { wraps.insert(norm); }
+                        "AthenaLoadingScreen" => { loading_screens.insert(norm); }
+                        "AthenaMusicPack" => { music_packs.insert(norm); }
+                        "AthenaSpray" => { sprays.insert(norm); }
+                        "AthenaEmoji" => { emoticons.insert(norm); }
+                        "BannerToken" => { banners.insert(norm); }
+                        "CosmeticShoes" => { kicks.insert(norm); }
+                        "CosmeticCompanion" => { companions.insert(norm); }
+                        "AthenaToy" => { toys.insert(norm); }
+                        "SparksAura" => { auras.insert(norm); }
+                        "AthenaPet" | "AthenaPetCarrier" => { pets.insert(norm); }
+                        "AthenaBattleBus" => { battle_buses.insert(norm); }
                         _ => {}
                     }
                 }
@@ -836,6 +865,26 @@ async fn get_offline_snapshot(State(state): State<AppState>, headers: HeaderMap)
         .and_then(|s| serde_json::to_value(s).ok());
     let social_tags = crate::api::social::tags::native_account_tags(&state.db, account.id).unwrap_or_default();
     let looking_for_party = crate::api::social::tags::native_lfg_enabled(&state.db, account.id).unwrap_or(false);
+    let counts = serde_json::json!({
+        "skins": skins.len(),
+        "back_blings": back_blings.len(),
+        "pickaxes": pickaxes.len(),
+        "gliders": gliders.len(),
+        "contrails": contrails.len(),
+        "wraps": wraps.len(),
+        "emotes": emotes.len(),
+        "loading_screens": loading_screens.len(),
+        "music_packs": music_packs.len(),
+        "sprays": sprays.len(),
+        "emoticons": emoticons.len(),
+        "banners": banners.len(),
+        "kicks": kicks.len(),
+        "companions": companions.len(),
+        "toys": toys.len(),
+        "auras": auras.len(),
+        "pets": pets.len(),
+        "battle_buses": battle_buses.len(),
+    });
     let body = serde_json::json!({
         "username": account.username,
         "account_id": base,
@@ -848,6 +897,7 @@ async fn get_offline_snapshot(State(state): State<AppState>, headers: HeaderMap)
             "pickaxe": attrs.and_then(|a| a["favorite_pickaxe"].as_str()).unwrap_or(""),
             "backpack": attrs.and_then(|a| a["favorite_backpack"].as_str()).unwrap_or(""),
         },
+        "counts": counts,
         "skins": skins.into_iter().collect::<Vec<_>>(),
         "gliders": gliders.into_iter().collect::<Vec<_>>(),
         "pickaxes": pickaxes.into_iter().collect::<Vec<_>>(),
@@ -860,6 +910,85 @@ async fn get_offline_snapshot(State(state): State<AppState>, headers: HeaderMap)
         "gameplay": gameplay,
     });
     ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+}
+
+/// Accepts safe local/offline preferences (equipped loadout owned by this account, social tags,
+/// LFG flag, and gameplay settings) and merges them onto the online account without allowing
+/// client-forged V-Bucks or unowned cosmetics. Returns the fresh authoritative offline snapshot.
+async fn push_offline_snapshot(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<serde_json::Value>,
+) -> Response {
+    let account = match state.authenticate(&headers) {
+        Ok(account) => account,
+        Err(response) => return response,
+    };
+    let base = format!("{:032x}", account.id);
+    if let Some(equipped) = payload.get("equipped").and_then(|v| v.as_object()) {
+        let mut updates: Vec<(&str, String)> = Vec::new();
+        for (src_key, attr_key) in [
+            ("character", "favorite_character"),
+            ("glider", "favorite_glider"),
+            ("pickaxe", "favorite_pickaxe"),
+            ("backpack", "favorite_backpack"),
+        ] {
+            if let Some(val) = equipped.get(src_key).and_then(|v| v.as_str()) {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() && trimmed.len() <= 160 {
+                    updates.push((attr_key, trimmed.to_string()));
+                }
+            }
+        }
+        if !updates.is_empty() {
+            if let Ok(conn) = state.db.lock() {
+                for scope in [base.clone(), format!("{base}@modern")] {
+                    let raw: Option<String> = conn
+                        .query_row(
+                            "SELECT body FROM mcp_profiles WHERE account = ?1 AND profile_id = 'athena'",
+                            [&scope],
+                            |row| row.get(0),
+                        )
+                        .ok();
+                    let Some(raw) = raw else { continue };
+                    let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(&raw) else { continue };
+                    let owned: std::collections::HashSet<String> = doc["items"]
+                        .as_object()
+                        .map(|items| {
+                            items
+                                .iter()
+                                .map(|(k, v)| v["templateId"].as_str().unwrap_or(k.as_str()).to_ascii_lowercase())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let mut changed = false;
+                    for (attr_key, template) in &updates {
+                        let lower = template.to_ascii_lowercase();
+                        if owned.contains(&lower) {
+                            if doc["stats"]["attributes"].is_object() {
+                                doc["stats"]["attributes"][*attr_key] = serde_json::Value::String(template.clone());
+                                changed = true;
+                            }
+                        }
+                    }
+                    if changed {
+                        if let Ok(body) = serde_json::to_string(&doc) {
+                            let _ = conn.execute(
+                                "UPDATE mcp_profiles SET body = ?1 WHERE account = ?2 AND profile_id = 'athena'",
+                                rusqlite::params![body, scope],
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(gameplay) = payload.get("gameplay") {
+        if let Ok(parsed) = serde_json::from_value::<crate::player_settings::PlayerSettings>(gameplay.clone()) {
+            let _ = crate::player_settings::save(&state.db, account.id, &parsed);
+        }
+    }
+    get_offline_snapshot(State(state), headers).await
 }
 
 async fn get_game_profile(State(state): State<AppState>, headers: HeaderMap) -> Response {
