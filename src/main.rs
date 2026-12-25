@@ -2374,14 +2374,12 @@ impl eframe::App for App {
                     }
                 });
 
-                // Pushed to the bottom using normal top_down layout + measured height so neither
-                // the Auto/Manual update card nor the footer links stretch or overlap.
-                let footer_id = egui::Id::new("sidebar_footer_h");
-                let default_h = if update::REMOTE_UPDATES { 148.0 } else { 200.0 };
-                let est_h = ui.ctx().data(|d| d.get_temp::<f32>(footer_id)).unwrap_or(default_h);
-                let slack = (ui.available_height() - est_h).max(0.0);
-                ui.add_space(slack);
-                let footer = ui.scope(|ui| {
+                // Keep the update card, Discord link, and build count directly beneath GAME
+                // so there is no dead vertical gap in the sidebar.
+                ui.add_space(12.0);
+                theme::rule(ui);
+                ui.add_space(8.0);
+                {
                     egui::Frame::new()
                         .fill(theme::SURFACE_HIGH)
                         .stroke(egui::Stroke::new(1.0, theme::OUTLINE))
@@ -2496,11 +2494,6 @@ impl eframe::App for App {
                         "{} installed",
                         count_noun(count, "build")
                     )));
-                });
-                let actual_h = footer.response.rect.height();
-                if (actual_h - est_h).abs() > 0.5 {
-                    ui.ctx().data_mut(|d| d.insert_temp(footer_id, actual_h));
-                    ui.ctx().request_repaint();
                 }
             });
 

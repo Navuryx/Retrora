@@ -17848,3 +17848,4 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - Auto Updates (`target\release\retrora.exe`): `2DE906E948BBCCCC9C3EA351E0D34A0070998D9236DAA4D2D4F5AC9018EA54DD`
   - Manual Update (`dist\Retrora-Portable-ManualUpdate-1.0.0\Retrora.exe`): `835BDB9CB139D683BF077DA0743EAA83DBE814229C556DE678A44FDDF97440A5` (also updated `retrora-server.exe` & `retrora-helper.dll` in the portable folder).
   - Visually inspected both `PrintWindow` screenshots: compact cards, `Join the Discord`, divider rule, and `N builds installed` all cleanly aligned.
+- **Follow-up (`src/main.rs`)**: Per user request, removed the vertical slack spacer above the update card so **Auto updates** / **Manual updates**, **Join the Discord**, and the build count sit directly below **GAME** (`Fortnite | Roblox`) separated by a subtle rule. Rebuilt Auto Updates (`523BBC95...`) & Manual Update (`36EEFC53...`) and visually verified both windows.
