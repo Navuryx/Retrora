@@ -105,13 +105,75 @@ pub fn row_from_account_id(account_id: &str) -> Option<i64> {
 }
 
 pub fn chat_blocked(db: &Db, account_id: i64) -> bool {
+    if shielded(db, account_id) {
+        return false;
+    }
     matches!(crate::moderation::is_muted(db, account_id), Ok(true))
         || matches!(crate::moderation::active_ban(db, account_id), Ok(Some(_)))
 }
 
 pub fn voice_blocked(db: &Db, account_id: i64) -> bool {
+    if shielded(db, account_id) {
+        return false;
+    }
     matches!(crate::moderation::is_voice_banned(db, account_id), Ok(true))
         || matches!(crate::moderation::active_ban(db, account_id), Ok(Some(_)))
+}
+
+/// Checks a text chat message for RAC moderation (abuse, slurs, flooding).
+/// Returns `true` if allowed, `false` if blocked.
+/// Admins and owners (`shielded()`) are ALWAYS allowed and never muted or banned.
+pub fn inspect_chat(db: &Db, account_id: i64, text: &str, flooded: bool) -> bool {
+    if shielded(db, account_id) {
+        return true;
+    }
+    if chat_blocked(db, account_id) {
+        return false;
+    }
+    if !crate::moderation::enabled() {
+        return true;
+    }
+    if flooded {
+        crate::moderation::flag(db, account_id, "rac_chat_flood", "repeated chat message flooding");
+        if crate::moderation::flags_of_kind_since(db, account_id, "rac_chat_flood", hour_ago()) >= 3 {
+            let _ = crate::moderation::mute(db, account_id, SANCTION_BY, Some(15));
+        }
+        return false;
+    }
+    let lower = text.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return true;
+    }
+    const SEVERE_SLURS: &[&str] = &["nigger", "faggot", "kike", "chink", "spic"];
+    if SEVERE_SLURS.iter().any(|word| lower.contains(word)) {
+        crate::moderation::flag(db, account_id, "rac_chat_abuse", "severe hate speech blocked in chat");
+        let _ = crate::moderation::mute(db, account_id, SANCTION_BY, Some(60));
+        return false;
+    }
+    true
+}
+
+/// Monitors a voice chat event (room join / conference request / flooding).
+/// Returns `true` if allowed, `false` if blocked.
+/// Admins and owners (`shielded()`) are ALWAYS allowed and never voice-banned or banned.
+pub fn inspect_voice(db: &Db, account_id: i64, event: &str) -> bool {
+    if shielded(db, account_id) {
+        return true;
+    }
+    if voice_blocked(db, account_id) {
+        return false;
+    }
+    if !crate::moderation::enabled() {
+        return true;
+    }
+    if event.eq_ignore_ascii_case("flood") || event.eq_ignore_ascii_case("abuse") {
+        crate::moderation::flag(db, account_id, "rac_voice_abuse", &format!("voice event: {event}"));
+        if crate::moderation::flags_of_kind_since(db, account_id, "rac_voice_abuse", hour_ago()) >= 3 {
+            let _ = crate::moderation::voice_ban(db, account_id, SANCTION_BY, Some(30));
+        }
+        return false;
+    }
+    true
 }
 
 pub const SANCTION_BY: &str = "RAC";
@@ -274,7 +336,7 @@ pub fn after_detection(db: &Db, account_id: i64, kind: &str, autoban: usize) -> 
     hard_flag_decision(db, account_id, kind, autoban)
 }
 
-fn shielded(db: &Db, account_id: i64) -> bool {
+pub fn shielded(db: &Db, account_id: i64) -> bool {
     db::account_by_id(db, account_id)
         .ok()
         .flatten()
@@ -391,6 +453,9 @@ fn hard_flag_decision(db: &Db, account_id: i64, kind: &str, autoban: usize) -> c
 
 fn apply_ban(db: &Db, account_id: i64, reason: &str, days: Option<i64>) -> crate::moderation::Verdict {
     use crate::moderation::Verdict;
+    if shielded(db, account_id) {
+        return Verdict::Noted;
+    }
     match crate::moderation::ban(db, account_id, reason, SANCTION_BY, days) {
         Ok(_) => {
             tracing::warn!(account_id, "RAC banned an account: {reason}");
@@ -402,6 +467,9 @@ fn apply_ban(db: &Db, account_id: i64, reason: &str, days: Option<i64>) -> crate
 
 fn apply_restrict(db: &Db, account_id: i64, reason: &str, minutes: i64) -> crate::moderation::Verdict {
     use crate::moderation::Verdict;
+    if shielded(db, account_id) {
+        return Verdict::Noted;
+    }
     match crate::moderation::restrict_public(db, account_id, reason, Some(minutes)) {
         Ok(()) => {
             tracing::warn!(account_id, "RAC restricted public play: {reason}");
@@ -719,5 +787,27 @@ mod tests {
         }
         assert!(crate::moderation::active_ban(&db, admin).unwrap().is_none());
         assert!(!crate::moderation::is_public_restricted(&db, admin).unwrap());
+    }
+
+    #[test]
+    fn rac_monitors_chat_and_voice_and_never_sanctions_admins() {
+        let (db, player, admin) = test_db("chatvoice");
+        // Admins are ALWAYS allowed even if someone manually tried muting/voice-banning/banning them.
+        assert!(inspect_chat(&db, admin, "test", true));
+        assert!(inspect_voice(&db, admin, "abuse"));
+        let _ = crate::moderation::mute(&db, admin, SANCTION_BY, Some(60));
+        let _ = crate::moderation::voice_ban(&db, admin, SANCTION_BY, Some(60));
+        assert!(!chat_blocked(&db, admin));
+        assert!(!voice_blocked(&db, admin));
+        assert!(inspect_chat(&db, admin, "hello", false));
+        assert!(inspect_voice(&db, admin, "join"));
+
+        // Non-admins get blocked on severe abuse and muted/voice-banned on repeat violations.
+        assert!(!inspect_chat(&db, player, "nigger", false));
+        assert!(chat_blocked(&db, player));
+        assert!(!inspect_voice(&db, player, "abuse"));
+        assert!(!inspect_voice(&db, player, "abuse"));
+        assert!(!inspect_voice(&db, player, "abuse"));
+        assert!(voice_blocked(&db, player));
     }
 }

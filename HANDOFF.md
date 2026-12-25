@@ -17772,3 +17772,28 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - Equipped slot propagation (`propagate_shared_equipped()`) is now gated behind `sync-equipped.json` (`default: false`) so equipping e.g. Renegade Raider on `1.8.1` or webport does not overwrite Midas on `28.01`.
   - Added **Sync Equipped Loadout** toggle (`Off (per-version loadout)` / `On (sync equipped)`) in Retrora Settings → Fortnite.
 - **Verification**: Deployed `/opt/retrora-server/bin/retrora-server-20261225j` (`F79BA141...`) to `retrora-og` & `retrora-admin`; built `xinput1_3.dll` (`EB179E63...`).
+
+## 2026-12-25 Retrora branding, Shop/BP/Crew/V-Bucks fixes, XMPP/Voice RAC monitoring, Creative BR world, & `28.01` `Insert` Admin Menu
+
+- **Retrora branding & Discover picker (`assets/branding/retrora-badge.jpg`, `assets/branding/retrora-banner.jpg`, `server/src/og.rs`)**:
+  - Generated and embedded `retrora-badge.jpg` & `retrora-banner.jpg` on `/content/images/retrora-{badge,banner}.jpg` (verified `HTTP 200` on VPS ports `8445` & `8446`).
+  - Changed `1v1 Build Fight` (`playlist_retrora_boxfight`) and `Creative` (`playlist_playgroundv2`) creator from `"epic"/"Epic"` to `"retrora"/"Retrora"`, attached `badge_url`/`banner_url`/`icon_url`/`creator_badge_url`/`lobby_background_image_urls`, violator `"RETRORA"`, and renamed Discover panels to `"By Retrora"` & `"Retrora Originals"`.
+  - Kept the user-confirmed `boxfight-mode.jpg` reference thumbnail (dark metal grid floor, galaxy sky, opposing blue-trimmed V-ramps, start pads, rifts, vault).
+- **Shop, V-Bucks, Battle Pass, Battle Stars, & Crew (`server/src/og.rs`, `server/src/api.rs`, `server/src/mcp.rs`)**:
+  - Fixed `common_core` split-brain in `credit_vbucks` / `shown_mtx_balance`; clamped `pass_vbucks_credit` with `sync_wallet` + `apply_bought`.
+  - Allowed `quantity > 1` quotes for `BATTLE_STARS_28_OFFER`; handled V-Bucks packs in `/payment/v1/purchaseToken`; `RedeemRealMoneyPurchases` returns real `mcp` revisions and `athena` `multiUpdate` for Crew.
+  - Fixed Crew (`mtx_cost = 0`, `fulfillmentCounts`, full S28 BP starter items/stars/Hope/Gate Token/Schedule/`purchased_bp_offers`, `fullProfileUpdate` at `multiUpdate[0].profileChanges[0]`, `crew_28_entry` metadata + cleared `requirements`).
+  - Fixed `PASS_28_BUNDLE_OFFER` `.saturating_add(25).min(200)`, `all_owned` case-insensitive `owns()` across bundle grants (keeping `DenyOnItemOwnership` on single-item offers), `sortPriority`, `dynamicRegularPrice`, `currencySubType = ""`, `storefront()` fallback to `gameplay::current()`, and `claim_pass_offers` sorting.
+- **Text & Voice Chat + RAC `shielded()` (`server/src/rac.rs`, `server/src/og.rs`)**:
+  - Made `rac::shielded(db, account_id)` `pub`, guarded `chat_blocked`, `voice_blocked`, `apply_ban`, and `apply_restrict` with `shielded()`. Admins/owners can **never** be muted, voice-banned, or banned even in text/voice chat.
+  - Added `rac::inspect_chat` & `rac::inspect_voice` (monitors slurs, chat flooding, voice abuse/flooding for non-admins; shielded admins always pass).
+  - Upgraded XMPP-over-WebSocket (`serve_xmpp_ws`): Base64 SASL PLAIN account decode (never logging tokens), ban rejection for non-shielded accounts, shared MUC rooms (`XMPP_WS_ROOMS`), `<message type="chat|groupchat">` relay with RAC checks.
+  - Added `party_v2_conference_connection` gated by `rac::inspect_voice`, and fixed Vivox HTTP `\r\n` / `\r\n\r\n` parsing in `voice_response`.
+- **Creative BR world & `28.01` `Insert` Admin Menu (`helper/src/lib.rs`, `helper/src/modern.rs`, `src/session.rs`, `src/purchase_watch.rs`)**:
+  - Creative (`playlist_playgroundv2`): unconditional `helios_creative_guard_tag_recursion()`, `tick_floor_loot`, `CREATIVE_MATERIAL_CAP = 999` with no mat consumption, `GAME_PHASE_SAFE_ZONES`, HUD alive count `1` (`2` in boxfight), and ground-relative respawn (`UE5_CREATIVE_HAS_SPAWNED` resets elimination instead of climbing `+1000` forever or kicking to lobby).
+  - Started `web_view_thread()` + `fetch_admin_key()` for `28.01`, hooked `Insert` (`admin_key_message` / `poll_admin_key`) inside `ue5_peek_message_w`, and added loopback `127.0.0.1:8462` admin bridge (`god`, `fly`, `ghost`, `ammo`, `build`, `cooldown`, `heal`, `give`, `win`), gated by `super::panel_allowed()` so nobody can bypass auth.
+  - Enforced 3-mode admin access in `src/session.rs` & `src/purchase_watch.rs`: **Offline** = everyone, **Friends/Private** = host + host-chosen admins (`is-admin`), **Online** = admin/owner only (`backend.native_admin`).
+- **Verification**:
+  - `retrora-helper` unit tests: **89/89 passed** (`xinput1_3.dll` `5D87DAE5...` installed into `target\release\` & `28.01`).
+  - `retrora-server` targeted tests (`rac::tests`, `mcp::tests`, `all_2801_modes_appear_in_discovery_and_matchmaking`, `the_paths_a_modern_build_asks_for_answer_their_own_shape`, `winterfest_`, `party_`): **126/126 passed** (`--test-threads=1` due to shared global `PENDING_VBUCKS` across parallel temp DBs).
+  - Deployed `/opt/retrora-server/bin/retrora-server-20261225k` (`EC5AFD38...`) to `retrora-og` & `retrora-admin` (all 4 services `active`; `retrora-api` untouched).

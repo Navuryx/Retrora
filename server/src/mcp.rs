@@ -723,9 +723,12 @@ pub(crate) fn run_checked_with_dev_styles(
             fresh(caller, "common_core", attributes, items)
         });
         normalise_items(&mut core["items"]);
+        sync_wallet(&mut core, caller.vbucks, caller.gameplay.vbucks == crate::gameplay::VBucks::Infinite, custom_amount(caller));
+        apply_bought(&mut core, crate::gameplay::bought_total());
         let core_rvn_before = core["rvn"].as_i64().unwrap_or(0);
+        let existed = core["items"].get("Currency:MtxPurchased").is_some();
         let held = core["items"]["Currency:MtxPurchased"]["quantity"].as_i64().unwrap_or(0);
-        let new_qty = held + pass_vbucks_credit;
+        let new_qty = held.saturating_add(pass_vbucks_credit).min(crate::gameplay::INFINITE_VBUCKS);
         if let Some(entry) = core["items"].get_mut("Currency:MtxPurchased").and_then(Value::as_object_mut) {
             entry.insert("quantity".into(), json!(new_qty));
         } else {
@@ -741,15 +744,24 @@ pub(crate) fn run_checked_with_dev_styles(
         core["commandRevision"] = json!(core_cmd);
         core["updated"] = json!(caller.now);
         store.save(&caller.scope(), "common_core", &core);
+        let change = if existed {
+            json!({
+                "changeType": "itemQuantityChanged",
+                "itemId": "Currency:MtxPurchased",
+                "quantity": new_qty,
+            })
+        } else {
+            json!({
+                "changeType": "itemAdded",
+                "itemId": "Currency:MtxPurchased",
+                "item": core["items"]["Currency:MtxPurchased"],
+            })
+        };
         multi_update.push(json!({
             "profileRevision": core_rvn,
             "profileId": "common_core",
             "profileChangesBaseRevision": core_rvn_before,
-            "profileChanges": [{
-                "changeType": "itemQuantityChanged",
-                "itemId": "Currency:MtxPurchased",
-                "quantity": new_qty,
-            }],
+            "profileChanges": [change],
             "profileCommandRevision": core_cmd,
         }));
     }
@@ -1181,12 +1193,21 @@ pub fn purchase(
     apply_bought(&mut core, crate::gameplay::bought_total());
     let (mut athena, athena_revision) = load("athena");
 
-    let shared_owned = caller.family == "modern" && store.load(caller.account, "athena").is_some_and(|profile| {
-        profile["items"].as_object().is_some_and(|items| items.values().filter_map(persistent_locker_template)
-            .any(|template| template.eq_ignore_ascii_case(&offer.template_id)))
+    let grant_templates: Vec<&str> = std::iter::once(offer.template_id.as_str())
+        .chain(offer.extra_grants.iter().map(String::as_str))
+        .filter(|t| !t.is_empty())
+        .collect();
+    let shared_athena = (caller.family == "modern").then(|| store.load(caller.account, "athena")).flatten();
+    let all_owned = !grant_templates.is_empty() && grant_templates.iter().all(|tmpl| {
+        owns(&athena, tmpl)
+            || shared_athena.as_ref().is_some_and(|profile| {
+                profile["items"].as_object().is_some_and(|items| {
+                    items.values().filter_map(persistent_locker_template).any(|owned| owned.eq_ignore_ascii_case(tmpl))
+                })
+            })
     });
     if !battle_stars && ((crew && athena["stats"]["attributes"]["retrora_crew_december_2023"] == true)
-        || athena["items"].get(&offer.template_id).is_some() || shared_owned
+        || all_owned
         || (pass && caller.gameplay.pass == crate::gameplay::Pass::Unlocked))
     {
         return Err((
@@ -1195,20 +1216,54 @@ pub fn purchase(
         ));
     }
     let held = core["items"]["Currency:MtxPurchased"]["quantity"].as_i64().unwrap_or(0);
-    if total > 0 && held < total {
+    // Crew is a RealMoney offer ($11.99 in cents); never debit that cent amount from V-Bucks.
+    let mtx_cost = if crew { 0 } else { total };
+    if mtx_cost > 0 && held < mtx_cost {
         return Err((
             "errors.com.epicgames.modules.profile.not_enough_mtx",
-            format!("You need {total} V-Bucks and have {held}."),
+            format!("You need {mtx_cost} V-Bucks and have {held}."),
         ));
     }
 
-    let left = held.saturating_sub(total) + if crew { WINTERFEST_CREW_VBUCKS } else { 0 };
+    let left = held.saturating_sub(mtx_cost) + if crew { WINTERFEST_CREW_VBUCKS } else { 0 };
     core["items"]["Currency:MtxPurchased"]["quantity"] = json!(left);
+    if crew {
+        let attrs = attributes_mut(&mut core);
+        let iap = attrs.entry("in_app_purchases".to_string()).or_insert_with(|| json!({}));
+        let counts = iap.as_object_mut().unwrap().entry("fulfillmentCounts".to_string()).or_insert_with(|| json!({}));
+        let prev = counts.get(CREW_28_OFFER).and_then(Value::as_i64).unwrap_or(0);
+        counts[CREW_28_OFFER] = json!(prev + 1);
+    }
     let mut athena_changes = Vec::new();
     let mut loot = Vec::new();
     if crew {
+        let had_pass = athena["items"].get(PASS_28_TEMPLATE).is_some();
         apply_winterfest_crew_pack(&mut athena).map_err(|message| ("errors.com.epicgames.modules.profile.purchase_failed", message))?;
         ensure_season_28_reward_graph(&mut athena, caller.now);
+        if !had_pass {
+            let stars_now = athena["stats"]["attributes"]["battlestars"].as_i64().unwrap_or(0).saturating_add(5);
+            let total_now = athena["stats"]["attributes"]["battlestars_season_total"].as_i64().unwrap_or(0).saturating_add(5).max(stars_now);
+            for (name, value) in [("battlestars", stars_now), ("battlestars_season_total", total_now)] {
+                attributes_mut(&mut athena).insert(name.into(), json!(value));
+                athena_changes.push(json!({ "changeType": "statModified", "name": name, "value": value }));
+            }
+            grant_pass_style(&mut athena, "AthenaCharacter:Character_VoidRedemption_Rebel", "Progressive", "Stage1", &mut athena_changes);
+            grant_pass_reward_item(&mut athena, "Token:Athena_S28_PremiumBPRewardsGate_Token", 1, &mut athena_changes);
+            grant_pass_reward_item(&mut athena, "ChallengeBundleSchedule:Season28_BPCharacter_Schedule", 1, &mut athena_changes);
+            let purchased_value = {
+                let attrs = attributes_mut(&mut athena);
+                let entry = attrs.entry("purchased_bp_offers".to_string()).or_insert_with(|| json!([]));
+                if !entry.is_array() {
+                    *entry = json!([]);
+                }
+                let list = entry.as_array_mut().unwrap();
+                if !list.iter().any(|v| v.as_str() == Some("DACA132D4F43058A55C8F1BB95FC9DEA")) {
+                    list.push(json!("DACA132D4F43058A55C8F1BB95FC9DEA"));
+                }
+                entry.clone()
+            };
+            athena_changes.push(json!({ "changeType": "statModified", "name": "purchased_bp_offers", "value": purchased_value }));
+        }
         for template in crew_pack_templates() {
             if let Some((key, _)) = athena["items"].as_object().and_then(|items| items.iter().find(|(_, item)| {
                 item["templateId"].as_str().is_some_and(|id| id.eq_ignore_ascii_case(template))
@@ -1244,7 +1299,7 @@ pub fn purchase(
             athena_changes.push(json!({ "changeType": "itemAdded", "itemId": SEASON_28_REWARD_GRAPH_ID, "item": graph }));
         }
         if offer_id == PASS_28_BUNDLE_OFFER {
-            let book_level = athena["stats"]["attributes"]["book_level"].as_i64().unwrap_or(1).max(25);
+            let book_level = athena["stats"]["attributes"]["book_level"].as_i64().unwrap_or(1).saturating_add(25).min(200);
             let level = athena["stats"]["attributes"]["level"].as_i64().unwrap_or(1).max(book_level);
             for (name, value) in [("book_level", book_level), ("level", level)] {
                 attributes_mut(&mut athena).insert(name.into(), json!(value));
@@ -1277,14 +1332,16 @@ pub fn purchase(
             athena_changes.push(json!({ "changeType": "statModified", "name": "purchased_bp_offers", "value": purchased_value }));
         }
     } else {
-        let item = json!({
-            "templateId": offer.template_id,
-            "attributes": { "item_seen": false, "favorite": false, "variants": [] },
-            "quantity": 1,
-        });
-        athena["items"][&offer.template_id] = item.clone();
-        athena_changes.push(json!({ "changeType": "itemAdded", "itemId": offer.template_id, "item": item }));
-        loot.push(json!({ "itemType": offer.template_id, "itemGuid": offer.template_id, "itemProfile": "athena", "quantity": 1 }));
+        if !offer.template_id.is_empty() && !owns(&athena, &offer.template_id) {
+            let item = json!({
+                "templateId": offer.template_id,
+                "attributes": { "item_seen": false, "favorite": false, "variants": [] },
+                "quantity": 1,
+            });
+            athena["items"][&offer.template_id] = item.clone();
+            athena_changes.push(json!({ "changeType": "itemAdded", "itemId": offer.template_id, "item": item }));
+            loot.push(json!({ "itemType": offer.template_id, "itemGuid": offer.template_id, "itemProfile": "athena", "quantity": 1 }));
+        }
         for extra in &offer.extra_grants {
             if extra.is_empty() || owns(&athena, extra) {
                 continue;
@@ -1307,7 +1364,7 @@ pub fn purchase(
     }
     store.save_purchase(&caller.scope(), &core, &athena, core_revision, athena_revision)?;
     if crew {
-        athena_changes.push(json!({ "changeType": "fullProfileUpdate", "profile": athena }));
+        athena_changes.insert(0, json!({ "changeType": "fullProfileUpdate", "profile": athena }));
     }
 
     let core_rvn = core["rvn"].as_i64().unwrap_or(0);
@@ -3092,20 +3149,19 @@ fn apply_pass(profile: &mut Value, pass: crate::gameplay::Pass, start_level: i64
             set("book_level", json!(100));
             set("level", json!(100));
             set("book_xp", json!(0));
+            set("retrora_pass_unlocked", json!(true));
         }
         crate::gameplay::Pass::Levels => {
             if attributes.get("book_level").is_none() {
                 attributes.insert("book_level".into(), json!(1));
                 changed = true;
             }
-            // Dropping back from unlocked: a pass this server opened is closed again, a pass
-            // the player holds at a real level is left as it is.
-            if attributes.get("book_level").and_then(Value::as_i64) == Some(100)
-                && attributes.get("book_xp").and_then(Value::as_i64) == Some(0)
-            {
+            // Only revert level 100 back to 1 when this server originally opened it via Pass::Unlocked.
+            if attributes.get("retrora_pass_unlocked") == Some(&json!(true)) {
                 attributes.insert("book_level".into(), json!(1));
                 attributes.insert("level".into(), json!(1));
                 attributes.insert("book_purchased".into(), json!(purchased));
+                attributes.remove("retrora_pass_unlocked");
                 changed = true;
             }
             // The player's chosen starting level lifts a pass that is below it, and never lowers one.
@@ -3304,9 +3360,15 @@ fn claim_pass_offers(profile: &mut Value, offers: &[String], now: &str, changes:
     let book_level = profile["stats"]["attributes"]["book_level"].as_i64().unwrap_or_else(|| profile["stats"]["attributes"]["level"].as_i64().unwrap_or(1));
     let pass_owned = profile["stats"]["attributes"]["book_purchased"].as_bool() == Some(true)
         || profile["items"].get(PASS_28_TEMPLATE).is_some();
+    let mut sorted_offers: Vec<String> = offers.to_vec();
+    sorted_offers.sort_by_key(|id| {
+        crate::pass28_rewards::pass_offer(id)
+            .map(|o| (o.total_rewards_required, o.page_rewards_required))
+            .unwrap_or((i64::MAX, i64::MAX))
+    });
     let mut pending: Vec<(bool, i64)> = Vec::new();
     let mut total_cost: i64 = 0;
-    for id in offers {
+    for id in &sorted_offers {
         let Some(offer) = crate::pass28_rewards::pass_offer(id) else {
             return false;
         };
@@ -4612,7 +4674,7 @@ mod tests {
     }
 
     fn catalog(id: &str) -> Option<Offer> {
-        (id == "offer-1").then(|| Offer { price: 800, template_id: "AthenaPickaxe:Mine".into(), vbucks: 0, extra_grants: Vec::new() })
+        (id == "offer-1").then(|| Offer { price: 800, template_id: "AthenaPickaxe:ShopPickaxe".into(), vbucks: 0, extra_grants: Vec::new() })
     }
 
     /// Buying takes V-Bucks, grants the item, and both are still true on the next query.
@@ -4628,7 +4690,7 @@ mod tests {
         let core = query(&store, "common_core");
         assert_eq!(core["profileChanges"][0]["profile"]["items"]["Currency:MtxPurchased"]["quantity"], 49_200);
         let athena = query(&store, "athena");
-        assert!(athena["profileChanges"][0]["profile"]["items"]["AthenaPickaxe:Mine"].is_object());
+        assert!(athena["profileChanges"][0]["profile"]["items"]["AthenaPickaxe:ShopPickaxe"].is_object());
     }
 
     fn with(g: crate::gameplay::Gameplay) -> Caller<'static> {

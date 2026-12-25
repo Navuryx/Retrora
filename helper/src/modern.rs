@@ -1219,6 +1219,19 @@ extern "system" fn ue5_peek_message_w(msg: *mut std::ffi::c_void, hwnd: isize, m
     let real: extern "system" fn(*mut std::ffi::c_void, isize, u32, u32, u32) -> i32 =
         unsafe { std::mem::transmute(REAL_UE5_PEEK.load(Ordering::Relaxed)) };
     let out = real(msg, hwnd, min, max, remove);
+    let pressed_message = out != 0
+        && !msg.is_null()
+        && unsafe {
+            let addr = msg as usize;
+            super::admin_key_message(
+                *(addr.wrapping_add(8) as *const u32),
+                *(addr.wrapping_add(16) as *const usize),
+                *(addr.wrapping_add(24) as *const isize),
+            )
+        };
+    if out == 0 || pressed_message {
+        super::poll_admin_key(pressed_message);
+    }
     if out == 0 {
         maybe_tick_game_thread();
     }
@@ -2569,6 +2582,7 @@ const MOVE_WALKING: u8 = 1;
 const MOVE_NAV_WALKING: u8 = 2;
 const MOVE_FALLING: u8 = 3;
 const MOVE_SWIMMING: u8 = 4;
+const MOVE_FLYING: u8 = 5;
 const HELIOS_BOT_RUN_SPEED: f64 = 480.0;
 const HELIOS_WARMUP_RESPAWN_MS: u64 = 3_000;
 const HELIOS_STORM_PHASE_MS: u64 = 120_000;
@@ -3001,7 +3015,12 @@ fn helios_creative_spawn(attempt: usize) -> [f64; 3] {
     if helios_playlist_is_boxfight(&helios_current_playlist()) {
         return HELIOS_BUILDFIGHT_SPAWN;
     }
-    [HELIOS_MAIN_ISLAND_SPAWN.0, HELIOS_MAIN_ISLAND_SPAWN.1, 19_200.0 + attempt as f64 * 1_000.0]
+    let ground = helios_ground(HELIOS_MAIN_ISLAND_SPAWN.0, HELIOS_MAIN_ISLAND_SPAWN.1).unwrap_or(16_500.0);
+    if attempt == 0 {
+        [HELIOS_MAIN_ISLAND_SPAWN.0, HELIOS_MAIN_ISLAND_SPAWN.1, ground + 2_200.0]
+    } else {
+        [HELIOS_MAIN_ISLAND_SPAWN.0, HELIOS_MAIN_ISLAND_SPAWN.1, ground + 250.0]
+    }
 }
 
 const HELIOS_BUILDFIGHT_CENTER: [f64; 3] = [17_408.0, 4_608.0, 18_432.0];
@@ -3126,6 +3145,208 @@ fn helios_creative_active() -> bool {
 }
 
 const HELIOS_CREATIVE_SPAWN_ATTEMPTS: u32 = 12;
+const CREATIVE_MATERIAL_CAP: i32 = 999;
+static UE5_CREATIVE_HAS_SPAWNED: AtomicU32 = AtomicU32::new(0);
+static HELIOS_ADMIN_GOD: AtomicU32 = AtomicU32::new(0);
+static HELIOS_ADMIN_FLY: AtomicU32 = AtomicU32::new(0);
+static HELIOS_ADMIN_GHOST: AtomicU32 = AtomicU32::new(0);
+static HELIOS_ADMIN_AMMO: AtomicU32 = AtomicU32::new(0);
+static HELIOS_ADMIN_BUILD: AtomicU32 = AtomicU32::new(0);
+static HELIOS_ADMIN_COOLDOWN: AtomicU32 = AtomicU32::new(0);
+static HELIOS_ADMIN_BRIDGE_STARTED: AtomicU32 = AtomicU32::new(0);
+static HELIOS_ADMIN_QUEUE: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+static HELIOS_ADMIN_GIVE_SEQ: AtomicU32 = AtomicU32::new(1);
+
+fn start_helios_admin_bridge() {
+    if HELIOS_ADMIN_BRIDGE_STARTED.swap(1, Ordering::Relaxed) != 0 {
+        return;
+    }
+    std::thread::spawn(|| {
+        use std::io::{Read, Write};
+        let Ok(listener) = std::net::TcpListener::bind("127.0.0.1:8462") else {
+            super::log("modern build: admin bridge failed to bind 127.0.0.1:8462");
+            return;
+        };
+        super::log("modern build: admin bridge listening on 127.0.0.1:8462");
+        for incoming in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut stream = incoming;
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    return;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let target = req.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
+                let allowed = super::panel_allowed();
+                let (status, content_type, body) = if target == "/admin/am-i" {
+                    ("200 OK", "text/plain; charset=utf-8", if allowed { "yes".to_string() } else { "no".to_string() })
+                } else if !allowed {
+                    ("403 Forbidden", "text/plain; charset=utf-8", "forbidden".to_string())
+                } else if let Some(query) = target.strip_prefix("/admin/do?") {
+                    let mut action = String::new();
+                    let mut weapon = String::new();
+                    for part in query.split('&') {
+                        if let Some(v) = part.strip_prefix("a=") {
+                            action = v.to_ascii_lowercase();
+                        } else if let Some(v) = part.strip_prefix("w=") {
+                            weapon = v.to_ascii_lowercase();
+                        }
+                    }
+                    let msg = if action.is_empty() {
+                        "No action specified.".to_string()
+                    } else {
+                        if let Ok(mut q) = HELIOS_ADMIN_QUEUE.lock() {
+                            q.push((action.clone(), weapon.clone()));
+                        }
+                        format!("Queued: {action}")
+                    };
+                    ("200 OK", "text/html; charset=utf-8", helios_admin_html(&msg))
+                } else if target == "/admin" {
+                    ("200 OK", "text/html; charset=utf-8", helios_admin_html("Retrora 28.01 live match controls ready."))
+                } else {
+                    ("404 Not Found", "text/plain; charset=utf-8", "not found".to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            });
+        }
+    });
+}
+
+fn helios_admin_html(message: &str) -> String {
+    let on_off = |v: &AtomicU32| if v.load(Ordering::Relaxed) != 0 { "ON" } else { "OFF" };
+    let msg = message.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let mut page = format!(
+        "<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=edge'><title>Retrora admin</title>\
+        <style>body{{margin:0;padding:18px;background:#10131c;color:#f5f7ff;font:14px Arial}}\
+        a{{display:block;padding:10px 12px;margin:7px 0;color:white;background:#24304d;border-radius:6px;text-decoration:none}}\
+        h1{{font-size:21px;margin:0 0 6px}}p{{color:#b8c4e0;margin:6px 0 12px}}</style></head>\
+        <body><h1>Retrora 28.01 Admin</h1><p>{msg}</p>"
+    );
+    let buttons = [
+        ("fly", format!("Flight: {}", on_off(&HELIOS_ADMIN_FLY))),
+        ("ghost", format!("Collision toggle: {}", on_off(&HELIOS_ADMIN_GHOST))),
+        ("ammo", format!("Infinite ammo: {}", on_off(&HELIOS_ADMIN_AMMO))),
+        ("build", format!("Free building: {}", on_off(&HELIOS_ADMIN_BUILD))),
+        ("cooldown", format!("No cooldowns: {}", on_off(&HELIOS_ADMIN_COOLDOWN))),
+        ("god", format!("God mode: {}", on_off(&HELIOS_ADMIN_GOD))),
+        ("heal", "Restore health & shield".to_string()),
+        ("give&w=rifle", "Give assault rifle".to_string()),
+        ("give&w=shotgun", "Give shotgun".to_string()),
+        ("give&w=pistol", "Give pistol".to_string()),
+        ("win", "Win bot match".to_string()),
+    ];
+    for (action, label) in buttons {
+        page.push_str(&format!("<a href='/admin/do?a={action}'>{label}</a>"));
+    }
+    page.push_str("<a href='about:blank#close'>Back to the game</a><p>Insert or Esc closes this panel.</p></body></html>");
+    page
+}
+
+fn drain_helios_admin_cmds(pc: usize, pawn: usize) {
+    let cmds: Vec<(String, String)> = HELIOS_ADMIN_QUEUE
+        .lock()
+        .ok()
+        .map(|mut q| std::mem::take(&mut *q))
+        .unwrap_or_default();
+    for (action, weapon) in cmds {
+        match action.as_str() {
+            "god" => {
+                let next = if HELIOS_ADMIN_GOD.load(Ordering::Relaxed) == 0 { 1 } else { 0 };
+                HELIOS_ADMIN_GOD.store(next, Ordering::Relaxed);
+                super::log(&format!("modern build: admin god mode -> {next}"));
+            }
+            "fly" => {
+                let next = if HELIOS_ADMIN_FLY.load(Ordering::Relaxed) == 0 { 1 } else { 0 };
+                HELIOS_ADMIN_FLY.store(next, Ordering::Relaxed);
+                if pawn > 0x10000 {
+                    ue5_set_movement_mode(pawn, if next != 0 { MOVE_FLYING } else { MOVE_WALKING });
+                }
+                super::log(&format!("modern build: admin flight -> {next}"));
+            }
+            "ghost" => {
+                let next = if HELIOS_ADMIN_GHOST.load(Ordering::Relaxed) == 0 { 1 } else { 0 };
+                HELIOS_ADMIN_GHOST.store(next, Ordering::Relaxed);
+                super::log(&format!("modern build: admin ghost toggle -> {next}"));
+            }
+            "ammo" => {
+                let next = if HELIOS_ADMIN_AMMO.load(Ordering::Relaxed) == 0 { 1 } else { 0 };
+                HELIOS_ADMIN_AMMO.store(next, Ordering::Relaxed);
+                super::log(&format!("modern build: admin infinite ammo -> {next}"));
+            }
+            "build" => {
+                let next = if HELIOS_ADMIN_BUILD.load(Ordering::Relaxed) == 0 { 1 } else { 0 };
+                HELIOS_ADMIN_BUILD.store(next, Ordering::Relaxed);
+                super::log(&format!("modern build: admin free building -> {next}"));
+            }
+            "cooldown" => {
+                let next = if HELIOS_ADMIN_COOLDOWN.load(Ordering::Relaxed) == 0 { 1 } else { 0 };
+                HELIOS_ADMIN_COOLDOWN.store(next, Ordering::Relaxed);
+                super::log(&format!("modern build: admin cooldowns -> {next}"));
+            }
+            "heal" if pawn > 0x10000 => {
+                let set_hp = UE5_SET_HEALTH.load(Ordering::Relaxed);
+                if set_hp != 0 {
+                    let f: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_hp) };
+                    f(pawn, 100.0);
+                }
+                let set_sh = UE5_SET_SHIELD.load(Ordering::Relaxed);
+                if set_sh != 0 {
+                    let f: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_sh) };
+                    f(pawn, 100.0);
+                }
+                super::log("modern build: admin heal -> 100/100");
+            }
+            "give" if pc > 0x10000 => {
+                let world_inv = super::read_u64(pc + 0x1cc0) as usize;
+                let (path, ammo) = match weapon.as_str() {
+                    "shotgun" => ("/Game/Athena/Items/Weapons/WID_Shotgun_Standard_Athena_UC_Ore_T03.WID_Shotgun_Standard_Athena_UC_Ore_T03", 5),
+                    "pistol" => ("/Game/Athena/Items/Weapons/WID_Pistol_AutoHeavyPDW_Athena_C_Ore_T03.WID_Pistol_AutoHeavyPDW_Athena_C_Ore_T03", 15),
+                    _ => ("/Game/Athena/Items/Weapons/WID_Assault_Auto_Athena_R_Ore_T03.WID_Assault_Auto_Athena_R_Ore_T03", 30),
+                };
+                if world_inv > 0x10000 {
+                    let def = static_load_ue5_object(path);
+                    if def > 0x10000 {
+                        let seq = HELIOS_ADMIN_GIVE_SEQ.fetch_add(1, Ordering::Relaxed);
+                        let guid = Ue5Guid([0x2801_9000u32.wrapping_add(seq), 1, 1, 9]);
+                        let _ = ue5_give_world_item(pc, world_inv, def, 1, ammo, guid, 900 + seq as i32);
+                        super::log(&format!("modern build: admin gave {weapon} ({path})"));
+                    }
+                }
+            }
+            "win" => {
+                let gs = UE5_HELIOS_GS.load(Ordering::Relaxed);
+                if gs > 0x10000 {
+                    ue5_sync_helios_match_hud(gs, 1, 1, 0);
+                }
+                super::log("modern build: admin triggered win");
+            }
+            _ => {}
+        }
+    }
+    if pawn > 0x10000 && HELIOS_ADMIN_GOD.load(Ordering::Relaxed) != 0 {
+        let set_hp = UE5_SET_HEALTH.load(Ordering::Relaxed);
+        if set_hp != 0 {
+            let f: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_hp) };
+            f(pawn, 100.0);
+        }
+        let set_sh = UE5_SET_SHIELD.load(Ordering::Relaxed);
+        if set_sh != 0 {
+            let f: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_sh) };
+            f(pawn, 100.0);
+        }
+    }
+    if pawn > 0x10000 && HELIOS_ADMIN_FLY.load(Ordering::Relaxed) != 0 {
+        if ue5_movement_mode(pawn) != MOVE_FLYING {
+            ue5_set_movement_mode(pawn, MOVE_FLYING);
+        }
+    }
+}
 
 fn helios_creative_out_of_attempts(attempts: u32) -> bool {
     attempts >= HELIOS_CREATIVE_SPAWN_ATTEMPTS
@@ -3137,10 +3358,15 @@ fn helios_creative_keep_playing(gm: usize, gs: usize, pc: usize, pawn: usize) {
     unsafe { std::ptr::write_volatile((pc + CONTROLLER_VOLUME_LOADED) as *mut u8, 1) };
     UE5_WARMUP_STAGE.store(HELIOS_STAGE_MATCH, Ordering::Relaxed);
     UE5_LOCAL_PAWN.store(pawn, Ordering::Relaxed);
+    UE5_CREATIVE_HAS_SPAWNED.store(1, Ordering::Relaxed);
     apply_helios_player_setup(gm, gs, pc, pawn);
     ue5_restore_display_name(pc);
     poll_admin_troll_events(pc, pawn);
-    if helios_playlist_is_boxfight(&helios_current_playlist()) {
+    drain_helios_admin_cmds(pc, pawn);
+    let is_boxfight = helios_playlist_is_boxfight(&helios_current_playlist());
+    let alive = if is_boxfight { 2 } else { 1 };
+    ue5_ensure_helios_hud_synced(gs, alive, alive);
+    if is_boxfight {
         ensure_buildfight_arena(gs, pc);
         if ue5_actor_location(pawn).is_some_and(|at| at[2] < HELIOS_BUILDFIGHT_CENTER[2] - 450.0) {
             super::log("modern build: 1v1 Build Fight player fell off platform -> reset to spawn");
@@ -3152,9 +3378,10 @@ fn helios_creative_keep_playing(gm: usize, gs: usize, pc: usize, pawn: usize) {
         }
     } else {
         ue5_keep_local_player_playing(pc, pawn);
+        tick_floor_loot(gs, pawn, super::now_ms());
         if ue5_actor_location(pawn).is_some_and(|at| at[2] < HELIOS_RESCUE_HEIGHT) {
             super::log("modern build: Creative player fell below the island -> returned to the sky");
-            ue5_set_actor_location_only(pawn, helios_creative_spawn(0));
+            ue5_set_actor_location_only(pawn, helios_creative_spawn(1));
         }
     }
     start_helios_online();
@@ -4080,6 +4307,7 @@ fn reset_helios_match_state() {
     UE5_MATCH_BOTS_SPAWNED.store(0, Ordering::Relaxed);
     UE5_MATCH_MUSIC_STARTED.store(0, Ordering::Relaxed);
     UE5_BUILDFIGHT_BUILT.store(0, Ordering::Relaxed);
+    UE5_CREATIVE_HAS_SPAWNED.store(0, Ordering::Relaxed);
     UE5_WHEEL_INJECTED_COUNT.store(0, Ordering::Relaxed);
     UE5_MAP_DIAG_LOGGED.store(0, Ordering::Relaxed);
     UE5_MAP_ZOOMER_REBUILD_TRIES.store(0, Ordering::Relaxed);
@@ -4181,6 +4409,9 @@ fn ue5_phase_logic(gs: usize) -> usize {
     };
     if found != 0 {
         UE5_PHASE_LOGIC.store(found, Ordering::Relaxed);
+        if helios_creative_active() {
+            ue5_set_game_phase(found, GAME_PHASE_SAFE_ZONES);
+        }
         super::log(&format!("modern build: game phase component -> {found:#x}"));
     } else {
         super::log("modern build: game phase component not found; HUD timers stay unbound");
@@ -6602,8 +6833,15 @@ fn maybe_spawn_helios_pawn() {
     }
     let mut pawn_before = super::read_u64(pc + 0x2d0) as usize;
     if helios_creative_active() {
+        helios_creative_guard_tag_recursion();
         if pawn_before > 0x10000 {
             helios_creative_keep_playing(gm, gs, pc, pawn_before);
+        } else if UE5_CREATIVE_HAS_SPAWNED.load(Ordering::Relaxed) != 0 {
+            // Post-spawn death in Creative/1v1: reset elimination & respawn cleanly instead of kicking to lobby.
+            UE5_PLAYER_ELIMINATED.store(0, Ordering::Relaxed);
+            UE5_INV_SEEDED_FOR_PC.store(0, Ordering::Relaxed);
+            UE5_PAWN_SPAWNED.store(0, Ordering::Relaxed);
+            helios_creative_try_spawn(gm, gs, pc, 0, now);
         } else if helios_creative_out_of_attempts(attempts) {
             super::log("modern build: Creative spawn attempts exhausted -> returning to the lobby");
             UE5_WARMUP_STAGE.store(HELIOS_STAGE_MATCH, Ordering::Relaxed);
@@ -7945,7 +8183,11 @@ extern "C" fn ue5_server_create_building_actor_wrapper(pc: usize, data_ptr: usiz
                         actor = finish_fn(spawned, &xform, 0);
                         if actor > 0x10000 {
                             res_type = unsafe { std::ptr::read_volatile((actor + 0x769) as *const u8) };
-                            mats_left = ue5_consume_build_resource(pc, res_type, 10);
+                            mats_left = if helios_creative_active() || HELIOS_ADMIN_BUILD.load(Ordering::Relaxed) != 0 {
+                                CREATIVE_MATERIAL_CAP
+                            } else {
+                                ue5_consume_build_resource(pc, res_type, 10)
+                            };
                             let actor_vt = super::read_u64(actor) as usize;
                             if mats_left < 0 {
                                 let destroy_fn = if actor_vt > 0x10000 { super::read_u64(actor_vt + 0x360) as usize } else { 0 };
@@ -10237,8 +10479,12 @@ fn apply_helios_player_setup(gm: usize, gs: usize, pc: usize, pawn: usize) {
     }
     if gs > 0x10000 {
         UE5_CURRENT_GS.store(gs, Ordering::Relaxed);
-        let desired_bots = resolve_current_helios_bot_plan().count as i32;
-        ue5_sync_helios_match_hud(gs, 1 + desired_bots, 1 + desired_bots, desired_bots);
+        let alive_total = if helios_creative_active() {
+            if helios_playlist_is_boxfight(&helios_current_playlist()) { 2 } else { 1 }
+        } else {
+            1 + resolve_current_helios_bot_plan().count as i32
+        };
+        ue5_sync_helios_match_hud(gs, alive_total, alive_total, (alive_total - 1).max(0));
         ue5_init_helios_map(gs, pc);
         UE5_HUD_SYNC_AT_MS.store(super::now_ms() + 3_000, Ordering::Relaxed);
     }
@@ -10736,7 +10982,7 @@ fn seed_helios_inventory(pc: usize, pawn: usize, cosmetic_pickaxe: usize) {
             }
         }
         // (asset_path, count, loaded_ammo, Option<(quickbar: 0=Primary/1=Secondary, slot)>)
-        let start_mats = if helios_creative_active() { MATERIAL_CAP } else { MATCH_START_MATERIALS };
+        let start_mats = if helios_creative_active() { CREATIVE_MATERIAL_CAP } else { MATCH_START_MATERIALS };
         let starter_assets: &[(&str, i32, i32, Option<(u8, usize)>)] = &[
             ("/Game/Items/Weapons/BuildingTools/BuildingItemData_Wall.BuildingItemData_Wall", 1, 0, Some((1, 0))),
             ("/Game/Items/Weapons/BuildingTools/BuildingItemData_Floor.BuildingItemData_Floor", 1, 0, Some((1, 1))),
@@ -10980,6 +11226,8 @@ pub fn maybe_tick_game_thread() {
         let pc = UE5_PLAYER_CONTROLLER.load(Ordering::Relaxed);
         if pc > 0x10000 {
             ue5_refresh_emote_wheel(pc);
+            let pawn = super::read_u64(pc + 0x2d0) as usize;
+            drain_helios_admin_cmds(pc, pawn);
         }
         return;
     }
@@ -13143,6 +13391,9 @@ pub fn main(module: usize) {
                 }
             }
             hide_parental_controls_ui(module);
+            if std::env::var("RETRORA_NO_ADMIN_PANEL").as_deref() != Ok("1") {
+                start_helios_admin_bridge();
+            }
             super::log(&format!(
                 "modern build: playlist helpers gs={:#x} mgr={:#x} find={:#x} on_rep={:#x} hero_rep={:#x} char_rep={:#x} load_obj={:#x} soft_load={:#x} vis={:#x} give_ab={:#x} temp_item={:#x} inv_upd={:#x} equip={:#x} resize={:#x}",
                 UE5_GET_GAMESTATE.load(Ordering::Relaxed).saturating_sub(module),
@@ -13956,9 +14207,13 @@ mod tests {
 
     #[test]
     fn creative_spawns_above_the_terrain() {
-        assert!((0..12).all(|attempt| helios_creative_spawn(attempt)[2] > 15_000.0));
-        let [x, y, z] = helios_creative_spawn(0);
-        assert!(helios_ground(x, y).is_some_and(|ground| ground + 1_000.0 < z));
+        let [x, y, z0] = helios_creative_spawn(0);
+        let ground = helios_ground(x, y).expect("Creative spawn should be over the BR island");
+        assert!(ground + 1_000.0 < z0, "initial Creative spawn must skydive above ground");
+        assert!((1..12).all(|attempt| {
+            let z = helios_creative_spawn(attempt)[2];
+            z > ground && z < ground + 1_000.0
+        }), "Creative respawns must stay safely just above ground without climbing forever");
     }
 
     #[test]

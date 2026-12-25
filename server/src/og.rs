@@ -611,7 +611,7 @@ fn routes() -> Router<OgState> {
         .route("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}/confirm", post(empty_object))
         .route("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}/promote", post(party_v2_promote))
         .route("/party/api/v1/Fortnite/parties/{party_id}/invites/{account_id}", post(party_v2_invite).delete(party_v2_decline_invite))
-        .route("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}/conferences/connection", post(empty_object))
+        .route("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}/conferences/connection", post(party_v2_conference_connection))
         .route("/friends/api/v1/{id}/summary", get(friends_summary))
         .route("/friends/api/v1/{id}/friends", get(friends_modern_list))
         .route("/friends/api/v1/{id}/friends/{friend}", post(friends_public_add).delete(friends_public_remove))
@@ -2366,7 +2366,7 @@ async fn offer_prices(State(state): State<OgState>, headers: HeaderMap, body: By
         let mut quote_currency = STORE_USD;
         let mut unit = 0;
         if let Some((_, _, amount, currency)) = store_offer(id, state.inner.db.as_ref(), winterfest) {
-            if native_2801 && currency.code == STORE_VBUCKS.code && quantity != 1 {
+            if native_2801 && currency.code == STORE_VBUCKS.code && quantity != 1 && !battle_stars_28_offer(id) {
                 return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.priceengine.invalid_quantity", "Select one of this offer.");
             }
             let total = totals.entry(currency.code).or_default();
@@ -2638,16 +2638,16 @@ fn pending_receipt_suffix_valid(purchase_id: &str) -> bool {
     !rest.is_empty() && rest.len() <= 80 && rest.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-' || matches!(byte, b'a'..=b'f'))
 }
 
-fn redeem_pending_vbucks(db: &crate::db::Db, account: i64) -> Result<i64, String> {
+fn redeem_pending_vbucks(db: &crate::db::Db, account: i64) -> Result<(i64, bool), String> {
     let mut pending = pending_vbucks();
     let Some(item) = pending.iter_mut().find(|item| item.account == account && fresh_pending(item)) else {
         return Err("No V-Bucks pack is waiting.".into());
     };
     if item.credited {
         if item.balance > 0 {
-            return Ok(item.balance);
+            return Ok((item.balance, item.crew));
         }
-        return crate::api::shown_mtx_balance(db, account);
+        return crate::api::shown_mtx_balance(db, account).map(|b| (b, item.crew));
     }
     if !pending_receipt_suffix_valid(&item.purchase_id) {
         return Err("The purchase confirmation is invalid.".into());
@@ -2658,12 +2658,12 @@ fn redeem_pending_vbucks(db: &crate::db::Db, account: i64) -> Result<i64, String
         let balance = crate::api::shown_mtx_balance(db, account)?;
         item.credited = true;
         item.balance = balance;
-        return Ok(balance);
+        return Ok((balance, true));
     }
     let balance = crate::api::credit_vbucks(db, &row, item.pack, &item.purchase_id)?;
     item.credited = true;
     item.balance = balance;
-    Ok(balance)
+    Ok((balance, false))
 }
 
 fn remember_pending_crew(account: i64) {
@@ -2965,25 +2965,32 @@ async fn profile_command(
     };
     if command == "RedeemRealMoneyPurchases" {
         let credited = if let (Some(db), Some(account_id)) = (&state.inner.db, row) {
-            redeem_pending_vbucks(db, account_id).ok().filter(|balance| *balance > 0)
+            redeem_pending_vbucks(db, account_id).ok().filter(|(balance, _)| *balance > 0)
         } else {
             None
         };
-        if let Some(balance) = credited {
-            let revision = client_rvn.max(0) + 1;
-            return Json(json!({
+        if let Some((balance, was_crew)) = credited {
+            let core_reply = crate::mcp::run(&state.inner.mcp, &caller, "common_core", "QueryProfile", &json!({}), client_rvn, &seed);
+            let revision = core_reply["profileRevision"].as_i64().unwrap_or(client_rvn.max(0) + 1);
+            let cmd_revision = core_reply["profileCommandRevision"].as_i64().unwrap_or(revision);
+            let mut reply = json!({
                 "profileRevision": revision,
                 "profileId": "common_core",
-                "profileChangesBaseRevision": revision - 1,
+                "profileChangesBaseRevision": (revision - 1).max(0),
                 "profileChanges": [{
                     "changeType": "itemQuantityChanged",
                     "itemId": "Currency:MtxPurchased",
                     "quantity": balance,
                 }],
-                "profileCommandRevision": revision,
+                "profileCommandRevision": cmd_revision,
                 "serverTime": now,
                 "responseVersion": 1,
-            })).into_response();
+            });
+            if was_crew {
+                let athena_reply = crate::mcp::run(&state.inner.mcp, &caller, "athena", "QueryProfile", &json!({}), -1, &seed);
+                reply["multiUpdate"] = json!([athena_reply]);
+            }
+            return Json(reply).into_response();
         }
         let reply = crate::mcp::run(&state.inner.mcp, &caller, "common_core", "QueryProfile", &json!({}), client_rvn, &seed);
         return Json(reply).into_response();
@@ -4637,7 +4644,16 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
         };
         set_mode_image(&mut metadata, image);
         if *code == "playlist_retrora_boxfight" {
+            let origin = mode_image_origin();
+            let badge_url = format!("{origin}/content/images/retrora-badge.jpg");
+            let banner_url = format!("{origin}/content/images/retrora-banner.jpg");
             metadata["tagline"] = json!("Classic 1v1 build fight arena with opposing metal ramps and full materials.");
+            metadata["creator_name"] = json!("Retrora");
+            metadata["badge_url"] = json!(badge_url);
+            metadata["creator_badge_url"] = json!(badge_url);
+            metadata["banner_url"] = json!(banner_url);
+            metadata["icon_url"] = json!(badge_url);
+            metadata["lobby_background_image_urls"] = json!({ "url": banner_url });
             metadata["matchmaking"]["playersPerTeam"] = json!(1);
             metadata["matchmakingV2"] = json!({
                 "isRanked": false,
@@ -4653,10 +4669,15 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
     }
     metadata["suggested"] = json!([]);
     let when = "2023-12-02T00:00:00.000Z";
+    let (link_account, link_creator) = if mnemonic == "playlist_retrora_boxfight" || mnemonic == "playlist_playgroundv2" {
+        ("retrora", "Retrora")
+    } else {
+        ("epic", "Epic")
+    };
     Some(json!({
         "namespace": "fn",
-        "accountId": "epic",
-        "creatorName": "Epic",
+        "accountId": link_account,
+        "creatorName": link_creator,
         "mnemonic": mnemonic,
         "linkType": link_type,
         "metadata": metadata,
@@ -4960,16 +4981,17 @@ fn playlist_panels() -> (Value, Value) {
             .unwrap_or(playlist);
         let (sub_type, game_type, fill, team_size, max_teams, description) = match *playlist {
             "playlist_playgroundv2" => ("playground", "Creative", true, 4, 4, "Creative sandbox with building and unlimited practice."),
-            "playlist_retrora_boxfight" => ("playground", "Creative", false, 1, 2, "Classic 1v1 build fight arena with opposing metal ramps and full materials."),
+            "playlist_retrora_boxfight" => ("playground", "Creative", false, 1, 2, "Retrora 1v1 Build Fight arena — opposing metal V-ramps on a dark grid floor with full materials."),
             _ => ("respawn", "Respawn", true, 4, 4, *display),
         };
+        let is_retrora_map = *playlist == "playlist_retrora_boxfight";
         entries.push(json!({
             "_type": "Playlist Information Entry",
             "image": standalone_url,
             "playlist_name": epic,
             "display_name": display,
             "description": description,
-            "violator": if *playlist == "playlist_retrora_boxfight" { "NEW" } else { "" },
+            "violator": if is_retrora_map { "RETRORA" } else { "" },
             "hidden": false,
             "sub_type": sub_type,
             "game_type": game_type,
@@ -5290,7 +5312,7 @@ fn multi_product_shop(shop: &Value, winterfest: bool) -> Value {
     panel
 }
 
-/// `POST /api/v2/discovery/surface/{surface}`: organized Chapter 5 Discover rows ("By Epic" and "Creative & 1v1").
+/// `POST /api/v2/discovery/surface/{surface}`: organized Chapter 5 Discover rows ("By Retrora" and "Retrora Originals").
 async fn discovery_surface(Path(surface): Path<String>) -> Response {
     let hide_lego = crate::gameplay::disable_lego();
     let by_epic: Vec<Value> = DISCOVERY_BY_EPIC
@@ -5307,7 +5329,7 @@ async fn discovery_surface(Path(surface): Path<String>) -> Response {
         "panels": [
             {
                 "panelName": "Retrora_ByEpic",
-                "panelDisplayName": "By Epic",
+                "panelDisplayName": "By Retrora",
                 "panelSubtitle": "Battle Royale, Zero Build, and LTMs",
                 "featureTags": ["col:4"],
                 "firstPage": { "results": by_epic, "hasMore": false, "panelTargetName": "", "suggested": [] },
@@ -5317,8 +5339,8 @@ async fn discovery_surface(Path(surface): Path<String>) -> Response {
             },
             {
                 "panelName": "Retrora_Creative",
-                "panelDisplayName": "Creative & 1v1",
-                "panelSubtitle": "Sandbox and 1v1 Build Fight arena",
+                "panelDisplayName": "Retrora Originals",
+                "panelSubtitle": "Creative Sandbox & 1v1 Build Fight",
                 "featureTags": ["col:4"],
                 "firstPage": { "results": creative, "hasMore": false, "panelTargetName": "", "suggested": [] },
                 "panelType": "AnalyticsList",
@@ -5842,6 +5864,18 @@ fn xmpp_ws_reply(session: &mut XmppWsSession, frame: &str) -> (Vec<String>, bool
     }
     if trimmed.starts_with("<auth") {
         // Never log SASL auth payload (carries the player's access token).
+        if let Some(encoded) = xml_inner(trimmed, "auth") {
+            use base64::Engine;
+            if let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(encoded.trim()) {
+                let parts: Vec<&[u8]> = decoded.split(|&b| b == 0).collect();
+                if parts.len() >= 2 {
+                    let authcid = String::from_utf8_lossy(parts[1]).trim().to_string();
+                    if !authcid.is_empty() && session.account.is_empty() {
+                        session.account = authcid;
+                    }
+                }
+            }
+        }
         session.authed = true;
         return (vec!["<success xmlns=\"urn:ietf:params:xml:ns:xmpp-sasl\"/>".into()], false);
     }
@@ -5895,6 +5929,108 @@ fn xmpp_ws_reply(session: &mut XmppWsSession, frame: &str) -> (Vec<String>, bool
     (Vec::new(), false)
 }
 
+fn xmpp_ws_rooms() -> &'static std::sync::Mutex<std::collections::HashMap<String, std::collections::HashSet<String>>> {
+    static ROOMS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::collections::HashSet<String>>>> = std::sync::OnceLock::new();
+    ROOMS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn xmpp_chat_rate_check(account_id: &str) -> bool {
+    static LAST: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, u32)>>> = std::sync::OnceLock::new();
+    let map = LAST.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|p| p.into_inner());
+    let now = std::time::Instant::now();
+    let entry = guard.entry(account_id.to_string()).or_insert((now, 0));
+    if now.duration_since(entry.0) > std::time::Duration::from_secs(2) {
+        *entry = (now, 1);
+        false
+    } else {
+        entry.1 = entry.1.saturating_add(1);
+        entry.1 > 6
+    }
+}
+
+fn xml_unescape_body(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+}
+
+fn xmpp_bare_jid(jid: &str) -> &str {
+    jid.split('/').next().unwrap_or(jid)
+}
+
+fn xmpp_localpart(jid: &str) -> &str {
+    jid.split('@').next().unwrap_or(jid)
+}
+
+fn xmpp_ws_join_room(room_jid: &str, account_id: &str) {
+    if room_jid.is_empty() || account_id.is_empty() {
+        return;
+    }
+    let key = xmpp_bare_jid(room_jid).to_ascii_lowercase();
+    if let Ok(mut rooms) = xmpp_ws_rooms().lock() {
+        rooms.entry(key).or_default().insert(account_id.to_string());
+    }
+}
+
+fn xmpp_ws_leave_all_rooms(account_id: &str) {
+    if account_id.is_empty() {
+        return;
+    }
+    if let Ok(mut rooms) = xmpp_ws_rooms().lock() {
+        rooms.retain(|_, members| {
+            members.remove(account_id);
+            !members.is_empty()
+        });
+    }
+}
+
+fn xmpp_ws_relay_message(session: &XmppWsSession, db: Option<&crate::db::Db>, frame: &str) {
+    let to = match xml_attr(frame, "to") {
+        Some(t) if !t.is_empty() => t,
+        _ => return,
+    };
+    let msg_type = xml_attr(frame, "type").unwrap_or("chat");
+    let raw_body = xml_inner(frame, "body").unwrap_or("");
+    let plain_body = xml_unescape_body(raw_body);
+    if plain_body.trim().is_empty() {
+        return;
+    }
+    let sender = session.account.as_str();
+    if let Some(db) = db {
+        if crate::rac::chat_blocked_account(db, sender) {
+            return;
+        }
+        if let Some(row) = parse_account_id(sender) {
+            let flooded = xmpp_chat_rate_check(sender);
+            if !crate::rac::inspect_chat(db, row, &plain_body, flooded) {
+                return;
+            }
+        }
+    }
+    let escaped = xml_escape_body(&plain_body);
+    let from = session.full_jid.clone().unwrap_or_else(|| format!("{sender}@prod.ol.epicgames.com"));
+    if msg_type == "groupchat" || to.contains("@muc.") {
+        let room_key = xmpp_bare_jid(to).to_ascii_lowercase();
+        let room_bare = xmpp_bare_jid(to);
+        let members: Vec<String> = xmpp_ws_rooms()
+            .lock()
+            .ok()
+            .and_then(|rooms| rooms.get(&room_key).map(|m| m.iter().cloned().collect()))
+            .unwrap_or_else(|| vec![sender.to_string()]);
+        let stanza = format!(
+            "<message from=\"{room_bare}/{sender}\" type=\"groupchat\"><body>{escaped}</body></message>"
+        );
+        for target in members {
+            let _ = xmpp_ws_bus().send((target, stanza.clone()));
+        }
+    } else {
+        let target = xmpp_localpart(xmpp_bare_jid(to)).to_string();
+        let stanza = format!(
+            "<message from=\"{from}\" to=\"{target}@prod.ol.epicgames.com\" type=\"chat\"><body>{escaped}</body></message>"
+        );
+        let _ = xmpp_ws_bus().send((target, stanza));
+    }
+}
+
 fn xmpp_ws_bus() -> &'static tokio::sync::broadcast::Sender<(String, String)> {
     static BUS: std::sync::OnceLock<tokio::sync::broadcast::Sender<(String, String)>> = std::sync::OnceLock::new();
     BUS.get_or_init(|| tokio::sync::broadcast::channel(128).0)
@@ -5919,6 +6055,7 @@ struct XmppPresenceWatch {
 
 impl Drop for XmppPresenceWatch {
     fn drop(&mut self) {
+        xmpp_ws_leave_all_rooms(&self.account);
         if let Some(db) = &self.db {
             record_xmpp_offline(db, &self.account);
         }
@@ -5972,12 +6109,31 @@ async fn serve_xmpp_ws(mut socket: WebSocket, account_id: String, db: Option<cra
             Message::Pong(_) => continue,
             Message::Close(_) => return,
         };
-        if text.trim_start().starts_with("<presence") {
+        let trimmed = text.trim_start();
+        if trimmed.starts_with("<presence") {
+            if let Some(to) = xml_attr(trimmed, "to") {
+                if to.contains("@muc.") {
+                    xmpp_ws_join_room(to, &session.account);
+                }
+            }
             if let Some(db) = &db {
                 record_xmpp_presence(db, &session.account, &text);
             }
+        } else if trimmed.starts_with("<message") {
+            xmpp_ws_relay_message(&session, db.as_ref(), trimmed);
+            continue;
         }
         let (replies, close) = xmpp_ws_reply(&mut session, &text);
+        if trimmed.starts_with("<auth") {
+            if let Some(db) = &db {
+                if let Some(row) = parse_account_id(&session.account) {
+                    if !crate::rac::shielded(db, row) && matches!(crate::moderation::active_ban(db, row), Ok(Some(_))) {
+                        let _ = socket.send(Message::Text("<failure xmlns=\"urn:ietf:params:xml:ns:xmpp-sasl\"><not-authorized/></failure>".into())).await;
+                        return;
+                    }
+                }
+            }
+        }
         for reply in replies {
             if socket.send(Message::Text(reply.into())).await.is_err() {
                 return;
@@ -6649,14 +6805,17 @@ fn storefront(state: &OgState, account_id: Option<i64>, winterfest: bool) -> Res
     }
 
     let personal = account_id.and_then(|account_id| state.inner.db.as_ref().and_then(|db| crate::player_settings::load_saved(db, account_id).ok().flatten()));
-    let gameplay = personal.as_ref().map(crate::player_settings::PlayerSettings::gameplay);
-    let fronts = account_storefronts(state, gameplay.as_ref(), winterfest);
+    let gameplay = personal
+        .as_ref()
+        .map(crate::player_settings::PlayerSettings::gameplay)
+        .unwrap_or_else(crate::gameplay::current);
+    let fronts = account_storefronts(state, Some(&gameplay), winterfest);
     let read_balance = |custom_amount| account_id.filter(|_| winterfest).and_then(|id| {
         state.inner.mcp.wallet_balance(&format!("{}@modern", render_account_id(id)), custom_amount)
     });
-    let balance = match personal.as_ref().map(|settings| settings.gameplay()) {
-        Some(gameplay) if gameplay.vbucks == crate::gameplay::VBucks::Infinite => crate::gameplay::INFINITE_VBUCKS,
-        Some(gameplay) if gameplay.vbucks == crate::gameplay::VBucks::Custom => read_balance(Some(gameplay.custom_vbucks)).unwrap_or(gameplay.custom_vbucks),
+    let balance = match &gameplay {
+        gameplay if gameplay.vbucks == crate::gameplay::VBucks::Infinite => crate::gameplay::INFINITE_VBUCKS,
+        gameplay if gameplay.vbucks == crate::gameplay::VBucks::Custom => read_balance(Some(gameplay.custom_vbucks)).unwrap_or(gameplay.custom_vbucks),
         _ => read_balance(None).unwrap_or_else(|| vbucks(state)),
     };
     Json(json!({
@@ -7857,9 +8016,17 @@ fn crew_28_entry() -> Value {
     ]);
     entry["giftInfo"]["bIsEnabled"] = json!(false);
     entry["refundable"] = json!(false);
+    entry["categories"] = json!(["FortniteCrew"]);
+    entry["requirements"] = json!([]);
     entry["meta"]["SectionId"] = json!("FortniteCrew");
     entry["meta"]["bIsSubscriptionOffer"] = json!(true);
-    entry["metaInfo"].as_array_mut().unwrap().push(json!({ "key": "bIsSubscriptionOffer", "value": "true" }));
+    entry["meta"]["inDate"] = json!("2023-12-19T00:00:00.000Z");
+    entry["meta"]["outDate"] = json!("2027-12-31T23:59:59.999Z");
+    let meta = entry["metaInfo"].as_array_mut().unwrap();
+    meta.push(json!({ "key": "SectionId", "value": "FortniteCrew" }));
+    meta.push(json!({ "key": "bIsSubscriptionOffer", "value": "true" }));
+    meta.push(json!({ "key": "inDate", "value": "2023-12-19T00:00:00.000Z" }));
+    meta.push(json!({ "key": "outDate", "value": "2027-12-31T23:59:59.999Z" }));
     entry
 }
 
@@ -7897,7 +8064,7 @@ fn account_storefronts(state: &OgState, gameplay: Option<&crate::gameplay::Gamep
                 }
                 _ => continue,
             };
-            for offer in front["catalogEntries"].as_array_mut().into_iter().flatten() {
+            for (idx, offer) in front["catalogEntries"].as_array_mut().into_iter().flatten().enumerate() {
                 let group = offer["meta"]["SectionId"].as_str().filter(|s| !s.is_empty()).unwrap_or(section).to_string();
                 let layout_id = format!("{group}.{group}");
                 let display_asset = offer["meta"]["NewDisplayAssetPath"]
@@ -7921,9 +8088,22 @@ fn account_storefronts(state: &OgState, gameplay: Option<&crate::gameplay::Gamep
                 if display_asset.contains("DAv2") {
                     meta.push(json!({ "key": "NewDisplayAssetPath", "value": display_asset }));
                 }
+                let is_crew = offer["offerId"].as_str() == Some(crate::mcp::CREW_28_OFFER);
+                let is_bundle = offer["itemGrants"].as_array().is_some_and(|g| g.len() > 1);
                 offer["metaInfo"] = Value::Array(meta);
                 offer["categories"] = json!([group]);
-                offer["requirements"] = json!([]);
+                offer["sortPriority"] = json!(1000i64 - idx as i64);
+                if is_crew || is_bundle {
+                    offer["requirements"] = json!([]);
+                }
+                if let Some(price0) = offer["prices"].get_mut(0).and_then(Value::as_object_mut) {
+                    if let Some(final_price) = price0.get("finalPrice").cloned() {
+                        price0.insert("dynamicRegularPrice".into(), final_price);
+                    }
+                    if price0.get("currencyType").and_then(Value::as_str) == Some("MtxCurrency") {
+                        price0.insert("currencySubType".into(), json!(""));
+                    }
+                }
                 offer["meta"]["SectionId"] = json!(group);
                 offer["meta"]["LayoutId"] = json!(layout_id);
                 offer["meta"]["OfferGroupId"] = json!(group);
@@ -8838,6 +9018,8 @@ pub(crate) async fn content_image(Path(name): Path<String>) -> Response {
         "ship-it-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/ship-it-mode.jpg", "webport/winterfest/ui/ship-it-mode.jpg")),
         "creative-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/creative-mode.jpg", "webport/winterfest/ui/creative-mode.jpg")),
         "boxfight-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/boxfight-mode.jpg", "webport/winterfest/ui/boxfight-mode.jpg")),
+        "retrora-badge.jpg" => Some(account_bin_asset!("../../assets/branding/retrora-badge.jpg", "assets/branding/retrora-badge.jpg")),
+        "retrora-banner.jpg" => Some(account_bin_asset!("../../assets/branding/retrora-banner.jpg", "assets/branding/retrora-banner.jpg")),
         "winterfest-lobby.jpg" => Some(account_bin_asset!("../../webport/winterfest/assets/lobby-background-458502502aad.jpg", "webport/winterfest/assets/lobby-background-458502502aad.jpg")),
         _ => None,
     };
@@ -9845,12 +10027,7 @@ pub fn serve_voice_http(port: u16, db: Option<crate::db::Db>) -> std::io::Result
                     .unwrap_or("");
                 let body = voice_response(path, &request);
                 let response = format!(
-                    "HTTP/1.1 200 OK
-content-type: text/xml; charset=utf-8
-content-length: {}
-connection: close
-
-{body}",
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/xml; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = stream.write_all(response.as_bytes());
@@ -9885,10 +10062,9 @@ fn voice_response(path: &str, request: &str) -> String {
             // The account the SDK asked to sign in as, taken from its own form field and used
             // only to name the SIP identity; there is no password check at this layer.
             let who = request
-                .rsplit("
-
-")
+                .rsplit("\r\n\r\n")
                 .next()
+                .or_else(|| request.rsplit("\n\n").next())
                 .unwrap_or("")
                 .split('&')
                 .find_map(|kv| kv.strip_prefix("userid=").or_else(|| kv.strip_prefix("username=")))
@@ -11097,6 +11273,37 @@ async fn vbucks_purchase_token(State(state): State<OgState>, request: Request) -
     let token = if let Some(account) = state.row_for_headers(&headers) {
         if purchase_requests_crew(&body) {
             remember_pending_crew(account);
+        } else {
+            let vbucks_id = body["offerId"]
+                .as_str()
+                .filter(|id| is_winterfest_currency_pack(id))
+                .or_else(|| {
+                    body.get("offers")
+                        .or_else(|| body.get("lineOffers"))
+                        .and_then(Value::as_array)
+                        .and_then(|offers| {
+                            offers.iter().find_map(|v| {
+                                v.as_str()
+                                    .or_else(|| v["offerId"].as_str())
+                                    .or_else(|| v["id"].as_str())
+                                    .filter(|id| is_winterfest_currency_pack(id))
+                            })
+                        })
+                });
+            if let Some(pack) = vbucks_id.and_then(vbucks_offer_amount) {
+                let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_millis()).unwrap_or(0);
+                let mut pending = pending_vbucks();
+                pending.retain(|item| fresh_pending(item) && item.account != account);
+                pending.push(PendingVbucks {
+                    account,
+                    pack,
+                    purchase_id: format!("vbucks-{account}-{pack}-{stamp}"),
+                    credited: false,
+                    balance: 0,
+                    started: std::time::Instant::now(),
+                    crew: false,
+                });
+            }
         }
         let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_millis()).unwrap_or(0);
         let token = format!("rtr-{account}-{millis}");
@@ -11826,6 +12033,44 @@ async fn party_v2_decline_invite(Path((party_id, account_id)): Path<(String, Str
         }
     }
     StatusCode::NO_CONTENT.into_response()
+}
+
+async fn party_v2_conference_connection(
+    State(state): State<OgState>,
+    Path((party_id, account_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(db) = state.inner.db.as_ref() {
+        if let Some(row) = parse_account_id(&account_id).or_else(|| state.row_for_headers(&headers)) {
+            // Admins/owners (rac::shielded()) are always allowed in voice chat.
+            if !crate::rac::inspect_voice(db, row, "join") {
+                return problem(
+                    StatusCode::FORBIDDEN,
+                    "errors.com.retrora.rac.voice_blocked",
+                    "Voice chat is currently disabled for this account.",
+                );
+            }
+        }
+    }
+    let host = std::env::var("RETRORA_VOICE_PUBLIC_IP")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "127.0.0.1".into());
+    let room_name = format!("retrora-party-{party_id}");
+    let participant_token = format!("retrora-voice-{account_id}");
+    Json(json!({
+        "providers": {
+            "rtcr": {
+                "room_name": room_name,
+                "client_base_url": format!("https://{host}"),
+                "participant_token": participant_token,
+            }
+        },
+        "room_name": room_name,
+        "client_base_url": format!("https://{host}"),
+        "participant_token": participant_token,
+    }))
+    .into_response()
 }
 
 pub fn party_invite_rejection(inviter_build: &str, invitee_build: &str) -> Option<&'static str> {
@@ -19892,7 +20137,7 @@ mod tests {
         let response = app.clone().oneshot(crew_request(cost)).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let confirmation: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 1 << 24).await.unwrap()).unwrap();
-        let balance = receipt["profileChanges"][0]["quantity"].as_i64().unwrap() + crate::mcp::WINTERFEST_CREW_VBUCKS - cost;
+        let balance = receipt["profileChanges"][0]["quantity"].as_i64().unwrap() + crate::mcp::WINTERFEST_CREW_VBUCKS;
         assert_eq!(confirmation["profileChanges"][0]["quantity"], balance);
         assert_eq!(confirmation["notifications"][0]["lootResult"]["items"].as_array().unwrap().len(), 5);
         assert_eq!(app.clone().oneshot(crew_request(cost)).await.unwrap().status(), StatusCode::BAD_REQUEST);

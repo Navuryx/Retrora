@@ -635,13 +635,11 @@ pub fn credit_vbucks(database: &db::Db, account: &Account, amount: i64, purchase
         |row| row.get(0),
     ).map_err(|error| format!("Could not read the wallet: {error}"))?;
     let plain_balance = credit_pack_profile(&transaction, &account_key, &account_key, amount, inserted == 1, None)?;
-    let modern_balance = if inserted == 1 || modern_existed {
-        credit_pack_profile(&transaction, &modern_key, &account_key, amount, inserted == 1, None)?
-    } else {
-        plain_balance
-    };
+    if modern_existed {
+        let _ = credit_pack_profile(&transaction, &modern_key, &account_key, amount, inserted == 1, None)?;
+    }
     transaction.commit().map_err(|error| format!("Could not finish the wallet update: {error}"))?;
-    Ok(if modern_existed { modern_balance } else { plain_balance })
+    Ok(plain_balance)
 }
 
 pub(crate) fn shown_mtx_balance(database: &db::Db, account_id: i64) -> Result<i64, String> {
@@ -665,10 +663,10 @@ pub(crate) fn shown_mtx_balance(database: &db::Db, account_id: i64) -> Result<i6
         Ok(raw.and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
             .and_then(|profile| profile["items"]["Currency:MtxPurchased"]["quantity"].as_i64()))
     };
-    if let Some(balance) = read(&modern_key)? {
+    if let Some(balance) = read(&account_key)? {
         return Ok(balance.max(0));
     }
-    Ok(read(&account_key)?.unwrap_or(0).max(0))
+    Ok(read(&modern_key)?.unwrap_or(0).max(0))
 }
 
 pub(crate) fn credit_pack_profile(
