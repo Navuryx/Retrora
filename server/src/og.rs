@@ -1742,6 +1742,41 @@ async fn rac_challenge(State(state): State<OgState>, request: Request) -> Respon
     Json(json!({ "nonce": nonce, "expiresIn": retrora_rac::TICKET_TTL_SECS })).into_response()
 }
 
+async fn rac_integrity(State(state): State<OgState>, request: Request) -> Response {
+    let session = match require_session(&state, &request) {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    let body = match axum::body::to_bytes(request.into_body(), 16 * 1024).await {
+        Ok(body) => body,
+        Err(_) => return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.common.invalid_payload", "The RAC integrity report is missing."),
+    };
+    let report: crate::rac::IntegritySubmission = match serde_json::from_slice(&body) {
+        Ok(report) => report,
+        Err(_) => return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.common.invalid_payload", "The RAC integrity report is invalid."),
+    };
+    let Some(db) = state.inner.db.as_ref() else {
+        return Json(json!({ "ok": true, "findings": [], "verdict": "noted" })).into_response();
+    };
+    let Some(row) = crate::rac::row_from_account_id(&session.account_id) else {
+        return Json(json!({ "ok": true, "findings": [], "verdict": "noted" })).into_response();
+    };
+    let (findings, verdict) = crate::rac::record_integrity_report(db, row, &report);
+    let verdict_str = match verdict {
+        crate::moderation::Verdict::Banned => "banned",
+        crate::moderation::Verdict::Restricted => "restricted",
+        crate::moderation::Verdict::Noted => "noted",
+    };
+    if matches!(verdict, crate::moderation::Verdict::Banned) {
+        return problem(
+            StatusCode::FORBIDDEN,
+            "errors.com.retrora.rac.banned",
+            "RAC has suspended this account from public online play.",
+        );
+    }
+    Json(json!({ "ok": true, "findings": findings, "verdict": verdict_str })).into_response()
+}
+
 /// Read-only operator preflight. A configured address is not gameplay authority.
 async fn native_2801_shared_status(State(state): State<OgState>, headers: HeaderMap) -> Response {
     if !windows_2801_store_request(&headers)
@@ -12581,7 +12616,8 @@ pub fn router_for_with(state: OgState, service: Service, strict: bool) -> Router
             // asked for the catalogue, and answering it is better than refusing it.
             .route("/api/storefront/v2/catalog", get(season_store))
             .route("/retrora/rac/session", post(rac_session))
-            .route("/retrora/rac/challenge", get(rac_challenge)),
+            .route("/retrora/rac/challenge", get(rac_challenge))
+            .route("/retrora/rac/integrity", post(rac_integrity)),
         // The lightswitch service is the availability check, answered as a JSON array of
         // per-service entries. See `availability_entry` for why the entry has to grant
         // `PLAY` and not merely report `UP`.
@@ -12750,7 +12786,8 @@ pub fn router_for_with(state: OgState, service: Service, strict: bool) -> Router
             .route("/retrora/2801/helios/pose", post(native_2801_helios_pose))
             .route("/retrora/2801/helios/leave", post(native_2801_helios_leave))
             .route("/retrora/rac/session", post(rac_session))
-            .route("/retrora/rac/challenge", get(rac_challenge));
+            .route("/retrora/rac/challenge", get(rac_challenge))
+            .route("/retrora/rac/integrity", post(rac_integrity));
     }
     let core: Router = router.fallback(no_route).layer(axum::middleware::from_fn_with_state(state.clone(), with_caller)).with_state(state);
 

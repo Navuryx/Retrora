@@ -1,0 +1,65 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The version: stays 1.0.0 across all builds until 28.01 ships (Jan 1 -> 1.0.2 for bug fixes).
+// versionCode is what the update check compares.
+def retroraVersionCode = 6
+def retroraVersionName = '1.0.0'
+
+android {
+    namespace 'org.retrora.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'org.retrora.app'
+        minSdk 24
+        targetSdk 35
+        versionCode retroraVersionCode
+        versionName retroraVersionName
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    // The two kinds of Retrora, as on Windows: one updates itself (asking Android's installer), Manual Update stays the version
+    // it was installed as and points to the downloads page.
+    flavorDimensions 'updates'
+    productFlavors {
+        updates {
+            dimension 'updates'
+            buildConfigField 'boolean', 'REMOTE_UPDATES', 'true'
+        }
+        manualUpdate {
+            dimension 'updates'
+            buildConfigField 'boolean', 'REMOTE_UPDATES', 'false'
+        }
+    }
+
+    // One key for every release, or an installed Retrora refuses the next one. It lives on the owner's PC
+    // (tools/build-android.ps1 makes it once) and reaches the build only as a secret of the temporary build repository.
+    signingConfigs {
+        release {
+            def keystore = System.getenv('RETRORA_KEYSTORE')
+            if (keystore) {
+                storeFile file(keystore)
+                storePassword System.getenv('RETRORA_KEYSTORE_PASSWORD')
+                keyAlias 'retrora'
+                keyPassword System.getenv('RETRORA_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig System.getenv('RETRORA_KEYSTORE') ? signingConfigs.release : null
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

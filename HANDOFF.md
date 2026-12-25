@@ -17671,3 +17671,32 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
     - `dist/android/Retrora-Android-ManualUpdate.apk` (`215,338,433` bytes).
 - **Xbox**:
   - Confirmed live HTTP `200`: `https://retrora.org/downloads/xbox/Retrora-Xbox_1.3.18.0_x64.msixbundle` (`11,948,482` bytes) and `latest.json` (`1.3.18.0`).
+
+## 2026-12-25 Unified `v1.0.0` versioning + Client & Server RAC anti-cheat hardening + `1v1 Build Fight` fix
+
+- **Version policy (`v1.0.0` across all builds until `28.01` ships; Jan 1 -> `1.0.2` bug fixes)**:
+  - Unified `android/app/build.gradle` (`retroraVersionName = '1.0.0'`, kept `versionCode = 6`), `ios/project.yml` (`MARKETING_VERSION: "1.0.0"`, kept `CURRENT_PROJECT_VERSION: "121"`), `adminapp/Cargo.toml` (`1.0.0`), `installer/Cargo.toml` (`1.0.0`), `server/Cargo.toml` (`1.0.0`), and `rac/src/lib.rs` (`VERSION = "1.0.0"` with `COMPAT_VERSIONS = &["1.0.0", "1.0.1"]` during rollout).
+  - `Cargo.toml` (launcher), `rac/Cargo.toml`, and `xbox/RetroraXbox/Package.appxmanifest` were already `1.0.0`. Note: live `xbox/out/latest.json` remains `1.3.18.0` until a newer MSIX bundle is built (Windows rejects downgrading an installed MSIX below `1.3.18.0`).
+- **Client-side RAC user-mode integrity checks (`rac/src/integrity.rs`, `rac/src/pipe.rs`, `rac/src/lib.rs`, `src/rac.rs`, `src/launch.rs`)**:
+  - Added read-only, non-destructive user-mode integrity checks (public online mode only; zero kernel driver, never flags offline/friends/private/local servers):
+    - Debugger checks (`IsDebuggerPresent` + `CheckRemoteDebuggerPresent` on game PID).
+    - SHA-256 of `RetroraAntiCheat.exe` and `xinput1_3.dll` (when present beside the game).
+    - Process scan (`CreateToolhelp32Snapshot`) for known external cheat engines, debuggers, and DLL injectors.
+    - Module scan for suspicious injected DLL names or DLLs loaded from `\Temp\`, `\Downloads\`, or `\Desktop\` (excluding Retrora/system/GPU/game folders).
+    - Observational external ESP overlay window check (`WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT`, >= 70% game window overlap, safe allowlist for Discord/NVIDIA/Steam/OBS/Xbox Game Bar/RTSS/AMD/Overwolf/etc.).
+  - Extended RAC named pipe with `INTEGRITY_JSON` / `INTEGRITY_JSON <game_pid>` (8 KB buffer), kept `INTEGRITY` backwards-compatible.
+  - `src/rac.rs::prepare_public_online()` runs pre-launch integrity check & refuses launch on hard tamper; `start_online_monitor(creds, game_pid)` polls every 30s during public online Fortnite play and reports to `POST /retrora/rac/integrity`.
+- **Server-side RAC + Anti-ESP tightening (`server/src/rac.rs`, `server/src/og.rs`, `server/src/webmatch.rs`)**:
+  - Added `POST /retrora/rac/integrity` (bearer auth, public online only when `moderation::enabled()`, admins/owner shielded, `soft_rac_esp_overlay` & `soft_rac_hash_mismatch` strictly observational `Verdict::Noted`; hard tamper flags `rac_debugger`, `rac_cheat_process`, `rac_injected_module`).
+  - Added optional operator hash allowlists (`RETRORA_RAC_ALLOWED_SERVICE_SHA256`, `RETRORA_RAC_ALLOWED_HELPER_SHA256`).
+  - Tightened server-side anti-ESP occlusion culling in `server/src/webmatch.rs` (`OCCLUSION_BUBBLE` `1_000.0 -> 700.0`, `OCCLUSION_LINGER` `1.5 -> 0.6`) so enemies hidden behind walls/builds are dropped from network snapshots faster.
+- **`1v1 Build Fight` playlist tag fix (`helper/src/modern.rs`)**:
+  - Updated `helios_extract_playlist_from_target()` to keep `playlist_retrora_boxfight` when `linkId`/`mnemonic`/URL contains `boxfight`, even though `server/src/og.rs` sends `override_playlist = playlist_playgroundv2` for `28.01` playlist compatibility.
+- **Verification**:
+  - `retrora-rac`: **9/9** passed; `server` `rac::tests`: **16/16**, `aim_guard::tests`: **8/8**, `native_integrity::tests`: **5/5**; `retrora` `rac::tests`: passed; `retrora-helper`: **89/89** passed.
+  - Deployed `/opt/retrora-server/bin/retrora-server-20261225f` (`7EF370D634D10258569D418335A8771507105A2E4BC10428822388BD4A1600B7`) to `retrora-og` & `retrora-admin` (`.bak-20261225f` backups kept; all 4 VPS services `active`; `rac_challenge=401`, `rac_integrity=401`).
+  - Rebuilt & installed `xinput1_3.dll` (`2,417,152` bytes, `7D99B3B81664E09EE0DCBE1B4ACAD4791821E9DA39AF6630AA43FBEF998F694F`) for `28.01`.
+  - Built release `RetroraAntiCheat.exe` (`0384BB76C70AC8A1F4B9B53B68F1FDC27BB26EF1C25CC368C72DB2FF41EE6ACD`) and `RetroraAntiCheatSetup.exe` (`9D5E6DDF00336C13F26557F47FB9C62C3F9BF7A20C0E4B2A0C34DE4D40CC67E2`).
+  - Built & uploaded v1.0.0 setups bundling fresh `retrora.exe`, `retrora-server.exe`, `xinput1_3.dll`, and hardened `RetroraAntiCheat`:
+    - `RetroraSetup.exe` (`137,644,032` bytes, `564CED6900CEE7F16D4ABA285BB22549EDCF222E735FB01C14C057CFD029E018`).
+    - `RetroraSetup-1.0.0.exe` (`137,581,568` bytes, `3ED21518F67FAE0432F01995B2176F121A763172AE2F2DB4AAB127206288E83C`).

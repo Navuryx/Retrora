@@ -122,6 +122,109 @@ pub const MOVEMENT_RESTRICT_MINUTES: i64 = 60;
 pub const SOFT_AIM_RESTRICT_MINUTES: i64 = 30;
 pub const MOVEMENT_BAN_DAYS: i64 = 3;
 
+/// Client-side user-mode integrity telemetry submitted to `POST /retrora/rac/integrity`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct IntegritySubmission {
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub game_pid: Option<u32>,
+    #[serde(default)]
+    pub debugger: bool,
+    #[serde(default)]
+    pub rac_sha256: Option<String>,
+    #[serde(default)]
+    pub helper_sha256: Option<String>,
+    #[serde(default)]
+    pub cheat_processes: Vec<String>,
+    #[serde(default)]
+    pub suspicious_modules: Vec<String>,
+    #[serde(default)]
+    pub esp_overlays: Vec<String>,
+}
+
+fn env_hash_list(var: &str) -> Vec<String> {
+    std::env::var(var)
+        .unwrap_or_default()
+        .split([',', ';', ' '])
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+pub fn evaluate_integrity(
+    report: &IntegritySubmission,
+    allowed_rac_hashes: &[String],
+    allowed_helper_hashes: &[String],
+) -> Vec<(&'static str, String)> {
+    let mut findings = Vec::new();
+    let pid_note = report.game_pid.map(|p| format!(" (game pid {p})")).unwrap_or_default();
+    if report.debugger {
+        findings.push(("rac_debugger", format!("debugger attached{pid_note}")));
+    }
+    for proc_name in report.cheat_processes.iter().take(4) {
+        let clean = proc_name.trim();
+        if !clean.is_empty() {
+            findings.push(("rac_cheat_process", format!("cheat tool running: {clean}{pid_note}")));
+        }
+    }
+    for module in report.suspicious_modules.iter().take(4) {
+        let clean = module.trim();
+        if !clean.is_empty() {
+            findings.push(("rac_injected_module", format!("suspicious module: {clean}{pid_note}")));
+        }
+    }
+    for overlay in report.esp_overlays.iter().take(4) {
+        let clean = overlay.trim();
+        if !clean.is_empty() {
+            findings.push(("soft_rac_esp_overlay", format!("external overlay window: {clean}{pid_note}")));
+        }
+    }
+    if !allowed_rac_hashes.is_empty() {
+        if let Some(hash) = report.rac_sha256.as_deref().map(|h| h.trim().to_ascii_lowercase()) {
+            if !hash.is_empty() && !allowed_rac_hashes.contains(&hash) {
+                findings.push(("soft_rac_hash_mismatch", format!("unexpected RAC service sha256: {hash}")));
+            }
+        }
+    }
+    if !allowed_helper_hashes.is_empty() {
+        if let Some(hash) = report.helper_sha256.as_deref().map(|h| h.trim().to_ascii_lowercase()) {
+            if !hash.is_empty() && !allowed_helper_hashes.contains(&hash) {
+                findings.push(("soft_rac_hash_mismatch", format!("unexpected xinput1_3.dll sha256: {hash}")));
+            }
+        }
+    }
+    findings
+}
+
+pub fn record_integrity_report(
+    db: &Db,
+    account_id: i64,
+    report: &IntegritySubmission,
+) -> (Vec<String>, crate::moderation::Verdict) {
+    use crate::moderation::Verdict;
+    if !crate::moderation::enabled() {
+        return (Vec::new(), Verdict::Noted);
+    }
+    let allowed_rac = env_hash_list("RETRORA_RAC_ALLOWED_SERVICE_SHA256");
+    let allowed_helper = env_hash_list("RETRORA_RAC_ALLOWED_HELPER_SHA256");
+    let findings = evaluate_integrity(report, &allowed_rac, &allowed_helper);
+    let mut recorded = Vec::with_capacity(findings.len());
+    let mut highest = Verdict::Noted;
+    let autoban = crate::moderation::default_autoban();
+    for (kind, detail) in findings {
+        crate::moderation::flag(db, account_id, kind, &detail);
+        let verdict = after_detection(db, account_id, kind, autoban);
+        if matches!(verdict, Verdict::Banned)
+            || (matches!(verdict, Verdict::Restricted) && !matches!(highest, Verdict::Banned))
+        {
+            highest = verdict;
+        }
+        recorded.push(kind.to_string());
+    }
+    (recorded, highest)
+}
+
 pub fn public_play_blocked(db: &Db, account_id: &str) -> bool {
     row_from_account_id(account_id).is_some_and(|row| {
         matches!(crate::moderation::active_ban(db, row), Ok(Some(_)))
@@ -524,5 +627,53 @@ mod tests {
         crate::moderation::flag(&db, player, crate::moderation::CROSS_TEAMING, "match 3");
         assert_eq!(after_detection(&db, player, crate::moderation::CROSS_TEAMING, 25), crate::moderation::Verdict::Banned);
         assert_eq!(crate::moderation::active_ban(&db, player).unwrap().unwrap().banned_by, SANCTION_BY);
+    }
+
+    #[test]
+    fn integrity_reports_separate_hard_tamper_from_soft_overlays() {
+        let report = IntegritySubmission {
+            version: "1.0.0".into(),
+            game_pid: Some(4321),
+            debugger: true,
+            rac_sha256: Some("deadbeef".into()),
+            helper_sha256: Some("cafebabe".into()),
+            cheat_processes: vec!["x64dbg.exe".into()],
+            suspicious_modules: vec!["internal_esp.dll".into()],
+            esp_overlays: vec!["mystery_overlay.exe".into()],
+        };
+        let findings = evaluate_integrity(&report, &["expected_rac".into()], &["expected_helper".into()]);
+        let kinds: Vec<&str> = findings.iter().map(|(k, _)| *k).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                "rac_debugger",
+                "rac_cheat_process",
+                "rac_injected_module",
+                "soft_rac_esp_overlay",
+                "soft_rac_hash_mismatch",
+                "soft_rac_hash_mismatch",
+            ]
+        );
+
+        let (db, player, admin) = test_db("integrity");
+        let overlay_only = IntegritySubmission {
+            version: "1.0.0".into(),
+            game_pid: Some(123),
+            debugger: false,
+            rac_sha256: None,
+            helper_sha256: None,
+            cheat_processes: Vec::new(),
+            suspicious_modules: Vec::new(),
+            esp_overlays: vec!["unknown_overlay.exe".into()],
+        };
+        for _ in 0..30 {
+            let (_, verdict) = record_integrity_report(&db, player, &overlay_only);
+            assert_eq!(verdict, crate::moderation::Verdict::Noted);
+        }
+        assert!(crate::moderation::active_ban(&db, player).unwrap().is_none());
+
+        let (_, admin_verdict) = record_integrity_report(&db, admin, &report);
+        assert_eq!(admin_verdict, crate::moderation::Verdict::Noted);
+        assert!(crate::moderation::active_ban(&db, admin).unwrap().is_none());
     }
 }

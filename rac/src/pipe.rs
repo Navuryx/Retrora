@@ -42,7 +42,7 @@ fn request_on(pipe: &str, command: &str) -> Result<String, String> {
         let mut written = 0u32;
         WriteFile(handle, Some(&payload), Some(&mut written), None)
             .map_err(|e| format!("Could not talk to Retrora Anti-Cheat ({e})"))?;
-        let mut buf = [0u8; 512];
+        let mut buf = [0u8; 8192];
         let mut read = 0u32;
         ReadFile(handle, Some(&mut buf), Some(&mut read), None)
             .map_err(|e| format!("Retrora Anti-Cheat did not reply ({e})"))?;
@@ -64,6 +64,31 @@ pub fn heartbeat() -> bool {
 
 pub fn request_shutdown() -> bool {
     request("SHUTDOWN").ok().is_some_and(|line| line.starts_with("OK"))
+}
+
+pub fn request_integrity(game_pid: Option<u32>) -> Result<crate::integrity::IntegrityReport, String> {
+    let command = match game_pid {
+        Some(pid) => format!("INTEGRITY_JSON {pid}"),
+        None => "INTEGRITY_JSON".to_string(),
+    };
+    let line = request(&command)?;
+    if let Some(report) = crate::integrity::IntegrityReport::from_json(&line) {
+        return Ok(report);
+    }
+    // Backwards compatibility with older RAC services that only answer `INTEGRITY`.
+    let legacy = request("INTEGRITY")?;
+    let debugger = legacy.contains("debugger=true");
+    Ok(crate::integrity::IntegrityReport {
+        version: VERSION.to_string(),
+        rac_pid: 0,
+        game_pid,
+        debugger,
+        rac_sha256: None,
+        helper_sha256: None,
+        cheat_processes: Vec::new(),
+        suspicious_modules: Vec::new(),
+        esp_overlays: Vec::new(),
+    })
 }
 
 pub fn request_ticket(challenge: &str) -> Result<Ticket, String> {
@@ -138,7 +163,7 @@ fn create_pipe(name: &[u16]) -> windows::Win32::Foundation::HANDLE {
                 PIPE_ACCESS_DUPLEX,
                 NAMED_PIPE_MODE(PIPE_TYPE_BYTE.0 | PIPE_READMODE_BYTE.0 | PIPE_WAIT.0),
                 PIPE_UNLIMITED_INSTANCES,
-                512,
+                8192,
                 512,
                 0,
                 Some(std::ptr::from_ref(&security)),
@@ -179,13 +204,22 @@ fn reply_for(command: &str, key: &[u8]) -> String {
             std::process::id(),
             debugger_attached()
         ),
+        "INTEGRITY_JSON" => format!("{}\n", crate::integrity::collect(None).to_json()),
         "SHUTDOWN" => "OK stopping\n".to_string(),
-        _ => match command.strip_prefix("TICKET ") {
-            Some(challenge) if valid_nonce(challenge) => {
-                format!("{}\n", issue_ticket(key, std::process::id(), now_secs(), challenge).encode())
+        _ => {
+            if let Some(pid_str) = command.strip_prefix("INTEGRITY_JSON ") {
+                if let Ok(pid) = pid_str.trim().parse::<u32>() {
+                    return format!("{}\n", crate::integrity::collect(Some(pid)).to_json());
+                }
+                return "ERR invalid pid\n".to_string();
             }
-            _ => "ERR unknown\n".to_string(),
-        },
+            match command.strip_prefix("TICKET ") {
+                Some(challenge) if valid_nonce(challenge) => {
+                    format!("{}\n", issue_ticket(key, std::process::id(), now_secs(), challenge).encode())
+                }
+                _ => "ERR unknown\n".to_string(),
+            }
+        }
     }
 }
 
@@ -251,5 +285,8 @@ mod tests {
         assert!(world.is_some());
         super::free_descriptor(world);
         assert!(super::reply_for("INTEGRITY", KEY).starts_with(&format!("OK {VERSION} pid=")));
+        let json = super::reply_for("INTEGRITY_JSON", KEY);
+        assert!(crate::integrity::IntegrityReport::from_json(&json).is_some());
+        assert_eq!(super::reply_for("INTEGRITY_JSON nope", KEY), "ERR invalid pid\n");
     }
 }

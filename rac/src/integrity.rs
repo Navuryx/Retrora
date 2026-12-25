@@ -1,0 +1,708 @@
+//! User-mode integrity inspection for Retrora Anti-Cheat (RAC).
+//!
+//! Collects honest, read-only, non-destructive signals on Windows for **public online play only**:
+//! * Debugger attachment (`IsDebuggerPresent` / `CheckRemoteDebuggerPresent`).
+//! * SHA-256 hashes of the RAC service executable and the loaded `xinput1_3.dll` helper (if present).
+//! * Running external cheat engines, debuggers, and DLL injectors (exact allow-no-false-positive list).
+//! * Suspicious DLLs injected into the game process (known cheat names or temp/download paths).
+//! * Observational external ESP overlay windows (`WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT`
+//!   covering most of the game window from a non-allowlisted process — soft signal only, never
+//!   instant-bans Discord, NVIDIA, Steam, OBS, Xbox Game Bar, RTSS, AMD, Overwolf, etc.).
+//!
+//! RAC does **not** use a kernel driver and does not modify or delete files on the player's PC.
+
+use crate::VERSION;
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+const MAX_ITEMS: usize = 16;
+const MAX_OVERLAYS: usize = 8;
+
+/// Exact lowercase executable names for known cheat engines, injectors, and debuggers.
+const KNOWN_CHEAT_PROCESSES: &[&str] = &[
+    "cheatengine-x86_64.exe",
+    "cheatengine-i386.exe",
+    "cheatengine-x86_64-sse4-avx2.exe",
+    "cheatengine.exe",
+    "x64dbg.exe",
+    "x32dbg.exe",
+    "ollydbg.exe",
+    "extremeinjector.exe",
+    "extreme injector.exe",
+    "ghinjector.exe",
+    "gh injector.exe",
+    "xenos.exe",
+    "xenos64.exe",
+    "kdmapper.exe",
+    "ksdumper.exe",
+    "frida-server.exe",
+    "artmoney.exe",
+    "squalr.exe",
+    "wemod.exe",
+    "cosmos.exe",
+    "reclass.net.exe",
+    "reclassex.exe",
+    "processhacker.exe",
+    "systeminformer.exe",
+];
+
+/// Lowercase substrings in a loaded game module filename that indicate an injected cheat DLL.
+const SUSPICIOUS_MODULE_PATTERNS: &[&str] = &[
+    "cheatengine",
+    "speedhack",
+    "vehdebug",
+    "aimbot",
+    "wallhack",
+    "triggerbot",
+    "frida-agent",
+    "frida-gadget",
+    "xenos",
+    "gh_injector",
+    "ghinjector",
+    "d3d11_esp",
+    "internal_esp",
+    "fortnite_esp",
+    "fn_esp",
+    "fn_cheat",
+    "imgui_cheat",
+    "softaim",
+    "silentaim",
+];
+
+/// Legitimate processes that commonly render topmost click-through overlays over games.
+const OVERLAY_ALLOWLIST: &[&str] = &[
+    "discord.exe",
+    "discordptb.exe",
+    "discordcanary.exe",
+    "nvidia share.exe",
+    "nvcontainer.exe",
+    "nvsphelper64.exe",
+    "nvidia overlay.exe",
+    "steamwebhelper.exe",
+    "gameoverlayui.exe",
+    "obs64.exe",
+    "obs32.exe",
+    "gamebar.exe",
+    "xboxgamebar.exe",
+    "gamebarftserver.exe",
+    "dwm.exe",
+    "explorer.exe",
+    "retrora.exe",
+    "retroraanticheat.exe",
+    "rtss.exe",
+    "rtsshooksloader64.exe",
+    "amdow.exe",
+    "radeonsoftware.exe",
+    "medal.exe",
+    "medalencoder.exe",
+    "outplayed.exe",
+    "overwolf.exe",
+    "overwolfhelper64.exe",
+    "steelseriesggclient.exe",
+    "steelseriessonar.exe",
+    "crosshairx.exe",
+    "epicgameslauncher.exe",
+    "epicwebhelper.exe",
+    "microsoft.media.player.exe",
+    "shellexperiencehost.exe",
+    "textinputhost.exe",
+    "searchhost.exe",
+];
+
+/// Snapshot of user-mode anti-cheat integrity checks sent from RAC to the launcher and server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntegrityReport {
+    pub version: String,
+    pub rac_pid: u32,
+    pub game_pid: Option<u32>,
+    pub debugger: bool,
+    pub rac_sha256: Option<String>,
+    pub helper_sha256: Option<String>,
+    pub cheat_processes: Vec<String>,
+    pub suspicious_modules: Vec<String>,
+    pub esp_overlays: Vec<String>,
+}
+
+impl IntegrityReport {
+    pub fn has_hard_tamper(&self) -> bool {
+        self.debugger || !self.cheat_processes.is_empty() || !self.suspicious_modules.is_empty()
+    }
+
+    pub fn tamper_reason(&self) -> Option<String> {
+        if self.debugger {
+            return Some("A debugger is attached to Retrora Anti-Cheat or the game. Close it before entering public online play.".into());
+        }
+        if let Some(proc_name) = self.cheat_processes.first() {
+            return Some(format!("Close {proc_name} before entering public online play."));
+        }
+        if let Some(module) = self.suspicious_modules.first() {
+            return Some(format!("Suspicious injected module detected in the game ({module}). Restart the game cleanly to play online."));
+        }
+        None
+    }
+
+    pub fn to_json(&self) -> String {
+        let mut out = String::with_capacity(256);
+        out.push('{');
+        out.push_str(&format!("\"version\":\"{}\",", json_escape(&self.version)));
+        out.push_str(&format!("\"rac_pid\":{},", self.rac_pid));
+        match self.game_pid {
+            Some(pid) => out.push_str(&format!("\"game_pid\":{pid},")),
+            None => out.push_str("\"game_pid\":null,"),
+        }
+        out.push_str(&format!("\"debugger\":{},", self.debugger));
+        push_opt_str(&mut out, "rac_sha256", self.rac_sha256.as_deref());
+        out.push(',');
+        push_opt_str(&mut out, "helper_sha256", self.helper_sha256.as_deref());
+        out.push(',');
+        push_str_array(&mut out, "cheat_processes", &self.cheat_processes);
+        out.push(',');
+        push_str_array(&mut out, "suspicious_modules", &self.suspicious_modules);
+        out.push(',');
+        push_str_array(&mut out, "esp_overlays", &self.esp_overlays);
+        out.push('}');
+        out
+    }
+
+    pub fn from_json(raw: &str) -> Option<Self> {
+        let s = raw.trim();
+        if !s.starts_with('{') || !s.ends_with('}') {
+            return None;
+        }
+        let version = extract_json_str(s, "version")?;
+        let rac_pid = extract_json_u32(s, "rac_pid")?;
+        let game_pid = extract_json_u32(s, "game_pid");
+        let debugger = extract_json_bool(s, "debugger")?;
+        let rac_sha256 = extract_json_str(s, "rac_sha256");
+        let helper_sha256 = extract_json_str(s, "helper_sha256");
+        let cheat_processes = extract_json_str_array(s, "cheat_processes");
+        let suspicious_modules = extract_json_str_array(s, "suspicious_modules");
+        let esp_overlays = extract_json_str_array(s, "esp_overlays");
+        Some(Self {
+            version,
+            rac_pid,
+            game_pid,
+            debugger,
+            rac_sha256,
+            helper_sha256,
+            cheat_processes,
+            suspicious_modules,
+            esp_overlays,
+        })
+    }
+}
+
+pub fn is_known_cheat_process(exe_name: &str) -> bool {
+    let lower = basename(exe_name).to_ascii_lowercase();
+    KNOWN_CHEAT_PROCESSES.contains(&lower.as_str())
+}
+
+pub fn is_allowlisted_overlay_process(exe_name: &str) -> bool {
+    let lower = basename(exe_name).to_ascii_lowercase();
+    OVERLAY_ALLOWLIST.contains(&lower.as_str())
+}
+
+pub fn is_suspicious_module_name(name: &str) -> bool {
+    let lower = basename(name).to_ascii_lowercase();
+    if lower == "xinput1_3.dll" || lower.starts_with("retrora") {
+        return false;
+    }
+    SUSPICIOUS_MODULE_PATTERNS.iter().any(|pat| lower.contains(pat))
+}
+
+/// Flags DLLs loaded into the game directly from volatile user folders (`\temp\`, `\downloads\`,
+/// `\desktop\`) when they aren't Retrora's own helper or Windows system/runtime files.
+pub fn is_suspicious_module_path(path: &str) -> bool {
+    let lower = path.replace('/', "\\").to_ascii_lowercase();
+    let name = basename(&lower);
+    if !name.ends_with(".dll") || name == "xinput1_3.dll" || name.starts_with("retrora") {
+        return false;
+    }
+    // Never flag game-install binaries, Windows system dirs, Program Files, or GPU drivers.
+    if lower.contains("\\windows\\")
+        || lower.contains("\\program files\\")
+        || lower.contains("\\program files (x86)\\")
+        || lower.contains("\\fortnitegame\\")
+        || lower.contains("\\engine\\binaries\\")
+        || lower.contains("\\nvidia")
+        || lower.contains("\\amd\\")
+    {
+        return false;
+    }
+    lower.contains("\\appdata\\local\\temp\\")
+        || lower.contains("\\windows\\temp\\")
+        || lower.contains("\\downloads\\")
+        || lower.contains("\\desktop\\")
+}
+
+/// Returns `true` when an external topmost click-through overlay covers at least 70% of the
+/// game window area (classic external ESP/radar overlay geometry).
+pub fn overlay_matches_esp_profile(game_rect: (i32, i32, i32, i32), overlay_rect: (i32, i32, i32, i32)) -> bool {
+    let (gl, gt, gr, gb) = game_rect;
+    let (ol, ot, or_, ob) = overlay_rect;
+    let gw = (gr - gl).max(0) as i64;
+    let gh = (gb - gt).max(0) as i64;
+    let game_area = gw * gh;
+    if game_area < 400 * 300 {
+        return false;
+    }
+    let ix = (gr.min(or_) - gl.max(ol)).max(0) as i64;
+    let iy = (gb.min(ob) - gt.max(ot)).max(0) as i64;
+    let overlap_area = ix * iy;
+    overlap_area * 100 >= game_area * 70
+}
+
+pub fn sha256_file(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let digest = Sha256::digest(&bytes);
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    Some(out)
+}
+
+fn basename(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
+}
+
+fn push_unique(list: &mut Vec<String>, item: String, max: usize) {
+    if list.len() >= max {
+        return;
+    }
+    if !list.iter().any(|existing| existing.eq_ignore_ascii_case(&item)) {
+        list.push(item);
+    }
+}
+
+fn json_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn push_opt_str(out: &mut String, key: &str, value: Option<&str>) {
+    out.push('"');
+    out.push_str(key);
+    out.push_str("\":");
+    match value {
+        Some(v) => {
+            out.push('"');
+            out.push_str(&json_escape(v));
+            out.push('"');
+        }
+        None => out.push_str("null"),
+    }
+}
+
+fn push_str_array(out: &mut String, key: &str, items: &[String]) {
+    out.push('"');
+    out.push_str(key);
+    out.push_str("\":[");
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        out.push_str(&json_escape(item));
+        out.push('"');
+    }
+    out.push(']');
+}
+
+fn find_json_value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("\"{key}\":");
+    let start = json.find(&needle)? + needle.len();
+    Some(json[start..].trim_start())
+}
+
+fn parse_json_string_at(s: &str) -> Option<(String, &str)> {
+    let rest = s.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = rest.char_indices();
+    while let Some((idx, ch)) = chars.next() {
+        if ch == '\\' {
+            let (_, escaped) = chars.next()?;
+            match escaped {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                other => out.push(other),
+            }
+        } else if ch == '"' {
+            return Some((out, &rest[idx + 1..]));
+        } else {
+            out.push(ch);
+        }
+    }
+    None
+}
+
+fn extract_json_str(json: &str, key: &str) -> Option<String> {
+    let val = find_json_value(json, key)?;
+    if val.starts_with("null") {
+        return None;
+    }
+    parse_json_string_at(val).map(|(s, _)| s)
+}
+
+fn extract_json_u32(json: &str, key: &str) -> Option<u32> {
+    let val = find_json_value(json, key)?;
+    if val.starts_with("null") {
+        return None;
+    }
+    let digits: String = val.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+fn extract_json_bool(json: &str, key: &str) -> Option<bool> {
+    let val = find_json_value(json, key)?;
+    if val.starts_with("true") {
+        Some(true)
+    } else if val.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn extract_json_str_array(json: &str, key: &str) -> Vec<String> {
+    let Some(mut rest) = find_json_value(json, key).and_then(|v| v.strip_prefix('[')) else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+    loop {
+        rest = rest.trim_start();
+        if rest.starts_with(']') || rest.is_empty() {
+            break;
+        }
+        let Some((item, after)) = parse_json_string_at(rest) else {
+            break;
+        };
+        items.push(item);
+        rest = after.trim_start();
+        if let Some(next) = rest.strip_prefix(',') {
+            rest = next;
+        } else {
+            break;
+        }
+    }
+    items
+}
+
+pub fn collect(game_pid: Option<u32>) -> IntegrityReport {
+    #[cfg(windows)]
+    {
+        win::collect(game_pid)
+    }
+    #[cfg(not(windows))]
+    {
+        IntegrityReport {
+            version: VERSION.to_string(),
+            rac_pid: std::process::id(),
+            game_pid,
+            debugger: false,
+            rac_sha256: std::env::current_exe().ok().and_then(|p| sha256_file(&p)),
+            helper_sha256: None,
+            cheat_processes: Vec::new(),
+            suspicious_modules: Vec::new(),
+            esp_overlays: Vec::new(),
+        }
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use super::*;
+    use std::path::PathBuf;
+    use windows::core::{BOOL, PWSTR};
+    use windows::Win32::Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM, RECT};
+    use windows::Win32::System::Diagnostics::Debug::{CheckRemoteDebuggerPresent, IsDebuggerPresent};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, Process32FirstW, Process32NextW,
+        MODULEENTRY32W, PROCESSENTRY32W, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32, TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
+        GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    };
+
+    fn utf16_to_string(buf: &[u16]) -> String {
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..len])
+    }
+
+    fn process_image_path(pid: u32) -> Option<PathBuf> {
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let mut buf = vec![0u16; 1024];
+            let mut size = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut size).is_ok();
+            let _ = CloseHandle(handle);
+            if ok && size > 0 {
+                Some(PathBuf::from(String::from_utf16_lossy(&buf[..size as usize])))
+            } else {
+                None
+            }
+        }
+    }
+
+    fn remote_debugger_attached(pid: u32) -> bool {
+        unsafe {
+            let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return false;
+            };
+            let mut present = BOOL(0);
+            let ok = CheckRemoteDebuggerPresent(handle, &mut present).is_ok();
+            let _ = CloseHandle(handle);
+            ok && present.as_bool()
+        }
+    }
+
+    fn scan_cheat_processes() -> Vec<String> {
+        let mut found = Vec::new();
+        unsafe {
+            let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                return found;
+            };
+            if snap == INVALID_HANDLE_VALUE {
+                return found;
+            }
+            let mut entry = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            if Process32FirstW(snap, &mut entry).is_ok() {
+                loop {
+                    let name = utf16_to_string(&entry.szExeFile);
+                    if is_known_cheat_process(&name) {
+                        push_unique(&mut found, name, MAX_ITEMS);
+                    }
+                    if Process32NextW(snap, &mut entry).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+        found
+    }
+
+    fn scan_game_modules(game_pid: u32) -> Vec<String> {
+        let mut found = Vec::new();
+        unsafe {
+            let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, game_pid) else {
+                return found;
+            };
+            if snap == INVALID_HANDLE_VALUE {
+                return found;
+            }
+            let mut entry = MODULEENTRY32W {
+                dwSize: std::mem::size_of::<MODULEENTRY32W>() as u32,
+                ..Default::default()
+            };
+            if Module32FirstW(snap, &mut entry).is_ok() {
+                loop {
+                    let name = utf16_to_string(&entry.szModule);
+                    let path = utf16_to_string(&entry.szExePath);
+                    if is_suspicious_module_name(&name) || is_suspicious_module_path(&path) {
+                        push_unique(&mut found, name, MAX_ITEMS);
+                    }
+                    if Module32NextW(snap, &mut entry).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+        found
+    }
+
+    struct OverlayScanCtx {
+        game_pid: u32,
+        game_rect: Option<(i32, i32, i32, i32)>,
+        overlays: Vec<String>,
+    }
+
+    unsafe extern "system" fn find_game_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = unsafe { &mut *(lparam.0 as *mut OverlayScanCtx) };
+        if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            return BOOL(1);
+        }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if pid != ctx.game_pid {
+            return BOOL(1);
+        }
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
+            return BOOL(1);
+        }
+        let area = (rect.right - rect.left).max(0) as i64 * (rect.bottom - rect.top).max(0) as i64;
+        let current = ctx
+            .game_rect
+            .map(|(l, t, r, b)| (r - l).max(0) as i64 * (b - t).max(0) as i64)
+            .unwrap_or(0);
+        if area > current && area >= 400 * 300 {
+            ctx.game_rect = Some((rect.left, rect.top, rect.right, rect.bottom));
+        }
+        BOOL(1)
+    }
+
+    unsafe extern "system" fn scan_overlay_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = unsafe { &mut *(lparam.0 as *mut OverlayScanCtx) };
+        let Some(game_rect) = ctx.game_rect else {
+            return BOOL(0);
+        };
+        if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            return BOOL(1);
+        }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if pid == 0 || pid == ctx.game_pid || pid == std::process::id() {
+            return BOOL(1);
+        }
+        let ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+        let esp_flags = WS_EX_TOPMOST.0 | WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+        if (ex_style & esp_flags) != esp_flags {
+            return BOOL(1);
+        }
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
+            return BOOL(1);
+        }
+        let overlay_rect = (rect.left, rect.top, rect.right, rect.bottom);
+        if !overlay_matches_esp_profile(game_rect, overlay_rect) {
+            return BOOL(1);
+        }
+        if let Some(path) = process_image_path(pid) {
+            let exe_name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if !exe_name.is_empty() && !is_allowlisted_overlay_process(&exe_name) {
+                push_unique(&mut ctx.overlays, exe_name, MAX_OVERLAYS);
+            }
+        }
+        BOOL(1)
+    }
+
+    fn scan_esp_overlays(game_pid: u32) -> Vec<String> {
+        let mut ctx = OverlayScanCtx {
+            game_pid,
+            game_rect: None,
+            overlays: Vec::new(),
+        };
+        unsafe {
+            let _ = EnumWindows(Some(find_game_window), LPARAM(&mut ctx as *mut OverlayScanCtx as isize));
+            if ctx.game_rect.is_some() {
+                let _ = EnumWindows(Some(scan_overlay_window), LPARAM(&mut ctx as *mut OverlayScanCtx as isize));
+            }
+        }
+        ctx.overlays
+    }
+
+    pub fn collect(game_pid: Option<u32>) -> IntegrityReport {
+        let self_dbg = unsafe { IsDebuggerPresent().as_bool() };
+        let game_dbg = game_pid.is_some_and(remote_debugger_attached);
+        let rac_sha256 = std::env::current_exe().ok().and_then(|p| sha256_file(&p));
+        let helper_sha256 = game_pid
+            .and_then(process_image_path)
+            .and_then(|exe| exe.parent().map(|dir| dir.join("xinput1_3.dll")))
+            .filter(|dll| dll.is_file())
+            .and_then(|dll| sha256_file(&dll));
+        let cheat_processes = scan_cheat_processes();
+        let suspicious_modules = game_pid.map(scan_game_modules).unwrap_or_default();
+        let esp_overlays = game_pid.map(scan_esp_overlays).unwrap_or_default();
+        IntegrityReport {
+            version: VERSION.to_string(),
+            rac_pid: std::process::id(),
+            game_pid,
+            debugger: self_dbg || game_dbg,
+            rac_sha256,
+            helper_sha256,
+            cheat_processes,
+            suspicious_modules,
+            esp_overlays,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_round_trip_preserves_every_field() {
+        let report = IntegrityReport {
+            version: VERSION.to_string(),
+            rac_pid: 4242,
+            game_pid: Some(9001),
+            debugger: true,
+            rac_sha256: Some("abc123".into()),
+            helper_sha256: None,
+            cheat_processes: vec!["x64dbg.exe".into()],
+            suspicious_modules: vec!["aimbot.dll".into()],
+            esp_overlays: vec!["overlay\"test.exe".into()],
+        };
+        let encoded = report.to_json();
+        let parsed = IntegrityReport::from_json(&encoded).expect("valid json");
+        assert_eq!(parsed, report);
+        assert!(parsed.has_hard_tamper());
+        assert!(parsed.tamper_reason().unwrap().contains("debugger"));
+    }
+
+    #[test]
+    fn cheat_process_and_module_detection_avoids_false_positives() {
+        assert!(is_known_cheat_process("C:\\Tools\\CheatEngine-x86_64.exe"));
+        assert!(is_known_cheat_process("x64dbg.exe"));
+        assert!(is_known_cheat_process("ExtremeInjector.exe"));
+        assert!(!is_known_cheat_process("FortniteClient-Win64-Shipping.exe"));
+        assert!(!is_known_cheat_process("Discord.exe"));
+        assert!(!is_known_cheat_process("Retrora.exe"));
+
+        assert!(is_suspicious_module_name("internal_esp.dll"));
+        assert!(is_suspicious_module_name("speedhack-x86_64.dll"));
+        assert!(!is_suspicious_module_name("xinput1_3.dll"));
+        assert!(!is_suspicious_module_name("retrora-helper.dll"));
+        assert!(!is_suspicious_module_name("d3d11.dll"));
+
+        assert!(is_suspicious_module_path(r"C:\Users\bob\Downloads\inject.dll"));
+        assert!(is_suspicious_module_path(r"C:\Users\bob\AppData\Local\Temp\esp.dll"));
+        assert!(!is_suspicious_module_path(r"C:\Users\bob\Downloads\xinput1_3.dll"));
+        assert!(!is_suspicious_module_path(r"C:\Windows\System32\d3d11.dll"));
+        assert!(!is_suspicious_module_path(r"E:\Retrora\builds\28.01\FortniteGame\Binaries\Win64\tbb.dll"));
+    }
+
+    #[test]
+    fn esp_overlay_profile_and_allowlist_work_as_intended() {
+        assert!(is_allowlisted_overlay_process("Discord.exe"));
+        assert!(is_allowlisted_overlay_process("NVIDIA Overlay.exe"));
+        assert!(is_allowlisted_overlay_process("obs64.exe"));
+        assert!(is_allowlisted_overlay_process("GameBar.exe"));
+        assert!(is_allowlisted_overlay_process("RTSS.exe"));
+        assert!(!is_allowlisted_overlay_process("mystery_esp.exe"));
+
+        assert!(overlay_matches_esp_profile((0, 0, 1920, 1080), (0, 0, 1920, 1080)));
+        assert!(overlay_matches_esp_profile((100, 100, 1700, 1000), (120, 120, 1680, 980)));
+        assert!(!overlay_matches_esp_profile((0, 0, 1920, 1080), (0, 0, 300, 200)), "small HUD widget is not a full-screen ESP");
+        assert!(!overlay_matches_esp_profile((0, 0, 200, 150), (0, 0, 200, 150)), "minimized game window ignored");
+    }
+}

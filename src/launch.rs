@@ -38,6 +38,12 @@ pub fn launch_with(build: &Build, creds: &Credentials, options: &LaunchOptions) 
     if !exe.is_file() {
         return Err(format!("{} is missing", exe.display()));
     }
+    if let Some(name) = exe.file_name().and_then(|n| n.to_str()) {
+        let upper = name.to_ascii_uppercase();
+        if upper.contains("_EAC") || upper.contains("EASYANTICHEAT") {
+            return Err("Retrora starts the Fortnite client with Retrora Anti-Cheat, not Easy Anti-Cheat.".into());
+        }
+    }
 
     // Everything the build needs in order to start, done here rather than at install time.
     //
@@ -50,6 +56,9 @@ pub fn launch_with(build: &Build, creds: &Credentials, options: &LaunchOptions) 
     // Called after the checks above, so a wrong setting is still reported ahead of a missing
     // file, and a build that cannot start at all is never prepared.
     crate::session::prepare_for_launch(build, creds)?;
+    if build.game == Game::Fortnite {
+        crate::rac::prepare_public_online(creds)?;
+    }
 
     // Roblox, unlike Fortnite, is told where Retrora is by a file rather than by a patch: the
     // base URL written into `AppSettings.xml` a moment ago. So the one thing that can leave a
@@ -63,10 +72,12 @@ pub fn launch_with(build: &Build, creds: &Credentials, options: &LaunchOptions) 
     // The server renders the news and the agreement for whichever build is running, and it
     // has no way to be told that except by this note: it serves the game, it does not start it.
     if build.game == Game::Fortnite {
+        crate::purchase_watch::set_player(&creds.username);
+        crate::purchase_watch::start();
         note_active_build(build);
     }
 
-    let mut cmd = Command::new(exe);
+    let mut cmd = game_command(exe, build)?;
     // The game's own output is kept, because without it a launch that goes wrong is
     // undiagnosable: the client writes no log file of its own in these builds, it writes to
     // stdout, and a launcher that discards stdout has nothing to show when a player reports
@@ -74,14 +85,65 @@ pub fn launch_with(build: &Build, creds: &Credentials, options: &LaunchOptions) 
     let log = capture_output(&mut cmd, &build.label);
     match build.game {
         Game::Fortnite => {
-            // OG builds expect to be started from the install root, not from Binaries\Win64.
-            if let Some(root) = fortnite_install_root(exe) {
+            // OG builds expect to be started from the install root, not from Binaries\Win64. A Mac build's program sits
+            // three folders deeper (inside its app), and the engine finds its content from the app, so it starts beside the app.
+            if let Some(beside_app) = crate::detect::mac_app_of(exe).and_then(|app| app.parent().map(Path::to_path_buf)) {
+                cmd.current_dir(beside_app);
+            } else if let Some(root) = fortnite_install_root(exe) {
                 cmd.current_dir(root);
             } else if let Some(dir) = exe.parent() {
                 cmd.current_dir(dir);
             }
             for arg in fortnite_args(build, creds) {
                 cmd.arg(arg);
+            }
+            if let Some((name, value)) = openssl_without_sha_extensions() {
+                cmd.env(name, value);
+            }
+            // A domain-pinned build (Chapter 2 on, UE 4.25) verifies its HTTP requests against a certificate source Retrora cannot
+            // reach from outside the game (its libcurl ignores the Windows store the helper injects into, and ignores SSL_CERT_FILE
+            // / CURL_CA_BUNDLE), and the pin-clear hotfix cannot be delivered because the fetch that carries it fails the same check
+            // first. Its hostnames are kept and every request is redirected to Retrora's own server (the helper's winsock redirect),
+            // so peer verification is turned off for these builds (the owner, 2026-11-13: it only ever talks to Retrora's servers).
+            // Shipping builds drop command-line config overrides (`-noverifypeer` and `-ini:` both left `bVerifyPeer = true`), so it
+            // goes in the player's Engine.ini, which every build shares: written before a pinned build starts and taken out before
+            // any other, so 1.8.1 and 28.01 keep their own behaviour.
+            let pinned = is_domain_pinned(exe);
+            set_verify_peer_override(exe, pinned);
+            set_low_latency_override(is_modern(build));
+            // Chapter 2's OpenSSL reads OPENSSLDIR/cert.pem (and may honour these). The helper rewrites the baked path to
+            // C:\Retrora\ca.pem; the env vars cover builds that check SSL_CERT_FILE before that string is patched.
+            if pinned {
+                for (name, value) in [
+                    ("SSL_CERT_FILE", r"C:\Retrora\ca.pem"),
+                    ("SSL_CERT_DIR", r"C:\Retrora"),
+                    ("CURL_CA_BUNDLE", r"C:\Retrora\ca.pem"),
+                ] {
+                    cmd.env(name, value);
+                }
+            }
+            // Where the in-game helper sends a build's Epic requests (Chapter 2's winsock redirect, the UE5 libcurl redirect): the
+            // same host the launcher patched the build at, so a player on the hosted server is not sent to a server on their own PC.
+            // A subdomain endpoint is served on :443 by name and is not this redirect's case, so it is left to the helper's default.
+            let endpoint = crate::host_patch::Endpoint::from_env();
+            if endpoint.domain.is_none() {
+                cmd.env("RETRORA_REDIRECT_HOST", &endpoint.host);
+            }
+            if crate::session::offline_mode() {
+                cmd.env(crate::session::OFFLINE_MODE_ENV, "1");
+            } else {
+                cmd.env_remove(crate::session::OFFLINE_MODE_ENV);
+            }
+            let public_online = !crate::session::offline_mode()
+                && match crate::host_patch::server_mode() {
+                    crate::host_patch::ServerMode::Online => true,
+                    crate::host_patch::ServerMode::Configured => !endpoint.is_local(),
+                    crate::host_patch::ServerMode::Offline | crate::host_patch::ServerMode::Friends => false,
+                };
+            if public_online {
+                cmd.env("RETRORA_PUBLIC_ONLINE", "1");
+            } else {
+                cmd.env_remove("RETRORA_PUBLIC_ONLINE");
             }
         }
         Game::Roblox => {
@@ -102,10 +164,29 @@ pub fn launch_with(build: &Build, creds: &Credentials, options: &LaunchOptions) 
         crate::notes::note(format!("not available on this build: {missed}"));
     }
 
+    #[cfg(all(test, windows))]
+    if build.game == Game::Fortnite {
+        use std::os::windows::process::CommandExt;
+        if let Ok(commands) = std::env::var("RETRORA_TEST_LOG_COMMANDS") {
+            if !commands.trim().is_empty() && commands.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b',' | b'_')
+            }) {
+                cmd.raw_arg(format!("-LogCmds=\"{commands}\""));
+            }
+        }
+    }
+
     let mut child = cmd
         .args(player_args)
         .spawn()
-        .map_err(|e| format!("Couldn't start {}: {e}", exe.display()))?;
+        .map_err(|e| {
+            crate::applog::error("launch", format!("couldn't start {}: {e}", exe.display()));
+            format!("Couldn't start {}: {e}", exe.display())
+        })?;
+    crate::applog::info("launch", format!("{} started, process {} ({})", build.label, child.id(), exe.display()));
+    if build.game == Game::Fortnite {
+        crate::rac::start_online_monitor(creds, child.id());
+    }
 
     // Reported, so the player can find it rather than being told a log exists somewhere.
     if let Some(path) = log {
@@ -128,6 +209,175 @@ pub fn launch_with(build: &Build, creds: &Credentials, options: &LaunchOptions) 
     }
 
     Ok(child)
+}
+
+/// How a Windows game is started off Windows (Linux, Steam Deck): through Valve's Proton, else Wine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Runner {
+    /// `<proton> run <exe>`, with the Steam install it belongs to.
+    Proton { script: PathBuf, steam_root: PathBuf },
+    /// `<wine> <exe>`.
+    Wine { program: PathBuf },
+}
+
+/// Whether this is a Steam Deck (SteamOS, or Steam's own `SteamDeck=1`), for a Deck-sized window and Game Mode.
+pub fn is_steam_deck() -> bool {
+    if std::env::var("SteamDeck").as_deref() == Ok("1") {
+        return true;
+    }
+    std::fs::read_to_string("/etc/os-release").is_ok_and(|text| text.lines().any(|l| l.trim() == "ID=steamos"))
+}
+
+/// Where Steam can be installed: native, the Flatpak, and the Deck's own (all under the home folder).
+pub fn steam_roots(home: &Path) -> Vec<PathBuf> {
+    [".steam/steam", ".local/share/Steam", ".steam/root", ".var/app/com.valvesoftware.Steam/.local/share/Steam"].iter().map(|p| home.join(p)).collect()
+}
+
+/// The runner to use. `RETRORA_WINE_RUNNER` names one by hand (a `proton` script or a `wine` program). Otherwise Proton
+/// Experimental, then the newest numbered Proton (`Proton 9.0` before `Proton 8.0`), in the first Steam install that has one,
+/// then Wine if it is on the path.
+pub fn pick_runner(roots: &[PathBuf], chosen: Option<&str>, wine_on_path: Option<PathBuf>) -> Option<Runner> {
+    if let Some(path) = chosen.map(str::trim).filter(|p| !p.is_empty()) {
+        let program = PathBuf::from(path);
+        let is_proton = program.file_name().is_some_and(|n| n.eq_ignore_ascii_case("proton"));
+        return Some(if is_proton {
+            let steam_root = roots.iter().find(|r| r.is_dir()).cloned().unwrap_or_default();
+            Runner::Proton { script: program, steam_root }
+        } else {
+            Runner::Wine { program }
+        });
+    }
+    for root in roots {
+        let common = root.join("steamapps").join("common");
+        let Ok(entries) = std::fs::read_dir(&common) else { continue };
+        let mut protons: Vec<String> = entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("Proton") && common.join(name).join("proton").is_file())
+            .collect();
+        // Experimental first, then numbered versions newest first.
+        protons.sort_by_key(|name| {
+            let version: Vec<u32> = name.trim_start_matches("Proton").trim().split(['.', '-', ' ']).filter_map(|n| n.parse().ok()).collect();
+            (!name.contains("Experimental"), std::cmp::Reverse(version))
+        });
+        if let Some(best) = protons.first() {
+            return Some(Runner::Proton { script: common.join(best).join("proton"), steam_root: root.clone() });
+        }
+    }
+    wine_on_path.map(|program| Runner::Wine { program })
+}
+
+/// The first `wine` (or `wine64`) on the path, then (macOS) where Wine is installed outside it: an app opened from the Finder
+/// does not get the shell's `PATH`, so Homebrew's and CrossOver's copies would never be found.
+fn wine_on_path() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    if cfg!(target_os = "macos") {
+        dirs.extend(MAC_WINE_DIRS.iter().map(PathBuf::from));
+    }
+    dirs.iter().flat_map(|dir| ["wine", "wine64"].map(|n| dir.join(n))).find(|p| p.is_file())
+}
+
+/// Where Wine lives on a Mac when it is not on the path: Homebrew (Apple Silicon, then Intel) and CrossOver.
+const MAC_WINE_DIRS: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/Applications/CrossOver.app/Contents/SharedSupport/CrossOver/bin"];
+
+/// The command that starts a Windows game: the game itself on Windows; elsewhere through Proton or Wine, in a prefix of
+/// Retrora's own (`<data>/proton` or `<data>/wine`), with the helper DLL (`xinput1_3.dll`, beside the game) preferred over
+/// Wine's built-in copy, or the game would start without it. Plain Wine is refused for Season 19+ (UE5 / Winterfest 2023):
+/// those need DirectX 12 (Proton with vkd3d, or a DX12 Wine).
+fn game_command(exe: &Path, build: &Build) -> Result<Command, String> {
+    // A native Mac build (fortforge's 3.1, 7.00, 13.40) is a Mac program: started as itself on a Mac, never through Wine.
+    if crate::detect::is_mac_program(exe) {
+        return if cfg!(target_os = "macos") {
+            crate::notes::note("started as a native Mac build");
+            Ok(Command::new(exe))
+        } else {
+            Err("This is a Mac build of Fortnite; it runs on a Mac.".into())
+        };
+    }
+    if cfg!(windows) {
+        return Ok(Command::new(exe));
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let chosen = std::env::var("RETRORA_WINE_RUNNER").ok();
+    let runner = pick_runner(&steam_roots(&home), chosen.as_deref(), wine_on_path()).ok_or_else(|| {
+        if cfg!(target_os = "macos") {
+            "This game is a Windows program. Install CrossOver, or Wine from Homebrew (brew install --cask wine-stable), then press Play again.".to_string()
+        } else {
+            "This game is a Windows program. Install Proton (in Steam: Library, search \"Proton Experimental\", Install) or Wine, then press Play again.".to_string()
+        }
+    })?;
+    if let Some(why) = plain_wine_blocks_ue5(build, &runner) {
+        return Err(why);
+    }
+    let mut cmd = match &runner {
+        Runner::Proton { script, steam_root } => {
+            let prefix = crate::auth::data_dir().join("proton");
+            let _ = std::fs::create_dir_all(&prefix);
+            let mut cmd = Command::new(script);
+            cmd.arg("run").arg(exe);
+            cmd.env("STEAM_COMPAT_DATA_PATH", &prefix).env("STEAM_COMPAT_CLIENT_INSTALL_PATH", steam_root);
+            cmd
+        }
+        Runner::Wine { program } => {
+            let prefix = crate::auth::data_dir().join("wine");
+            let _ = std::fs::create_dir_all(&prefix);
+            let mut cmd = Command::new(program);
+            cmd.arg(exe);
+            cmd.env("WINEPREFIX", &prefix);
+            cmd
+        }
+    };
+    cmd.env("WINEDLLOVERRIDES", "xinput1_3=n,b");
+    crate::notes::note(match &runner {
+        Runner::Proton { script, .. } => format!("started through {}", script.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Proton".into())),
+        Runner::Wine { .. } => "started through Wine".to_string(),
+    });
+    Ok(cmd)
+}
+
+/// Why plain Wine cannot start this Fortnite build, if it cannot. Proton (vkd3d), CrossOver/D3DMetal on macOS, and native Mac builds are fine.
+fn plain_wine_blocks_ue5(build: &Build, runner: &Runner) -> Option<String> {
+    if build.game != Game::Fortnite || !is_modern(build) {
+        return None;
+    }
+    match runner {
+        Runner::Wine { program } => {
+            let lower = program.to_string_lossy().to_ascii_lowercase();
+            let dx12_capable = lower.contains("crossover.app")
+                || lower.contains("whisky")
+                || lower.contains("game-porting-toolkit")
+                || std::env::var("RETRORA_ALLOW_WINE_DX12").as_deref() == Ok("1");
+            if dx12_capable {
+                return None;
+            }
+            if cfg!(target_os = "macos") {
+                Some(
+                    "Winterfest 2023 and later need DirectX 12. Install CrossOver (with D3DMetal enabled) or set RETRORA_ALLOW_WINE_DX12=1, then press Play again."
+                        .into(),
+                )
+            } else {
+                Some(
+                    "Winterfest 2023 and later need DirectX 12. Install Proton Experimental in Steam (Library, search Proton Experimental), then press Play again."
+                        .into(),
+                )
+            }
+        }
+        Runner::Proton { .. } => None,
+    }
+}
+
+/// Turns off OpenSSL's SHA-extension code for the game (the CPU-feature mask OpenSSL reads at start-up: bit 29 of
+/// CPUID leaf 7's EBX, the second vector), unless the player set the variable themselves.
+///
+/// **1.8.1 crashes 6 s in on some PCs with SHA instructions (2026-10-30, the owner's other PC, exit 0xC0000005).** Its
+/// OpenSSL's `sha1_block_data_order_shaext` (rva 0x14d00) keeps the caller's stack pointer in `rax`, and its loop
+/// overwrites `rax` (`lea rax, [rsi+0x40]` at 0x14d83), so the `movaps xmm6, [rax-0x48]` on the way out faults. The bug
+/// is OpenSSL's, fixed upstream long ago; the client only reaches it when it hashes with SHA-1, which is why the same build
+/// runs on a Ryzen 2700 here. Without the extension OpenSSL takes its SSSE3/AVX code, which is correct and as fast as the
+/// game needs. Newer builds' OpenSSL reads the same mask and is unaffected by it.
+fn openssl_without_sha_extensions() -> Option<(&'static str, &'static str)> {
+    std::env::var_os("OPENSSL_ia32cap").is_none().then_some(("OPENSSL_ia32cap", ":~0x20000000"))
 }
 
 /// Where the launcher leaves a note of the build it last started, for the server to read.
@@ -233,54 +483,35 @@ fn capture_output(cmd: &mut Command, label: &str) -> Option<PathBuf> {
 
 /// Copies a running client's output into its log file until it exits.
 ///
-/// Both streams are drained by one thread, so neither can fill its pipe and block the game. That
-/// is the failure a naive `read_to_string` on stdout produces: the game stops writing, keeps
-/// running, and looks like a hang. Lines are written as they arrive rather than buffered to the
-/// end, so a log is readable while the game is still running - which is when a crash
-/// investigation wants it.
 fn drain_output(child: &mut Child, path: PathBuf) {
-    let Some(stdout) = child.stdout.take() else { return };
-    let Some(stderr) = child.stderr.take() else { return };
-
-    // The game does not outlive the launcher on a shared desktop, and a thread that cannot be
-    // told to stop is a leak. The handle is dropped when the process exits, which ends both reads.
-    std::thread::spawn(move || {
-        use std::io::{Read, Write};
-        let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-        else {
-            return;
-        };
-        let mut out = stdout;
-        let mut err = stderr;
-        let mut buf = [0u8; 8192];
-        loop {
-            let n = match out.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => n,
-            };
-            if file.write_all(&buf[..n]).is_err() {
-                break;
-            }
-            let _ = file.flush();
-            // Whatever stderr has, non-blocking-ish: read whatever is there and keep going. It is
-            // the same stream the game writes diagnostics to, and losing them is worse than
-            // occasionally waiting.
+    let file = std::sync::Arc::new(Mutex::new(
+        std::fs::OpenOptions::new().create(true).append(true).open(path).ok(),
+    ));
+    let streams: [Option<Box<dyn std::io::Read + Send>>; 2] = [
+        child.stdout.take().map(|stream| Box::new(stream) as _),
+        child.stderr.take().map(|stream| Box::new(stream) as _),
+    ];
+    for mut stream in streams.into_iter().flatten() {
+        let file = file.clone();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let mut buffer = [0u8; 8192];
             loop {
-                match err.read(&mut buf) {
+                let count = match stream.read(&mut buffer) {
                     Ok(0) => break,
-                    Ok(n) => {
-                        if file.write_all(&buf[..n]).is_err() {
-                            return;
-                        }
-                    }
+                    Ok(count) => count,
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(_) => break,
+                };
+                let mut destination = file.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Some(writer) = destination.as_mut() {
+                    if writer.write_all(&buffer[..count]).and_then(|_| writer.flush()).is_err() {
+                        *destination = None;
+                    }
                 }
             }
-        }
-    });
+        });
+    }
 }
 
 /// Deletes the oldest logs beyond `keep`, by modification time.
@@ -534,7 +765,7 @@ fn mentions(bytes: &[u8], flag: &str) -> bool {
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    !needle.is_empty() && haystack.len() >= needle.len() && haystack.windows(needle.len()).any(|w| w == needle)
+    !needle.is_empty() && memchr::memmem::find(haystack, needle).is_some()
 }
 
 /// The player's own launch arguments, as a list.
@@ -614,6 +845,10 @@ pub fn fortnite_args(build: &Build, creds: &Credentials) -> Vec<String> {
         "-skippatchcheck".to_string(),
         "-noepicportal".to_string(),
     ];
+    if is_modern(build) {
+        args.push("-noeac".to_string());
+        args.push("-noeaceos".to_string());
+    }
     // `-AUTH_TYPE=epic` is **not** passed to a build that names its own auth type in the title
     // bar, and 4.5 is the first build that does: with the flag set it puts up the
     // `EMAIL / EPIC PASSWORD / Log In` widget and never attempts a login, and the launcher
@@ -628,16 +863,30 @@ pub fn fortnite_args(build: &Build, creds: &Credentials) -> Vec<String> {
     // `-AUTH_LOGIN`, `-AUTH_PASSWORD` and `-noepicportal` - it is not missing, it is *misleading*
     // here. The earlier builds accept the flag and are unaffected either way, so this is decided
     // from the recovered version rather than sent to everything.
-    if !names_its_own_auth_type(build) {
+    // Chapter 3 on (Season 19+, UE5 28.01 included) signs in only as Epic's launcher starts it: `-epicportal`, a launcher token and
+    // `-AUTH_TYPE=epic`. With 4.5's `-noepicportal` and no type, 28.01 logs "Could not auto-login ... bShouldAttemptAutoLogin=false",
+    // fails the hidden password prompt and closes (2026-11-14). The args are the ones it signed in with on 2026-10-24 (HANDOFF.md).
+    if is_modern(build) {
+        args.retain(|a| a != "-noepicportal");
+        args.push("-epicportal".to_string());
+        args.push("-fltoken=3db3ba5dcbd2e16703f3978d".to_string());
+        args.push("-AUTH_TYPE=epic".to_string());
+        args.push("-ExecCmds=r.OneFrameThreadLag 0,r.VSync 0,rhi.SyncInterval 0,t.MaxFPS 0,r.FinishCurrentFrame 0,r.GTSyncType 0,slate.bAllowThrottling 0".to_string());
+    } else if !names_its_own_auth_type(build) {
         args.push("-AUTH_TYPE=epic".to_string());
     }
-    // Epic credentials when the user has them, otherwise fall back to the in-game name,
-    // which is what the community launchers pass for guest play.
+    // A Retrora account is named, not addressed, so the name is what goes over. The server
+    // resolves a login by name (`db::username_from_login` drops any realm suffix), so sending
+    // `HitBoyXx23` and `hitboyxx23@retrora.local` reach the same account - but only the name is
+    // true, and the client's own field is labelled EMAIL. The stored address is the fallback for
+    // an account that has no name, and an empty password is what the community launchers pass
+    // for guest play.
+    let login = if creds.username.is_empty() { creds.epic_email.as_str() } else { creds.username.as_str() };
     if creds.epic_email.is_empty() {
-        args.push(format!("-AUTH_LOGIN={}", creds.username));
+        args.push(format!("-AUTH_LOGIN={login}"));
         args.push("-AUTH_PASSWORD=".to_string());
     } else {
-        args.push(format!("-AUTH_LOGIN={}", creds.epic_email));
+        args.push(format!("-AUTH_LOGIN={login}"));
         args.push(format!("-AUTH_PASSWORD={}", creds.epic_password));
     }
     // Creations-era builds want the original content store, decided from the recovered version
@@ -647,6 +896,191 @@ pub fn fortnite_args(build: &Build, creds: &Credentials) -> Vec<String> {
         args.push("-CustomStore=/Game/GameItems/GameItems".to_string());
     }
     args
+}
+
+/// Whether a build is domain-pinned (Chapter 2 on): its exe carries the "unpinned protocol" refusal.
+fn is_domain_pinned(exe: &Path) -> bool {
+    std::fs::read(exe).map(|image| crate::host_patch::has_domain_pinning(&image)).unwrap_or(false)
+}
+
+/// Turn peer verification off for Chapter 2.
+///
+/// `UNetworkSettings` stores a bitfield `bVerifyPeer` with `meta=(ConsoleVariable="n.VerifyPeer")`.
+/// Writing `n.VerifyPeer=0` or `VerifyPeer=0` under `[/Script/Engine.NetworkSettings]` does not bind
+/// that bitfield, so the CDO default (1) is what gets pushed to the CVar — the log shows
+/// `Setting CVar [[n.VerifyPeer:1]]` while the file said `0`. The property key is `bVerifyPeer=False`.
+/// 12.41 also applies `[ConsoleVariables]` (not `[SystemSettings]`) for raw CVar names, so
+/// `n.VerifyPeer=0` goes there too. `[HTTP]` / `[HTTP.Curl] bVerifyPeer=False` cover FCurlHttpManager.
+const VERIFY_PEER_SECTION: &str = "[/Script/Engine.NetworkSettings]";
+const VERIFY_PEER_PROP_LINE: &str = "bVerifyPeer=False";
+const VERIFY_PEER_CVAR_SECTION: &str = "[ConsoleVariables]";
+const VERIFY_PEER_CVAR_LINE: &str = "n.VerifyPeer=0";
+const CURL_VERIFY_SECTION: &str = "[HTTP.Curl]";
+const CURL_VERIFY_LINE: &str = "bVerifyPeer=False";
+
+/// Puts the verification-off lines in the player's Engine.ini and in the build's own loose `DefaultEngine.ini` when `on`
+/// (a domain-pinned build is about to start), and takes them out of the player file when not. Shipping builds ignore the
+/// command-line forms and can re-force `n.VerifyPeer=1` from packaged config over the player file alone; the build's own
+/// `Config/DefaultEngine.ini` outranks that (2026-11-14 handoff).
+const LOW_LATENCY_CVARS: &[(&str, &str)] = &[
+    ("r.oneframethreadlag=", "r.OneFrameThreadLag=0"),
+    ("r.vsync=", "r.VSync=0"),
+    ("rhi.syncinterval=", "rhi.SyncInterval=0"),
+    ("t.maxfps=", "t.MaxFPS=0"),
+    ("r.finishcurrentframe=", "r.FinishCurrentFrame=0"),
+    ("r.gtsynctype=", "r.GTSyncType=0"),
+    ("slate.ballowthrottling=", "slate.bAllowThrottling=0"),
+];
+
+const LOW_LATENCY_SETTINGS: &[(&str, &str)] = &[
+    ("blatencytweak1=", "bLatencyTweak1=True"),
+    ("latencytweak2=", "LatencyTweak2=2"),
+    ("bdisablemouseacceleration=", "bDisableMouseAcceleration=True"),
+    ("bmotionblur=", "bMotionBlur=False"),
+    ("frontendframeratelimit=", "FrontendFrameRateLimit=0.000000"),
+    ("unlockconsolefps=", "UnlockConsoleFPS=True"),
+    ("busevsync=", "bUseVSync=False"),
+    ("frameratelimit=", "FrameRateLimit=0.000000"),
+    ("bisenergysavingenabledidle=", "bIsEnergySavingEnabledIdle=False"),
+    ("bisenergysavingenabledfocusloss=", "bIsEnergySavingEnabledFocusLoss=False"),
+    ("fortantialiasingmethod=", "FortAntiAliasingMethod=FXAA"),
+];
+
+fn set_low_latency_override(on: bool) {
+    let Some(local) = dirs::data_local_dir() else { return };
+    let root = local.join("FortniteGame/Saved/Config/WindowsClient");
+    let engine = root.join("Engine.ini");
+    let settings = root.join("GameUserSettings.ini");
+    let current_engine = std::fs::read_to_string(&engine).unwrap_or_default();
+    let updated_engine = with_low_latency_engine(&current_engine, on);
+    if updated_engine != current_engine {
+        if let Some(parent) = engine.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Err(error) = std::fs::write(&engine, updated_engine) {
+            crate::notes::note(format!("Could not update {}: {error}", engine.display()));
+        }
+    }
+    if !on {
+        return;
+    }
+    let current_settings = std::fs::read_to_string(&settings).unwrap_or_default();
+    let updated_settings = with_low_latency_settings(&current_settings);
+    if updated_settings != current_settings {
+        if let Err(error) = std::fs::write(&settings, updated_settings) {
+            crate::notes::note(format!("Could not update {}: {error}", settings.display()));
+        }
+    }
+}
+
+fn with_low_latency_engine(current: &str, on: bool) -> String {
+    let mut text = current.to_string();
+    for (prefix, line) in LOW_LATENCY_CVARS {
+        text = set_ini_key(&text, VERIFY_PEER_CVAR_SECTION, prefix, line, on);
+    }
+    text
+}
+
+fn with_low_latency_settings(current: &str) -> String {
+    let mut text = current.to_string();
+    for (prefix, line) in LOW_LATENCY_SETTINGS {
+        text = set_ini_key(&text, "[/Script/FortniteGame.FortGameUserSettings]", prefix, line, true);
+    }
+    text
+}
+
+fn set_verify_peer_override(exe: &Path, on: bool) {
+    if let Some(local) = dirs::data_local_dir() {
+        let path = local.join("FortniteGame/Saved/Config/WindowsClient/Engine.ini");
+        write_ini_override(&path, on);
+    }
+    if on {
+        if let Some(root) = crate::host_patch::build_root_for(exe) {
+            let path = root.join("FortniteGame/Config/DefaultEngine.ini");
+            write_ini_override(&path, true);
+            // EMS hotfixes load after the loose DefaultEngine.ini and used to ship `n.VerifyPeer=false`
+            // under NetworkSettings (parses as CVar 1). Rewrite with the property key.
+            let ems = root.join("FortniteGame/PersistentDownloadDir/EMS/DefaultEngine.ini");
+            if ems.is_file() {
+                write_ini_override(&ems, true);
+            }
+        }
+    }
+}
+
+fn write_ini_override(path: &Path, on: bool) {
+    let current = std::fs::read_to_string(path).unwrap_or_default();
+    let updated = with_verify_peer_override(&current, on);
+    if updated == current {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Err(error) = std::fs::write(path, updated) {
+        crate::notes::note(format!("Could not update {}: {error}", path.display()));
+    }
+}
+
+/// `current` with the verification overrides present (`on`) or absent. Only the Retrora-owned lines are touched; a section left
+/// empty by their removal is removed with it, and a second call with the same `on` changes nothing.
+fn with_verify_peer_override(current: &str, on: bool) -> String {
+    // Drop mistaken keys from earlier attempts under NetworkSettings (CVar name / bare VerifyPeer).
+    let mut text = set_ini_key(current, VERIFY_PEER_SECTION, "n.verifypeer=", VERIFY_PEER_CVAR_LINE, false);
+    text = set_ini_key(&text, VERIFY_PEER_SECTION, "verifypeer=", "VerifyPeer=0", false);
+    // Only match the bitfield key; `bverifypeer=` also matches itself.
+    text = set_ini_key(&text, VERIFY_PEER_SECTION, "bverifypeer=", VERIFY_PEER_PROP_LINE, on);
+    text = set_ini_key(&text, VERIFY_PEER_CVAR_SECTION, "n.verifypeer=", VERIFY_PEER_CVAR_LINE, on);
+    // Stale SystemSettings CVar line from the previous attempt.
+    text = set_ini_key(&text, "[SystemSettings]", "n.verifypeer=", VERIFY_PEER_CVAR_LINE, false);
+    text = set_ini_key(&text, CURL_VERIFY_SECTION, "bverifypeer=", CURL_VERIFY_LINE, on);
+    text = set_ini_key(&text, "[HTTP]", "bverifypeer=", CURL_VERIFY_LINE, on);
+    text
+}
+
+fn set_ini_key(current: &str, section: &str, key_prefix: &str, line: &str, on: bool) -> String {
+    let mut lines: Vec<String> = current.lines().map(str::to_string).collect();
+    let section_at = lines.iter().position(|l| l.trim().eq_ignore_ascii_case(section));
+    let end = |lines: &[String], start: usize| {
+        lines[start + 1..]
+            .iter()
+            .position(|l| l.trim().starts_with('['))
+            .map_or(lines.len(), |i| start + 1 + i)
+    };
+    let is_ours = |l: &str| l.trim().to_ascii_lowercase().starts_with(key_prefix);
+    match (on, section_at) {
+        (true, Some(start)) => {
+            let stop = end(&lines, start);
+            if let Some(i) = (start + 1..stop).find(|&i| is_ours(&lines[i])) {
+                lines[i] = line.to_string();
+            } else {
+                lines.insert(start + 1, line.to_string());
+            }
+        }
+        (true, None) => {
+            if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push(section.to_string());
+            lines.push(line.to_string());
+        }
+        (false, Some(start)) => {
+            let stop = end(&lines, start);
+            let kept: Vec<String> = lines[start + 1..stop].iter().filter(|l| !is_ours(l)).cloned().collect();
+            if kept.iter().all(|l| l.trim().is_empty()) {
+                lines.drain(start..stop);
+                while lines.last().is_some_and(|l| l.trim().is_empty()) {
+                    lines.pop();
+                }
+            } else {
+                lines.splice(start + 1..stop, kept);
+            }
+        }
+        (false, None) => return current.to_string(),
+    }
+    let mut out = lines.join("\r\n");
+    out.push_str("\r\n");
+    out
 }
 
 /// Whether a build should be left to pick its own auth type instead of being told `epic`.
@@ -660,6 +1094,11 @@ pub fn fortnite_args(build: &Build, creds: &Credentials) -> Vec<String> {
 /// the same reason [`needs_original_store`] reads the version - see [`marketing_version`].
 fn names_its_own_auth_type(build: &Build) -> bool {
     marketing_version(build).map_or(false, |v| v.major >= 4)
+}
+
+/// Season 19 and later, the builds the server and helper treat as modern (`og.rs` `modern_headers`, `helper/src/modern.rs`).
+fn is_modern(build: &Build) -> bool {
+    marketing_version(build).map_or(false, |v| v.major >= 19)
 }
 
 /// The arguments a Roblox client is started with.
@@ -919,8 +1358,10 @@ const KNOWN: &[(&str, &str, &str)] = &[
         "the hotfix check failed, which is what precedes giving up",
         "C27 - the request never arrives if the certificate is refused.",
     ),
+    // `Failed to load '<file>.dll'` is a library; a bare "Failed to load" also matched `Failed to load package ...`, an asset
+    // a newer client looked for, and named a DLL fault that was not one (2026-10-30).
     (
-        "Failed to load",
+        "Failed to load '",
         "a library the client needs could not be loaded",
         "E5 - the runtime DLLs for a 32-bit build are x86 and the donor search may have supplied \
          64-bit ones.",
@@ -1229,7 +1670,199 @@ mod crash_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn linux_picks_proton_experimental_then_the_newest_then_wine() {
+        let base = std::env::temp_dir().join(format!("retrora-runner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let steam = base.join(".local/share/Steam");
+        for name in ["Proton 8.0", "Proton 9.0", "Proton - Experimental"] {
+            let dir = steam.join("steamapps/common").join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("proton"), b"#!/bin/sh").unwrap();
+        }
+        let roots = steam_roots(&base);
+        let picked = pick_runner(&roots, None, None).unwrap();
+        assert_eq!(picked, Runner::Proton { script: steam.join("steamapps/common/Proton - Experimental/proton"), steam_root: steam.clone() });
+        std::fs::remove_dir_all(steam.join("steamapps/common/Proton - Experimental")).unwrap();
+        let Runner::Proton { script, .. } = pick_runner(&roots, None, None).unwrap() else { panic!("Proton") };
+        assert!(script.to_string_lossy().contains("Proton 9.0"), "the newest numbered one: {}", script.display());
+        std::fs::remove_dir_all(steam.join("steamapps")).unwrap();
+        assert_eq!(pick_runner(&roots, None, Some(PathBuf::from("/usr/bin/wine"))), Some(Runner::Wine { program: PathBuf::from("/usr/bin/wine") }));
+        assert_eq!(pick_runner(&roots, None, None), None, "nothing to run it with");
+        assert!(matches!(pick_runner(&roots, Some("/opt/GE-Proton/proton"), None), Some(Runner::Proton { .. })), "chosen by hand");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn plain_wine_refuses_winterfest_and_proton_does_not() {
+        let winterfest = Build {
+            game: Game::Fortnite,
+            folder: PathBuf::from("."),
+            exe: PathBuf::from("FortniteClient-Win64-Shipping.exe"),
+            flavour: None,
+            version: "28.01-CL-30313795".into(),
+            label: "28.01".into(),
+            extra_args: String::new(),
+            source: String::new(),
+            sibling_versions: Vec::new(),
+        };
+        let wine = Runner::Wine { program: PathBuf::from("/usr/bin/wine") };
+        let crossover = Runner::Wine { program: PathBuf::from("/Applications/CrossOver.app/Contents/SharedSupport/CrossOver/bin/wine") };
+        let proton = Runner::Proton { script: PathBuf::from("/p/proton"), steam_root: PathBuf::from("/steam") };
+        let why = plain_wine_blocks_ue5(&winterfest, &wine).expect("Wine must refuse UE5");
+        assert!(why.contains("DirectX 12") && (why.contains("Proton") || why.contains("CrossOver")), "{why}");
+        assert!(plain_wine_blocks_ue5(&winterfest, &proton).is_none());
+        assert!(plain_wine_blocks_ue5(&winterfest, &crossover).is_none(), "CrossOver with D3DMetal may launch 28.01 on macOS");
+        let classic = Build {
+            game: Game::Fortnite,
+            folder: PathBuf::from("."),
+            exe: PathBuf::from("FortniteClient-Win64-Shipping.exe"),
+            flavour: None,
+            version: "1.8.1-CL-3729133".into(),
+            label: "1.8.1".into(),
+            extra_args: String::new(),
+            source: String::new(),
+            sibling_versions: Vec::new(),
+        };
+        assert!(plain_wine_blocks_ue5(&classic, &wine).is_none(), "1.8.1 may use Wine");
+    }
+
     use super::*;
+
+    /// The player's own Engine.ini (as Fortnite writes it), so the override is checked against what is really there.
+    const PLAYER_ENGINE_INI: &str = "[SystemSettings]\r\nr.Mac.UseMetal=0\r\n\r\n[WindowsApplication.Accessibility]\r\nStickyKeysHotkey=False\r\n";
+
+    #[test]
+    fn a_chapter_2_launch_adds_the_verify_peer_override_once_and_keeps_the_players_settings() {
+        let on = with_verify_peer_override(PLAYER_ENGINE_INI, true);
+        assert!(on.contains("[/Script/Engine.NetworkSettings]\r\nbVerifyPeer=False\r\n"), "{on}");
+        assert!(on.contains("[ConsoleVariables]\r\nn.VerifyPeer=0\r\n"), "{on}");
+        assert!(on.contains("[HTTP.Curl]\r\nbVerifyPeer=False\r\n"), "{on}");
+        assert!(on.contains("[HTTP]\r\nbVerifyPeer=False\r\n"), "{on}");
+        assert!(on.contains("r.Mac.UseMetal=0") && on.contains("StickyKeysHotkey=False"), "{on}");
+        assert_eq!(with_verify_peer_override(&on, true), on, "a second Chapter 2 launch changes nothing");
+    }
+
+    #[test]
+    fn any_other_build_takes_the_override_back_out() {
+        let on = with_verify_peer_override(PLAYER_ENGINE_INI, true);
+        let off = with_verify_peer_override(&on, false);
+        assert!(!off.contains("VerifyPeer") && !off.contains("NetworkSettings") && !off.contains("HTTP.Curl") && !off.contains("ConsoleVariables") && !off.contains("[HTTP]\r\n"), "{off}");
+        assert!(off.contains("r.Mac.UseMetal=0") && off.contains("StickyKeysHotkey=False"), "{off}");
+        assert_eq!(with_verify_peer_override(PLAYER_ENGINE_INI, false), PLAYER_ENGINE_INI, "nothing to remove: untouched");
+    }
+
+    #[test]
+    fn the_override_shares_a_section_the_player_already_has() {
+        let current = "[/Script/Engine.NetworkSettings]\r\nbVerifyPeer=True\r\nMaxRepArraySize=2048\r\n";
+        let on = with_verify_peer_override(current, true);
+        assert_eq!(on.matches("NetworkSettings").count(), 1, "{on}");
+        assert!(on.contains("bVerifyPeer=False") && !on.contains("bVerifyPeer=True"), "{on}");
+        let off = with_verify_peer_override(&on, false);
+        assert!(off.contains("[/Script/Engine.NetworkSettings]\r\nMaxRepArraySize=2048"), "the other key stays: {off}");
+        assert!(!off.contains("HTTP.Curl") && !off.contains("bVerifyPeer"), "{off}");
+    }
+
+    #[test]
+    fn ems_cvar_named_key_becomes_bitfield_false() {
+        let ems = "[/Script/Engine.NetworkSettings]\r\nn.VerifyPeer=false\r\n";
+        let on = with_verify_peer_override(ems, true);
+        assert!(on.contains("bVerifyPeer=False"), "{on}");
+        // The mistaken CVar-named key is gone from NetworkSettings. The CVar itself is written
+        // under [ConsoleVariables], which 12.41 applies, so it must still be there (HANDOFF
+        // 2026-11-14: correct keys are bVerifyPeer=False and n.VerifyPeer=0 under ConsoleVariables).
+        let network = on.split("[ConsoleVariables]").next().unwrap_or(&on);
+        assert!(!network.to_ascii_lowercase().contains("n.verifypeer="), "{on}");
+        assert!(on.contains("[ConsoleVariables]\r\nn.VerifyPeer=0"), "{on}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn output_streams_cannot_block_each_other() {
+        use std::os::windows::process::CommandExt;
+        let unique = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("retrora-output-{}-{unique}.log", std::process::id()));
+        let mut child = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", "[Console]::Out.Write(('x' * 262144)); [Console]::Out.Flush(); [Console]::Error.Write(('y' * 262144)); [Console]::Error.Flush()"])
+            .creation_flags(0x08000000)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn().unwrap();
+        drain_output(&mut child, path.clone());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("the child blocked while writing its output");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        while std::fs::metadata(&path).map(|metadata| metadata.len()).unwrap_or(0) < 524288 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let output = std::fs::read(&path).unwrap();
+        assert_eq!(output.iter().filter(|byte| **byte == b'x').count(), 262144);
+        assert_eq!(output.iter().filter(|byte| **byte == b'y').count(), 262144);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A native Mac build, end to end through the launcher's own route (`RETRORA_MAC_BUILD`: the unpacked fortforge zip): found,
+    /// pointed at Retrora, signed again, started as itself, and watched. The sign-in is deliberately wrong (`retrora-mac-check`),
+    /// so no account is made or used on the live servers: Retrora refusing the password, in the game's own log, is the proof the
+    /// game reached Retrora. Run on GitHub's Mac (packaging/macos/mac-build-check.yml).
+    #[test]
+    #[ignore = "needs a native Mac Fortnite build (RETRORA_MAC_BUILD) and a Mac"]
+    fn a_native_mac_build_starts_and_reaches_retrora() {
+        let folder = PathBuf::from(std::env::var("RETRORA_MAC_BUILD").expect("RETRORA_MAC_BUILD"));
+        let watch: u64 = std::env::var("RETRORA_TEST_WATCH_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
+        let detected = crate::detect::detect(&folder).expect("a Fortnite build in RETRORA_MAC_BUILD");
+        assert!(crate::detect::is_mac_program(&detected.exe), "not a Mac build: {}", detected.exe.display());
+        println!("detected {} at {}", detected.version, detected.exe.display());
+        let build = Build {
+            game: detected.game,
+            folder: folder.clone(),
+            exe: detected.exe.clone(),
+            flavour: None,
+            version: detected.version.clone(),
+            label: format!("Mac {}", detected.version),
+            extra_args: String::new(),
+            source: String::new(),
+            sibling_versions: Vec::new(),
+        };
+        let creds = Credentials {
+            username: "retrora-mac-check".into(),
+            epic_email: "retrora-mac-check@retrora.local".into(),
+            epic_password: "not-a-real-password".into(),
+        };
+        let mut child = launch(&build, &creds).expect("the launch");
+        println!("started, process {}", child.id());
+        let started = std::time::Instant::now();
+        while started.elapsed().as_secs() < watch {
+            if let Ok(Some(status)) = child.try_wait() {
+                println!("the game ended after {}s: {status}", started.elapsed().as_secs());
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+        println!("still running after {watch}s");
+        // Asked to quit first, so the engine writes the rest of its log (a hard kill loses what it still holds), then killed.
+        #[cfg(unix)]
+        {
+            let _ = std::process::Command::new("kill").args(["-TERM", &child.id().to_string()]).status();
+            for _ in 0..15 {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+        let _ = child.kill();
+    }
 
     fn sample() -> (Build, Credentials) {
         let build = Build {
@@ -1263,11 +1896,16 @@ mod tests {
     }
 
     /// The credentials reach the build, and the password is the one the account has.
+    ///
+    /// The login is the account's name, not its stored address: a Retrora account is named, and
+    /// the client's field is labelled EMAIL, so handing it an address would be the one thing on
+    /// that screen that is not true.
     #[test]
     fn a_fortnite_build_receives_the_account_credentials() {
         let (build, creds) = sample();
         let joined = fortnite_args(&build, &creds).join(" ");
-        assert!(joined.contains("-AUTH_LOGIN=hitboyxx23@retrora.local"), "{joined}");
+        assert!(joined.contains("-AUTH_LOGIN=HitBoyXx23"), "{joined}");
+        assert!(!joined.contains("@retrora.local"), "{joined}");
         assert!(joined.contains("-AUTH_PASSWORD=secret"), "{joined}");
     }
 
@@ -1307,10 +1945,55 @@ mod tests {
             let joined = by_version(new);
             assert!(!joined.contains("-AUTH_TYPE=epic"), "{new} was told to use epic auth and will wait: {joined}");
             // The credentials still go over, and so does the flag that skips the dead portal.
-            assert!(joined.contains("-AUTH_LOGIN=hitboyxx23@retrora.local"), "{new} lost its login: {joined}");
+            assert!(joined.contains("-AUTH_LOGIN=HitBoyXx23"), "{new} lost its login: {joined}");
+            assert!(!joined.contains("@retrora.local"), "{new} was handed an address: {joined}");
             assert!(joined.contains("-AUTH_PASSWORD=secret"), "{new} lost its password: {joined}");
             assert!(joined.contains("-noepicportal"), "{new} would open Epic's dead portal: {joined}");
         }
+        // Season 19 on (28.01) signs in only as Epic's launcher starts it.
+        let joined = by_version("28.01-CL-30313795");
+        for arg in ["-epicportal", "-fltoken=", "-AUTH_TYPE=epic", "-AUTH_LOGIN=HitBoyXx23"] {
+            assert!(joined.contains(arg), "28.01 lost {arg}: {joined}");
+        }
+        assert!(!joined.contains("-noepicportal"), "28.01 does not auto-login with -noepicportal: {joined}");
+        assert!(joined.contains("-ExecCmds=r.OneFrameThreadLag 0,r.VSync 0,rhi.SyncInterval 0,t.MaxFPS 0,r.FinishCurrentFrame 0,r.GTSyncType 0,slate.bAllowThrottling 0"), "{joined}");
+    }
+
+    #[test]
+    fn low_latency_settings_keep_the_rest_of_the_file() {
+        let current = "[/Script/FortniteGame.FortGameUserSettings]\r\nbUseVSync=True\r\nFrameRateLimit=60.000000\r\nFrontendFrameRateLimit=120\r\nbLatencyTweak1=False\r\nLatencyTweak2=1\r\nbMotionBlur=True\r\nResolutionSizeX=1440\r\n";
+        let updated = with_low_latency_settings(current);
+        assert!(updated.contains("bUseVSync=False"), "{updated}");
+        assert!(updated.contains("FrameRateLimit=0.000000"), "{updated}");
+        assert!(updated.contains("FrontendFrameRateLimit=0.000000"), "{updated}");
+        assert!(updated.contains("bLatencyTweak1=True"), "{updated}");
+        assert!(updated.contains("LatencyTweak2=2"), "{updated}");
+        assert!(updated.contains("bMotionBlur=False"), "{updated}");
+        assert!(updated.contains("bDisableMouseAcceleration=True"), "{updated}");
+        assert!(updated.contains("ResolutionSizeX=1440"), "{updated}");
+        let engine = with_low_latency_engine("", true);
+        assert!(engine.contains("[ConsoleVariables]"), "{engine}");
+        assert!(engine.contains("r.OneFrameThreadLag=0"), "{engine}");
+        assert!(engine.contains("t.MaxFPS=0"), "{engine}");
+        let cleared = with_low_latency_engine(&engine, false);
+        assert!(!cleared.contains("OneFrameThreadLag"), "{cleared}");
+    }
+
+    #[test]
+    fn fortnite_launches_skip_easy_anticheat_and_battleye() {
+        let (build, creds) = sample();
+        let joined = fortnite_args(&build, &creds).join(" ");
+        assert!(joined.contains("-nobe"), "{joined}");
+        assert!(!joined.to_ascii_lowercase().contains("easyanticheat"), "{joined}");
+        assert!(!joined.contains("_EAC"), "{joined}");
+        let modern = fortnite_args(
+            &Build { version: "28.01-CL-30313795".into(), ..build },
+            &creds,
+        )
+        .join(" ");
+        assert!(modern.contains("-noeac"), "{modern}");
+        assert!(modern.contains("-noeaceos"), "{modern}");
+        assert!(modern.contains("-nobe"), "{modern}");
     }
 
     /// With no address saved, the in-game name is used with an empty password, which is what
@@ -1662,70 +2345,127 @@ mod tests {
         let Some(build) = installed_fortnite_build() else {
             panic!("no Fortnite build is installed, so there is nothing to launch");
         };
-        let creds = Credentials {
-            username: "HitBoyXx23".into(),
-            epic_email: "hitboyxx23@retrora.local".into(),
-            epic_password: std::env::var("RETRORA_TEST_PASSWORD")
-                .unwrap_or_else(|_| "Admin!2026".into()),
+        // Same rule as `launch_and_report_the_login`, for the same reason: a built-in default
+        // password makes this test fail as `invalid_account_credentials` on any account whose
+        // password is not that literal, which is indistinguishable from a broken server. There is
+        // now no password literal anywhere in this file.
+        // Same fallback as `launch_and_report_the_login`, and for the same reason: a stored account
+        // is the credential a player uses. See that test for the full explanation.
+        let user = std::env::var("RETRORA_TEST_USER").unwrap_or_else(|_| "HitBoyXx23".into());
+        let creds = match std::env::var("RETRORA_TEST_PASSWORD") {
+            Ok(password) if !password.is_empty() => Credentials {
+                epic_email: format!("{}@retrora.local", user.to_lowercase()),
+                username: user.clone(),
+                epic_password: password,
+            },
+            _ => crate::auth::Secrets::load().credentials(&user),
         };
 
         // Nothing running: this test has to be able to start the services itself, or it proves
         // nothing about the path that was broken.
         assert!(
-            !crate::session::port_listening(crate::session::ACCOUNT_PORT),
+            !crate::session::uses_local_services() || !crate::session::port_listening(crate::session::ACCOUNT_PORT),
             "a server is already listening, so this would prove nothing - stop it first"
         );
 
-        let child = launch(&build, &creds).expect("launching should succeed");
+        let mut child = launch(&build, &creds).expect("launching should succeed");
         let pid = child.id();
+        let watch: u64 = std::env::var("RETRORA_TEST_WATCH_SECONDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(180);
+        println!("launched {} as pid {pid}, watching {watch}s for sign-in", build.label);
 
-        // Wait for the login to be attempted, which is the first thing that can only work if
-        // the services came up and the build was pointed at them.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        // Services must come up first. Do not treat that as sign-in: the account port answers as
+        // soon as `ensure_server` starts, long before the client has written Completing Sign-in
+        // (the 2026-11-20 E2E failure: break on services_reachable, then assert login ~5s later
+        // against an almost-empty stdout capture — "(no login steps logged)").
+        let services_deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
-            std::thread::sleep(std::time::Duration::from_secs(5));
+            std::thread::sleep(std::time::Duration::from_secs(2));
             if !process_alive(pid) {
-                panic!("the client exited {secs}s after launch", secs = 5);
+                panic!("the client exited before services came up");
             }
-            if std::time::Instant::now() >= deadline {
+            if crate::session::services_reachable() {
                 break;
             }
-            // The account port answering is the milestone: the client got far enough to talk
-            // to Retrora, which is the step that used to be impossible.
-            if crate::session::port_listening(crate::session::ACCOUNT_PORT) {
+            if std::time::Instant::now() >= services_deadline {
+                panic!("the services never came up");
+            }
+        }
+
+        // Wait the same watch window as `launch_and_report_the_login` for Completing Sign-in.
+        // 1.8.1 writes it to the launcher stdout capture; Chapter 2 / some UE5 builds only put it
+        // in FortniteGame.log — check both, same as the login gate.
+        let signin_deadline =
+            std::time::Instant::now() + std::time::Duration::from_secs(watch);
+        let mut said = String::new();
+        let mut fortnite_log = String::new();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            said = read_launch_log(&build.label);
+            fortnite_log = dirs::data_local_dir()
+                .map(|d| d.join("FortniteGame/Saved/Logs/FortniteGame.log"))
+                .and_then(|p| std::fs::read(p).ok())
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+                .unwrap_or_default();
+            if said.contains("AbortLoggingIn") || fortnite_log.contains("AbortLoggingIn") {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!(
+                    "the login aborted:\n{}",
+                    first_error(if said.contains("AbortLoggingIn") {
+                        &said
+                    } else {
+                        &fortnite_log
+                    })
+                );
+            }
+            if said.contains("Completing Sign-in") || fortnite_log.contains("Completing Sign-in") {
+                break;
+            }
+            if !process_alive(pid) {
+                let _ = child.wait();
+                panic!(
+                    "the client exited before Completing Sign-in. Last step seen:\n{}",
+                    last_login_step(&said)
+                );
+            }
+            if std::time::Instant::now() >= signin_deadline {
                 break;
             }
         }
 
-        assert!(
-            process_alive(pid),
-            "the client is not running after 120s"
-        );
-        assert!(
-            crate::session::port_listening(crate::session::ACCOUNT_PORT),
-            "the services never came up"
-        );
+        let hold = std::env::var("RETRORA_TEST_HOLD_SECONDS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0)
+            .min(600);
+        if hold > 0 && (said.contains("Completing Sign-in") || fortnite_log.contains("Completing Sign-in")) {
+            println!("native client signed in; holding for {hold}s of interactive match testing");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(hold);
+            while std::time::Instant::now() < deadline && process_alive(pid) {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
 
-        // The lobby, not merely a running process.
-        //
-        // This assertion is the whole point of the test and it was missing for a long time. The
-        // process survives while the login is failing, so "still running after 120s" passed
-        // through every failed state this project has been in - including Season 2 sitting on
-        // `Login Failed - Rejoin check failed` with a Retry button. A gate that cannot tell
-        // success from failure is not a gate.
-        //
-        // Read from the log the launcher itself kept, because these clients write no log file of
-        // their own and stdout is the only record there is.
-        let said = read_launch_log(&build.label);
+        let _ = child.kill();
+        let _ = child.wait();
+
+        let combined = if said.contains("Completing Sign-in") {
+            said.clone()
+        } else {
+            format!("{said}\n{fortnite_log}")
+        };
         assert!(
-            !said.contains("AbortLoggingIn"),
+            !combined.contains("AbortLoggingIn"),
             "the login aborted:\n{}",
-            first_error(&said)
+            first_error(&combined)
         );
         assert!(
-            said.contains("Completing Sign-in"),
+            combined.contains("Completing Sign-in"),
             "the login never completed. Last step seen:\n{}",
-            last_login_step(&said)
+            last_login_step(&combined)
         );
         println!("  launched {} as pid {pid}, signed in", build.label);
     }
@@ -1782,17 +2522,38 @@ mod tests {
 
     /// The newest Fortnite build installed, as the library would see it.
     fn installed_fortnite_build() -> Option<Build> {
-        installed_fortnite_builds().into_iter().next()
+        // Honour `RETRORA_TEST_BUILD` (part of the folder name), like `launch_and_report_the_login`, so this gate can be aimed at a
+        // version. Without it this picked whichever build sorts last (28.01), so a run meant for 1.8.1 silently played 28.01.
+        let wanted = std::env::var("RETRORA_TEST_BUILD").unwrap_or_default();
+        installed_fortnite_builds(&wanted).into_iter().next()
     }
 
     /// Every installed Fortnite build, newest folder first.
-    fn installed_fortnite_builds() -> Vec<Build> {
-        let root = crate::auth::build_dir();
-        let Ok(entries) = std::fs::read_dir(&root) else { return Vec::new() };
-        let mut folders: Vec<_> = entries
+    fn installed_fortnite_builds(wanted: &str) -> Vec<Build> {
+        let wanted = wanted.to_lowercase();
+        let mut installed: Vec<Build> = crate::library::Library::load()
+            .builds
+            .into_iter()
+            .filter(|build| {
+                build.game == crate::catalog::Game::Fortnite
+                    && build.exe.is_file()
+                    && (wanted.is_empty()
+                        || build.folder.to_string_lossy().to_lowercase().contains(&wanted)
+                        || build.version.to_lowercase().contains(&wanted))
+            })
+            .collect();
+        // The builds folder in use and the default one: a PC whose builds folder was moved (to E:, 2026-10-30) still has its
+        // earlier builds in the default folder, and the gate stopped finding 1.8.1 there.
+        let mut roots = vec![crate::auth::build_dir(), crate::auth::default_build_dir()];
+        roots.dedup();
+        let mut folders: Vec<_> = roots
+            .iter()
+            .filter_map(|root| std::fs::read_dir(root).ok())
+            .flatten()
             .filter_map(|e| e.ok())
             .map(|e| e.path())
             .filter(|p| p.is_dir())
+            .filter(|p| wanted.is_empty() || p.to_string_lossy().to_lowercase().contains(&wanted))
             .collect();
         // Newest folder first, so the test runs against the most recent install rather than
         // whichever the filesystem happened to return.
@@ -1802,7 +2563,7 @@ mod tests {
         // away the answer rather than looking further, so a machine with a Roblox build in it —
         // which is the normal case — finds the Roblox build, discards it for being the wrong
         // game, and reports that no Fortnite build is installed.
-        folders
+        let discovered: Vec<Build> = folders
             .iter()
             .filter_map(|folder| {
                 let found = crate::detect::detect(folder).ok()?;
@@ -1828,7 +2589,13 @@ mod tests {
                         sibling_versions: Vec::new(),
                     })
             })
-            .collect()
+            .collect();
+        for build in discovered {
+            if !installed.iter().any(|saved| saved.exe == build.exe) {
+                installed.push(build);
+            }
+        }
+        installed
     }
 
     fn build_at(folder: &str, label: &str, version: &str) -> Build {
@@ -1908,7 +2675,7 @@ mod tests {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(90);
-        let build = installed_fortnite_builds()
+        let build = installed_fortnite_builds(&wanted)
             .into_iter()
             .find(|b| {
                 wanted.is_empty()
@@ -1916,15 +2683,52 @@ mod tests {
             })
             .unwrap_or_else(|| panic!("no installed Fortnite build matches {wanted:?}"));
 
-        let creds = Credentials {
-            username: "HitBoyXx23".into(),
-            epic_email: "hitboyxx23@retrora.local".into(),
-            epic_password: std::env::var("RETRORA_TEST_PASSWORD")
-                .unwrap_or_else(|_| "Admin!2026".into()),
+        let user = std::env::var("RETRORA_TEST_USER").unwrap_or_else(|_| "HitBoyXx23".into());
+        // **No default password, on purpose (2026-10-11).** It used to fall back to a literal, which
+        // made this gate report `Login request failed ... account name or password` for any account
+        // whose password was not that literal - and that reads exactly like a server bug rather than
+        // a wrong test credential. It is exactly the failure this project keeps meeting: a
+        // diagnostic that cannot tell "the product is broken" from "my input was wrong" is worse than
+        // one that refuses to run.
+        //
+        // **The fallback is the account you already signed in with.** `RETRORA_TEST_PASSWORD` still
+        // wins; without it the gate reads the credentials the launcher stored (DPAPI-encrypted in
+        // `%APPDATA%\Retrora\secrets.dat`, never printed, never logged). That is not a convenience -
+        // it is the *right* thing to test, because it is the credential a player actually uses, where
+        // a variable set in a shell is a credential only the test has.
+        let creds = match std::env::var("RETRORA_TEST_PASSWORD") {
+            Ok(password) if !password.is_empty() => Credentials {
+                epic_email: format!("{}@retrora.local", user.to_lowercase()),
+                username: user,
+                epic_password: password,
+            },
+            _ => {
+                let secrets = crate::auth::Secrets::load();
+                let creds = secrets.credentials(&user);
+                assert!(
+                    !creds.epic_password.is_empty(),
+                    "No password for {user}: RETRORA_TEST_PASSWORD is not set and the launcher has \
+                     no stored credentials. Sign in through the launcher once, or set the variable in \
+                     your own shell - do not paste a password into a command line, where it lands in \
+                     shell history and in this transcript."
+                );
+                creds
+            }
         };
 
         // Extra arguments for this run only, e.g. `-LogCmds="LogHttp VeryVerbose"` to make the
         // client print every URL it requests. Applied to a copy, so nothing is saved.
+        if std::env::var_os("RETRORA_TEST_ACCOUNT_SESSION").is_some() {
+            let mut secrets = crate::auth::Secrets::load();
+            let base = secrets.backend_url().to_string();
+            let mut backend = crate::backend::Backend::connect(&base, &mut secrets).expect("the account API is reachable");
+            if backend.username() != Some(creds.username.as_str()) {
+                backend.login(&creds.username, &creds.epic_password).expect("the native test account can sign in to the account API");
+            }
+            secrets.set_backend_refresh(&backend.session().expect("the test has an account session").refresh);
+            secrets.save().expect("the native purchase test session can be saved");
+            println!("native account purchase session ready");
+        }
         let mut build = build;
         if let Ok(extra) = std::env::var("RETRORA_TEST_ARGS") {
             build.extra_args = extra;
@@ -1935,6 +2739,7 @@ mod tests {
             let outcome = crate::session::patch_fortnite_build(&build, &mut |note| println!("patch: {note}"));
             println!("patch result: {outcome:?}");
         }
+        let launch_started = SystemTime::now();
         let mut child = launch(&build, &creds).expect("launching should succeed");
         let notes = crate::notes::take();
         let log = notes
@@ -1996,12 +2801,58 @@ mod tests {
             }
         }
         println!("--- verdict ---");
-        println!("aborted login: {}", text.contains("AbortLoggingIn"));
         // The client's own words for finishing, not the lobby map: that streams in whether or not
         // the sign-in worked, and reading it as success is how a run that failed at the first
-        // request was reported as having reached the lobby.
-        println!("signed in: {}", text.contains("Completing Sign-in"));
-        println!("lobby map loaded: {}", text.contains("Frontend_Lobby"));
+        // request was reported as having reached the lobby. Chapter 2 often writes this only to
+        // FortniteGame.log (not the launcher stdout capture), so check that file too.
+        // Lossy bytes: UE4/5 logs can contain non-UTF-8; read_to_string then fails and the gate
+        // reports signed in: false with Completing Sign-in already on disk (13.40, 2026-11-20).
+        let markers = ["AbortLoggingIn", "Completing Sign-in", "Frontend_Lobby"];
+        let mut seen = markers.map(|marker| text.contains(marker));
+        let mut native_log_has_content = false;
+        let fortnite_log = dirs::data_local_dir()
+            .map(|d| d.join("FortniteGame/Saved/Logs/FortniteGame.log"))
+            .filter(|path| {
+                path.metadata()
+                    .and_then(|metadata| metadata.modified())
+                    .is_ok_and(|modified| modified >= launch_started)
+            })
+            .and_then(|path| std::fs::File::open(path).ok());
+        if let Some(log) = fortnite_log {
+            use std::io::BufRead;
+            let mut reader = std::io::BufReader::new(log);
+            let mut bytes = Vec::new();
+            while reader.read_until(b'\n', &mut bytes).is_ok_and(|length| length > 0) {
+                let line = String::from_utf8_lossy(&bytes);
+                native_log_has_content = native_log_has_content || !line.trim().is_empty();
+                for (marker, seen) in markers.iter().zip(&mut seen) {
+                    *seen = *seen || line.contains(marker);
+                }
+                if seen.iter().all(|seen| *seen) {
+                    break;
+                }
+                bytes.clear();
+            }
+        }
+        println!("aborted login: {}", seen[0]);
+        println!("signed in: {}", seen[1]);
+        println!("lobby map loaded: {}", seen[2]);
+        // **A client that never ran is a failure, not a pass (2026-10-30).** A fresh 1.8.1 missing its DirectX DLLs exited
+        // with 0xc0000135 before writing a line, and this test reported "aborted login: false" and passed, because it only
+        // looked for a failure in a log that did not exist.
+        if let Some(status) = exited {
+            let code = status.code().unwrap_or(0) as u32;
+            let why = match code {
+                0xc000_0135 => " (a DLL it needs is missing)",
+                0xc000_007b => " (a DLL of the wrong bitness)",
+                0xc000_0005 => " (an access violation)",
+                _ => "",
+            };
+            assert!(
+                !text.trim().is_empty() || native_log_has_content,
+                "the client exited before writing its log: {status}{why}"
+            );
+        }
     }
 }
 

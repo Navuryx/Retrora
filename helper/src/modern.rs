@@ -3303,17 +3303,30 @@ fn helios_toss_active() -> bool {
 
 fn helios_extract_playlist_from_target(target: &str) -> Option<String> {
     let mut found = None;
+    let mut link_mnemonic = None;
     for part in target.split(['?', '&']) {
         if let Some((k, v)) = part.split_once('=') {
+            let trimmed = v.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
             if k.eq_ignore_ascii_case("playlist") {
-                let trimmed = v.trim();
-                if !trimmed.is_empty() {
-                    found = Some(trimmed.to_string());
-                }
+                found = Some(trimmed.to_string());
+            } else if k.eq_ignore_ascii_case("linkid") || k.eq_ignore_ascii_case("mnemonic") {
+                link_mnemonic = Some(trimmed.to_string());
             }
         }
     }
-    found
+    // `playlist_retrora_boxfight` uses `override_playlist = playlist_playgroundv2` so 28.01 accepts it
+    // as a valid Creative playlist; keep the boxfight tag if the URL carries it in linkId/mnemonic.
+    if link_mnemonic
+        .as_deref()
+        .is_some_and(|m| m.to_ascii_lowercase().contains("boxfight"))
+        || target.to_ascii_lowercase().contains("boxfight")
+    {
+        return Some("playlist_retrora_boxfight".to_string());
+    }
+    found.or(link_mnemonic)
 }
 
 fn helios_store_playlist_from_target(target: &str) {
@@ -14352,6 +14365,14 @@ mod tests {
         assert!(!mantle_allowed(HELIOS_STAGE_MATCH, 1, false, true));
         assert!(helios_playlist_is_creative("Playlist_Retrora_BoxFight"));
         assert!(helios_playlist_is_boxfight("playlist_retrora_boxfight"));
+        assert_eq!(
+            helios_extract_playlist_from_target("?linkId=playlist_retrora_boxfight&playlist=playlist_playgroundv2").as_deref(),
+            Some("playlist_retrora_boxfight")
+        );
+        assert_eq!(
+            helios_extract_playlist_from_target("?playlist=playlist_defaultsquad").as_deref(),
+            Some("playlist_defaultsquad")
+        );
         assert!(parse_disable_parental_json(""));
         assert!(parse_disable_parental_json(r#"{"disable":true}"#));
         assert!(!parse_disable_parental_json(r#"{"disable":false}"#));

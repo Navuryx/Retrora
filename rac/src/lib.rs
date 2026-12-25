@@ -1,14 +1,22 @@
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub mod integrity;
+
 pub const SERVICE_NAME: &str = "RetroraAntiCheat";
 pub const DISPLAY_NAME: &str = "Retrora Anti-Cheat";
 pub const PIPE_NAME: &str = r"\\.\pipe\RetroraAntiCheat";
 pub const LEGACY_PIPE_NAME: &str = r"\\.\pipe\RetroraRAC";
 pub const LEGACY_SERVICE_NAME: &str = "RetroraRAC";
-pub const VERSION: &str = "1.0.1";
+pub const VERSION: &str = "1.0.0";
+/// Versions accepted during the transition to unified `1.0.0` versioning across all builds.
+pub const COMPAT_VERSIONS: &[&str] = &["1.0.0", "1.0.1"];
 pub const TICKET_TTL_SECS: u64 = 120;
 pub const MIN_TICKET_KEY_LEN: usize = 32;
+
+pub fn version_supported(version: &str) -> bool {
+    version == VERSION || COMPAT_VERSIONS.contains(&version)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ticket {
@@ -73,7 +81,7 @@ pub fn verify_ticket(key: &[u8], ticket: &Ticket, now: u64) -> Result<(), &'stat
     if key.len() < MIN_TICKET_KEY_LEN {
         return Err("invalid");
     }
-    if ticket.version != VERSION {
+    if !version_supported(&ticket.version) {
         return Err("outdated");
     }
     if !valid_nonce(&ticket.nonce) {
@@ -93,7 +101,7 @@ pub fn verify_ticket(key: &[u8], ticket: &Ticket, now: u64) -> Result<(), &'stat
 
 pub fn heartbeat_ok(line: &str) -> bool {
     let mut parts = line.split_whitespace();
-    parts.next() == Some("OK") && parts.next() == Some(VERSION)
+    parts.next() == Some("OK") && parts.next().is_some_and(version_supported)
 }
 
 fn mac_for(key: &[u8], ticket: &Ticket) -> String {
@@ -222,7 +230,8 @@ mod tests {
         assert_eq!(parsed, ticket);
         assert!(Ticket::parse("OK 1.0.0").is_none());
         assert!(heartbeat_ok(&format!("OK {VERSION} 9")));
-        assert!(!heartbeat_ok("OK 1.0.0 9"));
+        assert!(heartbeat_ok("OK 1.0.0 9"));
+        assert!(heartbeat_ok("OK 1.0.1 9"));
         assert!(!heartbeat_ok("OK 0.9.0"));
         assert!(!heartbeat_ok("ERR missing"));
     }

@@ -1,0 +1,367 @@
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use crate::launch::Credentials;
+
+pub fn public_online_required() -> bool {
+    if crate::session::offline_mode() {
+        return false;
+    }
+    match crate::host_patch::server_mode() {
+        crate::host_patch::ServerMode::Online => true,
+        crate::host_patch::ServerMode::Configured => !crate::host_patch::Endpoint::from_env().is_local(),
+        crate::host_patch::ServerMode::Offline | crate::host_patch::ServerMode::Friends => false,
+    }
+}
+
+pub fn prepare_public_online(creds: &Credentials) -> Result<(), String> {
+    if !public_online_required() {
+        return Ok(());
+    }
+    ensure_running()?;
+    if let Ok(report) = request_integrity(None) {
+        if let Some(reason) = report.tamper_reason() {
+            return Err(reason);
+        }
+        let client = rac_client()?;
+        let access = sign_in(&client, creds)?;
+        let challenge = request_challenge(&client, &access)?;
+        let ticket = request_ticket(&challenge)?;
+        bind_ticket(&client, &access, &ticket.encode())?;
+        send_integrity(&client, &access, &report)?;
+    } else {
+        let client = rac_client()?;
+        let access = sign_in(&client, creds)?;
+        let challenge = request_challenge(&client, &access)?;
+        let ticket = request_ticket(&challenge)?;
+        bind_ticket(&client, &access, &ticket.encode())?;
+    }
+    crate::notes::note("Retrora Anti-Cheat is running for this online launch");
+    Ok(())
+}
+
+/// Runs a lightweight user-mode integrity monitor while a public online Fortnite match is open.
+/// Never runs in offline, friends, or private/local server modes.
+pub fn start_online_monitor(creds: &Credentials, game_pid: u32) {
+    if !public_online_required() || game_pid == 0 {
+        return;
+    }
+    let login = if creds.username.is_empty() {
+        creds.epic_email.clone()
+    } else {
+        creds.username.clone()
+    };
+    let password = creds.epic_password.clone();
+    std::thread::Builder::new()
+        .name("rac-monitor".into())
+        .spawn(move || {
+            std::thread::sleep(Duration::from_secs(15));
+            let Ok(client) = rac_client() else { return };
+            let mut access = sign_in_with(&client, &login, &password).ok();
+            while process_alive(game_pid) && public_online_required() {
+                if let Ok(report) = request_integrity(Some(game_pid)) {
+                    if let Some(reason) = report.tamper_reason() {
+                        crate::applog::error("rac", reason);
+                    }
+                    if access.is_none() {
+                        access = sign_in_with(&client, &login, &password).ok();
+                    }
+                    if let Some(token) = access.as_deref() {
+                        if send_integrity(&client, token, &report).is_err() {
+                            access = sign_in_with(&client, &login, &password).ok();
+                        }
+                    }
+                }
+                for _ in 0..30 {
+                    if !process_alive(game_pid) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+        })
+        .ok();
+}
+
+pub fn stop_if_running() {
+    #[cfg(windows)]
+    {
+        if !heartbeat() {
+            return;
+        }
+        if retrora_rac::pipe::request_shutdown() {
+            return;
+        }
+        if let Some(setup) = setup_path() {
+            let _ = Command::new(&setup).arg("stop").status();
+        }
+    }
+}
+
+fn ensure_running() -> Result<(), String> {
+    if heartbeat() {
+        return Ok(());
+    }
+    if start_installed() {
+        for _ in 0..40 {
+            if heartbeat() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+    Err("Public online play needs Retrora Anti-Cheat running. Run Retrora Setup to install or update it, then press Play.".into())
+}
+
+fn heartbeat() -> bool {
+    #[cfg(windows)]
+    {
+        retrora_rac::pipe::heartbeat()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn request_ticket(challenge: &str) -> Result<retrora_rac::Ticket, String> {
+    #[cfg(windows)]
+    {
+        retrora_rac::pipe::request_ticket(challenge)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = challenge;
+        Err("Retrora Anti-Cheat runs on Windows.".into())
+    }
+}
+
+fn request_integrity(game_pid: Option<u32>) -> Result<retrora_rac::integrity::IntegrityReport, String> {
+    #[cfg(windows)]
+    {
+        retrora_rac::pipe::request_integrity(game_pid)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = game_pid;
+        Err("Retrora Anti-Cheat runs on Windows.".into())
+    }
+}
+
+fn process_alive(pid: u32) -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(handle, &mut code).is_ok();
+        let _ = CloseHandle(handle);
+        ok && code == STILL_ACTIVE.0 as u32
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+fn setup_path() -> Option<PathBuf> {
+    for dir in candidate_dirs() {
+        for name in ["RetroraAntiCheatSetup.exe", "RetroraRACSetup.exe"] {
+            let path = dir.join(name);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        let nested = dir.join("RAC").join("RetroraAntiCheatSetup.exe");
+        if nested.is_file() {
+            return Some(nested);
+        }
+    }
+    None
+}
+
+fn candidate_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.to_path_buf())) {
+        dirs.push(dir);
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        dirs.push(PathBuf::from(local).join("Programs").join("Retrora"));
+    }
+    dirs
+}
+
+fn installed_service() -> Option<PathBuf> {
+    for dir in candidate_dirs() {
+        for name in ["RetroraAntiCheat.exe", "RetroraRAC.exe"] {
+            let path = dir.join(name);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+fn start_installed() -> bool {
+    let Some(exe) = installed_service() else {
+        return false;
+    };
+    Command::new(exe)
+        .arg("--console")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .is_ok()
+}
+
+fn rac_client() -> Result<reqwest::blocking::Client, String> {
+    reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("Could not start the Retrora Anti-Cheat check: {e}"))
+}
+
+fn sign_in(client: &reqwest::blocking::Client, creds: &Credentials) -> Result<String, String> {
+    let login = if creds.username.is_empty() {
+        creds.epic_email.as_str()
+    } else {
+        creds.username.as_str()
+    };
+    sign_in_with(client, login, &creds.epic_password)
+}
+
+fn sign_in_with(client: &reqwest::blocking::Client, login: &str, password: &str) -> Result<String, String> {
+    let endpoint = crate::host_patch::Endpoint::from_env();
+    let account = format!("https://{}/account/api/oauth/token", endpoint.authority_for(8443));
+    let token_body = client
+        .post(&account)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(format!(
+            "grant_type=password&username={}&password={}",
+            urlencoding(login),
+            urlencoding(password)
+        ))
+        .send()
+        .map_err(|e| format!("Could not sign in for the Retrora Anti-Cheat check: {e}"))?;
+    if !token_body.status().is_success() {
+        return Err("Public online play could not confirm this account for Retrora Anti-Cheat.".into());
+    }
+    let token_json: serde_json::Value = token_body
+        .json()
+        .map_err(|_| "Public online play could not read the Retrora Anti-Cheat sign-in.".to_string())?;
+    token_json["access_token"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| "Public online play could not read the Retrora Anti-Cheat sign-in.".to_string())
+}
+
+fn request_challenge(client: &reqwest::blocking::Client, access: &str) -> Result<String, String> {
+    let endpoint = crate::host_patch::Endpoint::from_env();
+    for port in [8443, 8444] {
+        let url = format!("https://{}/retrora/rac/challenge", endpoint.authority_for(port));
+        let Ok(response) = client.get(&url).header("authorization", format!("Bearer {access}")).send() else {
+            continue;
+        };
+        if !response.status().is_success() {
+            continue;
+        }
+        let body: serde_json::Value = response
+            .json()
+            .map_err(|_| "Public online play could not read the Retrora Anti-Cheat challenge.".to_string())?;
+        return body["nonce"]
+            .as_str()
+            .map(str::to_string)
+            .filter(|nonce| retrora_rac::valid_nonce(nonce))
+            .ok_or_else(|| "Public online play could not read the Retrora Anti-Cheat challenge.".to_string());
+    }
+    Err("Public online play could not get a Retrora Anti-Cheat challenge from the server.".into())
+}
+
+fn bind_ticket(client: &reqwest::blocking::Client, access: &str, ticket: &str) -> Result<(), String> {
+    let endpoint = crate::host_patch::Endpoint::from_env();
+    let session = format!("https://{}/retrora/rac/session", endpoint.authority_for(8443));
+    let bound = client
+        .post(&session)
+        .header("authorization", format!("Bearer {access}"))
+        .header("content-type", "application/json")
+        .body(format!("{{\"ticket\":{}}}", serde_json::to_string(ticket).unwrap_or_else(|_| "\"\"".into())))
+        .send()
+        .map_err(|e| format!("Could not send the Retrora Anti-Cheat ticket: {e}"))?;
+    if bound.status().is_success() {
+        return Ok(());
+    }
+    let fallback = format!("https://{}/retrora/rac/session", endpoint.authority_for(8444));
+    let retry = client
+        .post(&fallback)
+        .header("authorization", format!("Bearer {access}"))
+        .header("content-type", "application/json")
+        .body(format!("{{\"ticket\":{}}}", serde_json::to_string(ticket).unwrap_or_else(|_| "\"\"".into())))
+        .send()
+        .map_err(|e| format!("Could not send the Retrora Anti-Cheat ticket: {e}"))?;
+    if retry.status().is_success() {
+        Ok(())
+    } else {
+        Err("Public online play was refused because Retrora Anti-Cheat is not verified for this account.".into())
+    }
+}
+
+fn send_integrity(
+    client: &reqwest::blocking::Client,
+    access: &str,
+    report: &retrora_rac::integrity::IntegrityReport,
+) -> Result<(), String> {
+    let endpoint = crate::host_patch::Endpoint::from_env();
+    let payload = report.to_json();
+    for port in [8443, 8444] {
+        let url = format!("https://{}/retrora/rac/integrity", endpoint.authority_for(port));
+        let Ok(response) = client
+            .post(&url)
+            .header("authorization", format!("Bearer {access}"))
+            .header("content-type", "application/json")
+            .body(payload.clone())
+            .send()
+        else {
+            continue;
+        };
+        if response.status().is_success() || response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(());
+        }
+        if response.status() == reqwest::StatusCode::FORBIDDEN {
+            return Err("Public online play was refused by Retrora Anti-Cheat.".into());
+        }
+    }
+    Ok(())
+}
+
+fn urlencoding(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rac_is_required_only_for_public_online() {
+        assert!(!super::public_online_required() || crate::host_patch::server_mode() != crate::host_patch::ServerMode::Offline);
+        crate::host_patch::set_server_mode(crate::host_patch::ServerMode::Offline);
+        assert!(!super::public_online_required());
+        crate::host_patch::set_server_mode(crate::host_patch::ServerMode::Friends);
+        assert!(!super::public_online_required());
+        crate::host_patch::set_server_mode(crate::host_patch::ServerMode::Online);
+        assert!(super::public_online_required());
+        crate::host_patch::set_server_mode(crate::host_patch::ServerMode::Configured);
+    }
+}
