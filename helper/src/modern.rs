@@ -642,7 +642,8 @@ fn parse_helios_vps_feed(body: &str) -> Option<HeliosVpsFeed> {
         let rest = &section[near_pos..];
         let mut from = 0;
         while let Some(rel) = rest[from..].find("\"bot\"") {
-            let chunk = &rest[from + rel..];
+            let chunk_end = rest[from + rel..].find('}').map(|e| from + rel + e + 1).unwrap_or(rest.len());
+            let chunk = &rest[from + rel..chunk_end];
             let id = json_extract_f64(chunk, "bot").unwrap_or(0.0) as u32;
             if id != 0 {
                 let tier = bot_tier_from_word(&json_extract_string(chunk, "tier")).unwrap_or(BotTier::Mid);
@@ -2498,6 +2499,22 @@ extern "C" fn ue5_ready_to_start_wrapper(gamemode: usize) -> u8 {
             super::log(&format!(
                 "modern build: ReadyToStartMatch(gm={gamemode:#x}, gs={gamestate:#x}, vt_rva={vt_rva:#x}, pc={pc:#x}, pl_fname={playlist_fname:#x}, pl_obj={playlist_obj:#x})"
             ));
+            if gamestate != 0 && playlist_obj == 0 {
+                // Fallback to a cooked 28.01 playlist if a custom or ranked mnemonic is absent from local paks
+                // so `OnRep_CurrentPlaylistInfo` always fires and the match never hangs on loading screen.
+                let fallback_path = if helios_creative_active() {
+                    "/Game/Athena/Playlists/PlaygroundV2/Playlist_PlaygroundV2.Playlist_PlaygroundV2"
+                } else if helios_zero_build_active() {
+                    "/Game/Athena/Playlists/NoBuildBR/Playlist_NoBuildBR_Solo.Playlist_NoBuildBR_Solo"
+                } else {
+                    "/Game/Athena/Playlists/Playlist_DefaultSolo.Playlist_DefaultSolo"
+                };
+                playlist_obj = static_load_ue5_object(fallback_path);
+                if playlist_obj == 0 {
+                    playlist_obj = static_load_ue5_object("/Game/Athena/Playlists/Playlist_DefaultSolo.Playlist_DefaultSolo");
+                }
+                super::log(&format!("modern build: ReadyToStartMatch missing playlist -> fallback {fallback_path} ({playlist_obj:#x})"));
+            }
             if gamestate != 0 && playlist_obj != 0 {
                 unsafe {
                     // Mark AFortGameModeAthena::bWorldIsReady (bit 0) and bTheaterDataIsReady (bit 1) at +0x55c.
@@ -2946,7 +2963,12 @@ fn helios_playlist_is_zero_build(playlist: &str) -> bool {
 
 fn helios_playlist_is_non_athena_mode(playlist: &str) -> bool {
     let lower = playlist.to_ascii_lowercase();
-    lower.contains("delmar") || lower.contains("pilgrim") || lower.contains("fmclub")
+    lower.contains("delmar")
+        || lower.contains("pilgrim")
+        || lower.contains("fmclub")
+        || lower.contains("sparks")
+        || lower.contains("juno")
+        || lower.contains("lego")
 }
 
 fn helios_playlist_is_creative(playlist: &str) -> bool {
@@ -3084,11 +3106,11 @@ fn ensure_buildfight_arena(gs: usize, pc: usize) {
     }
     let mut ramps = 0usize;
     if stair_cls != 0 {
-        // Two opposing V-ramps facing each other across the center line.
-        if spawn_arena_building(pc, stair_cls, [cx - 256.0, cy, cz], 0.0) > 0x10000 {
+        // Two opposing V-ramps aligned strictly to Fortnite's 512-unit build grid so player builds snap cleanly.
+        if spawn_arena_building(pc, stair_cls, [cx - 512.0, cy, cz], 0.0) > 0x10000 {
             ramps += 1;
         }
-        if spawn_arena_building(pc, stair_cls, [cx + 256.0, cy, cz], 180.0) > 0x10000 {
+        if spawn_arena_building(pc, stair_cls, [cx + 512.0, cy, cz], 180.0) > 0x10000 {
             ramps += 1;
         }
     }
@@ -3116,17 +3138,27 @@ fn helios_creative_keep_playing(gm: usize, gs: usize, pc: usize, pawn: usize) {
     UE5_WARMUP_STAGE.store(HELIOS_STAGE_MATCH, Ordering::Relaxed);
     UE5_LOCAL_PAWN.store(pawn, Ordering::Relaxed);
     apply_helios_player_setup(gm, gs, pc, pawn);
-    ue5_keep_local_player_playing(pc, pawn);
+    ue5_restore_display_name(pc);
+    poll_admin_troll_events(pc, pawn);
     if helios_playlist_is_boxfight(&helios_current_playlist()) {
         ensure_buildfight_arena(gs, pc);
         if ue5_actor_location(pawn).is_some_and(|at| at[2] < HELIOS_BUILDFIGHT_CENTER[2] - 450.0) {
             super::log("modern build: 1v1 Build Fight player fell off platform -> reset to spawn");
+            let movement = super::read_u64(pawn + 0x318) as usize;
+            if movement > 0x10000 {
+                unsafe { std::ptr::write_volatile((movement + 0xb8) as *mut [f64; 3], [0.0, 0.0, 0.0]); }
+            }
             ue5_set_actor_location_only(pawn, HELIOS_BUILDFIGHT_SPAWN);
         }
-    } else if ue5_actor_location(pawn).is_some_and(|at| at[2] < HELIOS_RESCUE_HEIGHT) {
-        super::log("modern build: Creative player fell below the island -> returned to the sky");
-        ue5_set_actor_location_only(pawn, helios_creative_spawn(0));
+    } else {
+        ue5_keep_local_player_playing(pc, pawn);
+        if ue5_actor_location(pawn).is_some_and(|at| at[2] < HELIOS_RESCUE_HEIGHT) {
+            super::log("modern build: Creative player fell below the island -> returned to the sky");
+            ue5_set_actor_location_only(pawn, helios_creative_spawn(0));
+        }
     }
+    start_helios_online();
+    tick_helios_online(pc, pawn);
 }
 
 const CREATIVE_REGISTER_TAGS_RVA: usize = 0xb14c880;
@@ -3244,15 +3276,21 @@ fn should_disable_parental_controls() -> bool {
 }
 
 fn hide_parental_controls_ui(module: usize) {
-    if !should_disable_parental_controls() {
-        super::log("modern build: Parental Controls kept enabled per launcher setting (disable-parental.json)");
-        return;
+    let disable_parental = should_disable_parental_controls();
+    if disable_parental {
+        disable_supervised_manager_slot(module, SUPERVISED_CONTROLS_ACTIVE_SLOT, SUPERVISED_CONTROLS_ACTIVE_RVA);
+        disable_supervised_manager_slot(module, SUPERVISED_CONTROLS_ENABLED_SLOT, SUPERVISED_CONTROLS_ENABLED_RVA);
+        disable_supervised_manager_slot(module, SUPERVISED_UNDER_18_SLOT, SUPERVISED_UNDER_18_RVA);
+        force_voice_parental_permission_everybody(module);
+    } else {
+        super::log("modern build: Parental Controls UI kept enabled per launcher setting (disable-parental.json); still enabling Retrora voice/text chat routes");
     }
-    disable_supervised_manager_slot(module, SUPERVISED_CONTROLS_ACTIVE_SLOT, SUPERVISED_CONTROLS_ACTIVE_RVA);
-    disable_supervised_manager_slot(module, SUPERVISED_CONTROLS_ENABLED_SLOT, SUPERVISED_CONTROLS_ENABLED_RVA);
-    disable_supervised_manager_slot(module, SUPERVISED_UNDER_18_SLOT, SUPERVISED_UNDER_18_RVA);
-    force_voice_parental_permission_everybody(module);
     for patch in PARENTAL_CODE_PATCHES {
+        let lower = patch.name.to_ascii_lowercase();
+        let is_chat_route = lower.contains("vrr ") || lower.contains("kws ") || lower.contains("text chat");
+        if !disable_parental && !is_chat_route {
+            continue;
+        }
         let site = module + patch.rva;
         let outcome = if super::read_bytes(site, patch.original.len()) == patch.original
             && write_code_patch(site, patch.replacement)
@@ -4020,7 +4058,19 @@ fn reset_helios_match_state() {
     UE5_MATCH_BOTS_SPAWNED.store(0, Ordering::Relaxed);
     UE5_MATCH_MUSIC_STARTED.store(0, Ordering::Relaxed);
     UE5_BUILDFIGHT_BUILT.store(0, Ordering::Relaxed);
+    UE5_WHEEL_INJECTED_COUNT.store(0, Ordering::Relaxed);
+    UE5_MAP_DIAG_LOGGED.store(0, Ordering::Relaxed);
+    UE5_MAP_ZOOMER_REBUILD_TRIES.store(0, Ordering::Relaxed);
+    UE5_EQUIPPED_CHAR_DEF.store(0, Ordering::Relaxed);
+    UE5_EQUIPPED_PICKAXE_DEF.store(0, Ordering::Relaxed);
+    UE5_EQUIPPED_GLIDER_DEF.store(0, Ordering::Relaxed);
+    UE5_EQUIPPED_BACKPACK_DEF.store(0, Ordering::Relaxed);
+    UE5_EQUIPPED_CONTRAIL_DEF.store(0, Ordering::Relaxed);
+    UE5_FALLBACK_DANCE_DEF.store(0, Ordering::Relaxed);
+    if let Ok(mut list) = UE5_EQUIPPED_DANCE_DEFS.lock() { list.clear(); }
     reset_helios_bus();
+    reset_match_clock();
+    reset_floor_loot();
     UE5_BOTS_SPAWNED_FOR.store(0, Ordering::Relaxed);
     UE5_BOTS_TICK_MS.store(0, Ordering::Relaxed);
     if let Ok(mut slot) = UE5_EQUIPPED_LOADOUT.lock() {
@@ -4843,7 +4893,14 @@ fn ue5_loot_roll(salt: usize) -> LootRoll {
 fn ue5_spawn_container_loot(container: usize, looter: usize) -> usize {
     let (Some(from), Some(player)) = (ue5_actor_location(container), ue5_actor_location(looter)) else { return 0 };
     let class_name = super::object_name(ue5_object_class(container));
-    let drops = roll_container_loot(&class_name, &mut ue5_loot_roll(container), !helios_zero_build_active());
+    let mut drops = roll_container_loot(&class_name, &mut ue5_loot_roll(container), !helios_zero_build_active());
+    if helios_toss_active() {
+        drops.retain(|d| !d.path.contains("/Weapons/") && !d.path.contains("/Ammo/"));
+        if drops.is_empty() {
+            drops.push(LootDrop { path: CLUSTER_BOMBS.0.to_string(), count: 2 });
+            drops.push(LootDrop { path: SHOCKWAVES.0.to_string(), count: 2 });
+        }
+    }
     let center = [(from[0] + player[0]) / 2.0, (from[1] + player[1]) / 2.0, player[2] - LOOT_FEET_OFFSET];
     let facing = [from[0] - player[0], from[1] - player[1]];
     let start = [from[0], from[1], from[2] + LOOT_FEET_OFFSET];
@@ -5358,7 +5415,12 @@ fn ue5_sync_match_clock(gs: usize, pc: usize, now: usize, warmup_ms: usize) {
             ue5_write_f32(logic + PHASE_LOGIC_AIRCRAFT_START, server_now as f32);
             ue5_set_game_phase(logic, GAME_PHASE_AIRCRAFT);
         }
-        HELIOS_STAGE_MATCH => ue5_sync_storm_circle(logic, pc, now as u64, server_now),
+        HELIOS_STAGE_MATCH => {
+            if super::read_u64(gs + FULL_MAP_CIRCLE_MATERIAL) == 0 {
+                ue5_create_map_circles(gs);
+            }
+            ue5_sync_storm_circle(logic, pc, now as u64, server_now);
+        }
         _ => {}
     }
     ue5_update_hud_clock(logic, stage, server_now as f32, entered);
@@ -5530,7 +5592,7 @@ const MANTLE_CAN_ACTIVATE_CODE: &[u8] = &[
 
 fn mantle_allowed(stage: u32, movement_mode: u8, eliminated: bool, ziplining: bool) -> bool {
     let playing = stage == HELIOS_STAGE_MATCH || stage == HELIOS_STAGE_STARTER;
-    playing && matches!(movement_mode, 1 | 2 | 3) && !eliminated && !ziplining
+    playing && matches!(movement_mode, 1 | 2 | 3 | 4) && !eliminated && !ziplining
 }
 
 extern "C" fn mantle_can_activate_wrapper(extension: usize) -> u8 {
@@ -5570,9 +5632,10 @@ fn log_mantle_tags(extension: usize) {
     let tags = super::read_u64(extension + 0x90);
     let count = (super::read_u64(extension + 0x98) as u32 as usize).min(32);
     let names: Vec<String> = if ue5_canonical_ptr(tags) {
-        super::read_bytes(tags, count * 4)
-            .chunks_exact(4)
-            .map(|tag| super::fname_string(u32::from_le_bytes(tag.try_into().unwrap_or_default())))
+        // UE5 FName is 8 bytes: { ComparisonIndex: u32, Number: u32 }.
+        super::read_bytes(tags, count * 8)
+            .chunks_exact(8)
+            .map(|tag| super::fname_string(u32::from_le_bytes(tag[..4].try_into().unwrap_or_default())))
             .collect()
     } else {
         Vec::new()
@@ -6246,8 +6309,14 @@ fn poll_admin_troll_events(pc: usize, pawn: usize) {
                     super::log(&format!("modern build: admin troll 'dance' triggered by {sent_by}"));
                 }
                 "boing" => {
-                    if let Some(mut at) = ue5_actor_location(pawn) {
-                        at[2] += 950.0;
+                    let movement = super::read_u64(pawn + 0x318) as usize;
+                    if movement > 0x10000 {
+                        ue5_set_movement_mode(pawn, MOVE_FALLING);
+                        unsafe {
+                            std::ptr::write_volatile((movement + 0xc8) as *mut f64, 1_150.0);
+                        }
+                    } else if let Some(mut at) = ue5_actor_location(pawn) {
+                        at[2] += 450.0;
                         ue5_set_actor_location_only(pawn, at);
                     }
                     super::log(&format!("modern build: admin troll 'boing' launch triggered by {sent_by}"));
@@ -6585,6 +6654,7 @@ fn maybe_spawn_helios_pawn() {
             tick_helios_bots(gs, pc, pawn_before, now as u64);
         }
         if stage == HELIOS_STAGE_MATCH {
+            poll_admin_troll_events(pc, pawn_before);
             ue5_spawn_nearby_bosses(pc, pawn_before, now);
             tick_floor_loot(gs, pawn_before, now);
         }
@@ -7236,6 +7306,10 @@ fn helios_match_objects_alive() -> bool {
 struct Ue5AbilitySpecBuf([u8; 256]);
 
 fn ue5_activate_emote_item(pc: usize, emote_asset: usize, source: &str) {
+    let stage = UE5_WARMUP_STAGE.load(Ordering::Relaxed);
+    if stage == HELIOS_STAGE_BUS || stage == HELIOS_STAGE_DROP || helios_player_eliminated() {
+        return;
+    }
     let ps = super::read_u64(pc + 0x298) as usize;
     let pawn = super::read_u64(pc + 0x2d0) as usize;
     let asc = if ps > 0x10000 { super::read_u64(ps + 0xa18) as usize } else { 0 };
@@ -7366,19 +7440,19 @@ extern "C" fn ue5_pc_override_loadout_wrapper(pc: usize, out_loadout: usize) {
     let bp = UE5_EQUIPPED_BACKPACK_DEF.load(Ordering::Relaxed);
     let ct = UE5_EQUIPPED_CONTRAIL_DEF.load(Ordering::Relaxed);
     unsafe {
-        if ch > 0x10000 {
+        if ue5_is_object_alive(ch) {
             std::ptr::write_volatile((out_loadout + 0x48) as *mut usize, ch);
         }
-        if pk > 0x10000 {
+        if ue5_is_object_alive(pk) {
             std::ptr::write_volatile((out_loadout + 0x40) as *mut usize, pk);
         }
-        if gl > 0x10000 {
+        if ue5_is_object_alive(gl) {
             std::ptr::write_volatile((out_loadout + 0x38) as *mut usize, gl);
         }
-        if bp > 0x10000 {
+        if ue5_is_object_alive(bp) {
             std::ptr::write_volatile((out_loadout + 0x68) as *mut usize, bp);
         }
-        if ct > 0x10000 {
+        if ue5_is_object_alive(ct) {
             std::ptr::write_volatile((out_loadout + 0x30) as *mut usize, ct);
         }
     }
@@ -7471,7 +7545,7 @@ fn ue5_bot_play_emote(bot_pawn: usize, bot_ps: usize, emote_idx: usize) -> Optio
     let give_act: extern "C" fn(usize, *mut i32, *const u8, usize) -> *mut i32 =
         unsafe { std::mem::transmute(give_act_addr) };
     give_act(asc, &mut handle, spec.0.as_ptr(), 0);
-    if handle > 0 { Some(eid) } else { None }
+    if handle > 0 { Some(chosen_id) } else { None }
 }
 
 /// Spawns a defensive wood wall between a Builder/Hard/FNC Pro bot and its target using Helios's `BuildingActorClasses`.
@@ -7587,29 +7661,12 @@ extern "C" fn ue5_server_return_to_main_menu_wrapper(pc: usize) {
             report_helios_match_complete_async(mid, kills, place, total);
         }
         super::log("modern build: ServerReturnToMainMenu -> returning to /Game/Maps/Frontend (resetting match state for next queue)");
+        reset_helios_match_state();
         if let Ok(mut slot) = UE5_BROWSE_TARGET.lock() {
             *slot = Some("/Game/Maps/Frontend".to_string());
         }
         UE5_BROWSE_FIRED.store(0, Ordering::Relaxed);
-        UE5_READY_LOGGED.store(0, Ordering::Relaxed);
-        UE5_PAWN_SPAWNED.store(0, Ordering::Relaxed);
-        UE5_PAWN_SETUP_FOR.store(0, Ordering::Relaxed);
-        UE5_INV_SEEDED_FOR_PC.store(0, Ordering::Relaxed);
-        UE5_INV_LOADOUT_KIND.store(0, Ordering::Relaxed);
-        UE5_ABILITIES_GRANTED_FOR_ASC.store(0, Ordering::Relaxed);
-        UE5_WARMUP_STAGE.store(0, Ordering::Relaxed);
-        UE5_WARMUP_START_MS.store(0, Ordering::Relaxed);
-        UE5_LOCAL_PAWN.store(0, Ordering::Relaxed);
-        UE5_MATCH_PAWN_SEEN.store(0, Ordering::Relaxed);
-        UE5_MATCH_BOTS_SPAWNED.store(0, Ordering::Relaxed);
-        reset_helios_bus();
-        reset_match_clock();
-        UE5_PLAYLIST_LOADED_AT_MS.store(0, Ordering::Relaxed);
         UE5_HUD_SYNC_AT_MS.store(0, Ordering::Relaxed);
-        UE5_BOTS_SPAWNED_FOR.store(0, Ordering::Relaxed);
-        UE5_WHEEL_INJECTED_COUNT.store(0, Ordering::Relaxed);
-        UE5_MAP_DIAG_LOGGED.store(0, Ordering::Relaxed);
-        UE5_MAP_ZOOMER_REBUILD_TRIES.store(0, Ordering::Relaxed);
         UE5_BOT_GAS_DEF.store(0, Ordering::Relaxed);
         UE5_BOT_AI_CLASS.store(0, Ordering::Relaxed);
         UE5_BOT_FALLBACK_HERO.store(0, Ordering::Relaxed);
@@ -7617,9 +7674,6 @@ extern "C" fn ue5_server_return_to_main_menu_wrapper(pc: usize) {
         if let Ok(mut v) = UE5_PRELOADED_BOSS_SKINS.lock() { v.clear(); }
         if let Ok(mut v) = UE5_PRELOADED_FNCS_SKIN.lock() { *v = None; }
         if let Ok(mut v) = UE5_PRELOADED_BOT_EMOTES.lock() { v.clear(); }
-        if let Ok(mut slot) = UE5_EQUIPPED_LOADOUT.lock() {
-            *slot = None;
-        }
         UE5_BROWSE_AT_MS.store(super::now_ms() + 100, Ordering::Relaxed);
         return;
     }
@@ -8278,7 +8332,7 @@ extern "C" fn ue5_map_zoomer_tick_wrapper(this: usize, geom: usize, cur_time: f6
     if this > 0x10000 && game > 0x10000 {
         let mut child_before = super::read_u64(this + 0x368) as usize;
         if child_before == 0 {
-            let tries = UE5_MAP_ZOOMER_REBUILD_TRIES.fetch_add(1, Ordering::Relaxed);
+            let tries = UE5_MAP_ZOOMER_REBUILD_TRIES.load(Ordering::Relaxed);
             if tries < 4 {
                 let get_world: extern "C" fn(usize) -> usize =
                     unsafe { std::mem::transmute(game + 0x149fbd8) };
@@ -8295,18 +8349,19 @@ extern "C" fn ue5_map_zoomer_tick_wrapper(this: usize, geom: usize, cur_time: f6
                     unsafe { std::ptr::write_volatile((this + 0x330) as *mut i32, 1024); }
                 }
                 if world > 0x10000 && iface > 0x10000 {
+                    let tries = UE5_MAP_ZOOMER_REBUILD_TRIES.fetch_add(1, Ordering::Relaxed);
                     let build_children: extern "C" fn(usize) =
                         unsafe { std::mem::transmute(game + 0x20fa91c) };
                     build_children(this);
+                    let child_after = super::read_u64(this + 0x368) as usize;
+                    let gs = UE5_HELIOS_GS.load(Ordering::Relaxed);
+                    let gs_a38 = if gs > 0x10000 { super::read_bytes(gs + 0xa38, 1).first().copied().unwrap_or(0) } else { 0 };
+                    super::log(&format!(
+                        "modern build: SAthenaMapZoomer::Tick try={} this={:#x} world={:#x} iface={:#x} gs_a38={} map_size={} child_before={:#x} -> child_after={:#x}",
+                        tries + 1, this, world, iface, gs_a38, map_size, child_before, child_after
+                    ));
+                    child_before = child_after;
                 }
-                let child_after = super::read_u64(this + 0x368) as usize;
-                let gs = UE5_HELIOS_GS.load(Ordering::Relaxed);
-                let gs_a38 = if gs > 0x10000 { super::read_bytes(gs + 0xa38, 1).first().copied().unwrap_or(0) } else { 0 };
-                super::log(&format!(
-                    "modern build: SAthenaMapZoomer::Tick try={} this={:#x} world={:#x} iface={:#x} gs_a38={} map_size={} child_before={:#x} -> child_after={:#x}",
-                    tries + 1, this, world, iface, gs_a38, map_size, child_before, child_after
-                ));
-                child_before = child_after;
             }
         }
         if child_before > 0x10000 {
@@ -9427,6 +9482,13 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
         bot.last_hp = hp;
         // Society Boss NPC armor pool & out-of-combat Medallion shield regeneration (like Oscar in Ch5S1).
         if let Some(boss) = bot.boss.as_mut() {
+            let cur_sh = ue5_pawn_shield(bot.pawn).unwrap_or(boss.visual_shield);
+            if cur_sh < boss.visual_shield - 0.5 && cur_sh.is_finite() {
+                boss.last_hurt_ms = now_ms;
+                if boss.armor_reserve <= 0.0 {
+                    boss.visual_shield = cur_sh.max(0.0);
+                }
+            }
             if boss.shield_phase_active(now_ms) {
                 hp = boss.last_hp.max(1.0);
                 if set_hp_addr != 0 {
@@ -9998,9 +10060,18 @@ extern "C" fn ue5_server_attempt_interact_wrapper(
                 let looter = UE5_LOCAL_PAWN.load(Ordering::Relaxed);
                 let dropped = ue5_spawn_container_loot(receiving_actor, looter);
                 if dropped == 0 {
+                    let cls = super::object_name(ue5_object_class(receiving_actor));
+                    if !cls.contains("Chest") && !cls.contains("Ammo") {
+                        // Fall through to native handling for safes, coolers, produce boxes, supply drops, etc.
+                        let real = REAL_UE5_SERVER_ATTEMPT_INTERACT.load(Ordering::Relaxed);
+                        if real != 0 {
+                            let f: extern "C" fn(usize, usize, usize, u8, usize, u8, i32) = unsafe { std::mem::transmute(real) };
+                            f(comp, receiving_actor, interact_comp, interact_type, optional_obj, interaction_being_attempted, request_id);
+                        }
+                        return;
+                    }
                     super::log(&format!(
-                        "modern build: container {} had no drops; left closed",
-                        super::object_name(ue5_object_class(receiving_actor))
+                        "modern build: container {cls} had no drops; left closed"
                     ));
                     return;
                 }
@@ -10282,12 +10353,15 @@ fn apply_helios_player_setup(gm: usize, gs: usize, pc: usize, pawn: usize) {
         UE5_EQUIPPED_PICKAXE_DEF.store(cosmetic_pickaxe, Ordering::Relaxed);
     }
     if loaded_glider > 0x10000 {
+        ue5_add_to_root(loaded_glider);
         UE5_EQUIPPED_GLIDER_DEF.store(loaded_glider, Ordering::Relaxed);
     }
     if loaded_backpack > 0x10000 {
+        ue5_add_to_root(loaded_backpack);
         UE5_EQUIPPED_BACKPACK_DEF.store(loaded_backpack, Ordering::Relaxed);
     }
     if loaded_contrail > 0x10000 {
+        ue5_add_to_root(loaded_contrail);
         UE5_EQUIPPED_CONTRAIL_DEF.store(loaded_contrail, Ordering::Relaxed);
     }
     UE5_EMOTE_CYCLE_IDX.store(0, Ordering::Relaxed);
@@ -10640,15 +10714,16 @@ fn seed_helios_inventory(pc: usize, pawn: usize, cosmetic_pickaxe: usize) {
             }
         }
         // (asset_path, count, loaded_ammo, Option<(quickbar: 0=Primary/1=Secondary, slot)>)
+        let start_mats = if helios_creative_active() { MATERIAL_CAP } else { MATCH_START_MATERIALS };
         let starter_assets: &[(&str, i32, i32, Option<(u8, usize)>)] = &[
             ("/Game/Items/Weapons/BuildingTools/BuildingItemData_Wall.BuildingItemData_Wall", 1, 0, Some((1, 0))),
             ("/Game/Items/Weapons/BuildingTools/BuildingItemData_Floor.BuildingItemData_Floor", 1, 0, Some((1, 1))),
             ("/Game/Items/Weapons/BuildingTools/BuildingItemData_Stair_W.BuildingItemData_Stair_W", 1, 0, Some((1, 2))),
             ("/Game/Items/Weapons/BuildingTools/BuildingItemData_RoofS.BuildingItemData_RoofS", 1, 0, Some((1, 3))),
             ("/Game/Items/Weapons/BuildingTools/EditTool.EditTool", 1, 0, None),
-            ("/Game/Items/ResourcePickups/WoodItemData.WoodItemData", MATCH_START_MATERIALS, 0, None),
-            ("/Game/Items/ResourcePickups/StoneItemData.StoneItemData", MATCH_START_MATERIALS, 0, None),
-            ("/Game/Items/ResourcePickups/MetalItemData.MetalItemData", MATCH_START_MATERIALS, 0, None),
+            ("/Game/Items/ResourcePickups/WoodItemData.WoodItemData", start_mats, 0, None),
+            ("/Game/Items/ResourcePickups/StoneItemData.StoneItemData", start_mats, 0, None),
+            ("/Game/Items/ResourcePickups/MetalItemData.MetalItemData", start_mats, 0, None),
             ("/Game/Athena/Items/Ammo/AthenaAmmoDataBulletsLight.AthenaAmmoDataBulletsLight", 300, 0, None),
             ("/Game/Athena/Items/Ammo/AthenaAmmoDataBulletsMedium.AthenaAmmoDataBulletsMedium", 300, 0, None),
             ("/Game/Athena/Items/Ammo/AthenaAmmoDataBulletsHeavy.AthenaAmmoDataBulletsHeavy", 50, 0, None),
@@ -10697,6 +10772,7 @@ fn seed_helios_inventory(pc: usize, pawn: usize, cosmetic_pickaxe: usize) {
                 (
                     &[
                         "/Game/Athena/Items/Consumables/ShieldSmall/Athena_ShieldSmall.Athena_ShieldSmall",
+                        "/PaprikaConsumables/Gameplay/ShieldSmall/WID_Paprika_ShieldSmall.WID_Paprika_ShieldSmall",
                     ],
                     6,
                     (0, 5),
@@ -11210,6 +11286,11 @@ fn helios_browse_target_from_ticket_url(url: &str) -> Option<String> {
     if !url.contains("/matchmakingservice/ticket/player/") {
         return None;
     }
+    if url.to_ascii_lowercase().contains("boxfight") {
+        return Some(
+            "/Game/Athena/Helios/Maps/Helios_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist=Playlist_PlaygroundV2&linkId=playlist_retrora_boxfight".to_string(),
+        );
+    }
     let mut playlist = "Playlist_DefaultSolo".to_string();
     if let Some((_, query)) = url.split_once('?') {
         for pair in query.split('&') {
@@ -11253,6 +11334,11 @@ fn helios_travel_should_stay_on_map(map: &str) -> bool {
 
 fn helios_travel_should_stay(map: &str, host: &str, _port: u16) -> bool {
     if !helios_local_match_enabled() || map.contains("Frontend") {
+        return false;
+    }
+    if helios_playlist_is_non_athena_mode(&helios_current_playlist())
+        || helios_playlist_is_non_athena_mode(map)
+    {
         return false;
     }
     if !host.trim().is_empty() {
@@ -11626,7 +11712,30 @@ fn maybe_arm_play_browse(url: &str) {
         reset_helios_match_state();
         super::log("modern build: cleared stale UE5_BROWSE_FIRED on new matchmaking ticket in lobby");
     }
-    let Some(target) = helios_browse_target_from_ticket_url(url) else { return };
+    let Some(target) = helios_browse_target_from_ticket_url(url) else {
+        // Non-Athena modes (DelMar / Pilgrim / Sparks / Juno / LEGO) must not reuse a stale Helios target.
+        if let Some((_, query)) = url.split_once('?') {
+            for pair in query.split('&') {
+                if let Some((k, v)) = pair.split_once('=') {
+                    if k.eq_ignore_ascii_case("bucketId") {
+                        let decoded = v.replace("%3A", ":").replace("%3a", ":");
+                        if let Some(pl) = decoded.split(':').nth(3) {
+                            if helios_playlist_is_non_athena_mode(pl) {
+                                if let Ok(mut slot) = UE5_HELIOS_PLAYLIST.lock() {
+                                    *slot = pl.to_string();
+                                }
+                                if let Ok(mut slot) = UE5_BROWSE_TARGET.lock() {
+                                    *slot = None;
+                                }
+                                UE5_MM_FALLBACK_AT_MS.store(0, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    };
     let target = if let Some((head, playlist)) = target.rsplit_once("Playlist=") {
         let playlist = if playlist.eq_ignore_ascii_case("playlist_defaulttrio") || playlist.eq_ignore_ascii_case("playlist_trios") {
             "Playlist_Trios"

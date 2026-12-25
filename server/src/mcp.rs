@@ -716,18 +716,42 @@ pub(crate) fn run_checked_with_dev_styles(
         _ => {}
     }
 
+    let mut multi_update = Vec::new();
     if pass_vbucks_credit > 0 && profile_id == "athena" {
         let mut core = store.load(&caller.scope(), "common_core").unwrap_or_else(|| {
             let (attributes, items) = seed("common_core");
             fresh(caller, "common_core", attributes, items)
         });
         normalise_items(&mut core["items"]);
+        let core_rvn_before = core["rvn"].as_i64().unwrap_or(0);
         let held = core["items"]["Currency:MtxPurchased"]["quantity"].as_i64().unwrap_or(0);
-        core["items"]["Currency:MtxPurchased"] = json!({ "templateId": "Currency:MtxPurchased", "attributes": { "platform": "Shared" }, "quantity": held + pass_vbucks_credit });
-        core["rvn"] = json!(core["rvn"].as_i64().unwrap_or(0) + 1);
-        core["commandRevision"] = json!(core["commandRevision"].as_i64().unwrap_or(0) + 1);
+        let new_qty = held + pass_vbucks_credit;
+        if let Some(entry) = core["items"].get_mut("Currency:MtxPurchased").and_then(Value::as_object_mut) {
+            entry.insert("quantity".into(), json!(new_qty));
+        } else {
+            core["items"]["Currency:MtxPurchased"] = json!({
+                "templateId": "Currency:MtxPurchased",
+                "attributes": { "platform": "Shared" },
+                "quantity": new_qty,
+            });
+        }
+        let core_rvn = core_rvn_before + 1;
+        let core_cmd = core["commandRevision"].as_i64().unwrap_or(0) + 1;
+        core["rvn"] = json!(core_rvn);
+        core["commandRevision"] = json!(core_cmd);
         core["updated"] = json!(caller.now);
         store.save(&caller.scope(), "common_core", &core);
+        multi_update.push(json!({
+            "profileRevision": core_rvn,
+            "profileId": "common_core",
+            "profileChangesBaseRevision": core_rvn_before,
+            "profileChanges": [{
+                "changeType": "itemQuantityChanged",
+                "itemId": "Currency:MtxPurchased",
+                "quantity": new_qty,
+            }],
+            "profileCommandRevision": core_cmd,
+        }));
     }
 
     if let Some(config) = &athena_config {
@@ -863,6 +887,9 @@ pub(crate) fn run_checked_with_dev_styles(
         "responseVersion": 1,
     });
     let mut reply = reply;
+    if !multi_update.is_empty() {
+        reply["multiUpdate"] = json!(multi_update);
+    }
     if !notifications.is_empty() {
         reply["notifications"] = json!(notifications);
     }
@@ -1222,8 +1249,9 @@ pub fn purchase(
             }
         }
         {
-            let stars_now = athena["stats"]["attributes"]["battlestars"].as_i64().unwrap_or(0).saturating_add(5);
-            let total_now = athena["stats"]["attributes"]["battlestars_season_total"].as_i64().unwrap_or(0).saturating_add(5).max(stars_now);
+            let grant_stars = if offer_id == PASS_28_BUNDLE_OFFER { 125 } else { 5 };
+            let stars_now = athena["stats"]["attributes"]["battlestars"].as_i64().unwrap_or(0).saturating_add(grant_stars);
+            let total_now = athena["stats"]["attributes"]["battlestars_season_total"].as_i64().unwrap_or(0).saturating_add(grant_stars).max(stars_now);
             for (name, value) in [("battlestars", stars_now), ("battlestars_season_total", total_now)] {
                 attributes_mut(&mut athena).insert(name.into(), json!(value));
                 athena_changes.push(json!({ "changeType": "statModified", "name": name, "value": value }));

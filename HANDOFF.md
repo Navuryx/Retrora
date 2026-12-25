@@ -17700,3 +17700,37 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - Built & uploaded v1.0.0 setups bundling fresh `retrora.exe`, `retrora-server.exe`, `xinput1_3.dll`, and hardened `RetroraAntiCheat`:
     - `RetroraSetup.exe` (`137,644,032` bytes, `564CED6900CEE7F16D4ABA285BB22549EDCF222E735FB01C14C057CFD029E018`).
     - `RetroraSetup-1.0.0.exe` (`137,581,568` bytes, `3ED21518F67FAE0432F01995B2176F121A763172AE2F2DB4AAB127206288E83C`).
+
+## 2026-12-25 Full `28.01` game-mode & gameplay bug-fix pass (server + helper)
+
+- Audited via two parallel Gemini Neon read-only subagents (`server/src/og.rs` + `mcp.rs`, and `helper/src/modern.rs`) plus the latest `28.01` `FortniteGame.log`.
+- **Server fixes (`server/src/og.rs`, `server/src/mcp.rs`)**:
+  - `motd_surface_target`: added non-empty HTTP `ETag` header (`"{surface}-v1"`) + `304 Not Modified` on matching `If-None-Match`, changed `contentMeta` from `{}` to JSON string `"{}"`, and added `metadata: {}` (fixes all 6 `LogPrm: Error: *-motd Updated - Invalid Response - Response Code: 200`).
+  - `matchmaking_ticket`: inspects `player.option.linkCode` / `linkCode` / `linkId` / `mnemonic` so `1v1 Build Fight` (`playlist_retrora_boxfight`) preserves `Playlist_Retrora_BoxFight` instead of collapsing to `Playlist_PlaygroundV2`.
+  - `custom_match_link`: sets `override_playlist` to `"playlist_defaultsolo"` (instead of random 8-hex key).
+  - `link_entry`: honors `crate::gameplay::disable_lego()` by suppressing `juno`/`lego` links.
+  - `playlist_panels`: added all 8 Ranked (Habanero) playlists (`MODE_SET_RANKED`) into `playlistinformation` & `playlistimages`, and fixed `MODE_SETS` `max_players` (`100`) / `max_teams` (`100 / team_size`).
+  - `payment_service_ini`: always emits `[OnlineSubsystemMcp.OnlineAccountSocialTagsServiceMcp]` even on `127.0.0.1`/`localhost`.
+  - `eos_token_info`: returns full EOS `TokenInfov2` fields (`active`, `scope`, `token_type`, `expires_in`, `expires_at`, `client_id`, `application_id`, `account_id`).
+  - `events_document`: returns complete schema (`events`, `templates`, `scores`, `player`, `payoutTables: {}`, `scoringRuleSets: {}`, `resolvedWindowLocations: {}`).
+  - Party V2: added `POST .../members/{account_id}/join`, `confirm`, `promote`, `DELETE .../invites/{account_id}`, `GET /friends/api/v1/{id}/blocklist`, `GET /friends/api/v1/{id}/settings`, fixed `party_v2_create` fallback to `CALLER` account ID, and made `party_invite_rejection()` symmetric (`1.8.1 <-> 28.01`).
+  - Battle Pass (`server/src/mcp.rs`): preserved `attributes` (including `retrora_custom`) and added `multiUpdate` for `common_core` on Battle Pass V-Bucks claims; granted `125` Battle Stars (instead of `5`) on `PASS_28_BUNDLE_OFFER`.
+  - Fixed regression test `all_2801_modes_appear_in_discovery_and_matchmaking` for split discovery panels and `playlist_retrora_boxfight -> playlist_playgroundv2`.
+- **Helper fixes (`helper/src/modern.rs`)**:
+  - `1v1 Build Fight`: preserves `linkId=playlist_retrora_boxfight` from ticket URL in `helios_browse_target_from_ticket_url`; aligns opposing V-ramps on the 512-unit build grid (`cx ± 512`); seeds `MATERIAL_CAP` mats in Creative/Boxfight; zeros movement velocity on fall reset; stops forcing HP=100 every tick in boxfight; calls `ue5_restore_display_name`, `poll_admin_troll_events`, and `start_helios_online`/`tick_helios_online` in Creative/Boxfight.
+  - Non-Athena mode routing: added `sparks`, `juno`, `lego` to `helios_playlist_is_non_athena_mode`, clears stale `UE5_BROWSE_TARGET`/`UE5_MM_FALLBACK_AT_MS` on non-Athena tickets, and stops `helios_travel_should_stay` from hijacking non-Athena travel into BR Helios.
+  - Missing playlist fallback in `ue5_ready_to_start_wrapper`: falls back via `static_load_ue5_object` to `Playlist_PlaygroundV2` / `Playlist_NoBuildBR_Solo` / `Playlist_DefaultSolo` so `OnRep_CurrentPlaylistInfo` always fires.
+  - Match-2 reset & UAF fix: `reset_helios_match_state()` now calls `reset_match_clock()`, `reset_floor_loot()`, clears map/wheel/equipped def pointers; `ue5_server_return_to_main_menu_wrapper()` calls `reset_helios_match_state()`; added `ue5_add_to_root` on glider/backpack/contrail and `ue5_is_object_alive` guards in `ue5_pc_override_loadout_wrapper`.
+  - Live-match admin troll polling: calls `poll_admin_troll_events(pc, pawn_before)` during `HELIOS_STAGE_MATCH`; upgrades `"boing"` to upward velocity (`movement + 0xc8 = 1150.0`) + `MOVE_FALLING`.
+  - Map & Storm: increments `UE5_MAP_ZOOMER_REBUILD_TRIES` only after `world`/`iface` are valid; creates map circles on `HELIOS_STAGE_MATCH` entry when missing.
+  - Ship It! Express: strips weapons/ammo from container loot drops (fallback to Cluster Bombs + Shockwaves) and adds Ch5 `WID_Paprika_ShieldSmall` fallback.
+  - Parental controls / chat decoupling: keeps Retrora voice/text chat route patches active even when `disable-parental.json` keeps Parental Controls UI enabled.
+  - Society Boss shield regen: tracks `ue5_pawn_shield(bot.pawn)` directly so `Easy` bosses regen and shield hits update `last_hurt_ms`.
+  - Containers: `ue5_server_attempt_interact_wrapper` falls through to native handling for non-Chest/non-Ammo containers (safes, coolers, produce boxes, supply drops).
+  - Edge cases: bounded `parse_helios_vps_feed` JSON slice to `}`, allowed mantling while swimming (`movement_mode = 4`), fixed 8-byte UE5 `FName` stride in `log_mantle_tags`, guarded emote activation on Battle Bus/Drop/Eliminated, and fixed `ue5_bot_play_emote` returning `chosen_id`.
+- **Verification**:
+  - `server`: `all_2801_modes_appear_in_discovery_and_matchmaking` **1/1**, `the_paths_a_modern_build_asks_for_answer_their_own_shape` **1/1**, `winterfest_*` **54/54**, `party_*` **6/6**.
+  - `helper`: **89/89** passed.
+  - Built & installed `xinput1_3.dll` (`DFD2E3EA1D226492C364217CBA536D4ACD8565C53AE6167FD14B0306FFBAC2E0`) into `target/release/` and `E:\Retrora\builds\28.01-CL-30313795\...`.
+  - Rebuilt local `target/release/retrora-server.exe` (`D7000033F37E1900BABAFDE064F077D10D9CD6AA597DF57DDAD783C6D905620D`).
+  - Deployed `/opt/retrora-server/bin/retrora-server-20261225g` (`390477BA3AC75A66072FE884A95E3F03F0AA732BA28B43CB075BF757DAFB546A`) to `retrora-og` & `retrora-admin` (`.bak-20261225g`; all 4 services `active`; all 6 `*-motd`, `discovery`, `public/tags`, `friends/.../settings`, `events`, and `tokenInfo` live-checked `200`).

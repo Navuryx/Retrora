@@ -607,11 +607,16 @@ fn routes() -> Router<OgState> {
         .route("/party/api/v1/Fortnite/parties/{party_id}", get(party_v2_get).patch(party_v2_patch))
         .route("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}/meta", patch(party_v2_member_meta).post(party_v2_member_meta))
         .route("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}", delete(party_v2_leave))
-        .route("/party/api/v1/Fortnite/parties/{party_id}/invites/{account_id}", post(party_v2_invite))
+        .route("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}/join", post(party_v2_join))
+        .route("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}/confirm", post(empty_object))
+        .route("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}/promote", post(party_v2_promote))
+        .route("/party/api/v1/Fortnite/parties/{party_id}/invites/{account_id}", post(party_v2_invite).delete(party_v2_decline_invite))
         .route("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}/conferences/connection", post(empty_object))
         .route("/friends/api/v1/{id}/summary", get(friends_summary))
         .route("/friends/api/v1/{id}/friends", get(friends_modern_list))
         .route("/friends/api/v1/{id}/friends/{friend}", post(friends_public_add).delete(friends_public_remove))
+        .route("/friends/api/v1/{id}/blocklist", get(empty_array))
+        .route("/friends/api/v1/{id}/settings", get(friends_default_settings))
         .route("/v1/{id}/blocklist", get(empty_array))
         .route("/region", get(region))
         .route("/hotconfigs/v2/livefn.json", get(empty_object))
@@ -1874,7 +1879,32 @@ async fn matchmaking_ticket(State(state): State<OgState>, Path(id): Path<String>
             "Retrora only has a Europe server right now. Set your matchmaking region to Auto or Europe in Settings to play.",
         );
     }
-    let requested_playlist = bucket.and_then(|bucket| bucket.split(':').nth(3));
+    let bucket_playlist = bucket.and_then(|bucket| bucket.split(':').nth(3));
+    let requested_link_code = decoded.split('&').find_map(|part| {
+        let (k, v) = part.split_once('=')?;
+        if k.eq_ignore_ascii_case("player.option.linkCode")
+            || k.eq_ignore_ascii_case("linkCode")
+            || k.eq_ignore_ascii_case("linkId")
+            || k.eq_ignore_ascii_case("mnemonic")
+        {
+            let trimmed = v.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        } else {
+            None
+        }
+    });
+    // `playlist_retrora_boxfight` overrides its playlist to `playlist_playgroundv2` so 28.01 accepts it;
+    // preserve the boxfight mnemonic when the client passes it via linkCode/linkId/mnemonic.
+    let requested_playlist = if requested_link_code
+        .is_some_and(|code| code.eq_ignore_ascii_case("playlist_retrora_boxfight"))
+        || decoded.to_ascii_lowercase().contains("playlist_retrora_boxfight")
+    {
+        Some("playlist_retrora_boxfight")
+    } else if bucket_playlist.is_some() {
+        bucket_playlist
+    } else {
+        requested_link_code
+    };
     let custom_match = requested_playlist.and_then(open_custom_key);
     if custom_match.is_some() {
         let windows_2801 = release_major == Some(28) && agent.is_some_and(|agent| agent.contains("Windows"));
@@ -4361,7 +4391,7 @@ fn custom_match_link(mnemonic: &str) -> Option<Value> {
             "title": "Custom Match",
             "image_url": "",
             "image_urls": {},
-            "matchmaking": { "override_playlist": row.key },
+            "matchmaking": { "override_playlist": "playlist_defaultsolo" },
             "matchmakingV2": { "isRanked": false },
             "suggested": [],
         },
@@ -4472,6 +4502,9 @@ fn unranked_mode_set_for_ranked_set(mnemonic: &str) -> Option<&'static str> {
 fn link_entry(mnemonic: &str) -> Option<Value> {
     let mnemonic = mnemonic.trim().to_ascii_lowercase();
     if mnemonic.len() > 80 || !mnemonic.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    if crate::gameplay::disable_lego() && (mnemonic.contains("juno") || mnemonic.contains("lego")) {
         return None;
     }
     if let Some(link) = custom_match_link(&mnemonic) {
@@ -4806,14 +4839,63 @@ fn playlist_panels() -> (Value, Value) {
                 "alt_playlists": [ranked_alt],
                 "RatingType": rating,
                 "bIsRankedMode": false,
-                "max_players": team_size * 4,
-                "max_teams": 4,
+                "max_players": 100,
+                "max_teams": 100 / team_size,
                 "team_size": team_size,
                 "is_tournament": false,
                 "sort_priority": index as i64,
                 "playlist_visibility": "public",
                 "gameplay_tags": ["Unranked"],
                 "competitive": false,
+                "lobby_background_image": format!("{}/content/images/winterfest-lobby.jpg", content_origin()),
+                "link": format!("{}/content/api/pages/fortnite-game", content_origin()),
+            }));
+            images.push(json!({
+                "_type": "PlaylistImage",
+                "image": url,
+                "playlist_name": epic,
+                "display_name": display,
+            }));
+        }
+    }
+    for (set, ranked_playlists) in MODE_SET_RANKED {
+        let (title, image, rating) = if set == "set_br_playlists" {
+            ("Ranked Battle Royale", "battle-royale-mode.jpg", "ranked-br")
+        } else {
+            ("Ranked Zero Build", "zero-build-mode.jpg", "ranked-zb")
+        };
+        let url = format!("{}/content/images/{image}", mode_image_origin());
+        for (index, (playlist, size)) in ranked_playlists.iter().enumerate() {
+            let team_size = index as i64 + 1;
+            let epic = EPIC_PLAYLIST_NAMES
+                .iter()
+                .find(|(mnemonic, _)| mnemonic == playlist)
+                .map(|(_, name)| *name)
+                .unwrap_or(playlist);
+            let display = format!("{title} {size}");
+            entries.push(json!({
+                "_type": "Playlist Information Entry",
+                "image": url,
+                "playlist_name": epic,
+                "display_name": display,
+                "description": format!("{display} - climb the ranks in Chapter 5 Season 1."),
+                "violator": "",
+                "hidden": false,
+                "sub_type": "BR",
+                "game_type": "BR",
+                "fill": team_size > 1,
+                "ranked": true,
+                "supports_ranked": true,
+                "RatingType": rating,
+                "bIsRankedMode": true,
+                "max_players": 100,
+                "max_teams": 100 / team_size,
+                "team_size": team_size,
+                "is_tournament": false,
+                "sort_priority": 100 + index as i64,
+                "playlist_visibility": "public",
+                "gameplay_tags": ["Ranked"],
+                "competitive": true,
                 "lobby_background_image": format!("{}/content/images/winterfest-lobby.jpg", content_origin()),
                 "link": format!("{}/content/api/pages/fortnite-game", content_origin()),
             }));
@@ -10591,16 +10673,19 @@ fn hotfix_default_engine_ini(disable_oodle: bool) -> String {
 
 fn payment_service_ini(host: &str) -> String {
     let host = host.trim();
-    if host.is_empty()
-        || host == "127.0.0.1"
-        || host.eq_ignore_ascii_case("localhost")
-        || !host.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
-    {
-        return String::new();
+    let valid_host = !host.is_empty()
+        && host.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-');
+    let tags_host = if valid_host { host } else { "127.0.0.1" };
+    let mut out = String::new();
+    if valid_host && host != "127.0.0.1" && !host.eq_ignore_ascii_case("localhost") {
+        out.push_str(&format!(
+            "\r\n[OnlineSubsystemMcp.OnlinePaymentServiceMcp]\r\nProtocol=https\r\nDomain={host}:8444\r\n\r\n[OnlineSubsystemMcp.OnlinePaymentServiceMcp Prod]\r\nProtocol=https\r\nDomain={host}:8444\r\n"
+        ));
     }
-    format!(
-        "\r\n[OnlineSubsystemMcp.OnlinePaymentServiceMcp]\r\nProtocol=https\r\nDomain={host}:8444\r\n\r\n[OnlineSubsystemMcp.OnlinePaymentServiceMcp Prod]\r\nProtocol=https\r\nDomain={host}:8444\r\n\r\n[OnlineSubsystemMcp.OnlineAccountSocialTagsServiceMcp]\r\nProtocol=https\r\nDomain={host}:8444\r\nQuerySystemSocialTagsUrl=\"/api/v1/public/tags\"\r\nSetSocialTagsForAccountUrl=\"/api/v1/public/accounts/`accountId/tags\"\r\nQuerySocialTagsForAccountsUrl=\"/api/v1/public/accounts\"\r\nSocialTagsUrl=\"/api/v1/public/tags\"\r\nSocialTagsForAccountUrl=\"/api/v1/public/accounts/`accountId/tags\"\r\nSocialTagsForAccountsUrl=\"/api/v1/public/accounts\"\r\n"
-    )
+    out.push_str(&format!(
+        "\r\n[OnlineSubsystemMcp.OnlineAccountSocialTagsServiceMcp]\r\nProtocol=https\r\nDomain={tags_host}:8444\r\nQuerySystemSocialTagsUrl=\"/api/v1/public/tags\"\r\nSetSocialTagsForAccountUrl=\"/api/v1/public/accounts/`accountId/tags\"\r\nQuerySocialTagsForAccountsUrl=\"/api/v1/public/accounts\"\r\nSocialTagsUrl=\"/api/v1/public/tags\"\r\nSocialTagsForAccountUrl=\"/api/v1/public/accounts/`accountId/tags\"\r\nSocialTagsForAccountsUrl=\"/api/v1/public/accounts\"\r\n"
+    ));
+    out
 }
 
 pub fn content_origin() -> String {
@@ -10949,23 +11034,40 @@ async fn empty_object() -> Response {
     Json(json!({})).into_response()
 }
 
-/// Answers `POST /api/v1/fortnite-br/surfaces/{surface}/target` with a valid PRM surface envelope
-/// so `28.01` does not log `LogPrm: Error: *-motd Updated - Invalid Response - Response Code: 200`.
-async fn motd_surface_target(axum::extract::Path(surface): axum::extract::Path<String>) -> Response {
-    Json(json!({
-        "contentType": "collection",
-        "contentId": format!("{surface}-collection"),
-        "tcId": "retrora-tc",
-        "contentHash": "00000000000000000000000000000000",
-        "contentSchemaName": "DynamicMotd",
-        "contentMeta": {},
-        "contentItems": [],
-        "response": {
-            "contentItems": [],
+/// Answers `POST /api/v1/fortnite-br/surfaces/{surface}/target` with a valid PRM surface envelope.
+/// Fortnite 28.01 requires a non-empty HTTP `ETag` header on `200 OK` responses and expects
+/// `contentMeta` to be a JSON string (`"{}"`), not an object `{}`.
+async fn motd_surface_target(
+    axum::extract::Path(surface): axum::extract::Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let etag = format!("\"{surface}-v1\"");
+    if headers
+        .get(axum::http::header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim() == etag)
+    {
+        return (StatusCode::NOT_MODIFIED, [(axum::http::header::ETAG, etag)]).into_response();
+    }
+    (
+        StatusCode::OK,
+        [(axum::http::header::ETAG, etag)],
+        Json(json!({
+            "contentType": "collection",
+            "contentId": format!("{surface}-collection"),
+            "tcId": "retrora-tc",
             "contentHash": "00000000000000000000000000000000",
-        },
-    }))
-    .into_response()
+            "contentSchemaName": "DynamicMotd",
+            "contentMeta": "{}",
+            "contentItems": [],
+            "metadata": {},
+            "response": {
+                "contentItems": [],
+                "contentHash": "00000000000000000000000000000000",
+            },
+        })),
+    )
+        .into_response()
 }
 
 /// Answers `POST /publickey/v2/publickey/` (which `28.01` otherwise retries every ~33 ms when it
@@ -11338,13 +11440,7 @@ async fn party_v2_create(headers: HeaderMap, body: Bytes) -> Response {
         .filter(|s| !s.is_empty())
         .or_else(|| conn_id.split(':').next().filter(|s| !s.is_empty()))
         .map(str::to_string)
-        .or_else(|| {
-            headers
-                .get("authorization")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|s| s.split(':').next())
-                .map(|_| "00000000000000000000000000000001".to_string())
-        })
+        .or_else(|| CALLER.try_with(|session| session.account_id.clone()).ok().filter(|s| !s.is_empty()))
         .unwrap_or_else(|| "00000000000000000000000000000001".to_string());
     let conn_meta = conn.get("meta").and_then(Value::as_object).cloned().map(Value::Object).unwrap_or_else(|| json!({}));
     let member_meta = req.pointer("/join_info/meta").and_then(Value::as_object).cloned().map(Value::Object).unwrap_or_else(|| json!({}));
@@ -11594,23 +11690,155 @@ fn party_member_version_message(inviter: &str, invitee: &str) -> &'static str {
     }
 }
 
+async fn friends_default_settings() -> Response {
+    Json(json!({ "acceptInvites": "public", "mutualPrivacy": "ALL" })).into_response()
+}
+
+async fn party_v2_join(
+    State(state): State<OgState>,
+    Path((party_id, account_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some(cl) = party_v2_cl(&headers) else { return StatusCode::BAD_REQUEST.into_response(); };
+    let req: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let joiner_version = live_party_version(&state, &account_id);
+    let now_s = iso8601(now());
+    let mut notify: Option<(Vec<String>, Value)> = None;
+    let mut reply_party = None;
+    if let Ok(mut map) = party_v2_store().lock() {
+        let Some(party) = map.get_mut(&(cl, party_id.clone())) else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "errorCode": "errors.com.epicgames.social.party.party_not_found", "errorMessage": "Party not found" })),
+            )
+                .into_response();
+        };
+        let captain_id = party
+            .get("members")
+            .and_then(Value::as_array)
+            .and_then(|ms| ms.iter().find(|m| m.get("role").and_then(Value::as_str) == Some("CAPTAIN")))
+            .and_then(|m| m.get("account_id").and_then(Value::as_str))
+            .unwrap_or("")
+            .to_string();
+        let captain_version = if !captain_id.is_empty() { live_party_version(&state, &captain_id) } else { String::new() };
+        if let Some(msg) = party_invite_rejection(&captain_version, &joiner_version) {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({ "errorCode": "errors.com.epicgames.social.party.incompatible_version", "errorMessage": msg })),
+            )
+                .into_response();
+        }
+        let conn = req.get("connection").cloned().unwrap_or_else(|| json!({}));
+        let conn_id = conn.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{account_id}@prod.ol.epicgames.com"));
+        let conn_meta = conn.get("meta").cloned().unwrap_or_else(|| json!({}));
+        let member_meta = req.get("meta").cloned().unwrap_or_else(|| json!({}));
+        if let Some(invites) = party.get_mut("invites").and_then(Value::as_array_mut) {
+            invites.retain(|inv| inv.get("sent_to").and_then(Value::as_str) != Some(account_id.as_str()));
+        }
+        let mut member_ids = Vec::new();
+        if let Some(members) = party.get_mut("members").and_then(Value::as_array_mut) {
+            if !members.iter().any(|m| m.get("account_id").and_then(Value::as_str) == Some(account_id.as_str())) {
+                members.push(json!({
+                    "account_id": account_id,
+                    "meta": member_meta,
+                    "connections": [{
+                        "id": conn_id,
+                        "connected_at": now_s,
+                        "updated_at": now_s,
+                        "yield_leadership": false,
+                        "meta": conn_meta,
+                    }],
+                    "revision": 0,
+                    "updated_at": now_s,
+                    "joined_at": now_s,
+                    "role": "MEMBER",
+                }));
+            }
+            for m in members.iter() {
+                if let Some(id) = m.get("account_id").and_then(Value::as_str) {
+                    member_ids.push(id.to_string());
+                }
+            }
+        }
+        let next_rev = party.get("revision").and_then(Value::as_u64).unwrap_or(0) + 1;
+        party["revision"] = json!(next_rev);
+        party["updated_at"] = json!(now_s);
+        let event = json!({
+            "type": "com.epicgames.social.party.notification.v0.MEMBER_JOINED",
+            "party_id": party_id,
+            "account_id": account_id,
+            "account_dn": account_id,
+            "connection": { "id": conn_id, "meta": conn_meta },
+            "member_state_updated": member_meta,
+            "revision": next_rev,
+            "sent": now_s,
+            "updated_at": now_s,
+            "joined_at": now_s,
+            "ns": "Fortnite",
+        });
+        notify = Some((member_ids, event));
+        reply_party = Some(party.clone());
+    }
+    if let Some((members, event)) = notify {
+        for acct in members {
+            push_xmpp_party_event(&acct, &event);
+        }
+    }
+    match reply_party {
+        Some(party) => Json(json!({ "status": "JOINED", "party_id": party["id"] })).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn party_v2_promote(Path((party_id, account_id)): Path<(String, String)>, headers: HeaderMap) -> Response {
+    let Some(cl) = party_v2_cl(&headers) else { return StatusCode::BAD_REQUEST.into_response(); };
+    if let Ok(mut map) = party_v2_store().lock() {
+        if let Some(party) = map.get_mut(&(cl, party_id)) {
+            if let Some(members) = party.get_mut("members").and_then(Value::as_array_mut) {
+                if members.iter().any(|m| m.get("account_id").and_then(Value::as_str) == Some(account_id.as_str())) {
+                    for m in members.iter_mut() {
+                        let is_target = m.get("account_id").and_then(Value::as_str) == Some(account_id.as_str());
+                        m["role"] = json!(if is_target { "CAPTAIN" } else { "MEMBER" });
+                    }
+                }
+            }
+            party["revision"] = json!(party.get("revision").and_then(Value::as_u64).unwrap_or(0) + 1);
+            party["updated_at"] = json!(iso8601(now()));
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn party_v2_decline_invite(Path((party_id, account_id)): Path<(String, String)>, headers: HeaderMap) -> Response {
+    let Some(cl) = party_v2_cl(&headers) else { return StatusCode::BAD_REQUEST.into_response(); };
+    if let Ok(mut map) = party_v2_store().lock() {
+        if let Some(party) = map.get_mut(&(cl, party_id)) {
+            if let Some(invites) = party.get_mut("invites").and_then(Value::as_array_mut) {
+                invites.retain(|inv| inv.get("sent_to").and_then(Value::as_str) != Some(account_id.as_str()));
+            }
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
 pub fn party_invite_rejection(inviter_build: &str, invitee_build: &str) -> Option<&'static str> {
-    if !native_2801_build(inviter_build) {
-        return None;
-    }
+    let inviter = inviter_build.trim();
     let invitee = invitee_build.trim();
-    if invitee.is_empty() || native_2801_build(invitee) {
+    if inviter.is_empty() || invitee.is_empty() {
         return None;
     }
-    let inviter_version = named_client_version(inviter_build);
+    if native_2801_build(inviter) == native_2801_build(invitee) {
+        return None;
+    }
+    let inviter_version = named_client_version(inviter);
     let invitee_version = named_client_version(invitee);
-    if invitee_version.is_empty() || invitee_version == inviter_version {
+    if inviter_version.is_empty() || invitee_version.is_empty() || inviter_version == invitee_version {
         return None;
     }
-    Some(party_member_version_message(
-        if inviter_version.is_empty() { "28.01" } else { inviter_version.as_str() },
-        &invitee_version,
-    ))
+    Some(party_member_version_message(&inviter_version, &invitee_version))
 }
 
 fn live_party_version(state: &OgState, account_id: &str) -> String {
@@ -11790,9 +12018,27 @@ async fn region() -> Response {
     Json(json!({ "region": "EU", "eventId": "" })).into_response()
 }
 
-/// `GET /api/v1/events/Fortnite/download/{id}`: no live events.
-async fn events_document() -> Response {
-    Json(json!({ "events": [] })).into_response()
+/// `GET /api/v1/events/Fortnite/download/{id}`: no live events (complete schema so 28.01 logs no Json Null errors).
+async fn events_document(Path(id): Path<String>) -> Response {
+    Json(json!({
+        "events": [],
+        "templates": [],
+        "scores": [],
+        "player": {
+            "gameId": "Fortnite",
+            "accountId": id,
+            "tokens": [],
+            "teams": {},
+            "pendingPayouts": [],
+            "pendingPenalties": {},
+            "persistentScores": {},
+            "groupIdentity": {},
+        },
+        "payoutTables": {},
+        "scoringRuleSets": {},
+        "resolvedWindowLocations": {},
+    }))
+    .into_response()
 }
 
 /// `GET /fortnite/api/game/v2/br-inventory/account/{id}`: an empty stash.
@@ -11800,9 +12046,24 @@ async fn br_inventory() -> Response {
     Json(json!({ "stash": {}, "loadouts": [] })).into_response()
 }
 
-/// `POST /epic/oauth/v2/tokenInfo`: the EOS token the client already holds is still good.
+/// `POST /epic/oauth/v2/tokenInfo`: full EOS TokenInfov2 payload so 28.01 deserializes cleanly.
 async fn eos_token_info() -> Response {
-    Json(json!({ "active": true, "scope": "basic_profile" })).into_response()
+    let account_id = CALLER
+        .try_with(|session| session.account_id.clone())
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "00000000000000000000000000000001".to_string());
+    Json(json!({
+        "active": true,
+        "scope": "basic_profile friends_list openid presence",
+        "token_type": "bearer",
+        "expires_in": 28800,
+        "expires_at": iso8601(now() + 28800),
+        "client_id": "ec684b8c687f479fadea3cb2ad83f5c6",
+        "application_id": "fghi4567FNFBKFz3E4TROb0bmPS8h1GW",
+        "account_id": account_id,
+    }))
+    .into_response()
 }
 
 /// `GET /gameRating/gameRating/{name}` and `GET /salesEvent/salesEvent/{name}`.
@@ -14747,17 +15008,25 @@ mod tests {
         assert_eq!(surface_reply.status(), StatusCode::OK);
         let surface_bytes = axum::body::to_bytes(surface_reply.into_body(), 1024 * 1024).await.unwrap();
         let surface_body: Value = serde_json::from_slice(&surface_bytes).unwrap();
-        let results = surface_body["panels"][0]["firstPage"]["results"].as_array().unwrap();
-        let codes: Vec<&str> = results.iter().filter_map(|item| item["linkCode"].as_str()).collect();
-        assert_eq!(codes, DISCOVERY_MODES.to_vec());
+        let codes: Vec<&str> = surface_body["panels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|panel| panel["firstPage"]["results"].as_array().into_iter().flatten())
+            .filter_map(|item| item["linkCode"].as_str())
+            .collect();
+        for expected in DISCOVERY_BY_EPIC.iter().chain(DISCOVERY_CREATIVE.iter()) {
+            assert!(codes.contains(expected), "missing {expected} from discovery panels: {codes:?}");
+        }
         assert!(!codes.iter().any(|code| code.contains("juno") || code.contains("lego")));
         assert!(!codes.iter().any(|code| code.contains("delmar")));
         assert!(!codes.iter().any(|code| code.contains("ranked")));
         assert!(codes.contains(&"playlist_toss_squads"));
+        assert!(codes.contains(&"playlist_retrora_boxfight"));
 
-        for code in DISCOVERY_MODES {
+        for code in DISCOVERY_BY_EPIC.iter().chain(DISCOVERY_CREATIVE.iter()) {
             let entry = link_entry(code).unwrap();
-            assert_eq!(entry["mnemonic"], code);
+            assert_eq!(entry["mnemonic"], *code);
             assert!(entry["metadata"]["title"].as_str().is_some_and(|title| !title.is_empty()));
             assert!(entry["metadata"]["image_url"].as_str().unwrap().ends_with(".jpg"));
             assert_eq!(entry["metadata"]["image_urls"]["url_s"], entry["metadata"]["image_url"]);
@@ -14778,7 +15047,11 @@ mod tests {
         for (mnemonic, expected_epic_name) in EPIC_PLAYLIST_NAMES {
             let entry = link_entry(mnemonic).unwrap();
             assert_eq!(entry["linkType"], "BR:Playlist");
-            let expected_override = if mnemonic == "playlist_defaulttrio" { "playlist_trios" } else { mnemonic };
+            let expected_override = match mnemonic {
+                "playlist_defaulttrio" => "playlist_trios",
+                "playlist_retrora_boxfight" => "playlist_playgroundv2",
+                other => other,
+            };
             assert_eq!(entry["metadata"]["matchmaking"]["override_playlist"], expected_override);
 
             let ticket_request = Request::builder()
