@@ -17734,3 +17734,13 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - Built & installed `xinput1_3.dll` (`DFD2E3EA1D226492C364217CBA536D4ACD8565C53AE6167FD14B0306FFBAC2E0`) into `target/release/` and `E:\Retrora\builds\28.01-CL-30313795\...`.
   - Rebuilt local `target/release/retrora-server.exe` (`D7000033F37E1900BABAFDE064F077D10D9CD6AA597DF57DDAD783C6D905620D`).
   - Deployed `/opt/retrora-server/bin/retrora-server-20261225g` (`390477BA3AC75A66072FE884A95E3F03F0AA732BA28B43CB075BF757DAFB546A`) to `retrora-og` & `retrora-admin` (`.bak-20261225g`; all 4 services `active`; all 6 `*-motd`, `discovery`, `public/tags`, `friends/.../settings`, `events`, and `tokenInfo` live-checked `200`).
+
+## 2026-12-25 Anti-fly, anti-noclip, and anti-godmode guards (non-admin only)
+
+- **`server/src/native_integrity.rs`**:
+  - Added `MoveGuard::check_height(now, at, ground_z, airborne)` (`MAX_ABOVE_GROUND_NO_GLIDE = 450.0`, `MAX_AIR_HOVER_SECS = 3.5`, `MAX_BELOW_GROUND = 350.0`): puts back non-admin sustained flying/hovering (`native_fly`) and undermap noclip (`native_noclip`) while allowing skydiving, gliding, and steady falls off tall builds.
+  - Added `HealthGuard` (`check_reported` rejecting `NaN`/`Inf`/`> 100.5` HP or shield; `observe_damage` catching 4 consecutive server-confirmed >=15 dmg hits within 30s with zero HP+shield drop) -> `native_godmode`.
+- **`server/src/gameserver.rs`**: gated `move_guard` checks with `!self.admin && !self.cheats.iter().any(|c| matches!(*c, "fly" | "ghost"))` and wired `check_height` into `ClientSetLocation` put-back + `cheat_break(kind, ...)`.
+- **`server/src/webmatch.rs`**: added non-admin anti-noclip check (`feet_z < ground - 350.0` when `!p.admin && !p.cheats.noclip && !p.cheats.fly`); server-authoritative health/damage and admin-only `cheats.god`/`cheats.fly` already block non-admin godmode/fly.
+- **`server/src/rac.rs`**: added `native_fly` and `native_noclip` to `is_movement()` / `movement_decision()`; admins/owner remain shielded on `native_fly`, `native_noclip`, and `native_godmode`.
+- **Verification**: `native_integrity::tests` **7/7**, `rac::tests` **17/17**, `aim_guard::tests` **8/8**. Deployed `/opt/retrora-server/bin/retrora-server-20261225h` (`E972C710...`) to `retrora-og` & `retrora-admin` (all 4 services `active`); pushed `0bf21287` to `origin master`.
