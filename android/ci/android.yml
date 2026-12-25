@@ -1,0 +1,103 @@
+# Builds Retrora for Android (both kinds: updates and Manual Update), compiles Season 1's native engine into the APK,
+# checks the signatures, and runs the updating kind on an emulator. Pushed by tools/build-android.ps1 into a temporary
+# private repository with the signing key as a secret; the repository is deleted again.
+name: Retrora for Android
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r27b
+          link-to-sdk: true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.RETRORA_KEYSTORE_B64 }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "no signing key secret"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/retrora.jks"
+          echo "RETRORA_KEYSTORE=$RUNNER_TEMP/retrora.jks" >> "$GITHUB_ENV"
+      - name: Season 1 engine (android/engine over xbox/engine over webport)
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          rustup update stable >/dev/null
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --locked
+          # tools/build-android.ps1 put webport, xbox/engine and data/ under _src/ as in the repository.
+          mkdir -p _src/android
+          cp -R engine _src/android/engine
+          ( cd _src/android/engine && cargo ndk -t arm64-v8a -o "$GITHUB_WORKSPACE/app/src/main/jniLibs" build --release --lib ) > engine.log 2>&1 || {
+            grep -E -A10 '^error' engine.log | head -200; tail -40 engine.log; exit 1; }
+          SO=app/src/main/jniLibs/arm64-v8a/libretrora_android_engine.so
+          test -f "$SO"
+          ls -la "$SO"
+          echo "engine so: $(wc -c < "$SO") bytes" | tee results-engine.txt
+          rm -rf _src/android/engine/target _src/webport/target "$HOME/.cargo/registry/cache"
+      - name: APK patcher unit tests
+        run: |
+          python3 patcher/test_patch_apk.py | tee results-patcher.txt
+      - name: Build both kinds
+        env:
+          RETRORA_KEYSTORE_PASSWORD: ${{ secrets.RETRORA_KEYSTORE_PASSWORD }}
+        run: gradle --no-daemon assembleUpdatesRelease assembleManualUpdateRelease
+      - name: Check the APKs
+        run: |
+          set -e
+          mkdir -p results
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          cp app/build/outputs/apk/updates/release/app-updates-release.apk results/Retrora-Android.apk
+          cp app/build/outputs/apk/manualUpdate/release/app-manualUpdate-release.apk results/Retrora-Android-ManualUpdate.apk
+          for apk in results/*.apk; do
+            echo "== $apk" | tee -a results/check.txt
+            "$tools/apksigner" verify --verbose --print-certs "$apk" | grep -E "Verified using|certificate DN|certificate SHA-256" | tee -a results/check.txt
+            "$tools/apksigner" verify "$apk"
+            "$tools/aapt" dump badging "$apk" | grep -E "^package:|uses-permission:|sdkVersion|targetSdkVersion|native-code" | tee -a results/check.txt
+            unzip -l "$apk" | grep -E "libretrora_android_engine.so" | tee -a results/check.txt
+          done
+          test -n "$(unzip -l results/Retrora-Android.apk | grep libretrora_android_engine.so)"
+          ! "$tools/aapt" dump badging results/Retrora-Android-ManualUpdate.apk | grep -q REQUEST_INSTALL_PACKAGES
+          cat results-engine.txt results-patcher.txt >> results/check.txt || true
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run it on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb install -r results/Retrora-Android.apk
+            adb shell am start -W -n org.retrora.app/.MainActivity
+            sleep 45
+            adb exec-out screencap -p > results/account.png
+            adb shell am start -W -a android.intent.action.VIEW -d https://retrora.org/play/ -n org.retrora.app/.MainActivity
+            sleep 30
+            adb exec-out screencap -p > results/play.png
+            # Season 1 activity must open (engine .so is arm64; on x86_64 emulator it may fail to load — still must not crash the process).
+            adb shell am start -W -n org.retrora.app/.Season1Activity || true
+            sleep 8
+            adb exec-out screencap -p > results/season1.png
+            adb shell pidof org.retrora.app > results/running.txt
+            adb logcat -d -s AndroidRuntime:E chromium:E Retrora:E > results/logcat.txt || true
+            test -s results/running.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Retrora-android
+          path: results/

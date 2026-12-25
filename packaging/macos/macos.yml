@@ -1,0 +1,171 @@
+# Builds the Retrora launcher for macOS on GitHub's Mac runners, in both kinds (the owner, 2026-11-06: "which ever can get remote
+# updates should have the remote update option with manual update"): Retrora (updates itself) and Retrora Manual Update (stays the
+# version installed, says when a new one is out). Each is one universal app (Apple Silicon and Intel). It checks that both run,
+# that an update really applies on a Mac and leaves a validly signed app, and packs the two .dmg files and the update's files.
+# Pushed by tools/build-macos.ps1 into a temporary private repository, which it deletes again.
+name: Retrora for macOS
+on: push
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Run server anti-cheat regressions on macOS
+        run: |
+          set -e
+          cargo test -p retrora-server --lib moderation::tests
+          cargo test -p retrora-server --lib webmatch::aim_guard::tests
+          cargo test -p retrora-server --lib rejected_movement_cannot_change_the_view_used_for_aim_review
+          cargo test -p retrora-server --lib a_ban_stops_the_game_login_and_the_session_that_was_already_open
+          cargo test -p retrora-server --lib tampering_with_prices_is_flagged_and_repeated_tampering_bans
+      - name: Build both kinds
+        run: |
+          set -e
+          for arch in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --bin retrora --target $arch
+            cargo build --release --bin retrora --target $arch --no-default-features --target-dir target-manual
+            # The local server (offline play, hosting for friends), the same in both kinds (2026-11-06).
+            cargo build --release -p retrora-server --target $arch
+          done
+          lipo -create -output out-server-retrora-server target/aarch64-apple-darwin/release/retrora-server target/x86_64-apple-darwin/release/retrora-server
+      - name: The apps
+        run: |
+          set -e
+          version=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -1)
+          mkdir -p results out
+          iconset=out/retrora.iconset
+          mkdir -p $iconset
+          for size in 16 32 128 256 512; do
+            sips -z $size $size assets/logo-official-1024.png --out $iconset/icon_${size}x${size}.png >/dev/null
+            double=$((size * 2))
+            sips -z $double $double assets/logo-official-1024.png --out $iconset/icon_${size}x${size}@2x.png >/dev/null
+          done
+          iconutil -c icns $iconset -o out/retrora.icns
+          # make_app <app> <cargo target dir> <name> <bundle id>
+          make_app() {
+            app=$1
+            mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+            lipo -create -output "$app/Contents/MacOS/retrora" $2/aarch64-apple-darwin/release/retrora $2/x86_64-apple-darwin/release/retrora
+            cp out-server-retrora-server "$app/Contents/MacOS/retrora-server"
+            cp packaging/macos/Info.plist "$app/Contents/Info.plist"
+            plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+            plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
+            plutil -replace CFBundleName -string "$3" "$app/Contents/Info.plist"
+            plutil -replace CFBundleDisplayName -string "$3" "$app/Contents/Info.plist"
+            plutil -replace CFBundleIdentifier -string "$4" "$app/Contents/Info.plist"
+            cp out/retrora.icns "$app/Contents/Resources/retrora.icns"
+            # Ad hoc signature: Apple Silicon refuses unsigned programs. Not notarised (needs a paid Apple Developer ID), so the
+            # first open is right click, Open.
+            codesign --force --deep --sign - "$app"
+            codesign --verify --deep --strict --verbose "$app"
+          }
+          make_app "out/Retrora.app" target "Retrora" org.retrora.launcher 2>&1 | tee results/codesign.txt
+          make_app "out/Retrora Manual Update.app" target-manual "Retrora Manual Update" org.retrora.launcher.manual 2>&1 | tee results/codesign-manual.txt
+          lipo -info out/Retrora.app/Contents/MacOS/retrora | tee results/lipo.txt
+          echo "$version" > results/version.txt
+          # The update's files (src/update.rs MAC_FILES): every file of the signed app, as tools/publish-update.ps1 -Mac publishes them.
+          mkdir -p results/update
+          cp out/Retrora.app/Contents/MacOS/retrora out/Retrora.app/Contents/MacOS/retrora-server out/Retrora.app/Contents/Info.plist \
+             out/Retrora.app/Contents/Resources/retrora.icns out/Retrora.app/Contents/_CodeSignature/CodeResources results/update/
+          # The local server runs on the Mac: it answers its own version check, then the og services start and listen.
+          lipo -info out/Retrora.app/Contents/MacOS/retrora-server | tee results/server-lipo.txt
+          ls out/Retrora.app/Contents out/Retrora.app/Contents/* | tee results/app-files.txt
+      - name: The local server runs on a Mac
+        run: |
+          set -e
+          # As the launcher starts it for offline play (session.rs: `og`, its data and certificate folders in the environment).
+          d=$RUNNER_TEMP/server-check
+          mkdir -p $d/data $d/certs
+          RETRORA_DATA=$d/data RETRORA_OG_CERT_DIR=$d/certs out/Retrora.app/Contents/MacOS/retrora-server og > results/server-run.txt 2>&1 &
+          pid=$!
+          for i in $(seq 1 60); do nc -z 127.0.0.1 8443 && break; sleep 1; done
+          nc -z 127.0.0.1 8443 && echo "the local server listens on 8443 after ${i}s" | tee results/server.txt
+          ls $d/certs | tee -a results/server.txt
+          kill $pid || true
+          test -s results/server.txt
+      - name: Check both run
+        run: |
+          set -e
+          for app in "out/Retrora.app" "out/Retrora Manual Update.app"; do
+            # Headless: fetches the build catalogue over HTTPS and writes it out.
+            "$app/Contents/MacOS/retrora" --export-builds pc results/builds-pc.json | tee -a results/export.txt
+            grep -q '"platform"' results/builds-pc.json
+          done
+          # The window: open the app, wait, photograph the screen, close it.
+          open out/Retrora.app
+          sleep 25
+          screencapture -x results/window.png || true
+          pgrep -fl "Retrora.app/Contents/MacOS/retrora" | tee results/running.txt
+          pkill -f "Retrora.app/Contents/MacOS/retrora" || true
+          test -s results/running.txt
+      - name: An update applies on a Mac
+        run: |
+          set -e
+          t=out/update-test
+          mkdir -p $t/srv
+          cp -R out/Retrora.app out/Retrora\ Manual\ Update.app $t/
+          # The "new version": a copy of the app with another version number, signed again. Signing rewrites the program's
+          # embedded signature (it covers Info.plist), so the program, Info.plist and the seal all change, as in a real update.
+          cp -R out/Retrora.app $t/next.app
+          plutil -replace CFBundleShortVersionString -string 99.0.0 $t/next.app/Contents/Info.plist
+          plutil -replace CFBundleVersion -string 99.0.0 $t/next.app/Contents/Info.plist
+          codesign --force --deep --sign - $t/next.app
+          test "$(shasum -a 256 $t/next.app/Contents/MacOS/retrora | cut -d' ' -f1)" != "$(shasum -a 256 out/Retrora.app/Contents/MacOS/retrora | cut -d' ' -f1)"
+          codesign --verify --deep --strict $t/next.app
+          cp $t/next.app/Contents/MacOS/retrora $t/next.app/Contents/MacOS/retrora-server $t/next.app/Contents/Info.plist \
+             $t/next.app/Contents/Resources/retrora.icns $t/next.app/Contents/_CodeSignature/CodeResources $t/srv/
+          entry() { printf '{"name":"%s","url":"http://127.0.0.1:8765/%s","sha256":"%s","size":%s}' "$1" "$2" "$(shasum -a 256 $t/srv/$2 | cut -d' ' -f1)" "$(stat -f%z $t/srv/$2)"; }
+          printf '{"version":"macos-test","files":[%s,%s,%s,%s,%s]}' "$(entry retrora retrora)" "$(entry retrora-server retrora-server)" \
+            "$(entry ../Info.plist Info.plist)" "$(entry ../Resources/retrora.icns retrora.icns)" \
+            "$(entry ../_CodeSignature/CodeResources CodeResources)" > $t/srv/latest-macos.json
+          cat $t/srv/latest-macos.json | tee results/update-list.json
+          (cd $t/srv && python3 -m http.server 8765 >/dev/null 2>&1 &)
+          sleep 2
+          want=$(shasum -a 256 $t/srv/retrora | cut -d' ' -f1)
+          run() {
+            RETRORA_UPDATE_URL=http://127.0.0.1:8765/latest-macos.json RETRORA_UPDATE_CONTROL_URL=http://127.0.0.1:8765/no-control \
+              "$1/Contents/MacOS/retrora" >> results/update-run.txt 2>&1 &
+            pid=$!
+            for i in $(seq 1 60); do [ "$(shasum -a 256 "$1/Contents/MacOS/retrora" | cut -d' ' -f1)" = "$want" ] && break; sleep 1; done
+            sleep 5
+            kill $pid 2>/dev/null || true
+            sleep 2
+          }
+          run $t/Retrora.app
+          got=$(shasum -a 256 $t/Retrora.app/Contents/MacOS/retrora | cut -d' ' -f1)
+          echo "updating kind: program $got, want $want" | tee results/update.txt
+          test "$got" = "$want"
+          ls $t/Retrora.app/Contents/MacOS $t/Retrora.app/Contents/_CodeSignature | tee -a results/update.txt
+          codesign --verify --deep --strict --verbose $t/Retrora.app 2>&1 | tee -a results/update.txt
+          # The updated app opens and runs, and a second start finds nothing to update (no update loop).
+          open $t/Retrora.app
+          sleep 15
+          pgrep -fl "update-test/Retrora.app/Contents/MacOS/retrora" | tee results/update-running.txt
+          pkill -f "update-test/Retrora.app/Contents/MacOS/retrora" || true
+          test -s results/update-running.txt
+          test "$(shasum -a 256 $t/Retrora.app/Contents/MacOS/retrora | cut -d' ' -f1)" = "$want"
+          # Retrora Manual Update reads the same list and changes nothing.
+          before=$(shasum -a 256 "$t/Retrora Manual Update.app/Contents/MacOS/retrora" | cut -d' ' -f1)
+          want=never
+          run "$t/Retrora Manual Update.app"
+          after=$(shasum -a 256 "$t/Retrora Manual Update.app/Contents/MacOS/retrora" | cut -d' ' -f1)
+          echo "manual kind: $before -> $after" | tee -a results/update.txt
+          test "$before" = "$after"
+      - name: The disk images
+        run: |
+          set -e
+          pack() {
+            mkdir -p "out/dmg-$2"
+            cp -R "out/$1.app" "out/dmg-$2/"
+            ln -s /Applications "out/dmg-$2/Applications"
+            hdiutil create -volname "$1" -srcfolder "out/dmg-$2" -ov -format UDZO "results/$2.dmg"
+          }
+          pack "Retrora" Retrora-macos
+          pack "Retrora Manual Update" Retrora-macos-ManualUpdate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Retrora-macos
+          path: results/

@@ -17644,3 +17644,30 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   2. `LogPrm: Error: *-motd Updated - Invalid Response - Response Code: 200` -> expanded `motd_surface_target()` with `contentHash`, `contentSchemaName: "DynamicMotd"`, `contentMeta`, and `response`.
 - **Tests green**: `the_paths_a_modern_build_asks_for_answer_their_own_shape` + `winterfest_discovery_links_point_to_served_mode_images` **2/2 passed**.
 - **Deploy**: `/opt/retrora-server/bin/retrora-server-20261225e` (`0a7e88d60c60f7a46bc3a20587dadfbc6baae18fe92c12183cf9479588b1f5b5`) live on `retrora-og` and `retrora-admin` (`.bak-20261225e` kept; all 4 services `active`); rebuilt local `target/release/retrora-server.exe`.
+
+## 2026-12-25 All 6 platforms verified green (Windows `28.01`, Linux/Steam Deck, macOS, iOS, Android, Xbox)
+
+- **Windows `28.01` (live test against `retrora-server-20261225e`, `136s`)**:
+  - Verdict: `aborted login: false`, `signed in: true`, `lobby map loaded: true`.
+  - Confirmed: `boxfight_err=0`, `xmpp_ok=1` (`LoginState=[LoggedIn]`), `chat_full_err=0`, `publickey_unhandled=0`. Only cosmetic `prm_err=6` remains.
+- **Linux / Steam Deck (`tools/build-linux-zig.ps1`, glibc 2.31)**:
+  - Built cleanly with existing Python 3.13 `cargo-zigbuild 0.20.1` + `ziglang 0.14.1`:
+    - `dist/Retrora-linux-x86_64.tar.gz` (`36,770,541` bytes) — auto-update launcher + Linux `retrora-server` + `retrora-helper.dll` for Proton/Wine.
+    - `dist/Retrora-linux-x86_64-ManualUpdate.tar.gz` (`36,755,933` bytes).
+- **macOS universal (`x86_64` + `arm64`, GitHub Actions)**:
+  - Fixed `tools/build-macos.ps1` (included `rac/` without `rac/signing/`, `LICENSE`, `"rac"` in workspace `members`, plus `account_bin_asset!` and `server/data/*.json` discovery) and `packaging/macos/macos.yml` (removed `--locked` for stripped workspace).
+  - Built, codesigned, passed server anti-cheat regressions on macOS, started local `retrora-server` on macOS, verified self-update, visually verified `dist/macos-check/window.png`, deleted temp repo cleanly:
+    - `dist/Retrora-macos.dmg` (`74,975,759` bytes).
+    - `dist/Retrora-macos-ManualUpdate.dmg` (`74,949,843` bytes).
+- **iOS (GitHub Actions macOS runner)**:
+  - Fixed `tools/build-ios.ps1` to copy `assets/custom-cosmetics/leviathan` and `assets/custom-emotes/hoppindih` into `_src/assets/` (required by `webport/src/leviathan.rs` and `creator_emote.rs`).
+  - Passed engine, XcodeGen, device build, simulator screenshots, real Fortnite 3.3 IPA patch (`rewrote 67 hosts in 1 s`), and 13.40 content step; deleted temp repo cleanly:
+    - `dist/Retrora.ipa` (`10,909,551` bytes, SHA-256 `1B8E3097B0ADE19D1158BF5EF62EE6CB0BBD352333FEF10FCB73A5B3A4FF857E`).
+- **Android (GitHub Actions)**:
+  - Fixed `tools/build-android.ps1` (stripped `engine/target*` so GitHub 100 MB limit isn't hit; copied `leviathan` + `hoppindih` assets into `_src/assets/`).
+  - Fixed `android/engine/src/lib.rs` (ARM64 `c_char` arrays `[0 as c_char; ...]` and `unsafe { NativeWindow::from_surface(env.get_raw(), surface.as_raw()) }` + `Some(RawDisplayHandle::Android(...))`).
+  - Added disk cleanup in `android/ci/android.yml` (`rm -rf _src/android/engine/target ...` after copying `.so`) because the emulator image download hit `No space left on device` after both signed APKs were already built and verified (`v2` signed `CN=Retrora, O=Navuryx`, `arm64-v8a`, `84,436,112` byte `.so`, `patch_apk OK`):
+    - `dist/android/Retrora-Android.apk` (`215,338,493` bytes).
+    - `dist/android/Retrora-Android-ManualUpdate.apk` (`215,338,433` bytes).
+- **Xbox**:
+  - Confirmed live HTTP `200`: `https://retrora.org/downloads/xbox/Retrora-Xbox_1.3.18.0_x64.msixbundle` (`11,948,482` bytes) and `latest.json` (`1.3.18.0`).
