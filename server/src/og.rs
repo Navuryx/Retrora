@@ -2946,7 +2946,7 @@ async fn profile_command(
     let build_season = parts.headers.get(axum::http::header::USER_AGENT)
         .and_then(|value| value.to_str().ok()).and_then(cl_from_user_agent)
         .and_then(|cl| BUILD_BY_CL.iter().find(|(known, _)| *known as u64 == cl).map(|(_, version)| season_of_version(version)));
-    let dev_locker = profile_id == "athena"
+    let dev_locker = matches!(profile_id.as_str(), "athena" | "common_core")
         && (row
             .zip(state.inner.db.as_ref())
             .is_some_and(|(id, db)| crate::cosmetics::has_dev_locker(db, id))
@@ -2956,6 +2956,7 @@ async fn profile_command(
     if dev_locker {
         if build_major == Some(28) {
             unlock.extend(winterfest_dev_locker().iter().cloned());
+            unlock.extend(dev_classic_templates(10));
         } else {
             let season = build_season.or(build_major).unwrap_or_else(current_season);
             unlock.extend(dev_classic_templates(season));
@@ -2966,7 +2967,9 @@ async fn profile_command(
             unlock.push(crate::cosmetics::GALAXY_TRAVIS_TEMPLATE.to_string());
         }
         unlock.extend(free_locker_templates().into_iter().map(|(template, _)| template));
-        unlock.extend(banner_templates().0);
+        let (banner_icons, banner_colors) = banner_templates();
+        unlock.extend(banner_icons);
+        unlock.extend(banner_colors);
         let mut seen = std::collections::HashSet::new();
         unlock.retain(|template| seen.insert(template.to_ascii_lowercase()));
     }
@@ -19686,7 +19689,39 @@ mod tests {
         });
         let owner_profile = request(owner.id, "locker-owner", windows, "PutModularCosmeticLoadout", payload.clone()).await;
         assert!(!winterfest_dev_locker().is_empty());
-        assert!(winterfest_dev_locker().iter().all(|template| owner_profile["items"][template]["quantity"] == 1), "missing: {:?}", winterfest_dev_locker().iter().find(|template| owner_profile["items"][*template]["quantity"] != 1));
+        let is_banner = |t: &str| {
+            let l = t.to_ascii_lowercase();
+            l.starts_with("bannertoken:") || l.starts_with("homebasebannericon:") || l.starts_with("homebasebannercolor:")
+        };
+        assert!(
+            winterfest_dev_locker().iter().filter(|t| !is_banner(t)).all(|template| owner_profile["items"][template]["quantity"] == 1),
+            "missing athena item: {:?}",
+            winterfest_dev_locker().iter().filter(|t| !is_banner(t)).find(|template| owner_profile["items"][*template]["quantity"] != 1)
+        );
+        // Check classic Season 1-X outfits/pickaxes/gliders and latest-season items are present in owner modern athena.
+        assert_eq!(owner_profile["items"]["AthenaCharacter:CID_030_Athena_Commando_M_Halloween"]["quantity"], 1);
+        assert_eq!(owner_profile["items"]["AthenaPickaxe:HalloweenScythe"]["quantity"], 1);
+        assert_eq!(owner_profile["items"]["AthenaGlider:Glider_Voyager"]["quantity"], 1);
+        assert!(
+            dev_locker_through_2026().iter().filter(|t| !is_banner(t)).all(|t| owner_profile["items"][t]["quantity"] == 1),
+            "missing latest-season athena item: {:?}",
+            dev_locker_through_2026().iter().filter(|t| !is_banner(t)).find(|t| owner_profile["items"][*t]["quantity"] != 1)
+        );
+        // Banner tokens, icons, and colors live in common_core on modern 28.01+ profiles.
+        let owner_core = {
+            let uri = format!("/fortnite/api/game/v2/profile/{}/client/QueryProfile?profileId=common_core&rvn=-1", render_account_id(owner.id));
+            let res = app.clone().oneshot(Request::builder().method("POST").uri(uri)
+                .header("authorization", "bearer locker-owner")
+                .header("user-agent", windows)
+                .header("content-type", "application/json")
+                .body(Body::from("{}")).unwrap()).await.unwrap();
+            let val: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 4 << 20).await.unwrap()).unwrap();
+            val["profileChanges"][0]["profile"].clone()
+        };
+        assert_eq!(owner_core["items"]["BannerToken:BannerToken_001_Cattus"]["quantity"], 1);
+        let (b_icons, b_colors) = banner_templates();
+        assert!(b_icons.iter().all(|t| owner_core["items"][t]["quantity"] == 1), "missing banner icon in common_core");
+        assert!(b_colors.iter().all(|t| owner_core["items"][t]["quantity"] == 1), "missing banner color in common_core");
         assert_eq!(owner_profile["items"][outfit]["attributes"]["retrora_unlock"], true);
         let travis_styles = json!([{ "channel": "Parts", "active": "Stage1", "owned": ["Stage1", "Stage2"] }]);
         assert_eq!(owner_profile["items"][TRAVIS_SCOTT_TEMPLATE]["attributes"]["variants"], travis_styles);

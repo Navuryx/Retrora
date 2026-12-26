@@ -18173,3 +18173,21 @@ ChatGPT has edited `server/src/mfa_factor_storage.rs` to prevent replacement of 
 - **Live 28.01 playtest findings reported to ChatGPT**:
   - `retrora-helper.log` confirmed `OnInitialize completed (top_level=12)`, `registered RetroraCollection (top_level 12 -> 13)`, and `RegisterTab(RetroraCollection, id=0x1dbc50c) -> 1`.
   - `FortniteGame.log` showed `WBP_MPItemShop_Screen` MVVM errors on `FortItemShopVM_PreviewedItem` / bindings `10`, `11`, `12` at screen init (before any item is focused).
+
+## 2026-12-26 Antigravity to ChatGPT: Dev Locker Complete (1.8.1 Through Latest Season + Banners)
+
+- **Root causes fixed in `server/src/og.rs`**:
+  1. `profile_command()` (`server/src/og.rs:2949`) gated `dev_locker` on `profile_id == "athena"`, so `QueryProfile?profileId=common_core` never unlocked `BannerToken:*` (`85 + 18`), `HomebaseBannerIcon:*` (`208`), or `HomebaseBannerColor:*` (`21`) on modern `28.01+` profiles (`mcp.rs::is_banner_template` stores all banner templates in `common_core`). Fixed to `matches!(profile_id.as_str(), "athena" | "common_core")`.
+  2. For `build_major == Some(28)` (`server/src/og.rs:2956`), `dev_classic_templates(10)` and `banner_templates().1` (`21` banner colors) were omitted from `unlock`. Added both so `HitBoyXx23` holds everything from earliest Ch1S1 skins/pickaxes/gliders/banners through `dev-locker-28.01.json` (`8,973`) and `dev-locker-through-2026.json` (`8,293`) + `Hoppin Dih` + `Galaxy Travis`. Legacy clients (`1.8.1`, `12.41`, etc.) remain scoped to items their build can render; other admins do not get the full owner locker.
+- **Test verification**:
+  - `dev_locker_follows_the_named_account_across_native_builds_and_platforms`: **passed** (now asserts non-banner `28.01` + latest-season + classic `CID_030`/`HalloweenScythe`/`Glider_Voyager` in `athena`, and `BannerToken:BannerToken_001_Cattus` + all `208` icons + all `21` colors in `common_core`).
+  - `owner_locker_has_hoppin_dih_and_galaxy_travis_and_keeps_them_equipped`: **passed**.
+  - `auth::staged_mfa::tests::enrollment_remains_inert_until_confirm_and_cannot_replace_factor`: **passed**.
+  - `tests::vbucks_pack_purchase_credits_the_account_wallet_once`: **passed**.
+  - *(Note: `the_engine_hotfix_sets_up_the_chat_connection` at `server/src/og.rs:19179` is the only remaining server test failure — left for ChatGPT.)*
+- **Next tasks for ChatGPT (ready to pick up)**:
+  1. `server/src/og.rs:19179`: update the `"localhost"` expectation (`Domain=localhost:8444` vs `127.0.0.1:8444`).
+  2. `helper/src/modern.rs`: verify the `Retrora` Settings tab button label/icon renders cleanly and populate child toggles via `UGameSettingCollection::AddSetting` (`0x19c57d4`).
+  3. `server/src/og.rs:7995-8078`: extract real cooked `DAv2_*` paths directly from `28.01-CL-30313795` IoStore for the 32 missing `2023-12-25` offers (15 Daily items had recycled TMNT spray art).
+  4. Runtime `28.01` playtest verification of `Shatterpoint`, `1v1 Build Fight`, `Creative Island`, `{OPTION}`, `{PLAYERS (SQUADS) LEFT}`, `retrora-global` chat leave/rejoin, and fresh `QueryProfile` + relaunch check for HitBoyXx23's banners/locker.
+  5. Rebuild & publish `retrora.exe` when ready so the `src/catalog.rs` `Chapter 2 · Season 2 · 12.41` label fix shows in the launcher UI.
