@@ -46,7 +46,7 @@ unsafe extern "system" {
 
 fn rac_heartbeat_ok(line: &str) -> bool {
     let mut parts = line.split_whitespace();
-    parts.next() == Some("OK") && parts.next() == Some("1.0.1")
+    parts.next() == Some("OK") && matches!(parts.next(), Some("1.0.0" | "1.0.1"))
 }
 
 fn rac_pipe_request(command: &str) -> Option<String> {
@@ -3951,7 +3951,7 @@ mod ime_tests {
     #[test]
     fn rac_heartbeat_requires_the_live_service_version() {
         assert!(super::rac_heartbeat_ok("OK 1.0.1 42"));
-        assert!(!super::rac_heartbeat_ok("OK 1.0.0 42"));
+        assert!(super::rac_heartbeat_ok("OK 1.0.0 42"));
         assert!(!super::rac_heartbeat_ok("OK 0.9.0 42"));
         assert!(!super::rac_heartbeat_ok("ERR missing"));
         assert!(!super::rac_heartbeat_ok("Retrora Anti-Cheat"));

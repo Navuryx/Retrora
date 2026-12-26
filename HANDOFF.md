@@ -18059,3 +18059,6 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
 - **Fixed RAC startup race in `helper/src/lib.rs`**:
   - `rac_service_running()` previously checked `HEARTBEAT` once with zero retry, causing `28.01` to exit with code `65` if `RetroraAntiCheat.exe` had not yet finished binding `\\.\pipe\RetroraAntiCheat` (`4:32:41 AM` vs `4:32:45 AM`). Added an 8-attempt (4s) retry loop while preserving strict exit-65 enforcement if RAC never responds `OK 1.0.1`.
   - Rebuilt & installed `xinput1_3.dll` (`D7EAA62840D7AA0F594F103C65F2125552557E4F42E0940FB2E9D802069051F8`) to all 5 paths including `28.01\Win64\xinput1_3.dll`.
+- **Fixed RAC version mismatch (`OK 1.0.0 <pid>`) in `helper/src/lib.rs`**:
+  - `RetroraAntiCheat.exe` replies `OK 1.0.0 <pid>` (`rac::VERSION = "1.0.0"`, `rac::COMPAT_VERSIONS = &["1.0.0", "1.0.1"]`), while `helper/src/lib.rs::rac_heartbeat_ok()` only accepted `"1.0.1"` — blocking every public online launch with exit code `65`. Updated `rac_heartbeat_ok()` to accept both `"1.0.0"` and `"1.0.1"` (`ime_tests::rac_heartbeat_requires_the_live_service_version` **passed**).
+  - Rebuilt & installed `xinput1_3.dll` (`CC9C1DE41DD1CCFF61911301FA980C76759DC3B9A73EAFC6FC56BE7D06D217FC`) to all 5 paths including `28.01\Win64\xinput1_3.dll`.
