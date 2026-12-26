@@ -18109,3 +18109,19 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - `RetroraSetup.exe` (`138,861,056` B, SHA-256 `8CACD88A4F250B070333A096B86E009407E02DA6E8016F8E16E6DE60166B2514`).
   - `RetroraSetup-1.0.0.exe` (`138,802,176` B, SHA-256 `18733A04F65FC6C97D0FCE574ED2E1F91834233D9FD86069C3CFC3CA9C00EF05`).
   - Confirmed `installer/src/install.rs:141-148` runs `RAC\RetroraAntiCheatSetup.exe install` automatically during setup (with UAC self-elevation in `rac/src/bin/retrora-rac-setup.rs`).
+
+## 2026-12-26 Webports Paused, Priority Builds Set & Hardened RAC v1.0.0 Deployed
+
+- **Webports paused / set aside**: Added pause status notes in `WEBPORT.md` and `docs/retrora-current-priorities.md`. Active focus is strictly native Windows: **`28.01` (Ch5S1)**, **`12.41` (Ch2S2)**, **`13.40` (Ch2S3)**, **`11.31`/`11.40` (Ch2S1)**, and **`1.8.1` (Ch1S1)**.
+- **Synced latest `xinput1_3.dll` (`80226F6D`) to real `12.41` and `1.8.1` folders** (both previously had an older morning `2,640,384` B copy):
+  - `E:\Retrora\builds\12.41-CL-12905909\v12.41\FortniteGame\Binaries\Win64\xinput1_3.dll`
+  - `%LOCALAPPDATA%\Retrora\builds\1.8.1-CL-3729133\Fortnite\FortniteGame\Binaries\Win64\xinput1_3.dll`
+- **Hardened RAC v1.0.0 & kernel roadmap (`docs/rac-hardening-and-kernel-roadmap.md`)**:
+  - `Cargo.toml`: added `[profile.release]` (`lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`, `debug = false`; unwinding preserved for `catch-unwind`).
+  - `rac/src/obf.rs`: compile-time rolling-XOR string obfuscation (`obf_bytes!` / `decode_xor`).
+  - `rac/src/integrity.rs`: added dynamic `NtQueryInformationProcess(ProcessDebugPort, ProcessDebugFlags)` via obfuscated `ntdll.dll` lookup, `DR0..DR3` hardware breakpoint check (`hw_breakpoint`), unbacked `MEM_PRIVATE | PAGE_EXECUTE_READWRITE` scan (`rwx_regions`, soft observational signal), and expanded BYOVD driver list (`mhyprot2.sys`, `rtcore64.sys`, `asio2.sys`, `asio3.sys`, `glckio2.sys`, `msio64.sys`, `winio64.sys`, `phymemx64.sys`, `speedfan.sys`).
+  - `retrora-rac` tests: **10/10 passed** (`0.06s`).
+  - Built & uploaded hardened stripped LTO binaries to `rac.retrora.org/downloads/` (`NtQueryInformationProcess` plaintext occurrences: `0`):
+    - `RetroraAntiCheat.exe`: `263,680` B, SHA-256 `53eba0a37d0bdb6543e7c7a76e63d592444e36a551bc6cf8fe8a0898f458c5cd`.
+    - `RetroraAntiCheatSetup.exe`: `270,336` B, SHA-256 `c4ed071fe9ae9d69da2ab522b4507dc1d7604eeb2016d879d03a71b99b38d29d`.
+  - Documented honest ring-0 kernel driver requirements (EV code-signing cert, Microsoft WHCP attestation signing, KMDF `ObRegisterCallbacks`/`PsSetLoadImageNotifyRoutine`, HVCI/PatchGuard compliance).

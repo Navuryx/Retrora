@@ -2,6 +2,7 @@ use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod integrity;
+pub mod obf;
 
 pub const SERVICE_NAME: &str = "RetroraAntiCheat";
 pub const DISPLAY_NAME: &str = "Retrora Anti-Cheat";

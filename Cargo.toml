@@ -1,0 +1,72 @@
+[package]
+name = "retrora"
+version = "1.0.0"
+edition = "2024"
+# Retrora is closed source. `publish = false` makes `cargo publish` refuse, so a slip cannot put it
+# on crates.io; the open-source work lives in its own repository, RetroVerse.
+publish = false
+license-file = "LICENSE"
+
+[workspace]
+members = ["server", "helper", "creator", "archive-tool", "rac"]
+# Without this a bare `cargo build` builds only the launcher. The server is a workspace
+# member rather than the root package, so it was skipped without a word, and the copy the
+# launcher starts from `target/release` kept answering with whatever it had been built with
+# days earlier. That is how a fix that was in the source and passed its tests never reached
+# the game. Building both by default means a stale server shows up as a build error, loudly,
+# instead of as a game that quietly behaves the old way.
+default-members = [".", "server"]
+# The browser game's engine has its own workspace (it is built for wasm32 on its own). The Creator Suite's Skin Studio uses it as a
+# library, which would otherwise pull it into this workspace too ("multiple workspace roots").
+# `fortnite-rust` is the potato-PC 1.8.1 remake (its own ~45-crate workspace, see `fortnite-rust.md`).
+exclude = ["webport", "fortnite-rust", "retrora-studio/src-tauri"]
+
+# Two kinds of Retrora (the owner, 2026-10-31: "create two versions one with remote updates on, without... same with dll"; which one
+# ships is decided before December). Both are on in a normal build. `tools\build-installer.ps1 -NoRemoteUpdates` builds a launcher
+# that never reads latest.json, tools.json or native.json (it stays the version its setup installed), and `-NoHelperUpdates` one
+# that keeps updating itself but leaves the in-game helper DLL (`retrora-helper.dll`) as its setup installed it. See `src/update.rs`.
+[features]
+default = ["remote-updates", "helper-updates"]
+remote-updates = []
+helper-updates = []
+
+[dependencies]
+base64 = "0.23.1"
+dirs = "7.0.0"
+eframe = "0.36.2"
+flate2 = "1.1.10"
+md-5 = "0.11.0"
+memchr = "2.8.3"
+reqwest = { version = "0.13.5", features = ["blocking", "cookies", "form", "json", "rustls", "stream"] }
+rfd = "0.17.2"
+retrora-server = { path = "server" }
+retrora-rac = { path = "rac" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+# Reading the four DirectX files out of Microsoft's package without running it (`src/dxredist.rs`).
+cab = "0.6.0"
+sha2 = "0.11.0"
+# The friends' tunnel (`src/tunnel.rs`): a WebSocket to the relay at wss://retrora.org/relay/.
+tungstenite = { version = "0.29", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+zip = "8.6.0"
+
+# Unpacking runs in a thread, and a panic inside a decompression library must not take the
+# whole launcher down with it. `zlib-rs` (zip's default deflate backend) aborts on some
+# real archives, so each entry is extracted behind a catch: one bad file is reported and
+# skipped rather than crashing the app. See `extract::extract_zip`.
+catch-unwind = "0.1"
+rc = "0.1.1"
+
+# Windows only: DPAPI for the stored secrets and the memory calls. Off Windows `auth.rs` uses a key file instead.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Security_Cryptography", "Win32_System_Memory", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading"] }
+# The launcher hides in the notification area while a game runs (`src/tray.rs`).
+tray-icon = "0.21"
+
+# Hardened release builds: strip symbols, remove debug info, single codegen unit, thin LTO.
+# Keeps stack unwinding enabled because `extract::extract_zip` relies on `catch_unwind`.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+debug = false

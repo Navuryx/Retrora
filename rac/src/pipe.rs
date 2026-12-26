@@ -83,6 +83,7 @@ pub fn request_integrity(game_pid: Option<u32>) -> Result<crate::integrity::Inte
         rac_pid: 0,
         game_pid,
         debugger,
+        hw_breakpoint: false,
         rac_sha256: None,
         helper_sha256: None,
         cheat_processes: Vec::new(),
@@ -90,6 +91,7 @@ pub fn request_integrity(game_pid: Option<u32>) -> Result<crate::integrity::Inte
         esp_overlays: Vec::new(),
         cheat_drivers: Vec::new(),
         macro_tools: Vec::new(),
+        rwx_regions: 0,
     })
 }
 

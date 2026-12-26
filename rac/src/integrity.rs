@@ -92,6 +92,15 @@ const KNOWN_CHEAT_DRIVERS: &[&str] = &[
     "ksdumperdriver.sys",
     "kdmapper.sys",
     "eneio64.sys",
+    "mhyprot2.sys",
+    "rtcore64.sys",
+    "asio2.sys",
+    "asio3.sys",
+    "glckio2.sys",
+    "msio64.sys",
+    "winio64.sys",
+    "phymemx64.sys",
+    "speedfan.sys",
 ];
 
 /// Lowercase substrings in a loaded game module filename that indicate an injected cheat DLL.
@@ -164,6 +173,7 @@ pub struct IntegrityReport {
     pub rac_pid: u32,
     pub game_pid: Option<u32>,
     pub debugger: bool,
+    pub hw_breakpoint: bool,
     pub rac_sha256: Option<String>,
     pub helper_sha256: Option<String>,
     pub cheat_processes: Vec<String>,
@@ -171,18 +181,20 @@ pub struct IntegrityReport {
     pub esp_overlays: Vec<String>,
     pub cheat_drivers: Vec<String>,
     pub macro_tools: Vec<String>,
+    pub rwx_regions: u32,
 }
 
 impl IntegrityReport {
     pub fn has_hard_tamper(&self) -> bool {
         self.debugger
+            || self.hw_breakpoint
             || !self.cheat_processes.is_empty()
             || !self.suspicious_modules.is_empty()
             || !self.cheat_drivers.is_empty()
     }
 
     pub fn tamper_reason(&self) -> Option<String> {
-        if self.debugger {
+        if self.debugger || self.hw_breakpoint {
             return Some("A debugger is attached to Retrora Anti-Cheat or the game. Close it before entering public online play.".into());
         }
         if let Some(driver) = self.cheat_drivers.first() {
@@ -207,6 +219,7 @@ impl IntegrityReport {
             None => out.push_str("\"game_pid\":null,"),
         }
         out.push_str(&format!("\"debugger\":{},", self.debugger));
+        out.push_str(&format!("\"hw_breakpoint\":{},", self.hw_breakpoint));
         push_opt_str(&mut out, "rac_sha256", self.rac_sha256.as_deref());
         out.push(',');
         push_opt_str(&mut out, "helper_sha256", self.helper_sha256.as_deref());
@@ -220,6 +233,7 @@ impl IntegrityReport {
         push_str_array(&mut out, "cheat_drivers", &self.cheat_drivers);
         out.push(',');
         push_str_array(&mut out, "macro_tools", &self.macro_tools);
+        out.push_str(&format!(",\"rwx_regions\":{}", self.rwx_regions));
         out.push('}');
         out
     }
@@ -233,6 +247,7 @@ impl IntegrityReport {
         let rac_pid = extract_json_u32(s, "rac_pid")?;
         let game_pid = extract_json_u32(s, "game_pid");
         let debugger = extract_json_bool(s, "debugger")?;
+        let hw_breakpoint = extract_json_bool(s, "hw_breakpoint").unwrap_or(false);
         let rac_sha256 = extract_json_str(s, "rac_sha256");
         let helper_sha256 = extract_json_str(s, "helper_sha256");
         let cheat_processes = extract_json_str_array(s, "cheat_processes");
@@ -240,11 +255,13 @@ impl IntegrityReport {
         let esp_overlays = extract_json_str_array(s, "esp_overlays");
         let cheat_drivers = extract_json_str_array(s, "cheat_drivers");
         let macro_tools = extract_json_str_array(s, "macro_tools");
+        let rwx_regions = extract_json_u32(s, "rwx_regions").unwrap_or(0);
         Some(Self {
             version,
             rac_pid,
             game_pid,
             debugger,
+            hw_breakpoint,
             rac_sha256,
             helper_sha256,
             cheat_processes,
@@ -252,6 +269,7 @@ impl IntegrityReport {
             esp_overlays,
             cheat_drivers,
             macro_tools,
+            rwx_regions,
         })
     }
 }
@@ -490,6 +508,7 @@ pub fn collect(game_pid: Option<u32>) -> IntegrityReport {
             rac_pid: std::process::id(),
             game_pid,
             debugger: false,
+            hw_breakpoint: false,
             rac_sha256: std::env::current_exe().ok().and_then(|p| sha256_file(&p)),
             helper_sha256: None,
             cheat_processes: Vec::new(),
@@ -497,6 +516,7 @@ pub fn collect(game_pid: Option<u32>) -> IntegrityReport {
             esp_overlays: Vec::new(),
             cheat_drivers: Vec::new(),
             macro_tools: Vec::new(),
+            rwx_regions: 0,
         }
     }
 }
@@ -731,9 +751,130 @@ mod win {
         ctx.overlays
     }
 
+    fn nt_debug_detected(handle: windows::Win32::Foundation::HANDLE) -> bool {
+        use crate::obf::decode_xor;
+        use crate::obf_bytes;
+        use windows::core::{PCSTR, PCWSTR};
+        use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+
+        type NtQueryInfoFn = unsafe extern "system" fn(
+            windows::Win32::Foundation::HANDLE,
+            u32,
+            *mut core::ffi::c_void,
+            u32,
+            *mut u32,
+        ) -> i32;
+
+        const NTDLL_ENC: [u8; 9] = obf_bytes!(b"ntdll.dll", 0x5A);
+        const NTQIP_ENC: [u8; 25] = obf_bytes!(b"NtQueryInformationProcess", 0x73);
+        let ntdll_name: Vec<u16> = decode_xor(&NTDLL_ENC, 0x5A)
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut proc_name = decode_xor(&NTQIP_ENC, 0x73).into_bytes();
+        proc_name.push(0);
+
+        unsafe {
+            let Ok(module) = GetModuleHandleW(PCWSTR(ntdll_name.as_ptr())) else {
+                return false;
+            };
+            let Some(addr) = GetProcAddress(module, PCSTR(proc_name.as_ptr())) else {
+                return false;
+            };
+            let query: NtQueryInfoFn = std::mem::transmute(addr);
+            // ProcessDebugPort (7)
+            let mut debug_port: usize = 0;
+            let mut ret = 0u32;
+            if query(handle, 7, (&mut debug_port as *mut usize).cast(), std::mem::size_of::<usize>() as u32, &mut ret) == 0
+                && debug_port != 0
+            {
+                return true;
+            }
+            // ProcessDebugFlags (31): 0 means a debugger is currently attached.
+            let mut debug_flags: u32 = 1;
+            if query(handle, 31, (&mut debug_flags as *mut u32).cast(), std::mem::size_of::<u32>() as u32, &mut ret) == 0
+                && debug_flags == 0
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn hardware_breakpoints_present() -> bool {
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            use windows::Win32::System::Diagnostics::Debug::{GetThreadContext, CONTEXT, CONTEXT_DEBUG_REGISTERS_AMD64};
+            use windows::Win32::System::Threading::GetCurrentThread;
+            let mut ctx = CONTEXT::default();
+            ctx.ContextFlags = CONTEXT_DEBUG_REGISTERS_AMD64;
+            if GetThreadContext(GetCurrentThread(), &mut ctx).is_ok() {
+                return (ctx.Dr0 | ctx.Dr1 | ctx.Dr2 | ctx.Dr3) != 0;
+            }
+        }
+        false
+    }
+
+    fn scan_unbacked_rwx_regions(game_pid: u32) -> u32 {
+        use windows::Win32::System::Memory::{
+            VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_PRIVATE, PAGE_EXECUTE_READWRITE,
+        };
+        use windows::Win32::System::Threading::PROCESS_QUERY_INFORMATION;
+        const MAX_RWX_COUNT: u32 = 64;
+        const MIN_REGION_BYTES: usize = 4096;
+        let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_INFORMATION, false, game_pid) }) else {
+            return 0;
+        };
+        let mut count = 0u32;
+        let mut addr = 0usize;
+        let mut mbi = MEMORY_BASIC_INFORMATION::default();
+        while addr < 0x7FFF_FFFF_0000usize && count < MAX_RWX_COUNT {
+            let ret = unsafe {
+                VirtualQueryEx(
+                    handle,
+                    Some(addr as *const core::ffi::c_void),
+                    &mut mbi,
+                    std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+                )
+            };
+            if ret == 0 || mbi.RegionSize == 0 {
+                break;
+            }
+            if mbi.State == MEM_COMMIT
+                && mbi.Type == MEM_PRIVATE
+                && mbi.Protect == PAGE_EXECUTE_READWRITE
+                && mbi.RegionSize >= MIN_REGION_BYTES
+            {
+                count = count.saturating_add(1);
+            }
+            match (mbi.BaseAddress as usize).checked_add(mbi.RegionSize) {
+                Some(next) if next > addr => addr = next,
+                _ => break,
+            }
+        }
+        unsafe { let _ = CloseHandle(handle); }
+        count
+    }
+
     pub fn collect(game_pid: Option<u32>) -> IntegrityReport {
-        let self_dbg = unsafe { IsDebuggerPresent().as_bool() };
-        let game_dbg = game_pid.is_some_and(remote_debugger_attached);
+        use windows::Win32::System::Threading::GetCurrentProcess;
+        let self_dbg = unsafe { IsDebuggerPresent().as_bool() }
+            || nt_debug_detected(unsafe { GetCurrentProcess() });
+        let game_dbg = game_pid.is_some_and(|pid| {
+            if remote_debugger_attached(pid) {
+                return true;
+            }
+            unsafe {
+                OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+                    .ok()
+                    .is_some_and(|h| {
+                        let d = nt_debug_detected(h);
+                        let _ = CloseHandle(h);
+                        d
+                    })
+            }
+        });
+        let hw_breakpoint = hardware_breakpoints_present();
         let rac_sha256 = std::env::current_exe().ok().and_then(|p| sha256_file(&p));
         let helper_sha256 = game_pid
             .and_then(process_image_path)
@@ -744,11 +885,13 @@ mod win {
         let cheat_drivers = scan_cheat_drivers();
         let suspicious_modules = game_pid.map(scan_game_modules).unwrap_or_default();
         let esp_overlays = game_pid.map(scan_esp_overlays).unwrap_or_default();
+        let rwx_regions = game_pid.map(scan_unbacked_rwx_regions).unwrap_or(0);
         IntegrityReport {
             version: VERSION.to_string(),
             rac_pid: std::process::id(),
             game_pid,
             debugger: self_dbg || game_dbg,
+            hw_breakpoint,
             rac_sha256,
             helper_sha256,
             cheat_processes,
@@ -756,6 +899,7 @@ mod win {
             esp_overlays,
             cheat_drivers,
             macro_tools,
+            rwx_regions,
         }
     }
 }
@@ -771,6 +915,7 @@ mod tests {
             rac_pid: 4242,
             game_pid: Some(9001),
             debugger: true,
+            hw_breakpoint: true,
             rac_sha256: Some("abc123".into()),
             helper_sha256: None,
             cheat_processes: vec!["x64dbg.exe".into()],
@@ -778,6 +923,7 @@ mod tests {
             esp_overlays: vec!["overlay\"test.exe".into()],
             cheat_drivers: vec!["iqvw64e.sys".into()],
             macro_tools: vec!["tinytask.exe".into()],
+            rwx_regions: 3,
         };
         let encoded = report.to_json();
         let parsed = IntegrityReport::from_json(&encoded).expect("valid json");
@@ -786,9 +932,17 @@ mod tests {
         assert!(parsed.tamper_reason().unwrap().contains("debugger"));
         assert!(is_known_cheat_driver("iqvw64e.sys"));
         assert!(is_known_cheat_driver("dbk64.sys"));
+        assert!(is_known_cheat_driver("mhyprot2.sys"));
+        assert!(is_known_cheat_driver("rtcore64.sys"));
         assert!(!is_known_cheat_driver("ntoskrnl.exe"));
         assert!(is_known_macro_tool("AutoHotkeyU64.exe"));
         assert!(!is_known_macro_tool("Discord.exe"));
+        // Backwards compatibility with older RAC JSON payloads without hw_breakpoint/rwx_regions.
+        let legacy = r#"{"version":"1.0.0","rac_pid":1,"game_pid":null,"debugger":false,"rac_sha256":null,"helper_sha256":null,"cheat_processes":[],"suspicious_modules":[],"esp_overlays":[],"cheat_drivers":[],"macro_tools":[]}"#;
+        let legacy_parsed = IntegrityReport::from_json(legacy).expect("legacy json");
+        assert!(!legacy_parsed.hw_breakpoint);
+        assert_eq!(legacy_parsed.rwx_regions, 0);
+        assert!(!legacy_parsed.has_hard_tamper());
     }
 
     #[test]
