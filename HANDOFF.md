@@ -17970,3 +17970,20 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - `xinput1_3.dll` (`BF73586D87A3ECB799D9926754B0C0287A03DDAE9B91B4A87CE0D4107AFFD70A`, `2,599,936` B) installed to all 5 paths including `28.01\Win64\xinput1_3.dll`.
   - Linux `retrora-server-20261225o` (`51967F9E2A41E71403FBBE3D7172B2787952FBB1690C06792544F43CCCBE9DF7`) deployed to `retrora-og` & `retrora-admin` (all 5 services `active`).
   - Windows `retrora-server.exe` (`5D18669985CC3929084229CEEE2566CEAF5441AE7C448294C476B2AE79F1702A`) updated in `target\release\` & `dist\Retrora-Portable-ManualUpdate-1.0.0\`.
+
+## 2026-12-26 Retrora Anti-Cheat (RAC) Verification & 1.8.1 Webport Upgrade
+
+- **Retrora Anti-Cheat (RAC)**:
+  - `retrora-rac` unit tests: **9/9 passed**. `retrora-server` `rac::tests`: **18/18 passed**.
+  - Live VPS endpoints `/retrora/rac/session` and `/retrora/rac/status` verified active and enforcing `HTTP 401` (`token_verification_failed`).
+  - Caught stale `target\release\RetroraAntiCheat.exe` (`12/20/2026`, `212,992` B); rebuilt fresh release binaries and synced both:
+    - `RetroraAntiCheat.exe`: `40172F3E3C2F70CF40D0AD978659B88B9DF3EAE09C84506AB005612F2373A2B7` (`target\release\` & `dist\Retrora-Portable-ManualUpdate-1.0.0\`).
+    - `RetroraAntiCheatSetup.exe`: `68E87F248C11FC69FBE0B3082702759A682CD0E9564234E710C404597530C9CE`.
+  - Smoke test with hidden `--console`: `SMOKE_PIPE=\\.\pipe\RetroraAntiCheat`, `Responding=True`.
+- **1.8.1 Webport & `retrora-webmatch`**:
+  - Deployed cleaned `deploy/site/play/index.html` to VPS (`HTTP 200 | em_dashes=0`, backup `/opt/retrora-server/site/play/index.html.bak-20261225`).
+  - Fixed `webmatch::cheat_sim::an_enemy_behind_a_wall_is_not_sent_but_one_beside_it_or_close_enough_to_hear_is` in `server/src/web_cheat_sim.rs` to test inside the tighter `700.0` (7-metre) `OCCLUSION_BUBBLE` (`600.0`, preserving stronger anti-ESP protection). `webmatch::` tests: **146/146 passed** (3 ignored).
+  - Upgraded live `retrora-webmatch` from Dec 7 (`retrora-server-20261207-fcbd96c7`) to **`retrora-server-20261225o gameserver 7889`** (`active`, UDP `7889`, WS `127.0.0.1:7887`, admin `127.0.0.1:7888`; zero active players interrupted).
+  - Fixed both `season settings modal` and `combined modal settings` harness tests in `webport/tests/frontend.test.mjs` (**2/2 passed**; added `FEATURED`, `web-match-settings`, `social-results`, `loadSocialProfile`, and build-specific `28.01` isolation check).
+  - `webport` Rust unit tests (`cargo test --manifest-path webport\Cargo.toml --lib -- --test-threads=1`): **478 passed, 0 failed, 2 ignored**.
+  - Note: remaining 14 failures in `webport/tests/frontend.test.mjs` are exclusively from deleted `qa/` PNG assets and the older Xbox version-badge check.
