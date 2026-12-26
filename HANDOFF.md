@@ -18082,3 +18082,7 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - `helper`: **94/94 passed** (`0.19s`). `server`: `epic_settings`, `parental_controls`, `winterfest_2801_fixes_banner_discover_stars_vbucks_shop_and_admin` **passed**.
   - Linux `retrora-server-20261226d`: `07C853FE5518A89B05926E6CF04FA147B745A40A63B80CDE5E7FEDAFF7D802CE`.
   - Verified native `Retrora Settings` tab RVAs in `28.01` for next step: `UFortGameSettingRegistry::OnInitialize` vtable slot `0xd8c4ae0` (target `0x259ed40`), `RegisterSetting` `0x259f038`, `NewObject<UFortSettingCollection>` `0x25bfd94`, class global `0x117cc588`, `DevName` setter `0x3cc2db0`.
+- **Hooked `UFortGameSettingRegistry::OnInitialize` for native `RetroraCollection` tab (`helper/src/modern.rs`)**:
+  - Verified exact PE bytes: `*(0xd8c4ae0) == 0x14259ed40`, string at `0xe1416d2` == `"AccountCollection"`.
+  - Added `hook_retrora_settings_registry(module)` registering `RetroraCollection` (`0x25bfd94` + `0x3cc2db0` at `+0x88` + `0x259f038`) right after `AccountCollection` when `retrora-settings.json` has `enabled: true`.
+  - Rebuilt & synced `xinput1_3.dll` (`E0FF6C8824FC7DA4862CD99F0835159F65D981A5D40CD82F59BB23E69B142056`) to all 6 paths including `target\release\retrora-helper.dll` and `28.01\Win64\xinput1_3.dll`.

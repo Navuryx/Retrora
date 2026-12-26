@@ -4270,6 +4270,81 @@ fn hook_supervised_get_setting_value(module: usize) {
     }
 }
 
+const SETTING_REGISTRY_ON_INIT_SLOT_RVA: usize = 0xd8c4ae0;
+const SETTING_REGISTRY_ON_INIT_RVA: usize = 0x259ed40;
+const SETTING_REGISTRY_REGISTER_RVA: usize = 0x259f038;
+const SETTING_COLLECTION_NEW_RVA: usize = 0x25bfd94;
+const SETTING_COLLECTION_CLASS_RVA: usize = 0x117cc588;
+const SETTING_COLLECTION_SET_DEVNAME_RVA: usize = 0x3cc2db0;
+static REAL_SETTING_REGISTRY_ON_INIT: AtomicUsize = AtomicUsize::new(0);
+static SETTING_REGISTRY_MODULE: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn ue5_setting_registry_on_init_wrapper(this: usize, local_player: usize) {
+    let real = REAL_SETTING_REGISTRY_ON_INIT.load(Ordering::Relaxed);
+    if real != 0 {
+        let f: extern "C" fn(usize, usize) = unsafe { std::mem::transmute(real) };
+        f(this, local_player);
+    }
+    let module = SETTING_REGISTRY_MODULE.load(Ordering::Relaxed);
+    if module == 0 || !ue5_canonical_ptr(this) {
+        return;
+    }
+    let top_count = (super::read_u64(this + 0xa8) & 0xffff_ffff) as u32;
+    let account_col = super::read_u64(this + 0x150) as usize;
+    super::log(&format!(
+        "retrora settings tab: OnInitialize completed (registry={this:#x}, top_level={top_count}, account_col={account_col:#x})"
+    ));
+    if !super::retrora_settings::load_settings().enabled {
+        return;
+    }
+    let class_ptr = super::read_u64(module + SETTING_COLLECTION_CLASS_RVA) as usize;
+    let new_col_addr = module + SETTING_COLLECTION_NEW_RVA;
+    let set_name_addr = module + SETTING_COLLECTION_SET_DEVNAME_RVA;
+    let register_addr = module + SETTING_REGISTRY_REGISTER_RVA;
+    let from_wide_addr = ue5_code_at(UE5_FSTRING_FROM_WIDE_RVA, UE5_FSTRING_FROM_WIDE_CODE);
+    if !ue5_canonical_ptr(class_ptr) || from_wide_addr == 0 {
+        super::log(&format!(
+            "retrora settings tab: class_ptr={class_ptr:#x} from_wide={from_wide_addr:#x} not ready"
+        ));
+        return;
+    }
+    let new_col: extern "C" fn(usize) -> usize = unsafe { std::mem::transmute(new_col_addr) };
+    let col = new_col(class_ptr);
+    if !ue5_canonical_ptr(col) {
+        super::log("retrora settings tab: NewObject<UFortSettingCollection> returned null");
+        return;
+    }
+    let mut name_fstr = [0u64; 2];
+    let wide_name = super::wide("RetroraCollection");
+    let ctor: extern "C" fn(*mut [u64; 2], *const u16) -> *mut [u64; 2] =
+        unsafe { std::mem::transmute(from_wide_addr) };
+    let set_name: extern "C" fn(usize, *const [u64; 2]) -> usize =
+        unsafe { std::mem::transmute(set_name_addr) };
+    let register: extern "C" fn(usize, usize) =
+        unsafe { std::mem::transmute(register_addr) };
+    ctor(&mut name_fstr, wide_name.as_ptr());
+    set_name(col + 0x88, &name_fstr);
+    register(this, col);
+    let after_count = (super::read_u64(this + 0xa8) & 0xffff_ffff) as u32;
+    super::log(&format!(
+        "retrora settings tab: registered RetroraCollection col={col:#x} (top_level {top_count} -> {after_count})"
+    ));
+}
+
+fn hook_retrora_settings_registry(module: usize) {
+    let slot = module + SETTING_REGISTRY_ON_INIT_SLOT_RVA;
+    let target = module + SETTING_REGISTRY_ON_INIT_RVA;
+    if super::read_bytes(slot, 8) != target.to_le_bytes() {
+        super::log("retrora settings tab: OnInitialize vtable slot did not match");
+        return;
+    }
+    SETTING_REGISTRY_MODULE.store(module, Ordering::Relaxed);
+    REAL_SETTING_REGISTRY_ON_INIT.store(target, Ordering::Relaxed);
+    if write_pointer_patch(slot, ue5_setting_registry_on_init_wrapper as *const () as usize) {
+        super::log("retrora settings tab: UFortGameSettingRegistry::OnInitialize (+0xd8c4ae0) hooked");
+    }
+}
+
 fn hide_parental_controls_ui(module: usize) {
     let disable_parental = should_disable_parental_controls();
     hook_supervised_get_setting_value(module);
@@ -14773,6 +14848,7 @@ pub fn main(module: usize) {
                 }
             }
             hide_parental_controls_ui(module);
+            hook_retrora_settings_registry(module);
             hook_custom_matchmaking_flow(module);
             disable_demo_replay_recording(module);
             if std::env::var("RETRORA_NO_ADMIN_PANEL").as_deref() != Ok("1") {
