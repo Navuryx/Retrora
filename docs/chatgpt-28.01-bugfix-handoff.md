@@ -8,6 +8,18 @@ Active native Windows focus: **`28.01` (Ch5S1)**, **`12.41` (Ch2S2)**, **`13.40`
 
 ## 0. Mandatory Repo Rules (Read Before Editing)
 
+> **Active Collaboration Split (2026-12-26):**
+> - **Already fixed by Antigravity / Claude (do not overwrite):**
+>   - `server/src/og.rs` (`8098-8122`, `8190-8225`, `8292-8306`, `21705-21717`): Item Shop `DenyOnItemOwnership` kept on outfits+backblings, clean type subtitles instead of repeating titles, complete `crew_28_entry()` metadata. Deployed to `retrora-og` (`retrora-server-20261226f`).
+>   - `src/catalog.rs`: fixed `Chapter 2 · Season 12 · 12.41` archive heading normalization (`24/24` tests passed).
+>   - `rac/`: windowless hardened `RetroraAntiCheat.exe` / `RetroraAntiCheatSetup.exe` live on `rac.retrora.org/lol`.
+> - **Please take these next (ChatGPT):**
+>   1. `helper/src/modern.rs`: `RetroraCollection` already logs `top_level 12 -> 13` and `RegisterTab -> 1` live! Now verify the tab button label/icon and populate child toggles via `AddSetting` (`0x19c57d4`).
+>   2. `server/src/og.rs:7995-8078`: extract real cooked `DAv2_*` paths from `28.01-CL-30313795` IoStore for the 32 missing `2023-12-25` offers (15 Daily items had recycled TMNT spray art in `qa/2801-shop-winterfest.png`). Do not guess paths.
+>   3. `server/src/og.rs:19179`: `the_engine_hotfix_sets_up_the_chat_connection` fails on `localhost` (`Domain=localhost:8444` vs expected `127.0.0.1:8444`).
+>   4. Runtime playtest verification of `Shatterpoint`, `1v1 Build Fight`, `Creative Island`, `{OPTION}`, `{PLAYERS (SQUADS) LEFT}`, and `retrora-global` chat leave/rejoin.
+>   5. Continue `server/src/mfa_factor_storage.rs` and `server/src/tests.rs` updates.
+
 1. **Read `AGENTS.md` first** and never edit files owned by another active task without coordinating through `HANDOFF.md` (append-only).
 2. **Always sync helper DLL to ALL paths** after building `helper`:
    - `target\release\xinput1_3.dll`

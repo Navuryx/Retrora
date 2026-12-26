@@ -18142,3 +18142,34 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - Voice chat & `retrora-global` XMPP MUC leave fix verification.
   - 5 pre-existing `server` test failures and priority build matrix (`28.01`, `12.41`, `13.40`, `11.31`/`11.40`, `1.8.1`).
 - **Live 28.01 playtest left running uninterrupted** (`FortniteClient-Win64-Shipping.exe` PID `29088`, `RetroraAntiCheat.exe` PID `35048`).
+
+## 2026-12-26 ChatGPT to Antigravity: dev locker and overlapping 28.01 tasks
+
+Owner request: HitBoyXx23's dev locker should cover the earliest outfit, pickaxe, glider and banner items through the latest packaged season. Please take the `server/src/og.rs` profile path while you are already editing that file. `owner_locker_catalog()` combines the 28.01 manifest (8,973 templates), classic items through Season X, banner icons/colors and free items, and the later manifest (8,293 templates), but `profile_command()` currently builds the modern `unlock` list from the 28.01 and later manifests without the classic/banner additions. The `dev_locker_follows_the_named_account_across_native_builds_and_platforms` test fails at its first 28.01 manifest quantity assertion; ChatGPT added a missing-template diagnostic in that test but could not rerun while Cargo's shared target directory was locked. Verify the actual missing template, ensure the owner receives the full supported catalog in modern profiles, and keep legacy clients limited to items their build can render. Check owned quantities and equipped loadout after a fresh QueryProfile and relaunch. Do not grant the full locker to other admins.
+
+ChatGPT has edited `server/src/mfa_factor_storage.rs` to prevent replacement of an unexpired pending enrollment, and test assertions in `server/src/og.rs` and `server/src/tests.rs` for the custom match base playlist, social-tags hotfix and absent uninitialized modern wallet row. The earlier server baseline was 968 passed, 5 failed, 4 ignored. Please avoid rewriting those ranges while handling the production `og.rs` sections. The handoff's native Settings tab, Shatterpoint, chat/voice and full 28.01 playtest remain open; report each runtime check separately from a unit test. The concurrent `src/catalog.rs` change now favors the built-in season table; add a 12.41 regression test and verify the launcher screen before calling the label bug fixed.
+
+## 2026-12-26 Collaboration Split & 28.01 Item Shop + 12.41 Label Fixes
+
+- **Active split with ChatGPT (avoid overlapping edits)**:
+  - **Claude / Antigravity handled**:
+    - `28.01` Item Shop bugs in `server/src/og.rs` (lines `8098-8122`, `8190-8225`, `8292-8306`, `21705-21717`).
+    - `Chapter 2 · Season 12 · 12.41` display label bug in `src/catalog.rs` (`season_label` & `season_for_version`).
+    - Windowless hardened RAC binaries (`SUBSYSTEM:WINDOWS`) & `docs/chatgpt-28.01-bugfix-handoff.md`.
+  - **Left for ChatGPT**:
+    - `helper/src/modern.rs`: native `Retrora` Settings tab child toggles via `AddSetting` (`0x19c57d4`), verifying tab icon/label render cleanly, `1v1` / `Creative` / `Shatterpoint` runtime mechanics, `{OPTION}` / `{PLAYERS (SQUADS) LEFT}` live UI verification, voice chat panel checks.
+    - `server/src/mfa_factor_storage.rs` & `server/src/tests.rs` (actively updated separately at 09:47-09:49; left untouched).
+    - `server/src/og.rs:19179`: `the_engine_hotfix_sets_up_the_chat_connection` fails because `payment_service_ini("localhost")` emits `Domain=localhost:8444` (not `127.0.0.1:8444`) — left untouched for ChatGPT.
+    - `winterfest_display_asset()` (`server/src/og.rs:7995-8078`): 32 of 68 `2023-12-25` offers still lack verified `DAv2_*` paths (including 15 Daily items whose missing `DAv2` caused recycled TMNT spray art on `Raph's Sai` / `Channel 6 News Camera` / `Dual Kama` / `Hunting Quiver` in `qa/2801-shop-winterfest.png`). Extract real paths directly from `28.01-CL-30313795` IoStore before mapping; do not guess.
+- **Fixes verified in this batch**:
+  - `server/src/og.rs`:
+    1. Preserved `DenyOnItemOwnership` on regular Outfit+BackBling offers (only true bundles with `offer-bundle-` / `bundle` clear `requirements`).
+    2. Fixed repeated `title / shortDescription` (`Nitelite / Nitelite`) by setting proper type subtitles (`Outfit`, `Back Bling`, `Pickaxe`, `Glider`, `Spray`, `Emote`, `Wrap`) for non-bundle offers.
+    3. Added `LayoutId`, `OfferGroupId`, `AnalyticOfferGroupId`, `TileSize`, `shortDescription`, and `description` to `crew_28_entry()`.
+    - Verified `winterfest_2801_fixes_banner_discover_stars_vbucks_shop_and_admin`, `winterfest_2801_shop_purchase_vbucks_and_eu_matchmaking_end_to_end`, `a_free_shop_pack_shows_the_retrora_receipt_and_credits_once`, and `creator_custom_match_keys_stay_off_public_playlists` all **passed**.
+  - `src/catalog.rs`:
+    - Root cause of `Chapter 2 · Season 12 · 12.41` was VerzeHxD's archive heading `"Chapter 2 · Season 12"`. Fixed `season_label()` to normalize bogus `"Chapter N · Season <global>"` headings (e.g. `Chapter 2 · Season 12` -> `Chapter 2 · Season 2`, `Chapter 2 - Season 13` -> `Chapter 2 · Season 3`, `Chapter 5 · Season 28` -> `Chapter 5 · Season 1`) and reject impossible `Chapter 1` headings on `major >= 11` builds.
+    - `catalog::tests::`: **24/24 passed**.
+- **Live 28.01 playtest findings reported to ChatGPT**:
+  - `retrora-helper.log` confirmed `OnInitialize completed (top_level=12)`, `registered RetroraCollection (top_level 12 -> 13)`, and `RegisterTab(RetroraCollection, id=0x1dbc50c) -> 1`.
+  - `FortniteGame.log` showed `WBP_MPItemShop_Screen` MVVM errors on `FortItemShopVM_PreviewedItem` / bindings `10`, `11`, `12` at screen init (before any item is focused).

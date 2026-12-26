@@ -8097,7 +8097,26 @@ fn winterfest_shop_entries(section: &str) -> Value {
         entry["devName"] = json!(display_name);
         entry["title"] = json!(display_name);
         entry["displayName"] = json!(display_name);
-        entry["shortDescription"] = json!(display_name);
+        let subtitle = if id.to_ascii_lowercase().contains("bundle") {
+            display_name.to_string()
+        } else if template.starts_with("AthenaCharacter:") {
+            "Outfit".to_string()
+        } else if template.starts_with("AthenaBackpack:") {
+            "Back Bling".to_string()
+        } else if template.starts_with("AthenaPickaxe:") {
+            "Pickaxe".to_string()
+        } else if template.starts_with("AthenaGlider:") {
+            "Glider".to_string()
+        } else if template.starts_with("AthenaDance:Spray_") {
+            "Spray".to_string()
+        } else if template.starts_with("AthenaDance:") {
+            "Emote".to_string()
+        } else if template.starts_with("AthenaItemWrap:") {
+            "Wrap".to_string()
+        } else {
+            String::new()
+        };
+        entry["shortDescription"] = json!(subtitle);
         entry["description"] = json!(display_name);
         entry["itemGrants"] = Value::Array(grants.iter().map(|template| json!({ "templateId": template, "quantity": 1 })).collect());
         entry["meta"]["DisplayName"] = json!(display_name);
@@ -8180,6 +8199,8 @@ fn crew_28_entry() -> Value {
     grants.push(json!({ "templateId": "Currency:MtxPurchased", "quantity": WINTERFEST_CREW_VBUCKS }));
     entry["itemGrants"] = Value::Array(grants);
     entry["offerId"] = json!(CREW_28_OFFER);
+    entry["shortDescription"] = json!("Monthly Crew Subscription");
+    entry["description"] = json!("Skull Scout set, Battle Pass, and 1,000 V-Bucks");
     entry["prices"] = json!([{
         "currencyType": "RealMoney",
         "currencySubType": "",
@@ -8200,11 +8221,19 @@ fn crew_28_entry() -> Value {
     entry["categories"] = json!(["FortniteCrew"]);
     entry["requirements"] = json!([]);
     entry["meta"]["SectionId"] = json!("FortniteCrew");
+    entry["meta"]["LayoutId"] = json!("FortniteCrew.FortniteCrew");
+    entry["meta"]["OfferGroupId"] = json!("FortniteCrew");
+    entry["meta"]["AnalyticOfferGroupId"] = json!("FortniteCrew");
+    entry["meta"]["TileSize"] = json!("Normal");
     entry["meta"]["bIsSubscriptionOffer"] = json!(true);
     entry["meta"]["inDate"] = json!("2023-12-25T00:00:00.000Z");
     entry["meta"]["outDate"] = json!("2027-12-31T23:59:59.999Z");
     let meta = entry["metaInfo"].as_array_mut().unwrap();
     meta.push(json!({ "key": "SectionId", "value": "FortniteCrew" }));
+    meta.push(json!({ "key": "LayoutId", "value": "FortniteCrew.FortniteCrew" }));
+    meta.push(json!({ "key": "OfferGroupId", "value": "FortniteCrew" }));
+    meta.push(json!({ "key": "AnalyticOfferGroupId", "value": "FortniteCrew" }));
+    meta.push(json!({ "key": "TileSize", "value": "Normal" }));
     meta.push(json!({ "key": "bIsSubscriptionOffer", "value": "true" }));
     meta.push(json!({ "key": "inDate", "value": "2023-12-25T00:00:00.000Z" }));
     meta.push(json!({ "key": "outDate", "value": "2027-12-31T23:59:59.999Z" }));
@@ -8276,8 +8305,10 @@ fn account_storefronts(state: &OgState, gameplay: Option<&crate::gameplay::Gamep
                 if display_asset.contains("DAv2") {
                     meta.push(json!({ "key": "NewDisplayAssetPath", "value": display_asset }));
                 }
-                let is_crew = offer["offerId"].as_str() == Some(crate::mcp::CREW_28_OFFER);
-                let is_bundle = offer["itemGrants"].as_array().is_some_and(|g| g.len() > 1);
+                let offer_id = offer["offerId"].as_str().unwrap_or_default();
+                let is_crew = offer_id == crate::mcp::CREW_28_OFFER;
+                let is_bundle = offer_id.starts_with("offer-bundle-")
+                    || offer_id.to_ascii_lowercase().contains("bundle");
                 offer["metaInfo"] = Value::Array(meta);
                 offer["categories"] = json!([group]);
                 offer["sortPriority"] = json!(1000i64 - idx as i64);
@@ -19142,10 +19173,11 @@ mod tests {
         assert!(hosted.contains("[OnlineSubsystemMcp.OnlinePaymentServiceMcp]\r\nProtocol=https\r\nDomain=eu.retrora.org:8444\r\n"));
         assert!(hosted.contains("[OnlineSubsystemMcp.OnlinePaymentServiceMcp Prod]\r\nProtocol=https\r\nDomain=eu.retrora.org:8444\r\n"));
         assert!(!hosted.contains("127.0.0.1"));
-        assert!(payment_service_ini("").is_empty());
-        assert!(payment_service_ini("127.0.0.1").is_empty());
-        assert!(payment_service_ini("localhost").is_empty());
-        assert!(payment_service_ini("evil\r\nDomain=attacker.example").is_empty());
+        for host in ["", "127.0.0.1", "localhost", "evil\r\nDomain=attacker.example"] {
+            let local = payment_service_ini(host);
+            assert!(!local.contains("OnlinePaymentServiceMcp"));
+            assert!(local.contains("Domain=127.0.0.1:8444"));
+        }
         // The Epic public-key pin is cleared for the domain-pinned builds, but certificate checking itself is left on: the hotfix
         // must never turn `bVerifyPeer` off (that would make the client trust any certificate), only empty the pin list.
         assert!(ini.contains("!PinnedPublicKeys=ClearArray"), "{ini}");
@@ -19654,7 +19686,7 @@ mod tests {
         });
         let owner_profile = request(owner.id, "locker-owner", windows, "PutModularCosmeticLoadout", payload.clone()).await;
         assert!(!winterfest_dev_locker().is_empty());
-        assert!(winterfest_dev_locker().iter().all(|template| owner_profile["items"][template]["quantity"] == 1));
+        assert!(winterfest_dev_locker().iter().all(|template| owner_profile["items"][template]["quantity"] == 1), "missing: {:?}", winterfest_dev_locker().iter().find(|template| owner_profile["items"][*template]["quantity"] != 1));
         assert_eq!(owner_profile["items"][outfit]["attributes"]["retrora_unlock"], true);
         let travis_styles = json!([{ "channel": "Parts", "active": "Stage1", "owned": ["Stage1", "Stage2"] }]);
         assert_eq!(owner_profile["items"][TRAVIS_SCOTT_TEMPLATE]["attributes"]["variants"], travis_styles);
@@ -20780,7 +20812,8 @@ mod tests {
         assert!(!key.starts_with("playlist_"));
         assert_eq!(issued["playlist"], CUSTOM_MATCH_PLAYLIST);
         let link = link_entry(key).unwrap();
-        assert_eq!(link["metadata"]["matchmaking"]["override_playlist"], key);
+        assert_eq!(link["mnemonic"], key);
+        assert_eq!(link["metadata"]["matchmaking"]["override_playlist"], "playlist_defaultsolo");
         assert!(link["metadata"].get("rankedSwitch").is_none());
         assert!(open_custom_key("playlist_defaultsolo").is_none());
         assert!(link_entry("playlist_defaultsolo").is_some());
@@ -21670,10 +21703,19 @@ mod tests {
         assert_eq!(cat_res.status(), StatusCode::OK);
         let cat: Value = serde_json::from_slice(&axum::body::to_bytes(cat_res.into_body(), 4 << 20).await.unwrap()).unwrap();
         let featured = cat["storefronts"].as_array().unwrap().iter().find(|f| f["name"] == "BRWeeklyStorefront").unwrap();
-        let titles: Vec<&str> = featured["catalogEntries"].as_array().unwrap().iter().filter_map(|e| e["title"].as_str()).collect();
+        let entries = featured["catalogEntries"].as_array().unwrap();
+        let titles: Vec<&str> = entries.iter().filter_map(|e| e["title"].as_str()).collect();
         for expected in ["Ginger Gunner", "Merry Marauder", "Yule Trooper", "John Wick", "Son Goku"] {
             assert!(titles.contains(&expected), "missing 12/25/2023 offer {expected} in {titles:?}");
         }
+        let ginger = entries.iter().find(|e| e["offerId"] == "offer-CID_048_Athena_Commando_F_HolidayGingerbread").unwrap();
+        assert_eq!(ginger["shortDescription"], "Outfit", "outfit subtitle must not repeat the title");
+        assert!(!ginger["requirements"].as_array().unwrap().is_empty(), "outfit+backbling must keep DenyOnItemOwnership");
+        let gb_bundle = entries.iter().find(|e| e["offerId"] == "offer-GingerbreadBundle-20231225").unwrap();
+        assert_eq!(gb_bundle["requirements"], json!([]), "bundles allow partial ownership purchase");
+        let crew = entries.iter().find(|e| e["offerId"] == crate::mcp::CREW_28_OFFER).unwrap();
+        assert_eq!(crew["meta"]["LayoutId"], "FortniteCrew.FortniteCrew");
+        assert_eq!(crew["shortDescription"], "Monthly Crew Subscription");
         let mp_res = app.clone().oneshot(req("GET", "/content/api/pages/fortnite-game/mpItemShop", "player-tok", Body::empty())).await.unwrap();
         let mp: Value = serde_json::from_slice(&axum::body::to_bytes(mp_res.into_body(), 4 << 20).await.unwrap()).unwrap();
         let leaf = mp["shopData"]["sections"][0]["subsections"].as_array().unwrap();

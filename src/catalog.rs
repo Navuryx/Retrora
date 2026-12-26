@@ -386,6 +386,11 @@ pub fn season_label(heading: &str) -> String {
         return "Chapter 1 · Season 0 & 1".into();
     }
     match stated_chapter {
+        // Some archives write both the chapter and the global season number (e.g. "Chapter 2 - Season 12").
+        Some(2) if (11..=18).contains(&season) => global_season(season),
+        Some(3) if (19..=22).contains(&season) => global_season(season),
+        Some(4) if (23..=26).contains(&season) => global_season(season),
+        Some(5) if (28..=31).contains(&season) => global_season(season),
         // The season number is already relative to the chapter it names.
         Some(chapter) => format!("Chapter {chapter} · Season {season}"),
         None => global_season(season),
@@ -883,7 +888,11 @@ fn known_season(version: &BuildVersion) -> Option<&'static str> {
 /// named without anything having been downloaded.
 pub fn season_for_version(version: &BuildVersion, catalogue: &[RemoteBuild]) -> String {
     if let Some(entry) = catalogue_entry_for(version, catalogue) {
-        return entry.season.clone();
+        let normalized = season_label(&entry.season);
+        // Reject impossible archive headings such as "Chapter 1 · Season 2" for a 12.x Chapter 2 build.
+        if !(version.major >= 11 && normalized.starts_with("Chapter 1")) {
+            return normalized;
+        }
     }
     if let Some(label) = known_season(version) {
         return label.to_string();
@@ -1200,6 +1209,9 @@ mod tests {
         assert_eq!(season_label("27"), "Chapter 4 · Season OG");
         assert_eq!(season_label("Chapter 2 Remix"), "Chapter 2 · Remix");
         assert_eq!(season_label("32"), "Chapter 2 · Remix");
+        assert_eq!(season_label("Chapter 2 · Season 12"), "Chapter 2 · Season 2");
+        assert_eq!(season_label("Chapter 2 - Season 13"), "Chapter 2 · Season 3");
+        assert_eq!(season_label("Chapter 5 · Season 28"), "Chapter 5 · Season 1");
     }
 
     /// Past the last settled boundary the number is kept, not turned into a chapter that
