@@ -3236,6 +3236,10 @@ fn spawn_arena_building(pc: usize, cls: usize, loc: [f64; 3], yaw_deg: f64) -> u
     }
     unsafe {
         std::ptr::write_volatile((spawned + 0x14c) as *mut u8, 3);
+        // Mark arena pieces structurally supported before FinishSpawningActor so floating 1v1/Creative
+        // platforms never collapse on the first ABuildingStructuralSupportSystem tick.
+        let sup = (spawned + 0x7ca) as *mut u8;
+        std::ptr::write_volatile(sup, std::ptr::read_volatile(sup) | 0x10);
     }
     let actor = finish_fn(spawned, &xform, 0);
     if actor <= 0x10000 {
@@ -3243,6 +3247,10 @@ fn spawn_arena_building(pc: usize, cls: usize, loc: [f64; 3], yaw_deg: f64) -> u
     }
     unsafe {
         std::ptr::write_volatile((actor + 0x4c7) as *mut u8, 2);
+        let sup = (actor + 0x7ca) as *mut u8;
+        std::ptr::write_volatile(sup, std::ptr::read_volatile(sup) | 0x10);
+        let placed = (actor + 0x4be) as *mut u8;
+        std::ptr::write_volatile(placed, std::ptr::read_volatile(placed) | 0x40);
     }
     let actor_vt = super::read_u64(actor) as usize;
     let init_fn = if actor_vt > 0x10000 {
@@ -3253,7 +3261,14 @@ fn spawn_arena_building(pc: usize, cls: usize, loc: [f64; 3], yaw_deg: f64) -> u
     if init_fn > 0x10000 {
         let f: extern "C" fn(usize, usize, usize, u8, usize, u8) =
             unsafe { std::mem::transmute(init_fn) };
-        f(actor, 0, pc, 1, 0, 0);
+        // Pass bUsePlayerBuildAnimations = 0 so arena collision is solid immediately on spawn.
+        f(actor, 0, pc, 0, 0, 0);
+    }
+    unsafe {
+        let sup = (actor + 0x7ca) as *mut u8;
+        std::ptr::write_volatile(sup, std::ptr::read_volatile(sup) | 0x10);
+        let placed = (actor + 0x4be) as *mut u8;
+        std::ptr::write_volatile(placed, std::ptr::read_volatile(placed) | 0x40);
     }
     actor
 }
@@ -4276,7 +4291,20 @@ const SETTING_REGISTRY_REGISTER_RVA: usize = 0x259f038;
 const SETTING_COLLECTION_NEW_RVA: usize = 0x25bfd94;
 const SETTING_COLLECTION_CLASS_RVA: usize = 0x117cc588;
 const SETTING_COLLECTION_SET_DEVNAME_RVA: usize = 0x3cc2db0;
+const FTEXT_FROM_STRING_RVA: usize = 0x2736ac0;
+const FTEXT_ASSIGN_RVA: usize = 0x3cc322c;
+const FTEXT_DTOR_RVA: usize = 0xf244f4;
+const FSTRING_DTOR_RVA: usize = 0xf2b520;
+const FNAME_FROM_WIDE_RVA: usize = 0x10933bc;
+const SETTINGS_SCREEN_ON_ACTIVATED_SLOT_RVA: usize = 0xcdcb1d8;
+const SETTINGS_SCREEN_ON_ACTIVATED_RVA: usize = 0xa6697e4;
+const SETTINGS_TAB_LOOKUP_RVA: usize = 0xa661918;
+const TAB_LIST_REGISTER_TAB_RVA: usize = 0x25b1b48;
+const TAB_LABEL_INFO_CTOR_RVA: usize = 0x25b3880;
+const TAB_LABEL_INFO_COPY_RVA: usize = 0x25b3140;
+const TAB_LABEL_INFO_DTOR_RVA: usize = 0x25b2e70;
 static REAL_SETTING_REGISTRY_ON_INIT: AtomicUsize = AtomicUsize::new(0);
+static REAL_SETTINGS_SCREEN_ON_ACTIVATED: AtomicUsize = AtomicUsize::new(0);
 static SETTING_REGISTRY_MODULE: AtomicUsize = AtomicUsize::new(0);
 
 extern "C" fn ue5_setting_registry_on_init_wrapper(this: usize, local_player: usize) {
@@ -4314,20 +4342,129 @@ extern "C" fn ue5_setting_registry_on_init_wrapper(this: usize, local_player: us
         super::log("retrora settings tab: NewObject<UFortSettingCollection> returned null");
         return;
     }
-    let mut name_fstr = [0u64; 2];
-    let wide_name = super::wide("RetroraCollection");
-    let ctor: extern "C" fn(*mut [u64; 2], *const u16) -> *mut [u64; 2] =
+    let fstr_ctor: extern "C" fn(*mut [u64; 2], *const u16) -> *mut [u64; 2] =
         unsafe { std::mem::transmute(from_wide_addr) };
     let set_name: extern "C" fn(usize, *const [u64; 2]) -> usize =
         unsafe { std::mem::transmute(set_name_addr) };
+    let ftext_from_fstr: extern "C" fn(*mut [u64; 3], *const [u64; 2]) -> *mut [u64; 3] =
+        unsafe { std::mem::transmute(module + FTEXT_FROM_STRING_RVA) };
+    let ftext_assign: extern "C" fn(*mut [u64; 3], *const [u64; 3]) =
+        unsafe { std::mem::transmute(module + FTEXT_ASSIGN_RVA) };
+    let ftext_dtor: extern "C" fn(*mut [u64; 3]) =
+        unsafe { std::mem::transmute(module + FTEXT_DTOR_RVA) };
+    let fstr_dtor: extern "C" fn(*mut [u64; 2]) =
+        unsafe { std::mem::transmute(module + FSTRING_DTOR_RVA) };
     let register: extern "C" fn(usize, usize) =
         unsafe { std::mem::transmute(register_addr) };
-    ctor(&mut name_fstr, wide_name.as_ptr());
+
+    let mut name_fstr = [0u64; 2];
+    let wide_name = super::wide("RetroraCollection");
+    fstr_ctor(&mut name_fstr, wide_name.as_ptr());
     set_name(col + 0x88, &name_fstr);
+    fstr_dtor(&mut name_fstr);
+
+    let mut disp_fstr = [0u64; 2];
+    let wide_disp = super::wide("Retrora");
+    fstr_ctor(&mut disp_fstr, wide_disp.as_ptr());
+    let mut disp_ftext = [0u64; 3];
+    ftext_from_fstr(&mut disp_ftext, &disp_fstr);
+    ftext_assign((col + 0x98) as *mut [u64; 3], &disp_ftext);
+    ftext_dtor(&mut disp_ftext);
+    fstr_dtor(&mut disp_fstr);
+
+    if ue5_canonical_ptr(local_player) {
+        let col_vt = super::read_u64(col) as usize;
+        let init_fn = if col_vt > 0x10000 { super::read_u64(col_vt + 0x2b8) as usize } else { 0 };
+        if ue5_canonical_ptr(init_fn) {
+            let init: extern "C" fn(usize, usize) = unsafe { std::mem::transmute(init_fn) };
+            init(col, local_player);
+        }
+    }
+
     register(this, col);
     let after_count = (super::read_u64(this + 0xa8) & 0xffff_ffff) as u32;
     super::log(&format!(
         "retrora settings tab: registered RetroraCollection col={col:#x} (top_level {top_count} -> {after_count})"
+    ));
+}
+
+extern "C" fn ue5_settings_screen_on_activated_wrapper(this: usize) {
+    let real = REAL_SETTINGS_SCREEN_ON_ACTIVATED.load(Ordering::Relaxed);
+    if real != 0 {
+        let f: extern "C" fn(usize) = unsafe { std::mem::transmute(real) };
+        f(this);
+    }
+    let module = SETTING_REGISTRY_MODULE.load(Ordering::Relaxed);
+    if module == 0 || !ue5_canonical_ptr(this) || !super::retrora_settings::load_settings().enabled {
+        return;
+    }
+    let tab_data = super::read_u64(this + 0x5f8) as usize;
+    let tab_list = super::read_u64(this + 0x670) as usize;
+    let content_instance = super::read_u64(this + 0x5d8) as usize;
+    let tab_btn_class = super::read_u64(this + 0x5f0) as usize;
+    if !ue5_canonical_ptr(tab_data) || !ue5_canonical_ptr(tab_list) || !ue5_canonical_ptr(tab_btn_class) {
+        super::log(&format!(
+            "retrora settings tab: screen widgets not ready (tab_data={tab_data:#x}, tab_list={tab_list:#x}, class={tab_btn_class:#x})"
+        ));
+        return;
+    }
+    let fname_ctor: extern "C" fn(*mut u64, *const u16, u32) -> *mut u64 =
+        unsafe { std::mem::transmute(module + FNAME_FROM_WIDE_RVA) };
+    let tab_lookup: extern "C" fn(usize, *const u64) -> usize =
+        unsafe { std::mem::transmute(module + SETTINGS_TAB_LOOKUP_RVA) };
+    let label_ctor: extern "C" fn(*mut u8) =
+        unsafe { std::mem::transmute(module + TAB_LABEL_INFO_CTOR_RVA) };
+    let label_copy: extern "C" fn(*mut u8, usize) =
+        unsafe { std::mem::transmute(module + TAB_LABEL_INFO_COPY_RVA) };
+    let label_dtor: extern "C" fn(*mut u8) =
+        unsafe { std::mem::transmute(module + TAB_LABEL_INFO_DTOR_RVA) };
+    let ftext_from_fstr: extern "C" fn(*mut [u64; 3], *const [u64; 2]) -> *mut [u64; 3] =
+        unsafe { std::mem::transmute(module + FTEXT_FROM_STRING_RVA) };
+    let ftext_assign: extern "C" fn(*mut [u64; 3], *const [u64; 3]) =
+        unsafe { std::mem::transmute(module + FTEXT_ASSIGN_RVA) };
+    let ftext_dtor: extern "C" fn(*mut [u64; 3]) =
+        unsafe { std::mem::transmute(module + FTEXT_DTOR_RVA) };
+    let fstr_dtor: extern "C" fn(*mut [u64; 2]) =
+        unsafe { std::mem::transmute(module + FSTRING_DTOR_RVA) };
+    let register_tab: extern "C" fn(usize, u32, *const usize, *const u8, usize) -> u8 =
+        unsafe { std::mem::transmute(module + TAB_LIST_REGISTER_TAB_RVA) };
+
+    let mut account_fname = 0u64;
+    let wide_account = super::wide("AccountCollection");
+    fname_ctor(&mut account_fname, wide_account.as_ptr(), 1);
+    let account_entry = tab_lookup(tab_data, &account_fname);
+    if !ue5_canonical_ptr(account_entry) {
+        super::log("retrora settings tab: AccountCollection TabData entry not found");
+        return;
+    }
+
+    let mut retrora_fname = 0u64;
+    let wide_retrora = super::wide("RetroraCollection");
+    fname_ctor(&mut retrora_fname, wide_retrora.as_ptr(), 1);
+
+    let mut label_buf = [0u8; 0x120];
+    label_ctor(label_buf.as_mut_ptr());
+    label_copy(label_buf.as_mut_ptr(), account_entry + 0x20);
+
+    let from_wide_addr = ue5_code_at(UE5_FSTRING_FROM_WIDE_RVA, UE5_FSTRING_FROM_WIDE_CODE);
+    if from_wide_addr != 0 {
+        let fstr_ctor: extern "C" fn(*mut [u64; 2], *const u16) -> *mut [u64; 2] =
+            unsafe { std::mem::transmute(from_wide_addr) };
+        let mut disp_fstr = [0u64; 2];
+        let wide_disp = super::wide("Retrora");
+        fstr_ctor(&mut disp_fstr, wide_disp.as_ptr());
+        let mut disp_ftext = [0u64; 3];
+        ftext_from_fstr(&mut disp_ftext, &disp_fstr);
+        ftext_assign(label_buf.as_mut_ptr() as *mut [u64; 3], &disp_ftext);
+        ftext_dtor(&mut disp_ftext);
+        fstr_dtor(&mut disp_fstr);
+    }
+
+    let tab_id = retrora_fname as u32;
+    let added = register_tab(tab_list, tab_id, &tab_btn_class, label_buf.as_ptr(), content_instance);
+    label_dtor(label_buf.as_mut_ptr());
+    super::log(&format!(
+        "retrora settings tab: RegisterTab(RetroraCollection, id={tab_id:#x}) -> {added}"
     ));
 }
 
@@ -4342,6 +4479,17 @@ fn hook_retrora_settings_registry(module: usize) {
     REAL_SETTING_REGISTRY_ON_INIT.store(target, Ordering::Relaxed);
     if write_pointer_patch(slot, ue5_setting_registry_on_init_wrapper as *const () as usize) {
         super::log("retrora settings tab: UFortGameSettingRegistry::OnInitialize (+0xd8c4ae0) hooked");
+    }
+
+    let scr_slot = module + SETTINGS_SCREEN_ON_ACTIVATED_SLOT_RVA;
+    let scr_target = module + SETTINGS_SCREEN_ON_ACTIVATED_RVA;
+    if super::read_bytes(scr_slot, 8) != scr_target.to_le_bytes() {
+        super::log("retrora settings tab: UFortSettingsScreen::NativeOnActivated vtable slot did not match");
+        return;
+    }
+    REAL_SETTINGS_SCREEN_ON_ACTIVATED.store(scr_target, Ordering::Relaxed);
+    if write_pointer_patch(scr_slot, ue5_settings_screen_on_activated_wrapper as *const () as usize) {
+        super::log("retrora settings tab: UFortSettingsScreen::NativeOnActivated (+0xcdcb1d8) hooked");
     }
 }
 

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Retrora Anti-Cheat Manual Install</title>
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<style>
+  * { box-sizing: border-box; border-radius: 0; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #0a0c12;
+    color: #eef1f7;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    line-height: 1.5;
+  }
+  header {
+    border-bottom: 1px solid #1f2536;
+    background: #0f1320;
+  }
+  .wrap {
+    max-width: 820px;
+    margin: 0 auto;
+    padding: 20px 24px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .brand-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    font-size: 14px;
+    text-transform: uppercase;
+  }
+  .brand-left img { width: 28px; height: 28px; }
+  a.back {
+    color: #c7d0e6;
+    text-decoration: none;
+    border: 1px solid #2b334b;
+    padding: 8px 14px;
+    font-size: 13px;
+  }
+  a.back:hover { background: #1a2033; color: #fff; }
+  main { padding: 36px 0 56px; }
+  h1 {
+    margin: 0 0 10px;
+    font-size: 32px;
+    letter-spacing: -0.02em;
+  }
+  p.lead {
+    margin: 0 0 28px;
+    color: #9aa6c4;
+    font-size: 15px;
+  }
+  .card {
+    border: 1px solid #232a40;
+    background: #101524;
+    padding: 22px;
+    margin-bottom: 18px;
+  }
+  .card h2 {
+    margin: 0 0 8px;
+    font-size: 17px;
+  }
+  .card p {
+    margin: 0 0 14px;
+    color: #a9b4d0;
+    font-size: 14px;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .btn {
+    display: inline-block;
+    text-decoration: none;
+    padding: 12px 18px;
+    font-size: 14px;
+    font-weight: 600;
+    border: 1px solid #2d4de0;
+    background: #2244dd;
+    color: #fff;
+  }
+  .btn:hover { background: #2d52f2; }
+  .btn.secondary {
+    background: transparent;
+    border-color: #313a56;
+    color: #d6ddef;
+  }
+  .btn.secondary:hover { background: #1b2236; color: #fff; }
+  code, pre {
+    font-family: Consolas, ui-monospace, monospace;
+    font-size: 12px;
+    color: #c8d4f2;
+  }
+  pre {
+    margin: 10px 0 0;
+    padding: 12px;
+    background: #080a10;
+    border: 1px solid #1e2438;
+    overflow-x: auto;
+  }
+  ol {
+    margin: 8px 0 0;
+    padding-left: 20px;
+    color: #b5bfd8;
+    font-size: 14px;
+  }
+  ol li { margin-bottom: 6px; }
+  .meta {
+    font-size: 12px;
+    color: #7f8cae;
+    word-break: break-all;
+  }
+  footer {
+    border-top: 1px solid #1f2536;
+    color: #7c87a6;
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap brand">
+    <div class="brand-left">
+      <img src="/logo.svg" alt="RAC">
+      <span>Retrora Anti-Cheat</span>
+    </div>
+    <a class="back" href="/">Back</a>
+  </div>
+</header>
+<main class="wrap">
+  <h1>Manual Install</h1>
+  <p class="lead">Use this standalone installer if Retrora Anti-Cheat (RAC) was removed, blocked by antivirus, or needs to be repaired. RetroraSetup also installs RAC automatically for public online play.</p>
+
+  <section class="card">
+    <h2>1. Download RAC v1.0.0 (Windows)</h2>
+    <p>Install both files in the same folder, or run <strong>RetroraAntiCheatSetup.exe</strong> directly. Offline mode and private/friends servers do not require RAC.</p>
+    <div class="actions">
+      <a class="btn" href="/downloads/RetroraAntiCheatSetup.exe" download>Download RetroraAntiCheatSetup.exe</a>
+      <a class="btn secondary" href="/downloads/RetroraAntiCheat.exe" download>Download RetroraAntiCheat.exe</a>
+    </div>
+    <div class="meta">
+      <div>RetroraAntiCheatSetup.exe SHA-256: <code>68e87f248c11fc69fbe0b3082702759a682cd0e9564234e710c404597530c9ce</code></div>
+      <div>RetroraAntiCheat.exe SHA-256: <code>40172f3e3c2f70cf40d0ad978659b88b9df3eae09c84506ab005612f2373a2b7</code></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>2. Install or Repair</h2>
+    <ol>
+      <li>Close Fortnite and Retrora Launcher.</li>
+      <li>Place both downloaded files in <code>%LOCALAPPDATA%\Programs\Retrora\RAC\</code>.</li>
+      <li>Run <code>RetroraAntiCheatSetup.exe</code> (approve the Windows admin prompt if shown).</li>
+      <li>Open Retrora and click <strong>Play now</strong> on <code>28.01</code> or <code>1.8.1</code>.</li>
+    </ol>
+    <pre>cd "$env:LOCALAPPDATA\Programs\Retrora\RAC"
+.\RetroraAntiCheatSetup.exe install</pre>
+  </section>
+
+  <section class="card">
+    <h2>3. Verify Hash (Optional)</h2>
+    <pre>Get-FileHash .\RetroraAntiCheatSetup.exe -Algorithm SHA256
+Get-FileHash .\RetroraAntiCheat.exe -Algorithm SHA256</pre>
+  </section>
+</main>
+<footer>
+  <div class="wrap">Retrora Anti-Cheat by Navuryx. Required only for public online matches.</div>
+</footer>
+</body>
+</html>

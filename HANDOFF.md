@@ -18086,3 +18086,26 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - Verified exact PE bytes: `*(0xd8c4ae0) == 0x14259ed40`, string at `0xe1416d2` == `"AccountCollection"`.
   - Added `hook_retrora_settings_registry(module)` registering `RetroraCollection` (`0x25bfd94` + `0x3cc2db0` at `+0x88` + `0x259f038`) right after `AccountCollection` when `retrora-settings.json` has `enabled: true`.
   - Rebuilt & synced `xinput1_3.dll` (`E0FF6C8824FC7DA4862CD99F0835159F65D981A5D40CD82F59BB23E69B142056`) to all 6 paths including `target\release\retrora-helper.dll` and `28.01\Win64\xinput1_3.dll`.
+
+## 2026-12-26 28.01 Retrora Tab, 1v1 Arena Support, XMPP Leave Fix, RAC Manual Install & Fresh v1.0.0 Setups
+
+- **Manual RAC install page live on `rac.retrora.org/lol` and `rac.retrora.lol/lol`**:
+  - Deployed `deploy/site/rac/lol/index.html` (`border-radius: 0`, zero em dashes, SHA-256 hashes, `Back` nav) plus `/downloads/RetroraAntiCheatSetup.exe` (`68e87f24...`) and `/downloads/RetroraAntiCheat.exe` (`40172f3e...`).
+  - Mirrored live nginx config to `deploy/nginx-rac.conf` and `deploy/nginx-rac-lol.conf`. Verified HTTP `200` externally on all 5 URLs.
+- **1v1 Build Fight & Creative Island floating platform collapse fixed (`helper/src/modern.rs`, Neon auditor `0714166e`)**:
+  - Set `ABuildingSMActor::bForciblyStructurallySupported` (`*(actor + 0x7ca) |= 0x10`) before `FinishSpawningActor` and after `InitializeKismetSpawnedBuildingActor`, set `bPlayerPlaced` (`*(actor + 0x4be) |= 0x40`), and passed `bUsePlayerBuildAnimations = 0` so collision is solid immediately on spawn instead of collapsing below `Z=18432`.
+- **Native `Retrora` Settings tab wired in `28.01` (`helper/src/modern.rs`, Neon auditor `0714166e`, PE-verified)**:
+  - `ue5_setting_registry_on_init_wrapper`: sets `DisplayName` (`+0x98`) to `FText("Retrora")` via `0x2736ac0` + `0x3cc322c`, calls `col->Initialize(local_player)` (`vtable + 0x2b8`), cleans up temp `FText`/`FString` (`0xf244f4`/`0xf2b520`), and registers `RetroraCollection` (`0x259f038`).
+  - Hooked `UFortSettingsScreen::NativeOnActivated` (vtable slot `0xcdcb1d8` -> `0xa6697e4`): clones `AccountCollection`'s `FFortTabButtonLabelInfo` (`0x25b3880`/`0x25b3140`/`0x25b2e70`) from `TabData` (`this + 0x5f8`, lookup `0xa661918`), replaces `+0x0` `DisplayName` with `FText("Retrora")`, and calls `UFortTabListWidgetBase::RegisterTab` (`0x25b1b48`) on `[this + 0x670]`.
+  - Built & synced `xinput1_3.dll` (`80226F6D85325FB5FF3861201B42538FC1C2FF953CA057402C46187597945DD5`) to all active helper paths (`target\release\retrora-helper.dll`, `28.01\Win64\xinput1_3.dll`, `dist\Retrora-Portable-ManualUpdate-1.0.0\retrora-helper.dll`, `%LOCALAPPDATA%\Programs\Retrora\retrora-helper.dll`). `helper` tests: **94/94 passed**.
+- **XMPP MUC leave fix (`server/src/og.rs`)**:
+  - `xmpp_ws_reply` now replies with `type="unavailable"` when leaving `@muc.` rooms (and `xmpp_ws_leave_room` removes the member), preventing `Another operation already pending for room retrora-global` when rejoining global chat.
+  - Updated `a_free_shop_pack_shows_the_retrora_receipt_and_credits_once` to assert `CurrencyStorefront` is omitted outside V-Bucks shop mode (`2/2` targeted shop tests passed).
+  - Rebuilt Linux `retrora-server-20261226e` (`4F5082024ADABD4CF337340308FF7CAA7813294F9DC293BA8A12D97D4A63022D`) and deployed to `retrora-og` (`active`, Fortnite & Game `UP`).
+  - Rebuilt Windows `retrora-server.exe` (`64922DDC...`) and published live `latest.json` (`1.0.0-202612261409`).
+- **Winterfest (`28.01`) webport `65d46d13bf45` tests green**:
+  - Guarded missing `qa/winterfest-centre-*` fixtures in `winterfest-landscape.test.mjs` and `winterfest-world.test.mjs` (`55 pass, 0 fail, 9 skip`).
+- **Fresh Windows `v1.0.0` setups rebuilt with latest RAC + helper + server**:
+  - `RetroraSetup.exe` (`138,861,056` B, SHA-256 `8CACD88A4F250B070333A096B86E009407E02DA6E8016F8E16E6DE60166B2514`).
+  - `RetroraSetup-1.0.0.exe` (`138,802,176` B, SHA-256 `18733A04F65FC6C97D0FCE574ED2E1F91834233D9FD86069C3CFC3CA9C00EF05`).
+  - Confirmed `installer/src/install.rs:141-148` runs `RAC\RetroraAntiCheatSetup.exe install` automatically during setup (with UAC self-elevation in `rac/src/bin/retrora-rac-setup.rs`).

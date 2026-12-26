@@ -6064,6 +6064,14 @@ fn xmpp_ws_reply(session: &mut XmppWsSession, frame: &str) -> (Vec<String>, bool
         });
         if let Some(to) = xml_attr(trimmed, "to") {
             if to.contains("@muc.") {
+                if xml_attr(trimmed, "type").as_deref() == Some("unavailable") {
+                    return (
+                        vec![format!(
+                            "<presence type=\"unavailable\" from=\"{to}\" to=\"{me}\"><x xmlns=\"http://jabber.org/protocol/muc#user\"><item affiliation=\"none\" role=\"none\"/><status code=\"110\"/></x></presence>"
+                        )],
+                        false,
+                    );
+                }
                 return (
                     vec![format!(
                         "<presence from=\"{to}\" to=\"{me}\"><x xmlns=\"http://jabber.org/protocol/muc#user\"><item affiliation=\"owner\" role=\"moderator\"/><status code=\"110\"/></x></presence>"
@@ -6116,6 +6124,21 @@ fn xmpp_ws_join_room(room_jid: &str, account_id: &str) {
     let key = xmpp_bare_jid(room_jid).to_ascii_lowercase();
     if let Ok(mut rooms) = xmpp_ws_rooms().lock() {
         rooms.entry(key).or_default().insert(account_id.to_string());
+    }
+}
+
+fn xmpp_ws_leave_room(room_jid: &str, account_id: &str) {
+    if room_jid.is_empty() || account_id.is_empty() {
+        return;
+    }
+    let key = xmpp_bare_jid(room_jid).to_ascii_lowercase();
+    if let Ok(mut rooms) = xmpp_ws_rooms().lock() {
+        if let Some(members) = rooms.get_mut(&key) {
+            members.remove(account_id);
+            if members.is_empty() {
+                rooms.remove(&key);
+            }
+        }
     }
 }
 
@@ -6261,7 +6284,11 @@ async fn serve_xmpp_ws(mut socket: WebSocket, account_id: String, db: Option<cra
         if trimmed.starts_with("<presence") {
             if let Some(to) = xml_attr(trimmed, "to") {
                 if to.contains("@muc.") {
-                    xmpp_ws_join_room(to, &session.account);
+                    if xml_attr(trimmed, "type").as_deref() == Some("unavailable") {
+                        xmpp_ws_leave_room(to, &session.account);
+                    } else {
+                        xmpp_ws_join_room(to, &session.account);
+                    }
                 }
             }
             if let Some(db) = &db {
@@ -14060,8 +14087,8 @@ mod calendar_event_tests {
         crate::player_settings::save(&db, player.id, &settings).unwrap();
         let catalog = app.clone().oneshot(authed("GET", "/fortnite/api/storefront/v2/catalog", Body::empty())).await.unwrap();
         let catalog: Value = serde_json::from_slice(&axum::body::to_bytes(catalog.into_body(), 1 << 20).await.unwrap()).unwrap();
-        let packs = catalog["storefronts"].as_array().unwrap().iter().find(|front| front["name"] == "CurrencyStorefront").unwrap();
-        assert_eq!(packs["catalogEntries"].as_array().unwrap().len(), 0);
+        let packs = catalog["storefronts"].as_array().unwrap().iter().find(|front| front["name"] == "CurrencyStorefront");
+        assert!(packs.is_none(), "CurrencyStorefront must be omitted when vbucks mode is not shop");
         let refused = app.clone().oneshot(authed("POST", "/retrora/2801/vbucks/begin", Body::from(r#"{"pack":1000}"#))).await.unwrap();
         assert_eq!(refused.status(), StatusCode::FORBIDDEN);
     }
@@ -20153,6 +20180,8 @@ mod tests {
         assert_eq!(r5, vec!["<iq type=\"result\" id=\"_xmpp_session1\" from=\"prod.ol.epicgames.com\" to=\"00000000000000000000000000000007@prod.ol.epicgames.com/V2:Fortnite:WIN::abc\"/>"]);
         let (r6, _) = xmpp_ws_reply(&mut xmpp, "<presence to='Party-123@muc.prod.ol.epicgames.com/Nick'/>");
         assert!(r6.len() == 1 && r6[0].contains("status code=\"110\""));
+        let (r6_leave, _) = xmpp_ws_reply(&mut xmpp, "<presence type='unavailable' to='retrora-global@muc.prod.ol.epicgames.com/Nick'/>");
+        assert!(r6_leave.len() == 1 && r6_leave[0].contains("type=\"unavailable\"") && r6_leave[0].contains("status code=\"110\""));
         let (r7, close7) = xmpp_ws_reply(&mut xmpp, "<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>");
         assert!(close7 && r7.len() == 1 && r7[0].contains("<close"));
     }
