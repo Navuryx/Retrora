@@ -12,11 +12,13 @@ function winterfestLobbyUrl(page) {
 }
 function browserReleaseParams(page) {
   const query = new URLSearchParams(page.search);
-  if (page.pathname === "/play/1.8.1") query.set("release", "1.8.1");
+  if (page.pathname === "/play/1.8.1" || page.pathname === "/play/1.8.1/") query.set("release", "1.8.1");
+  else if (query.get("release")?.trim().toLowerCase() === "winterfest-2023") query.set("release", "28.01");
   return query;
 }
-const playRelease = (browserReleaseParams(location).get("release") || "").trim();
-if (playRelease === "28.01" && !new URLSearchParams(location.search).get("play") && new URLSearchParams(location.search).get("fly") !== "1") {
+const bootParams = browserReleaseParams(location);
+const playRelease = (bootParams.get("release") || "").trim();
+if (playRelease === "28.01" && bootParams.get("play") !== "1" && bootParams.get("fly") !== "1") {
   const winterfestEntry = winterfestLobbyUrl(location);
   winterfestEntry.search = location.search;
   winterfestEntry.hash = location.hash;
@@ -31,7 +33,7 @@ if (playRelease === "28.01" && !new URLSearchParams(location.search).get("play")
 }
 </script>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<link rel="modulepreload" href="./frontend.js?v=a4903cdce990">
+<link rel="modulepreload" href="./frontend.js?v=65d46d13bf45">
 <style>
   @font-face { font-family: "Burbank Big"; src: url("./fonts/burbankbigcondensed-black.otf") format("opentype"); font-weight: 900; font-display: swap; }
   @font-face { font-family: "Burbank Big Regular"; src: url("./fonts/burbankbigregular-black.otf") format("opentype"); font-weight: 700; font-display: swap; }
@@ -1499,9 +1501,9 @@ if (playRelease === "28.01" && !new URLSearchParams(location.search).get("play")
 </section>
 
 <script type="module">
-import * as fe from "./frontend.js?v=a4903cdce990";
+import * as fe from "./frontend.js?v=65d46d13bf45";
 
-const BUILD = "a4903cdce990";
+const BUILD = "65d46d13bf45";
 const HELIOS_MAP = { xTop: 129952, yLeft: -130048, size: 260000 };
 const HELIOS_POIS = [
   ["Lavish Lair", 66000, 10000], ["Classy Courts", 84000, 62000], ["Rebel's Roost", 88000, -45000],
