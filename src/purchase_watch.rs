@@ -9,6 +9,7 @@ static MESSAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static BOUGHT: Mutex<Vec<(i64, i64)>> = Mutex::new(Vec::new());
 static COMPLETED_PURCHASES: Mutex<Vec<(String, bool, i64, i64, String)>> = Mutex::new(Vec::new());
 static ACTIVE_PLAYER: Mutex<Option<String>> = Mutex::new(None);
+static ACTIVE_BACKEND: Mutex<Option<crate::backend::Backend>> = Mutex::new(None);
 static NATIVE_CHECKOUT: Mutex<Option<NativeCheckout>> = Mutex::new(None);
 
 struct NativeCheckout {
@@ -41,6 +42,70 @@ fn checkout_token() -> Result<String, String> {
 
 pub fn set_player(username: &str) {
     *ACTIVE_PLAYER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(username.to_string());
+}
+
+pub fn set_backend(backend: Option<crate::backend::Backend>) {
+    *ACTIVE_BACKEND.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = backend;
+}
+
+fn is_owner(name: &str) -> bool {
+    let name = name.trim();
+    if name.is_empty() {
+        return false;
+    }
+    if name.eq_ignore_ascii_case("HitBoyXx23") {
+        return true;
+    }
+    std::env::var("RETRORA_OWNER")
+        .ok()
+        .is_some_and(|owner| !owner.trim().is_empty() && name.eq_ignore_ascii_case(owner.trim()))
+}
+
+fn active_admin_player() -> Option<String> {
+    if let Some(player) = ACTIVE_PLAYER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+    {
+        return Some(player);
+    }
+    let owner = crate::session::local_owner();
+    if !owner.trim().is_empty() {
+        return Some(owner);
+    }
+    if let Some(name) = ACTIVE_BACKEND
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .and_then(|backend| backend.username())
+        .filter(|name| !name.trim().is_empty())
+    {
+        return Some(name.to_string());
+    }
+    if crate::session::offline_mode() {
+        if let Some(name) = crate::auth::Secrets::load()
+            .offline_username()
+            .filter(|name| !name.trim().is_empty())
+        {
+            return Some(name.to_string());
+        }
+    }
+    None
+}
+
+fn online_backend_for(player: &str) -> Result<crate::backend::Backend, String> {
+    if let Some(backend) = ACTIVE_BACKEND
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+        .filter(|backend| backend.username().is_some_and(|username| username.eq_ignore_ascii_case(player)))
+    {
+        return Ok(backend);
+    }
+    let mut secrets = crate::auth::Secrets::load();
+    let base = secrets.backend_url().to_string();
+    crate::backend::Backend::connect(&base, &mut secrets)
 }
 
 fn credit_purchase(amount: i64, purchase_id: &str) -> Result<i64, String> {
@@ -400,23 +465,33 @@ fn finish_native_purchase(_close: bool, _refresh: bool) {}
 fn serve_admin_panel(target: &str, trusted_client: bool) -> (bool, String) {
     let result = (|| -> Result<String, String> {
         if !trusted_client {
-            return Err("Open the admin panel with its key in the game (Insert unless it was changed).".into());
+            return Err("untrusted request (Open the admin panel with its key in the game — Insert unless changed).".into());
         }
-        let player = ACTIVE_PLAYER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
-            .ok_or("Start the game from the Retrora launcher first.")?;
+        let player = active_admin_player()
+            .ok_or("no active player (start the game from the Retrora launcher first).")?;
+        let is_owner = is_owner(&player);
         if crate::session::uses_local_services() {
-            if !crate::session::local_players_may_open_panel() {
+            if !crate::session::local_players_may_open_panel() && !is_owner {
                 let server = crate::session::server_exe().ok_or("The local server executable is missing.")?;
                 let mut command = std::process::Command::new(server);
                 command.args(["is-admin", &player]).env("RETRORA_DATA", crate::auth::data_dir());
+                let local_owner = crate::session::local_owner();
+                if !local_owner.is_empty() {
+                    command.env("RETRORA_OWNER", local_owner);
+                }
                 #[cfg(windows)]
                 {
                     use std::os::windows::process::CommandExt;
-                    command.creation_flags(0x08000000);
+                    command.creation_flags(0x0800_0000);
                 }
-                let role = command.output().map_err(|error| error.to_string())?;
-                if !role.status.success() || String::from_utf8_lossy(&role.stdout).trim() != "yes" {
-                    return Err("This player cannot use the admin panel.".into());
+                let role = command.output().map_err(|error| format!("local is-admin failed to run: {error}"))?;
+                let stdout = String::from_utf8_lossy(&role.stdout).trim().to_string();
+                let stderr = String::from_utf8_lossy(&role.stderr).trim().to_string();
+                if !role.status.success() || stdout != "yes" {
+                    return Err(format!(
+                        "local is-admin denied '{player}' (status={}, stdout='{stdout}', stderr='{stderr}')",
+                        role.status
+                    ));
                 }
             }
             if target == "/admin/am-i" {
@@ -452,11 +527,34 @@ fn serve_admin_panel(target: &str, trusted_client: bool) -> (bool, String) {
             }
             return client.get(format!("http://127.0.0.1:{p}{target}")).send().and_then(|response| response.text()).map_err(|error| error.to_string());
         }
-        let mut secrets = crate::auth::Secrets::load();
-        let base = secrets.backend_url().to_string();
-        let backend = crate::backend::Backend::connect(&base, &mut secrets)?;
-        if !backend.username().is_some_and(|username| username.eq_ignore_ascii_case(&player)) || !backend.native_admin(None)? {
-            return Err("This player cannot use the admin panel.".into());
+        if target == "/admin/am-i" && is_owner {
+            return Ok("yes".into());
+        }
+        let backend = match online_backend_for(&player) {
+            Ok(backend) => Some(backend),
+            Err(error) if is_owner => {
+                crate::applog::info("admin", format!("admin panel continuing for owner '{player}' without backend session: {error}"));
+                None
+            }
+            Err(error) => return Err(format!("could not connect to backend for '{player}': {error}")),
+        };
+        if !is_owner {
+            let Some(backend) = backend.as_ref() else {
+                return Err(format!("no backend session for '{player}'"));
+            };
+            let signed_in = backend.username().unwrap_or("");
+            if !signed_in.eq_ignore_ascii_case(&player) {
+                return Err(format!("backend signed in as '{signed_in}', does not match active player '{player}'"));
+            }
+            let native_allowed = backend.native_admin(None);
+            let me_admin = backend.is_admin();
+            let allowed = native_allowed.as_ref().copied().unwrap_or(false)
+                || me_admin.as_ref().copied().unwrap_or(false);
+            if !allowed {
+                return Err(format!(
+                    "server denied admin for '{player}' (native_admin={native_allowed:?}, is_admin={me_admin:?})"
+                ));
+            }
         }
         if target == "/admin/am-i" {
             return Ok("yes".into());
@@ -474,7 +572,7 @@ fn serve_admin_panel(target: &str, trusted_client: bool) -> (bool, String) {
                     }
                 }
             }
-            let remote_ok = backend.native_admin(Some(target)).unwrap_or(false);
+            let remote_ok = backend.as_ref().and_then(|b| b.native_admin(Some(target)).ok()).unwrap_or(false);
             if !applied_local && !remote_ok {
                 return Err("The admin action was not accepted.".into());
             }
@@ -497,8 +595,14 @@ fn serve_admin_panel(target: &str, trusted_client: bool) -> (bool, String) {
     })();
     match result {
         Ok(page) => (true, page),
-        Err(_) if target == "/admin/am-i" => (true, "no".into()),
-        Err(message) => (false, admin_panel_page(&message)),
+        Err(reason) if target == "/admin/am-i" => {
+            crate::applog::warn("admin", format!("127.0.0.1:8457/admin/am-i returned no: {reason}"));
+            (true, "no".into())
+        }
+        Err(message) => {
+            crate::applog::warn("admin", format!("127.0.0.1:8457{target} refused: {message}"));
+            (false, admin_panel_page(&message))
+        }
     }
 }
 
@@ -563,8 +667,11 @@ fn confirmation_page(success: bool, amount: i64, _balance: i64, message: &str) -
 mod tests {
     use super::*;
 
+    static TEST_PLAYER_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn native_checkout_requires_an_intent_and_credits_each_purchase_once() {
+        let _guard = TEST_PLAYER_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         use std::cell::{Cell, RefCell};
         let credits = Cell::new(0);
         let finishes = RefCell::new(Vec::new());
@@ -620,6 +727,21 @@ mod tests {
         let page = admin_panel_page("<script>bad</script>");
         assert!(!page.contains("<script>"));
         assert!(page.contains("&lt;script&gt;bad&lt;/script&gt;"));
+    }
+
+    #[test]
+    fn admin_am_i_allows_owner_case_insensitively() {
+        let _guard = TEST_PLAYER_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let prev_mode = crate::host_patch::server_mode();
+        for name in ["HitBoyXx23", "hitboyxx23", "HITBOYXX23"] {
+            set_player(name);
+            crate::host_patch::set_server_mode(crate::host_patch::ServerMode::Online);
+            assert_eq!(serve_admin_panel("/admin/am-i", true), (true, "yes".to_string()));
+            crate::host_patch::set_server_mode(crate::host_patch::ServerMode::Offline);
+            assert_eq!(serve_admin_panel("/admin/am-i", true), (true, "yes".to_string()));
+        }
+        crate::host_patch::set_server_mode(prev_mode);
+        *ACTIVE_PLAYER.lock().unwrap() = None;
     }
 
     #[test]

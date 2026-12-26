@@ -438,6 +438,11 @@ impl Backend {
         Ok(reply["allowed"].as_bool().or_else(|| reply["queued"].as_bool()).unwrap_or(false))
     }
 
+    pub fn is_admin(&self) -> Result<bool, String> {
+        let reply: serde_json::Value = self.get("/api/v1/me")?;
+        Ok(reply["is_admin"].as_bool().unwrap_or(false))
+    }
+
     pub fn purchase_vbucks(&self, amount: i64, purchase_id: &str) -> Result<i64, String> {
         #[derive(Deserialize)]
         struct PurchaseReply {

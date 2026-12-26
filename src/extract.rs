@@ -603,6 +603,11 @@ pub fn run_archiver(
             cmd.arg(arg);
         }
         cmd.arg(archive);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
         let out = cmd.output().map_err(|e| format!("Couldn't run {name}: {e}"))?;
         let text = format!(
             "{}\n{}",

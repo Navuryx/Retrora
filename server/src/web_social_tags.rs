@@ -26,15 +26,16 @@ const DEFAULT_PARTY_TAG: &str = "Chill";
 const MAX_TAGS: usize = 3;
 
 struct TagCategory {
+    display_name: &'static str,
     names: &'static [&'static str],
     types: &'static [&'static str],
     icon: &'static str,
 }
 
 const CATEGORIES: [TagCategory; 3] = [
-    TagCategory { names: &GAME_MODE_TAGS, types: &["game modes"], icon: "/Game/UI/Sidebar/Tags/Textures/TagCategoryIcon_GameMode.TagCategoryIcon_GameMode" },
-    TagCategory { names: &VIBE_TAGS, types: &["mood", "vibes"], icon: "/Game/UI/Sidebar/Tags/Textures/TagCategoryIcon_Mood.TagCategoryIcon_Mood" },
-    TagCategory { names: &COMPETITIVE_TAGS, types: &["competitive"], icon: "/Game/UI/Sidebar/Tags/Textures/TagCategoryIcon_Competitive.TagCategoryIcon_Competitive" },
+    TagCategory { display_name: "Game Modes", names: &GAME_MODE_TAGS, types: &["game modes"], icon: "/Game/UI/Sidebar/Tags/Textures/TagCategoryIcon_GameMode.TagCategoryIcon_GameMode" },
+    TagCategory { display_name: "Vibes", names: &VIBE_TAGS, types: &["mood", "vibes"], icon: "/Game/UI/Sidebar/Tags/Textures/TagCategoryIcon_Mood.TagCategoryIcon_Mood" },
+    TagCategory { display_name: "Competitive", names: &COMPETITIVE_TAGS, types: &["competitive"], icon: "/Game/UI/Sidebar/Tags/Textures/TagCategoryIcon_Competitive.TagCategoryIcon_Competitive" },
 ];
 
 fn tag_names() -> impl Iterator<Item = &'static str> {
@@ -147,7 +148,17 @@ fn matches(db: &Db, account: i64) -> Result<Vec<Match>, String> {
 
 fn native_tag(name: &str) -> Option<serde_json::Value> {
     let category = CATEGORIES.iter().find(|category| category.names.contains(&name))?;
-    Some(serde_json::json!({ "id": native_id(name), "name": name, "defaultLocaleName": name, "locale": "en", "types": category.types, "primary": false, "icon": category.icon }))
+    Some(serde_json::json!({
+        "id": native_id(name),
+        "name": name,
+        "displayName": name,
+        "defaultLocaleName": name,
+        "locale": "en",
+        "category": category.display_name,
+        "types": category.types,
+        "primary": false,
+        "icon": category.icon,
+    }))
 }
 
 fn native_equipped(profile: &Profile) -> Vec<serde_json::Value> {
@@ -156,6 +167,20 @@ fn native_equipped(profile: &Profile) -> Vec<serde_json::Value> {
 
 pub(crate) fn native_catalog() -> Vec<serde_json::Value> {
     tag_names().filter_map(native_tag).collect()
+}
+
+pub(crate) fn native_categories() -> Vec<serde_json::Value> {
+    CATEGORIES
+        .iter()
+        .map(|category| {
+            serde_json::json!({
+                "displayName": category.display_name,
+                "types": category.types,
+                "icon": category.icon,
+                "tags": category.names.iter().filter_map(|name| native_tag(name)).collect::<Vec<_>>(),
+            })
+        })
+        .collect()
 }
 
 pub(crate) fn native_account_tags(db: &Db, account: i64) -> Result<Vec<serde_json::Value>, String> {

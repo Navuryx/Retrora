@@ -2795,7 +2795,7 @@ const PANEL_URL: &str = "http://127.0.0.1:8457/admin";
 /// server-authenticated game session (or offline mode) verified admin/owner access.
 const HELIOS_PANEL_URL: &str = "http://127.0.0.1:8462/admin";
 /// Pure black MSHTML document so the popup never flashes white before a page finishes painting.
-const BLACK_BLANK_URL: &str = "mshtml:<!doctype html><html><body style='margin:0;background:#000000;overflow:hidden'></body></html>";
+const BLACK_BLANK_URL: &str = "about:blank";
 static PANEL_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PANEL_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static F2_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -2866,6 +2866,7 @@ extern "system" fn web_popup_proc(window: isize, message: u32, w: usize, l: isiz
                     return 0;
                 };
                 *WEB_URL.lock().unwrap_or_else(|p| p.into_inner()) = panel_url.to_string();
+                log(&format!("admin panel: opening {panel_url}"));
                 PANEL_MODE.store(true, Ordering::Relaxed);
                 PANEL_OPEN.store(true, Ordering::Relaxed);
                 let _ = centred_on_game(PANEL_W, PANEL_H);
@@ -3042,7 +3043,7 @@ fn close_web_view(window: isize) {
 /// The admin key (Insert unless set otherwise) in the game opens the admin panel (the match server only acts on it for an admin account). Checked once a frame on the game
 /// thread, only while the game window is in front; a second press (seen by the popup's timer) closes it.
 fn poll_admin_key(pressed_message: bool) {
-    if std::env::var("RETRORA_NO_ADMIN_PANEL").as_deref() == Ok("1") || !WEB_READY.load(Ordering::Relaxed) {
+    if std::env::var("RETRORA_NO_ADMIN_PANEL").as_deref() == Ok("1") {
         return;
     }
     let down = pressed_message || unsafe { GetAsyncKeyState(ADMIN_VK.load(Ordering::Relaxed) as i32) } as u16 & 0x8000 != 0;
@@ -3055,6 +3056,20 @@ fn poll_admin_key(pressed_message: bool) {
     }
     let game = GAME_HWND.load(Ordering::Relaxed);
     if game == 0 || unsafe { GetForegroundWindow() } != game {
+        return;
+    }
+    if !WEB_READY.load(Ordering::Relaxed) {
+        log("admin panel: key pressed (in-process web view unavailable; resolving fallback)");
+        std::thread::spawn(|| {
+            if let Some(panel_url) = resolve_panel_url() {
+                log(&format!("admin panel: opening fallback window for {panel_url}"));
+                let _ = std::process::Command::new("cmd")
+                    .args(["/C", "start", "", panel_url])
+                    .spawn();
+            } else {
+                log("admin panel: not an admin account (or no match server here); the key is left to the game");
+            }
+        });
         return;
     }
     *WEB_URL.lock().unwrap_or_else(|p| p.into_inner()) = PANEL_URL.to_string();
@@ -3164,25 +3179,49 @@ fn web_view_thread() {
             log("purchase web view: NOT available (the popup window could not be created)");
             return;
         }
-        // The control's "name" is the address it opens; pure black initial document avoids any white flash.
-        let view = CreateWindowExW(0, wide("AtlAxWin").as_ptr(), wide(BLACK_BLANK_URL).as_ptr(), 0x4000_0000 | 0x1000_0000, 0, 0, VIEW_W, VIEW_H, popup, 0, instance, std::ptr::null());
-        if view == 0 {
-            log("purchase web view: NOT available (the web control could not be created)");
-            return;
-        }
+        // IMPORTANT: `AtlAxWin` interprets `"mshtml:..."` as a bare `IHTMLDocument2` (NOT `IWebBrowser2`),
+        // causing `QueryInterface(IID_IWebBrowser2)` to fail with `E_NOINTERFACE` and disabling the Insert
+        // admin panel. Create the host with `"about:blank"` (or `"Shell.Explorer"` fallback) so ATL always
+        // instantiates a real `IWebBrowser2` control; the black `WM_ERASEBKGND` brush + readyState wait
+        // already prevent any white flash.
         let get: extern "system" fn(isize, *mut usize) -> i32 = std::mem::transmute(get_control);
-        let mut unknown = 0usize;
-        if get(view, &mut unknown) < 0 || unknown == 0 {
-            log("purchase web view: NOT available (the web control has no browser interface)");
-            return;
-        }
         // IID_IWebBrowser2 {D30C1661-CDAF-11D0-8A3E-00C04FC9E26E}
         let iid: [u8; 16] = [0x61, 0x16, 0x0c, 0xd3, 0xaf, 0xcd, 0xd0, 0x11, 0x8a, 0x3e, 0x00, 0xc0, 0x4f, 0xc9, 0xe2, 0x6e];
-        let vtable = *(unknown as *const usize);
-        let query: extern "system" fn(usize, *const u8, *mut usize) -> i32 = std::mem::transmute(*(vtable as *const usize));
+        let mut view = 0isize;
         let mut browser = 0usize;
-        if query(unknown, iid.as_ptr(), &mut browser) < 0 || browser == 0 {
+        for prog_or_url in ["about:blank", "Shell.Explorer"] {
+            let candidate = CreateWindowExW(
+                0,
+                wide("AtlAxWin").as_ptr(),
+                wide(prog_or_url).as_ptr(),
+                0x4000_0000 | 0x1000_0000,
+                0,
+                0,
+                VIEW_W,
+                VIEW_H,
+                popup,
+                0,
+                instance,
+                std::ptr::null(),
+            );
+            if candidate == 0 {
+                continue;
+            }
+            let mut unknown = 0usize;
+            if get(candidate, &mut unknown) >= 0 && unknown != 0 {
+                let vtable = *(unknown as *const usize);
+                let query: extern "system" fn(usize, *const u8, *mut usize) -> i32 = std::mem::transmute(*(vtable as *const usize));
+                let mut cand_browser = 0usize;
+                if query(unknown, iid.as_ptr(), &mut cand_browser) >= 0 && cand_browser != 0 {
+                    view = candidate;
+                    browser = cand_browser;
+                    break;
+                }
+            }
+        }
+        if view == 0 || browser == 0 {
             log("purchase web view: NOT available (IWebBrowser2 was refused)");
+            std::thread::spawn(fetch_admin_key);
             return;
         }
         // Quiet: no script-error dialogs (put_Silent, vtable slot 60).

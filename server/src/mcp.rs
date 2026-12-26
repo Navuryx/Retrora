@@ -1193,8 +1193,20 @@ pub fn purchase(
     let pass = offer.template_id == PASS_28_TEMPLATE;
     let battle_stars = offer.template_id.eq_ignore_ascii_case("Token:AthenaBattleStar")
         && (caller.build_major == Some(28) || caller.season == 28 || caller.family == "modern");
-    let quantity = body["purchaseQuantity"].as_i64().unwrap_or(1);
-    if !(1..=100).contains(&quantity) || (offer.vbucks == 0 && quantity != 1 && !battle_stars) {
+    let max_qty = if battle_stars { 200 } else { 100 };
+    let mut quantity = body["purchaseQuantity"].as_i64().unwrap_or(0);
+    if quantity <= 0 {
+        quantity = if battle_stars && offer.price > 0 {
+            body["expectedTotalPrice"]
+                .as_i64()
+                .filter(|expected| *expected >= offer.price && expected % offer.price == 0)
+                .map(|expected| expected / offer.price)
+                .unwrap_or(1)
+        } else {
+            1
+        };
+    }
+    if !(1..=max_qty).contains(&quantity) || (offer.vbucks == 0 && quantity != 1 && !battle_stars) {
         return Err(("errors.com.epicgames.modules.profile.invalid_quantity", "Enter a valid purchase quantity.".into()));
     }
     let _purchase = store.purchases.lock().map_err(|_| {
@@ -1318,12 +1330,16 @@ pub fn purchase(
         }
         loot.push(json!({ "itemType": "Currency:MtxPurchased", "itemGuid": "Currency:MtxPurchased", "itemProfile": "common_core", "quantity": WINTERFEST_CREW_VBUCKS }));
     } else if battle_stars {
+        ensure_season_28_reward_graph(&mut athena, caller.now);
+        attributes_mut(&mut athena).insert("season_num".into(), json!(caller.season));
         let added = 5 * quantity;
+        let prev_level = athena["stats"]["attributes"]["level"].as_i64().unwrap_or(1);
+        let prev_book_level = athena["stats"]["attributes"]["book_level"].as_i64().unwrap_or(prev_level);
         let stars = athena["stats"]["attributes"]["battlestars"].as_i64().unwrap_or(0).saturating_add(added);
         let season_total = athena["stats"]["attributes"]["battlestars_season_total"].as_i64().unwrap_or(0).saturating_add(added).max(stars);
-        let level = athena["stats"]["attributes"]["book_level"].as_i64().unwrap_or(1).saturating_add(quantity).min(200);
-        let shown_level = athena["stats"]["attributes"]["level"].as_i64().unwrap_or(1).max(level);
-        let account_level = athena["stats"]["attributes"]["accountLevel"].as_i64().unwrap_or(shown_level).saturating_add(quantity).max(shown_level);
+        let level = prev_book_level.saturating_add(quantity).min(200);
+        let shown_level = prev_level.max(level);
+        let account_level = athena["stats"]["attributes"]["accountLevel"].as_i64().unwrap_or(prev_level).saturating_add(quantity).max(shown_level);
         for (name, value) in [
             ("battlestars", stars),
             ("battlestars_season_total", season_total),
@@ -1415,12 +1431,17 @@ pub fn purchase(
         p["updated"] = json!(caller.now);
     }
     store.save_purchase(&caller.scope(), &core, &athena, core_revision, athena_revision)?;
-    if crew {
+    if crew || battle_stars {
         athena_changes.insert(0, json!({ "changeType": "fullProfileUpdate", "profile": athena }));
     }
 
     let core_rvn = core["rvn"].as_i64().unwrap_or(0);
     let athena_rvn = athena["rvn"].as_i64().unwrap_or(0);
+    let request_id = body
+        .get("clientRequestId")
+        .or_else(|| body.get("additionalData").and_then(|d| d.get("clientRequestId")))
+        .and_then(Value::as_str)
+        .unwrap_or("");
     Ok(json!({
         "profileRevision": core_rvn,
         "profileId": "common_core",
@@ -1442,6 +1463,7 @@ pub fn purchase(
         "notifications": [{
             "type": "CatalogPurchase",
             "primary": true,
+            "client_request_id": request_id,
             "lootResult": {
                 "items": loot,
             },
@@ -1475,6 +1497,7 @@ pub fn purchase_multiple(
     let mut first_athena_base: Option<i64> = None;
     let mut final_athena_rvn: i64 = 0;
     let mut final_athena_cmd: Value = json!(0);
+    let mut latest_athena_full: Option<Value> = None;
     let mut merged_athena_changes: Vec<Value> = Vec::new();
     let mut merged_loot: Vec<Value> = Vec::new();
 
@@ -1495,14 +1518,27 @@ pub fn purchase_multiple(
             final_athena_rvn = update["profileRevision"].as_i64().unwrap_or(final_athena_rvn);
             final_athena_cmd = update["profileCommandRevision"].clone();
             if let Some(changes) = update["profileChanges"].as_array() {
-                merged_athena_changes.extend(changes.iter().cloned());
+                for change in changes {
+                    if change["changeType"] == "fullProfileUpdate" {
+                        latest_athena_full = Some(change.clone());
+                    } else {
+                        merged_athena_changes.push(change.clone());
+                    }
+                }
             }
         }
         if let Some(items) = reply["notifications"][0]["lootResult"]["items"].as_array() {
             merged_loot.extend(items.iter().cloned());
         }
     }
+    if let Some(full) = latest_athena_full {
+        merged_athena_changes.insert(0, full);
+    }
 
+    let request_id = body
+        .get("clientRequestId")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let mut out = json!({
         "profileRevision": final_core_rvn,
         "profileId": "common_core",
@@ -1513,6 +1549,7 @@ pub fn purchase_multiple(
         "notifications": [{
             "type": "CatalogPurchase",
             "primary": true,
+            "client_request_id": request_id,
             "lootResult": { "items": merged_loot },
         }],
         "responseVersion": 1,
@@ -3352,17 +3389,19 @@ fn apply_pass(profile: &mut Value, pass: crate::gameplay::Pass, start_level: i64
     let purchased = profile["items"].get(PASS_28_TEMPLATE).is_some();
     let attributes = attributes_mut(profile);
     let mut changed = false;
-    let mut set = |name: &str, value: Value| {
-        if attributes.get(name) != Some(&value) {
-            attributes.insert(name.into(), value);
-            changed = true;
-        }
-    };
     match pass {
         crate::gameplay::Pass::Unlocked => {
+            let book_level = attributes.get("book_level").and_then(Value::as_i64).unwrap_or(100).max(100);
+            let level = attributes.get("level").and_then(Value::as_i64).unwrap_or(100).max(book_level);
+            let mut set = |name: &str, value: Value| {
+                if attributes.get(name) != Some(&value) {
+                    attributes.insert(name.into(), value);
+                    changed = true;
+                }
+            };
             set("book_purchased", json!(true));
-            set("book_level", json!(100));
-            set("level", json!(100));
+            set("book_level", json!(book_level));
+            set("level", json!(level));
             set("book_xp", json!(0));
             set("retrora_pass_unlocked", json!(true));
         }
@@ -5162,6 +5201,76 @@ mod tests {
         assert_eq!(second["profileChanges"][0]["quantity"], 50);
         assert_eq!(store.load("abc@modern", "athena").unwrap()["stats"]["attributes"]["battlestars"], 15);
         assert_eq!(store.load("abc@modern", "common_core").unwrap()["items"]["Currency:MtxPurchased"]["quantity"], 50);
+    }
+
+    #[test]
+    fn season_28_purchase_multiple_15000_battle_stars_payload() {
+        let store = Store::in_memory();
+        let player = Caller {
+            account: "00000000000000000000000000000001",
+            display: "HitBoyXx23",
+            vbucks: 25_000,
+            gameplay: crate::gameplay::Gameplay { vbucks: crate::gameplay::VBucks::Shop, ..crate::gameplay::Gameplay::default() },
+            family: "modern",
+            season: 28,
+            build_major: Some(28),
+            ..caller()
+        };
+        let offers = |id: &str| id.eq_ignore_ascii_case("707B55C54095583938A86FB385DCE951").then(|| Offer {
+            price: 150,
+            template_id: "Token:AthenaBattleStar".into(),
+            vbucks: 0,
+            extra_grants: Vec::new(),
+        });
+        let payload = json!({
+            "purchaseInfoList": [{
+                "additionalData": { "playlist": "Playlist_PlaygroundV2" },
+                "currency": "MtxCurrency",
+                "currencySubType": "",
+                "expectedTotalPrice": 15000,
+                "gameContext": "GameContext: Frontend.BPS28_BattlePassScreen_C_2147482646",
+                "offerId": "707B55C54095583938A86FB385DCE951",
+                "purchaseQuantity": 100
+            }]
+        });
+        let reply = purchase_multiple(&store, &player, &payload, &seed, &offers).unwrap();
+        assert_eq!(reply["profileChanges"][0]["quantity"], 10_000);
+        assert_eq!(reply["notifications"][0]["type"], "CatalogPurchase");
+        assert!(reply["notifications"][0]["client_request_id"].is_string());
+        assert_eq!(reply["notifications"][0]["lootResult"]["items"][0]["itemType"], "Token:AthenaBattleStar");
+        assert_eq!(reply["notifications"][0]["lootResult"]["items"][0]["quantity"], 500);
+        let athena_changes = reply["multiUpdate"][0]["profileChanges"].as_array().unwrap();
+        assert_eq!(athena_changes[0]["changeType"], "fullProfileUpdate");
+        let attrs = &athena_changes[0]["profile"]["stats"]["attributes"];
+        assert_eq!(attrs["battlestars"], 500);
+        assert_eq!(attrs["battlestars_season_total"], 500);
+        assert_eq!(attrs["book_level"], 101);
+        assert_eq!(attrs["level"], 101);
+        assert_eq!(attrs["accountLevel"], 101);
+        assert_eq!(attrs["season_num"], 28);
+
+        let saved_athena = store.load("00000000000000000000000000000001@modern", "athena").unwrap();
+        assert_eq!(saved_athena["stats"]["attributes"]["battlestars"], 500);
+        assert_eq!(saved_athena["stats"]["attributes"]["book_level"], 101);
+        assert_eq!(saved_athena["stats"]["attributes"]["level"], 101);
+        assert_eq!(saved_athena["stats"]["attributes"]["accountLevel"], 101);
+        assert!(saved_athena["items"].get(SEASON_28_REWARD_GRAPH_ID).is_some());
+
+        // Inferred quantity when purchaseQuantity is omitted and expectedTotalPrice is a multiple of 150.
+        let inferred = json!({
+            "purchaseInfoList": [{
+                "currency": "MtxCurrency",
+                "currencySubType": "",
+                "expectedTotalPrice": 1500,
+                "gameContext": "GameContext: Frontend.BPS28_BattlePassScreen_C_2147482646",
+                "offerId": "707B55C54095583938A86FB385DCE951"
+            }]
+        });
+        let reply2 = purchase_multiple(&store, &player, &inferred, &seed, &offers).unwrap();
+        assert_eq!(reply2["profileChanges"][0]["quantity"], 8_500);
+        let saved2 = store.load("00000000000000000000000000000001@modern", "athena").unwrap();
+        assert_eq!(saved2["stats"]["attributes"]["battlestars"], 550);
+        assert_eq!(saved2["stats"]["attributes"]["book_level"], 111);
     }
 
     /// The refusals the client can show: owned, unknown, wrong price, and too poor.

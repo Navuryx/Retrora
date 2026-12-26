@@ -17943,3 +17943,30 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - `xinput1_3.dll` (`63C64D229B1FEEE7F9ABA3FF144D9B666BE867A2808063D780C0F7E00266729F`, `2,510,336` B) installed to all 5 paths including `28.01\FortniteGame\Binaries\Win64\xinput1_3.dll`.
   - Linux `retrora-server-20261225n` (`A25C4070522D6B5FC1EC33C1358DF1197D21B0C6D93EF6B2096D1C673DF5998B`) deployed to `retrora-og` & `retrora-admin` (all 5 services `active`).
   - Windows `retrora-server.exe` (`C4B609BD32A31ABD873ABCF4F7F0D044520D430F07B896D6845612C0E64FF340`) updated in `target\release\` & `dist\Retrora-Portable-ManualUpdate-1.0.0\`.
+
+## 2026-12-25 Round 2: All 12 Numbered 28.01 & Launcher Fixes (Live Deployed)
+
+- **Launcher (`src/rac.rs`, `src/session.rs`, `src/extract.rs`, `src/purchase_watch.rs`, `src/backend.rs`, `src/admin.rs`, `src/main.rs`, `tools/build-installer.ps1`)** - `rac::` **1/1**, `purchase_watch::` **7/7**, `session::` **1/1**:
+  - **#1 Hide console windows**: Added `CREATE_NO_WINDOW` (`0x0800_0000`) to `RetroraAntiCheat.exe --console`, `RetroraAntiCheatSetup.exe stop`, `local_command()` (`create-account`), and `7z.exe`.
+  - **#1 Manual & Auto sync builds**: Removed `dist\Retrora-Portable-ManualUpdate-1.0.0\retrora-portable` and updated `tools/build-installer.ps1` so Manual Update shares `%APPDATA%\Retrora\library.json` and `offline-account.json` with Auto Updates. Visually verified `retrora-manual-synced.png` showing `HitBoyXx23` and all `5 builds installed`.
+  - **#12 Admin handler (`8457/admin/am-i`)**: Added case-insensitive `is_owner()` (`HitBoyXx23`), `ACTIVE_BACKEND` reuse, `GET /api/v1/me` fallback, and warn logs on refusal.
+  - Built Manual Update (`312A1523...`) & Auto Updates (`4D8B46DA...`).
+- **Server (`server/src/og.rs`, `server/src/mcp.rs`, `server/src/web_social_tags.rs`)** - **26/26** targeted tests passed:
+  - **#1 Remove V-Bucks from Item Shop & fix 12/25/2023 Shop**: Excluded `CurrencyStorefront` from `shop_sections()`/`mpItemShop`, stripped `SectionId`/`LayoutId`/`OfferGroupId`/`VBucks` category from `currency_storefront(true)` (preserving `VBucksStoreScreen_C`), set `bShowIneligibleOffers: true`, and fixed `stackRankValue` to **ascending** (`Winterfest` = `1`, `JohnWick` = `2`, `DragonBall` = `3`, `Daily` last).
+  - **#2 Battle Stars**: Fixed `PurchaseMultipleCatalogEntries` (`expectedTotalPrice: 15000`, quantity inference, `ensure_season_28_reward_graph()`, `accountLevel` fix, prepended `fullProfileUpdate`, `client_request_id` on notifications, preserved `>100` under `Pass::Unlocked`).
+  - **#4 Remove V-Bucks receipt count-up animation**: Removed `requestAnimationFrame` count-up script from `vbucks_receipt_html()` while keeping pure `#000` black loader and monochrome black-and-white receipt (`220ms` deliver).
+  - **#5 All 62 social tags**: Added `display_name`/`category` fields, `[OnlineSubsystemMcp.OnlineAccountSocialTagsServiceMcp Prod]`, `bEnableSocialTags=true`/`bEnableLookingForGroup=true`, `/api/v1/public/tags/` & `/social-tags/api/v1/public/*` aliases, and `socialtags` panel on `/content/api/pages/fortnite-game`.
+  - **#9 New original mode `Retrora Blitz` (`playlist_retrora_blitz`)**: Listed under `By Retrora` alongside `1v1 Build Fight` with custom rules metadata, matchmaking ticket preservation, and Retrora badge/banner.
+  - **#10 Remove Ranked BR/ZB from Discover**: Removed `set_habanero_br_playlists` and `set_habanero_nobuild_playlists` from `DISCOVERY_BY_EPIC`/`DISCOVERY_MODES`/`playlist_panels()` (keeping the in-mode Ranked toggle resolution working).
+  - **#12 Owner/admin**: `HitBoyXx23` returns `is_admin`/`isAdmin`/`is_owner`/`isOwner`/`devLocker`/`allowed: true` consistently.
+- **Helper (`helper/src/modern.rs`, `helper/src/lib.rs`)** - **92/92** tests passed:
+  - **#3 Voice Chat `{OPTION}`/`{Option}`**: Disassembled `FSupervisedSetting::GetAvailableValues` (`0x9583370`); hooked `UFortKWSSupervisedSettingsManager` vtable `+0x310`, `+0x318`, and `+0x328` to repair empty limits to `"everybody"` and normalize canonical lowercase tokens.
+  - **#6 Moving bots & `Retrora Blitz`**: Fixed frozen bots (`MOVE_WALKING` + `ue5_step_bot_locomotion()`) and implemented `Retrora Blitz` rules (45s turbo storm, 0.72x radius, +1 DPS, high-tier loot, 50 siphon, 50-HP regenerating overshield, 500 mat cap, +50/50/50 on elim, boosted sprint).
+  - **#7 Creative**: Removed all BR weapons/floor loot/chests; built solid 11x11 Creative Sandbox Island platform at `(0,0,1024)`; fixed `ue5_add_item_count` refill camera shake & stopped fighting camera each tick.
+  - **#8 1v1 Build Fight**: Detoured `FFortMatchmakingUtility::FlowStep_InitializePlaylistSelection` (`rva 0x941ea1c`) to route custom Retrora mnemonics (`playlist_retrora_boxfight`, `playlist_retrora_blitz`) instead of failing with `"null playlist"`.
+  - **#11 BR/ZB crash**: Patched `UDemoNetDriver::TickFlush` (`rva 0x63a633c`) automatic replay recording crash (`VCRUNTIME140.dll!memcpy` reading `0x0`) to `0xc3` (`ret`).
+  - **#12 `Insert` admin panel**: Fixed `AtlAxWin` (`"about:blank"` with `"Shell.Explorer"` fallback instead of `"mshtml:..."` which broke `IWebBrowser2`), added `cmd /C start` fallback, and prefetched `dev_locker` in lobby.
+- **Deployed live**:
+  - `xinput1_3.dll` (`BF73586D87A3ECB799D9926754B0C0287A03DDAE9B91B4A87CE0D4107AFFD70A`, `2,599,936` B) installed to all 5 paths including `28.01\Win64\xinput1_3.dll`.
+  - Linux `retrora-server-20261225o` (`51967F9E2A41E71403FBBE3D7172B2787952FBB1690C06792544F43CCCBE9DF7`) deployed to `retrora-og` & `retrora-admin` (all 5 services `active`).
+  - Windows `retrora-server.exe` (`5D18669985CC3929084229CEEE2566CEAF5441AE7C448294C476B2AE79F1702A`) updated in `target\release\` & `dist\Retrora-Portable-ManualUpdate-1.0.0\`.

@@ -744,6 +744,7 @@ pub fn switch_server_mode(mode: crate::host_patch::ServerMode) {
 
 fn local_command(exe: &Path, embedded: bool) -> Command {
     let mut cmd = Command::new(exe);
+    hide_console(&mut cmd);
     if embedded {
         cmd.arg(OFFLINE_SERVICE_ARG)
             .env("RETRORA_OG_BIND", format!("127.0.0.1:{ACCOUNT_PORT}"))

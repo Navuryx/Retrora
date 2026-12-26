@@ -1290,9 +1290,11 @@ impl App {
                 if backend.is_signed_in() {
                     self.offline_sync_rx = Some(start_offline_sync(backend.clone()));
                 }
+                purchase_watch::set_backend(Some(backend.clone()));
                 self.backend = Some(backend);
             }
             Err(e) => {
+                purchase_watch::set_backend(None);
                 self.backend = None;
                 self.backend_error = e;
             }
@@ -1337,9 +1339,11 @@ impl App {
                 if backend.is_signed_in() {
                     self.offline_sync_rx = Some(start_offline_sync(backend.clone()));
                 }
+                purchase_watch::set_backend(Some(backend.clone()));
                 self.backend = Some(backend);
             }
             Err(e) => {
+                purchase_watch::set_backend(None);
                 self.backend = None;
                 self.backend_error = e;
             }
@@ -1481,6 +1485,7 @@ impl App {
             self.status = format!("Signed in to the backend as {}", session.username);
             self.lib.save();
         }
+        purchase_watch::set_backend(self.backend.clone());
         self.online_pass.clear();
         self.discord_state = None;
         self.start_offline_account_sync();
@@ -3827,6 +3832,7 @@ impl App {
         }
         self.status = match save_server_mode(offline) {
             Ok(()) if offline => {
+                purchase_watch::set_backend(None);
                 self.backend = None;
                 self.bots_sync = None;
                 self.bots_account.clear();
@@ -4974,6 +4980,7 @@ impl App {
         let _ = backend.push_offline_snapshot(&payload);
         self.save_in_game_account(local_name, &password);
         self.promote_pass.clear();
+        purchase_watch::set_backend(Some(backend.clone()));
         self.backend = Some(backend.clone());
         self.select_server_mode(false);
         self.offline_sync_rx = Some(start_offline_sync(backend));

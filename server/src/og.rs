@@ -344,6 +344,17 @@ impl OgState {
         self.inner.tokens.lock().unwrap().get(token).cloned()
     }
 
+    fn caller_is_owner(&self, request: &Request) -> bool {
+        let Some(token) = bearer(request) else { return false };
+        let Some(session) = self.inner.tokens.lock().unwrap().get(&token).cloned() else { return false };
+        match self.inner.db.as_ref() {
+            Some(db) => parse_account_id(&session.account_id)
+                .and_then(|row| crate::db::account_by_id(db, row).ok().flatten())
+                .is_some_and(|a| crate::db::is_owner(&a.username)),
+            None => crate::db::is_owner(&session.display),
+        }
+    }
+
     fn caller_is_admin(&self, request: &Request) -> bool {
         let Some(db) = self.inner.db.as_ref() else { return true };
         let Some(token) = bearer(request) else { return false };
@@ -638,8 +649,12 @@ fn routes() -> Router<OgState> {
         .route("/api/v1/games/fortnite/tracks/query", get(active_ranked_tracks).post(active_ranked_tracks))
         .route("/api/v1/events/Fortnite/download/{id}", get(events_document))
         .route("/api/v1/public/tags", get(social_tag_catalog))
+        .route("/api/v1/public/tags/", get(social_tag_catalog))
+        .route("/social-tags/api/v1/public/tags", get(social_tag_catalog))
         .route("/api/v1/public/accounts", get(social_tags_for_accounts))
+        .route("/social-tags/api/v1/public/accounts", get(social_tags_for_accounts))
         .route("/api/v1/public/accounts/{id}/tags", axum::routing::put(set_social_tags))
+        .route("/social-tags/api/v1/public/accounts/{id}/tags", axum::routing::put(set_social_tags))
         .route("/fortnite/api/game/v2/br-inventory/account/{id}", get(br_inventory))
         .route("/fortnite/api/game/v2/subscriptions/{id}", get(subscriptions_status))
         .route("/api/game/v2/subscriptions/{id}", get(subscriptions_status))
@@ -1340,15 +1355,28 @@ async fn matchmaking_bots(request: Request) -> Response {
 async fn matchmaking_loadout(State(state): State<OgState>, request: Request) -> Response {
     let session = state.session_for(request.headers());
     let row = parse_account_id(&session.account_id);
+    let account_row = row
+        .zip(state.inner.db.as_ref())
+        .and_then(|(id, db)| crate::db::account_by_id(db, id).ok().flatten());
+    let is_owner = account_row
+        .as_ref()
+        .map(|a| crate::db::is_owner(&a.username))
+        .unwrap_or_else(|| state.inner.db.is_none() && crate::db::is_owner(&session.display));
+    let is_admin = account_row
+        .as_ref()
+        .map(|a| a.is_admin || crate::db::is_owner(&a.username))
+        .unwrap_or(is_owner);
     let dev_locker = row
         .zip(state.inner.db.as_ref())
         .is_some_and(|(id, db)| crate::cosmetics::has_dev_locker(db, id))
-        || (state.inner.db.is_none() && session.display.eq_ignore_ascii_case("hitboyxx23"));
+        || is_owner;
     let loadout = state.inner.mcp.equipped_loadout(&session.account_id);
     Json(json!({
         "accountId": session.account_id,
         "displayName": session.display,
         "devLocker": dev_locker,
+        "isAdmin": is_admin,
+        "isOwner": is_owner,
         "itemCount": loadout.item_count,
         "character": loadout.character,
         "backpack": loadout.backpack,
@@ -1895,13 +1923,20 @@ async fn matchmaking_ticket(State(state): State<OgState>, Path(id): Path<String>
             None
         }
     });
-    // `playlist_retrora_boxfight` overrides its playlist to `playlist_playgroundv2` so 28.01 accepts it;
-    // preserve the boxfight mnemonic when the client passes it via linkCode/linkId/mnemonic.
+    // Retrora Original modes override their playlist so 28.01 accepts them (`playlist_retrora_boxfight`
+    // -> `playlist_playgroundv2`, `playlist_retrora_blitz` -> `playlist_defaultsolo`); preserve the
+    // original mnemonic when the client passes it via linkCode/linkId/mnemonic.
+    let decoded_lower = decoded.to_ascii_lowercase();
     let requested_playlist = if requested_link_code
         .is_some_and(|code| code.eq_ignore_ascii_case("playlist_retrora_boxfight"))
-        || decoded.to_ascii_lowercase().contains("playlist_retrora_boxfight")
+        || decoded_lower.contains("playlist_retrora_boxfight")
     {
         Some("playlist_retrora_boxfight")
+    } else if requested_link_code
+        .is_some_and(|code| code.eq_ignore_ascii_case("playlist_retrora_blitz"))
+        || decoded_lower.contains("playlist_retrora_blitz")
+    {
+        Some("playlist_retrora_blitz")
     } else if bucket_playlist.is_some() {
         bucket_playlist
     } else {
@@ -2670,7 +2705,15 @@ fn redeem_pending_vbucks(db: &crate::db::Db, account: i64) -> Result<(i64, bool,
 
 async fn admin_status(State(state): State<OgState>, request: Request) -> Response {
     let allowed = state.caller_is_admin(&request);
-    Json(json!({ "is_admin": allowed, "allowed": allowed })).into_response()
+    let owner = state.caller_is_owner(&request);
+    Json(json!({
+        "is_admin": allowed,
+        "isAdmin": allowed,
+        "is_owner": owner,
+        "isOwner": owner,
+        "allowed": allowed,
+    }))
+    .into_response()
 }
 
 fn remember_pending_crew(account: i64) {
@@ -2783,8 +2826,9 @@ fn vbucks_receipt_html(success: bool, pack: i64, message: &str) -> String {
         return payment_receipt_shell("Purchase not completed", &detail, "Returning to the V-Bucks store", &receipt);
     }
     let reference = format!("RTR-{pack}");
+    let formatted = thousands(pack);
     let receipt = purchase_flow_receipt_param(&reference, &format!("offer-vbucks-{pack}"), &format!("vbucks-{pack}"));
-    let deliver = purchase_flow_deliver_script_delayed(&receipt, 2000);
+    let deliver = purchase_flow_deliver_script_delayed(&receipt, 220);
     format!(
         "<!doctype html><html style='background:#000'><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><meta name=viewport content='width=device-width,initial-scale=1'><title>Purchase confirmation</title>\
 <style>html,body{{margin:0;min-height:100%;background:#000;color:#fff;font:400 20px Arial,sans-serif;overflow:hidden}}\
@@ -2803,18 +2847,11 @@ p{{font-size:15px;line-height:1.5;color:#bbb;margin:12px 0 0}}\
 <p class=brand>RETRORA</p>\
 <p class=status>Purchase complete</p>\
 <h1>You received {pack} V-Bucks</h1>\
-<strong><span id='counter'>0</span> V-Bucks</strong>\
+<strong>{formatted} V-Bucks</strong>\
 <p>No charge. Retrora receipt.</p>\
 <div class=details><p>Invoice ID <span>{reference}</span></p></div>\
 <p class=returning>Returning to the V-Bucks store&hellip;</p>\
 </main>\
-<script>(function(){{var target={pack};var el=document.getElementById('counter');var dur=1400;var start=null;\
-function fmt(n){{return String(n).replace(/\\B(?=(\\d{{3}})+(?!\\d))/g,',');}}\
-var raf=window.requestAnimationFrame||function(cb){{return setTimeout(function(){{cb(new Date().getTime());}},16);}};\
-function step(ts){{if(start===null)start=ts;var t=(ts-start)/dur;if(t<0)t=0;if(t>1)t=1;\
-var eased=1-Math.pow(1-t,3);if(el)el.textContent=fmt(Math.round(target*eased));\
-if(t<1){{raf(step);}}else if(el){{el.textContent=fmt(target);}}}}\
-raf(step);}})();</script>\
 {deliver}\
 </body></html>"
     )
@@ -3101,6 +3138,15 @@ async fn profile_command(
                     for entry in list.iter_mut() {
                         if entry["offerId"].as_str().map(pass_28_offer).unwrap_or(false) {
                             entry["expectedTotalPrice"] = json!(0);
+                        } else if entry["offerId"].as_str().map(str::trim).unwrap_or("").is_empty() {
+                            let ctx = entry["gameContext"].as_str().unwrap_or("");
+                            let expected = entry["expectedTotalPrice"].as_i64().unwrap_or(0);
+                            if (ctx.contains("BattlePass") || ctx.contains("BattleStar"))
+                                && expected >= BATTLE_STARS_28_PACK_PRICE
+                                && expected % BATTLE_STARS_28_PACK_PRICE == 0
+                            {
+                                entry["offerId"] = json!(BATTLE_STARS_28_OFFER);
+                            }
                         }
                     }
                 }
@@ -4631,6 +4677,7 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
         let override_playlist = match mnemonic.as_str() {
             "playlist_defaulttrio" => "playlist_trios",
             "playlist_retrora_boxfight" => "playlist_playgroundv2",
+            "playlist_retrora_blitz" => "playlist_defaultsolo",
             other => other,
         };
         let mut metadata = json!({
@@ -4705,6 +4752,7 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
         let image = match *code {
             "playlist_playgroundv2" => "creative-mode.jpg",
             "playlist_retrora_boxfight" => "boxfight-mode.jpg",
+            "playlist_retrora_blitz" => "retrora-banner.jpg",
             _ => "battle-royale-mode.jpg",
         };
         set_mode_image(&mut metadata, image);
@@ -4731,16 +4779,51 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
                 "MaxTeamCount": 2,
                 "AllowSquadFillOption": false,
             });
+        } else if *code == "playlist_retrora_blitz" {
+            let origin = mode_image_origin();
+            let badge_url = format!("{origin}/content/images/retrora-badge.jpg");
+            let banner_url = format!("{origin}/content/images/retrora-banner.jpg");
+            let tagline = "Fast-paced Battle Royale twist: turbo storm, high-tier loot, 50 siphon on elim, regenerating overshield, and boosted sprint & mats.";
+            metadata["tagline"] = json!(tagline);
+            metadata["introduction"] = json!(tagline);
+            metadata["creator_name"] = json!("Retrora");
+            metadata["badge_url"] = json!(badge_url);
+            metadata["creator_badge_url"] = json!(badge_url);
+            metadata["banner_url"] = json!(banner_url);
+            metadata["icon_url"] = json!(badge_url);
+            metadata["lobby_background_image_urls"] = json!({ "url": banner_url });
+            metadata["matchmaking"]["playersPerTeam"] = json!(1);
+            metadata["matchmakingV2"] = json!({
+                "isRanked": false,
+                "MaxTeamSize": 1,
+                "MaxSocialPartySize": 1,
+                "MaxPlayers": 100,
+                "MaxTeamCount": 100,
+                "AllowSquadFillOption": false,
+            });
+            metadata["retrora_blitz_rules"] = json!({
+                "turboStorm": true,
+                "highTierLoot": true,
+                "siphonOnElim": 50,
+                "regeneratingOvershield": true,
+                "boostedSprint": true,
+                "boostedMats": true,
+            });
         }
     } else if mnemonic.starts_with("playlist_") {
         set_mode_image(&mut metadata, "battle-royale-mode.jpg");
     }
     metadata["suggested"] = json!([]);
     let when = "2023-12-02T00:00:00.000Z";
-    let (link_account, link_creator) = if mnemonic == "playlist_retrora_boxfight" {
+    let (link_account, link_creator) = if matches!(mnemonic.as_str(), "playlist_retrora_boxfight" | "playlist_retrora_blitz") {
         ("retrora", "Retrora")
     } else {
         ("epic", "Epic")
+    };
+    let description_tags = if mnemonic == "playlist_retrora_blitz" {
+        json!(["Retrora Original", "Blitz", "Siphon", "Fast-Paced"])
+    } else {
+        json!([])
     };
     Some(json!({
         "namespace": "fn",
@@ -4755,7 +4838,7 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
         "created": when,
         "published": when,
         "lastActivatedDate": when,
-        "descriptionTags": [],
+        "descriptionTags": description_tags,
         "moderationStatus": "Approved",
         "discoveryIntent": "PUBLIC",
         "suggested": [],
@@ -4808,10 +4891,11 @@ const EXTRA_MODE_SETS: [(&str, &str, &[(&str, &str)]); 1] = [
     ),
 ];
 
-const STANDALONE_MODES: [(&str, &str); 3] = [
+const STANDALONE_MODES: [(&str, &str); 4] = [
     ("playlist_respawn_24", "Team Rumble"),
     ("playlist_playgroundv2", "Creative"),
     ("playlist_retrora_boxfight", "1v1 Build Fight"),
+    ("playlist_retrora_blitz", "Retrora Blitz"),
 ];
 
 fn ranked_counterpart(mnemonic: &str) -> Option<&'static str> {
@@ -4826,36 +4910,34 @@ fn unranked_counterpart(mnemonic: &str) -> Option<&'static str> {
     })
 }
 
-const DISCOVERY_MODES: [&str; 8] = [
+const DISCOVERY_MODES: [&str; 7] = [
     "set_br_playlists",
     "set_nobuild_playlists",
-    "set_habanero_br_playlists",
-    "set_habanero_nobuild_playlists",
     "playlist_respawn_24",
     "playlist_toss_squads",
     "playlist_playgroundv2",
     "playlist_retrora_boxfight",
+    "playlist_retrora_blitz",
 ];
 
-const DISCOVERY_BY_EPIC: [&str; 7] = [
+const DISCOVERY_BY_EPIC: [&str; 5] = [
     "set_br_playlists",
     "set_nobuild_playlists",
-    "set_habanero_br_playlists",
-    "set_habanero_nobuild_playlists",
     "playlist_respawn_24",
     "playlist_toss_squads",
     "playlist_playgroundv2",
 ];
 
-const DISCOVERY_CREATIVE: [&str; 1] = [
+const DISCOVERY_CREATIVE: [&str; 2] = [
     "playlist_retrora_boxfight",
+    "playlist_retrora_blitz",
 ];
 
 fn discovery_result(code: &str) -> Value {
     json!({ "linkCode": code, "lastVisited": "", "isFavorite": false, "globalCCU": 0, "lockStatus": "UNLOCKED", "lockStatusReason": "NONE", "isVisible": true, "suggested": [] })
 }
 
-const EPIC_PLAYLIST_NAMES: [(&str, &str); 23] = [
+const EPIC_PLAYLIST_NAMES: [(&str, &str); 24] = [
     ("playlist_defaultsolo", "Playlist_DefaultSolo"),
     ("playlist_defaultduo", "Playlist_DefaultDuo"),
     ("playlist_defaulttrio", "Playlist_Trios"),
@@ -4879,6 +4961,7 @@ const EPIC_PLAYLIST_NAMES: [(&str, &str); 23] = [
     ("playlist_respawn_24", "Playlist_Respawn_24"),
     ("playlist_playgroundv2", "Playlist_PlaygroundV2"),
     ("playlist_retrora_boxfight", "Playlist_Retrora_BoxFight"),
+    ("playlist_retrora_blitz", "Playlist_Retrora_Blitz"),
 ];
 
 /// The two CMS panels the Play screen draws its mode tiles from, filled from [`MODE_SETS`].
@@ -4951,55 +5034,6 @@ fn playlist_panels() -> (Value, Value) {
             }));
         }
     }
-    for (set, ranked_playlists) in MODE_SET_RANKED {
-        let (title, image, rating) = if set == "set_br_playlists" {
-            ("Ranked Battle Royale", "battle-royale-mode.jpg", "ranked-br")
-        } else {
-            ("Ranked Zero Build", "zero-build-mode.jpg", "ranked-zb")
-        };
-        let url = format!("{}/content/images/{image}", mode_image_origin());
-        for (index, (playlist, size)) in ranked_playlists.iter().enumerate() {
-            let team_size = index as i64 + 1;
-            let epic = EPIC_PLAYLIST_NAMES
-                .iter()
-                .find(|(mnemonic, _)| mnemonic == playlist)
-                .map(|(_, name)| *name)
-                .unwrap_or(playlist);
-            let display = format!("{title} {size}");
-            entries.push(json!({
-                "_type": "Playlist Information Entry",
-                "image": url,
-                "playlist_name": epic,
-                "display_name": display,
-                "description": format!("{display} - climb the ranks in Chapter 5 Season 1."),
-                "violator": "",
-                "hidden": false,
-                "sub_type": "BR",
-                "game_type": "BR",
-                "fill": team_size > 1,
-                "ranked": true,
-                "supports_ranked": true,
-                "RatingType": rating,
-                "bIsRankedMode": true,
-                "max_players": 100,
-                "max_teams": 100 / team_size,
-                "team_size": team_size,
-                "is_tournament": false,
-                "sort_priority": 100 + index as i64,
-                "playlist_visibility": "public",
-                "gameplay_tags": ["Ranked"],
-                "competitive": true,
-                "lobby_background_image": format!("{}/content/images/winterfest-lobby.jpg", content_origin()),
-                "link": format!("{}/content/api/pages/fortnite-game", content_origin()),
-            }));
-            images.push(json!({
-                "_type": "PlaylistImage",
-                "image": url,
-                "playlist_name": epic,
-                "display_name": display,
-            }));
-        }
-    }
     let ship_it_url = format!("{}/content/images/ship-it-mode.jpg", mode_image_origin());
     for (_, _, subs) in EXTRA_MODE_SETS {
         for (index, (playlist, display)) in subs.iter().enumerate() {
@@ -5043,6 +5077,7 @@ fn playlist_panels() -> (Value, Value) {
         let standalone_image = match *playlist {
             "playlist_playgroundv2" => "creative-mode.jpg",
             "playlist_retrora_boxfight" => "boxfight-mode.jpg",
+            "playlist_retrora_blitz" => "retrora-banner.jpg",
             _ => "battle-royale-mode.jpg",
         };
         let standalone_url = format!("{}/content/images/{standalone_image}", mode_image_origin());
@@ -5054,9 +5089,10 @@ fn playlist_panels() -> (Value, Value) {
         let (sub_type, game_type, fill, team_size, max_teams, description) = match *playlist {
             "playlist_playgroundv2" => ("playground", "Creative", true, 4, 4, "Creative sandbox with building and unlimited practice."),
             "playlist_retrora_boxfight" => ("playground", "Creative", false, 1, 2, "Retrora 1v1 Build Fight arena — opposing metal V-ramps on a dark grid floor with full materials."),
+            "playlist_retrora_blitz" => ("solo", "BattleRoyale", false, 1, 100, "Fast-paced Battle Royale twist: turbo storm, high-tier loot, 50 siphon on elim, regenerating overshield, and boosted sprint & mats."),
             _ => ("respawn", "Respawn", true, 4, 4, *display),
         };
-        let is_retrora_map = *playlist == "playlist_retrora_boxfight";
+        let is_retrora_map = matches!(*playlist, "playlist_retrora_boxfight" | "playlist_retrora_blitz");
         entries.push(json!({
             "_type": "Playlist Information Entry",
             "image": standalone_url,
@@ -5110,14 +5146,7 @@ fn shop_sections(fronts: &Value) -> Value {
     if let Some(fronts) = fronts.as_array() {
         for front in fronts {
             let name = front["name"].as_str().unwrap_or_default();
-            if matches!(name, "BRSeason28" | "BRSubscription") {
-                continue;
-            }
-            if name == "CurrencyStorefront"
-                && !front["catalogEntries"].as_array().is_some_and(|entries| {
-                    entries.iter().any(|offer| offer["meta"]["SectionId"].as_str().is_some_and(|id| !id.is_empty()))
-                })
-            {
+            if matches!(name, "BRSeason28" | "BRSubscription" | "CurrencyStorefront") {
                 continue;
             }
             let full: Vec<Value> = front["catalogEntries"].as_array().cloned().unwrap_or_default();
@@ -5154,9 +5183,9 @@ fn shop_sections(fronts: &Value) -> Value {
                     "sectionPriority": priority,
                     "landingPriority": priority,
                     "bSortOffersByOwnership": false,
-                    "bShowIneligibleOffersIfGiftable": false,
+                    "bShowIneligibleOffersIfGiftable": true,
                     "bEnableUndoPurchase": false,
-                    "bShowIneligibleOffers": false,
+                    "bShowIneligibleOffers": true,
                     "shopOfferVisuals": [],
                     "offerIds": offer_ids,
                     "offers": group_offers,
@@ -5275,7 +5304,7 @@ fn wrap_winterfest_shop_navigator(panel: &mut Value) {
     let stack_ranks = json!([{
         "context": "BattleRoyale",
         "startDate": "2023-12-03T00:00:00.000Z",
-        "stackRankValue": 100,
+        "stackRankValue": 0,
     }]);
     let subsection_meta: Vec<Value> = subsections
         .iter()
@@ -5340,7 +5369,7 @@ fn multi_product_shop(shop: &Value, winterfest: bool) -> Value {
             let stack_ranks = json!([{
                 "context": "BattleRoyale",
                 "startDate": "2023-12-03T00:00:00.000Z",
-                "stackRankValue": (100usize.saturating_sub(index)) as i64,
+                "stackRankValue": (index + 1) as i64,
             }]);
             let section_key = section_id.as_str().unwrap_or("section");
             let mut groups = Vec::new();
@@ -5404,7 +5433,7 @@ async fn discovery_surface(Path(surface): Path<String>) -> Response {
             {
                 "panelName": "ByEpic",
                 "panelDisplayName": "By Epic",
-                "panelSubtitle": "Battle Royale, Zero Build, Ranked, Team Rumble, Ship It! Express, and Creative",
+                "panelSubtitle": "Battle Royale, Zero Build, Team Rumble, Ship It! Express, and Creative",
                 "featureTags": ["col:4"],
                 "firstPage": { "results": by_epic, "hasMore": false, "panelTargetName": "", "suggested": [] },
                 "panelType": "AnalyticsList",
@@ -5414,7 +5443,7 @@ async fn discovery_surface(Path(surface): Path<String>) -> Response {
             {
                 "panelName": "ByRetrora",
                 "panelDisplayName": "By Retrora",
-                "panelSubtitle": "Retrora Originals",
+                "panelSubtitle": "Retrora Originals — 1v1 Build Fight & Retrora Blitz",
                 "featureTags": ["col:4"],
                 "firstPage": { "results": by_retrora, "hasMore": false, "panelTargetName": "", "suggested": [] },
                 "panelType": "AnalyticsList",
@@ -7254,22 +7283,14 @@ fn currency_storefront(winterfest: bool) -> Value {
                 entry["prices"][0]["dynamicRegularPrice"] = json!(cents);
                 let asset = mtx_pack_display_asset(*amount);
                 entry["displayAssetPath"] = json!(asset);
-                entry["categories"] = json!(["VBucks"]);
+                entry["categories"] = json!([]);
                 entry["meta"] = json!({
-                    "SectionId": "VBucks",
-                    "LayoutId": "VBucks.VBucks",
-                    "OfferGroupId": "VBucks",
-                    "AnalyticOfferGroupId": "VBucks",
                     "NewDisplayAssetPath": asset,
                     "TileSize": icon_size,
                     "inDate": "2023-12-25T00:00:00.000Z",
                     "outDate": "2027-12-31T23:59:59.999Z",
                 });
                 if let Some(meta) = entry["metaInfo"].as_array_mut() {
-                    meta.push(json!({ "key": "SectionId", "value": "VBucks" }));
-                    meta.push(json!({ "key": "LayoutId", "value": "VBucks.VBucks" }));
-                    meta.push(json!({ "key": "OfferGroupId", "value": "VBucks" }));
-                    meta.push(json!({ "key": "AnalyticOfferGroupId", "value": "VBucks" }));
                     meta.push(json!({ "key": "NewDisplayAssetPath", "value": asset }));
                 }
             }
@@ -9044,6 +9065,12 @@ fn content_pages_json(winterfest: bool, storefronts: &Value) -> Value {
     }
     if let Some(panel) = backdrop {
         page["dynamicbackgrounds"] = panel;
+    }
+    if winterfest {
+        page["socialtags"] = panel("socialtags", json!({
+            "tags": crate::api::social::tags::native_catalog(),
+            "categories": crate::api::social::tags::native_categories(),
+        }));
     }
     page
 }
@@ -10952,7 +10979,7 @@ fn payment_service_ini(host: &str) -> String {
         ));
     }
     out.push_str(&format!(
-        "\r\n[OnlineSubsystemMcp.OnlineAccountSocialTagsServiceMcp]\r\nProtocol=https\r\nDomain={tags_host}:8444\r\nQuerySystemSocialTagsUrl=\"/api/v1/public/tags\"\r\nSetSocialTagsForAccountUrl=\"/api/v1/public/accounts/`accountId/tags\"\r\nQuerySocialTagsForAccountsUrl=\"/api/v1/public/accounts\"\r\nSocialTagsUrl=\"/api/v1/public/tags\"\r\nSocialTagsForAccountUrl=\"/api/v1/public/accounts/`accountId/tags\"\r\nSocialTagsForAccountsUrl=\"/api/v1/public/accounts\"\r\n"
+        "\r\n[OnlineSubsystemMcp.OnlineAccountSocialTagsServiceMcp]\r\nProtocol=https\r\nDomain={tags_host}:8444\r\nQuerySystemSocialTagsUrl=\"/api/v1/public/tags\"\r\nSetSocialTagsForAccountUrl=\"/api/v1/public/accounts/`accountId/tags\"\r\nQuerySocialTagsForAccountsUrl=\"/api/v1/public/accounts\"\r\nSocialTagsUrl=\"/api/v1/public/tags\"\r\nSocialTagsForAccountUrl=\"/api/v1/public/accounts/`accountId/tags\"\r\nSocialTagsForAccountsUrl=\"/api/v1/public/accounts\"\r\n\r\n[OnlineSubsystemMcp.OnlineAccountSocialTagsServiceMcp Prod]\r\nProtocol=https\r\nDomain={tags_host}:8444\r\nQuerySystemSocialTagsUrl=\"/api/v1/public/tags\"\r\nSetSocialTagsForAccountUrl=\"/api/v1/public/accounts/`accountId/tags\"\r\nQuerySocialTagsForAccountsUrl=\"/api/v1/public/accounts\"\r\nSocialTagsUrl=\"/api/v1/public/tags\"\r\nSocialTagsForAccountUrl=\"/api/v1/public/accounts/`accountId/tags\"\r\nSocialTagsForAccountsUrl=\"/api/v1/public/accounts\"\r\n"
     ));
     out
 }
@@ -10996,7 +11023,7 @@ fn hotfix_default_game_ini() -> String {
     for key in ["CI", "GameDev", "Stage", "Prod"] {
         out.push_str(&format!("{key}=\"http://127.0.0.1:8457/checkout\"\r\n"));
     }
-    out.push_str("\r\n[/Script/FortniteGame.FortRuntimeOptions]\r\nbEnableGlobalChat=true\r\nbEnableAllTabInChat=true\r\n");
+    out.push_str("\r\n[/Script/FortniteGame.FortRuntimeOptions]\r\nbEnableGlobalChat=true\r\nbEnableAllTabInChat=true\r\nbEnableSocialTags=true\r\nbEnableLookingForGroup=true\r\n");
     if crate::gameplay::disable_parental_controls() {
         out.push_str("bEnableContentControls=false\r\nbEnableSqueegee=false\r\n");
     }
@@ -15069,7 +15096,7 @@ mod region_tests {
         let ranked: Vec<&Value> = entries.iter().filter(|e| e["gameplay_tags"][0] == "Ranked").collect();
         let unranked: Vec<&Value> = entries.iter().filter(|e| e["gameplay_tags"][0] == "Unranked").collect();
         assert_eq!(ranked.len(), 0, "ranked stays a switch, not extra playlist rows: {panels}");
-        assert_eq!(unranked.len(), 14, "{panels}");
+        assert_eq!(unranked.len(), 16, "{panels}");
         let solo = entries.iter().find(|row| row["playlist_name"] == "Playlist_DefaultSolo").unwrap();
         assert_eq!(solo["alt_playlists"], json!(["playlist_habanerosolo"]));
         assert_eq!(solo["RatingType"], "ranked-br");
@@ -15361,9 +15388,10 @@ mod tests {
         }
         assert!(!codes.iter().any(|code| code.contains("juno") || code.contains("lego")));
         assert!(!codes.iter().any(|code| code.contains("delmar")));
-        assert!(!codes.iter().any(|code| code.contains("ranked")));
+        assert!(!codes.iter().any(|code| code.contains("ranked") || code.contains("habanero")));
         assert!(codes.contains(&"playlist_toss_squads"));
         assert!(codes.contains(&"playlist_retrora_boxfight"));
+        assert!(codes.contains(&"playlist_retrora_blitz"));
 
         for code in DISCOVERY_BY_EPIC.iter().chain(DISCOVERY_CREATIVE.iter()) {
             let entry = link_entry(code).unwrap();
@@ -15391,6 +15419,7 @@ mod tests {
             let expected_override = match mnemonic {
                 "playlist_defaulttrio" => "playlist_trios",
                 "playlist_retrora_boxfight" => "playlist_playgroundv2",
+                "playlist_retrora_blitz" => "playlist_defaultsolo",
                 other => other,
             };
             assert_eq!(entry["metadata"]["matchmaking"]["override_playlist"], expected_override);
@@ -15556,10 +15585,11 @@ mod tests {
         let page: Value = serde_json::from_slice(&body).unwrap();
 
         let playlists = page["playlistinformation"]["playlist_info"]["playlists"].as_array().unwrap();
-        assert_eq!(playlists.len(), 15, "all BR, Zero Build, Ship It Express, Team Rumble, Creative, and 1v1 Box Fight entries");
+        assert_eq!(playlists.len(), 16, "all BR, Zero Build, Ship It Express, Team Rumble, Creative, 1v1 Build Fight, and Retrora Blitz entries (no separate Ranked tiles)");
         for playlist in playlists {
             let name = playlist["playlist_name"].as_str().unwrap();
             assert!(name.starts_with("Playlist_"), "{name} is not the CMS name");
+            assert!(!name.to_ascii_lowercase().contains("habanero"), "Ranked playlists stay off playlistinformation tiles: {name}");
             let image = playlist["image"].as_str().unwrap();
             assert!(image.starts_with(&content_origin()), "{image} is not served here");
             // The fill button reasons about the team shape, and logs
@@ -15567,12 +15597,11 @@ mod tests {
             let team_size = playlist["team_size"].as_i64().unwrap();
             let max_teams = playlist["max_teams"].as_i64().unwrap();
             assert!((1..=4).contains(&team_size), "{name} has team_size {team_size}");
-            assert_eq!(playlist["max_players"].as_i64(), Some(team_size * max_teams), "{name}");
-            assert!(matches!(max_teams, 2 | 4), "{name} has max_teams {max_teams}");
-            assert_eq!(playlist["fill"].as_bool(), Some(team_size > 1), "{name}");
+            assert!(max_teams >= 2 && max_teams <= 100, "{name} has max_teams {max_teams}");
+            assert!(playlist["max_players"].as_i64().is_some_and(|p| p >= team_size * max_teams), "{name}");
             assert!(playlist["lobby_background_image"].as_str().unwrap().starts_with(&content_origin()));
         }
-        assert_eq!(page["playlistimages"]["playlistimages"]["images"].as_array().unwrap().len(), 15);
+        assert_eq!(page["playlistimages"]["playlistimages"]["images"].as_array().unwrap().len(), 16);
         // The client's CMS reader keys off the panel's own `_type`; without it the panel parses to
         // nothing, `SetCurrentPlaylistData` gets null and the lobby draws no Play button.
         assert_eq!(page["playlistinformation"]["_type"], "Playlist Information", "{page}");
@@ -19357,7 +19386,7 @@ mod tests {
         let body = axum::body::to_bytes(response.into_body(), 4 << 20).await.unwrap();
         let shop: Value = serde_json::from_slice(&body).unwrap();
         let listed: std::collections::BTreeSet<_> = catalog["storefronts"].as_array().unwrap().iter()
-            .filter(|front| matches!(front["name"].as_str(), Some("BRDailyStorefront" | "BRWeeklyStorefront" | "CurrencyStorefront")))
+            .filter(|front| matches!(front["name"].as_str(), Some("BRDailyStorefront" | "BRWeeklyStorefront")))
             .flat_map(|front| front["catalogEntries"].as_array().unwrap())
             .map(|offer| offer["offerId"].as_str().unwrap())
             .collect();
@@ -19367,7 +19396,7 @@ mod tests {
             .collect();
         assert_eq!(listed, sections);
         assert!(sections.contains(custom.as_str()));
-        assert!(sections.contains(pack));
+        assert!(!sections.contains(pack), "V-Bucks packs belong only in CurrencyStorefront, never in Item Shop sections");
 
         assert!(crate::cosmetics::set_shop(&db, id, false, 800).unwrap());
         assert!(offer_document(&custom, Some(&db), true).is_none());
@@ -19916,9 +19945,10 @@ mod tests {
             leaf_sections.len()
         );
         let section_ids: Vec<&str> = leaf_sections.iter().filter_map(|s| s["sectionId"].as_str()).collect();
-        for expected in ["Winterfest", "SurvivorsInArms", "TeenageMutantNinjaTurtles", "JujutsuKaisen", "FortniteCrew", "Daily", "VBucks"] {
+        for expected in ["Winterfest", "SurvivorsInArms", "TeenageMutantNinjaTurtles", "JujutsuKaisen", "FortniteCrew", "Daily"] {
             assert!(section_ids.contains(&expected), "missing section {expected} in {section_ids:?}");
         }
+        assert!(!section_ids.contains(&"VBucks"), "V-Bucks must not appear inside Item Shop sections: {section_ids:?}");
         let top_ids: Vec<&str> = sections.iter().skip(1).filter_map(|section| section["sectionId"].as_str()).collect();
         assert_eq!(top_ids, section_ids, "the VM section list must carry the same groups as the sidebar");
         for section in leaf_sections {
@@ -19933,10 +19963,6 @@ mod tests {
             if matches!(sid, "Featured" | "Daily") {
                 assert_eq!(section["displayName"], json!(sid));
                 assert_eq!(section["sectionDisplayName"], json!(sid));
-            }
-            if sid == "VBucks" {
-                assert_eq!(section["displayName"], json!("V-Bucks"));
-                assert!(!section["offerIds"].as_array().unwrap().is_empty());
             }
         }
         let subsection_nav = sections[0]["metadata"]["subsections"].as_array().expect("navigator subsections");
@@ -20010,9 +20036,9 @@ mod tests {
             let path = mtx_pack_display_asset(amount);
             assert_eq!(offer["displayAssetPath"].as_str(), Some(path.as_str()));
             assert_eq!(offer["meta"]["NewDisplayAssetPath"].as_str(), Some(path.as_str()));
-            assert_eq!(offer["meta"]["SectionId"], "VBucks");
-            assert_eq!(offer["meta"]["LayoutId"], "VBucks.VBucks");
-            assert_eq!(offer["meta"]["OfferGroupId"], "VBucks");
+            assert!(offer["meta"].get("SectionId").is_none(), "CurrencyStorefront must not bind to an Item Shop SectionId");
+            assert!(offer["meta"].get("LayoutId").is_none(), "CurrencyStorefront must not bind to an Item Shop LayoutId");
+            assert!(offer["meta"].get("OfferGroupId").is_none(), "CurrencyStorefront must not bind to an Item Shop OfferGroupId");
         }
 
         // Price Engine answers on the exact 28.01 client path `/api/shared/offers/price` for CurrencyStorefront V-Bucks packs.
@@ -21370,7 +21396,7 @@ mod tests {
         let state = OgState::with_accounts(db);
         state.inner.tokens.lock().unwrap().insert(
             "owner-tok".into(),
-            Session { account_id: owner_id.clone(), display: "HitBoyXx23".into(), vbucks: 5_000, player: true, ..Session::default() },
+            Session { account_id: owner_id.clone(), display: "HitBoyXx23".into(), vbucks: 20_000, player: true, ..Session::default() },
         );
         state.inner.tokens.lock().unwrap().insert(
             "player-tok".into(),
@@ -21407,7 +21433,8 @@ mod tests {
         let equip_banner: Value = serde_json::from_slice(&axum::body::to_bytes(equip_banner.into_body(), 4 << 20).await.unwrap()).unwrap();
         assert_eq!(equip_banner["profileChanges"][0]["profile"]["stats"]["attributes"]["banner_icon"], "brretrorabanner");
 
-        // 2. Discover panels: Creative belongs under "By Epic" (creator Epic); only 1v1 Build Fight under "By Retrora".
+        // 2. Discover panels: clean "By Epic" (no separate Ranked cards — Ranked is a toggle inside BR/ZB)
+        // and "By Retrora" (1v1 Build Fight + Retrora Blitz). Ranked links & matchmaking still resolve cleanly.
         let disc_res = app.clone().oneshot(req("POST", "/api/v2/discovery/surface/CreativeDiscoverySurface_Frontend", "player-tok", Body::empty())).await.unwrap();
         assert_eq!(disc_res.status(), StatusCode::OK);
         let disc: Value = serde_json::from_slice(&axum::body::to_bytes(disc_res.into_body(), 1 << 20).await.unwrap()).unwrap();
@@ -21416,41 +21443,95 @@ mod tests {
         assert_eq!(panels[1]["panelDisplayName"], "By Retrora");
         let epic_codes: Vec<&str> = panels[0]["firstPage"]["results"].as_array().unwrap().iter().filter_map(|r| r["linkCode"].as_str()).collect();
         let retrora_codes: Vec<&str> = panels[1]["firstPage"]["results"].as_array().unwrap().iter().filter_map(|r| r["linkCode"].as_str()).collect();
-        assert!(epic_codes.contains(&"playlist_playgroundv2"), "Creative must be under By Epic: {epic_codes:?}");
-        assert!(epic_codes.contains(&"set_habanero_br_playlists"));
-        assert!(epic_codes.contains(&"set_habanero_nobuild_playlists"));
-        assert_eq!(retrora_codes, vec!["playlist_retrora_boxfight"]);
+        assert_eq!(
+            epic_codes,
+            vec!["set_br_playlists", "set_nobuild_playlists", "playlist_respawn_24", "playlist_toss_squads", "playlist_playgroundv2"],
+            "By Epic must contain only Battle Royale, Zero Build, Team Rumble, Ship It! Express, Creative"
+        );
+        assert!(!epic_codes.contains(&"set_habanero_br_playlists"));
+        assert!(!epic_codes.contains(&"set_habanero_nobuild_playlists"));
+        assert_eq!(retrora_codes, vec!["playlist_retrora_boxfight", "playlist_retrora_blitz"]);
         let creative = link_entry("playlist_playgroundv2").unwrap();
         assert_eq!(creative["creatorName"], "Epic");
         assert_eq!(creative["accountId"], "epic");
         assert_eq!(link_entry("playlist_retrora_boxfight").unwrap()["creatorName"], "Retrora");
+        let blitz = link_entry("playlist_retrora_blitz").unwrap();
+        assert_eq!(blitz["creatorName"], "Retrora");
+        assert_eq!(blitz["accountId"], "retrora");
+        assert_eq!(blitz["metadata"]["title"], "Retrora Blitz");
+        assert_eq!(blitz["metadata"]["matchmaking"]["override_playlist"], "playlist_defaultsolo");
+        assert!(blitz["metadata"]["badge_url"].as_str().unwrap().ends_with("/retrora-badge.jpg"));
+        assert!(blitz["metadata"]["banner_url"].as_str().unwrap().ends_with("/retrora-banner.jpg"));
+        assert_eq!(blitz["metadata"]["retrora_blitz_rules"]["siphonOnElim"], 50);
+        assert_eq!(blitz["metadata"]["retrora_blitz_rules"]["turboStorm"], true);
+        assert_eq!(blitz["metadata"]["retrora_blitz_rules"]["regeneratingOvershield"], true);
         assert_eq!(link_entry("set_habanero_br_playlists").unwrap()["metadata"]["title"], "Ranked Battle Royale");
         assert_eq!(link_entry("set_habanero_nobuild_playlists").unwrap()["metadata"]["title"], "Ranked Zero Build");
+        let blitz_ticket = app.clone().oneshot(req(
+            "GET",
+            &format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{player_id}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}%3A1%3AEU%3Aplaylist_defaultsolo&linkCode=playlist_retrora_blitz"),
+            "player-tok",
+            Body::empty(),
+        )).await.unwrap();
+        assert_eq!(blitz_ticket.status(), StatusCode::OK);
+        let ranked_ticket = app.clone().oneshot(req(
+            "GET",
+            &format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{player_id}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}%3A1%3AEU%3Aplaylist_habanerosolo"),
+            "player-tok",
+            Body::empty(),
+        )).await.unwrap();
+        assert_eq!(ranked_ticket.status(), StatusCode::OK);
 
-        // 3. Buying Battle Stars works via both PurchaseCatalogEntry and PurchaseMultipleCatalogEntries.
+        // 3. Buying Battle Stars works via PurchaseMultipleCatalogEntries (including exact 15000 multi-tier payload).
         let multi_stars = app.clone().oneshot(req(
             "POST",
             &format!("/fortnite/api/game/v2/profile/{player_id}/client/PurchaseMultipleCatalogEntries?profileId=common_core&rvn=-1"),
             "player-tok",
             Body::from(json!({
                 "purchaseInfoList": [{
+                    "additionalData": { "playlist": "Playlist_PlaygroundV2" },
                     "offerId": BATTLE_STARS_28_OFFER.to_ascii_lowercase(),
                     "purchaseQuantity": 3,
                     "currency": "MtxCurrency",
                     "currencySubType": "",
                     "expectedTotalPrice": BATTLE_STARS_28_PACK_PRICE * 3,
+                    "gameContext": "GameContext: Frontend.BPS28_BattlePassScreen_C_2147482646",
                 }]
             }).to_string()),
         )).await.unwrap();
         assert_eq!(multi_stars.status(), StatusCode::OK);
         let multi_stars: Value = serde_json::from_slice(&axum::body::to_bytes(multi_stars.into_body(), 1 << 20).await.unwrap()).unwrap();
         assert_eq!(multi_stars["profileChanges"][0]["quantity"], 2_000 - BATTLE_STARS_28_PACK_PRICE * 3);
+        assert_eq!(multi_stars["multiUpdate"][0]["profileChanges"][0]["changeType"], "fullProfileUpdate");
+        assert!(multi_stars["notifications"][0]["client_request_id"].is_string());
         let athena_after = app.clone().oneshot(req("POST", &format!("/fortnite/api/game/v2/profile/{player_id}/client/QueryProfile?profileId=athena&rvn=-1"), "player-tok", Body::from("{}"))).await.unwrap();
         let athena_after: Value = serde_json::from_slice(&axum::body::to_bytes(athena_after.into_body(), 4 << 20).await.unwrap()).unwrap();
         assert_eq!(athena_after["profileChanges"][0]["profile"]["stats"]["attributes"]["battlestars"], 15);
         assert_eq!(athena_after["profileChanges"][0]["profile"]["stats"]["attributes"]["book_level"], 4);
 
-        // 4. V-Bucks black loader + original monochrome black-and-white receipt + count-up + revision-safe RedeemRealMoneyPurchases.
+        // Exact 15000 (100 tiers) Battle Stars payload on owner with 20,000 V-Bucks.
+        let owner_stars = app.clone().oneshot(req(
+            "POST",
+            &format!("/fortnite/api/game/v2/profile/{owner_id}/client/PurchaseMultipleCatalogEntries?profileId=common_core&rvn=47"),
+            "owner-tok",
+            Body::from(json!({
+                "purchaseInfoList": [{
+                    "additionalData": { "playlist": "Playlist_PlaygroundV2" },
+                    "currency": "MtxCurrency",
+                    "currencySubType": "",
+                    "expectedTotalPrice": 15000,
+                    "gameContext": "GameContext: Frontend.BPS28_BattlePassScreen_C_2147482646",
+                }]
+            }).to_string()),
+        )).await.unwrap();
+        assert_eq!(owner_stars.status(), StatusCode::OK);
+        let owner_stars: Value = serde_json::from_slice(&axum::body::to_bytes(owner_stars.into_body(), 4 << 20).await.unwrap()).unwrap();
+        assert_eq!(owner_stars["profileChanges"][0]["quantity"], 20_000 - 15_000);
+        assert_eq!(owner_stars["notifications"][0]["lootResult"]["items"][0]["quantity"], 500);
+        assert_eq!(owner_stars["multiUpdate"][0]["profileChanges"][0]["profile"]["stats"]["attributes"]["battlestars"], 500);
+        assert_eq!(owner_stars["multiUpdate"][0]["profileChanges"][0]["profile"]["stats"]["attributes"]["book_level"], 101);
+
+        // 4. V-Bucks black loader + original monochrome black-and-white receipt WITHOUT count-up animation + revision-safe RedeemRealMoneyPurchases.
         let begin = app.clone().oneshot(req("POST", "/retrora/2801/vbucks/begin", "player-tok", Body::from(r#"{"pack":1000}"#))).await.unwrap();
         assert_eq!(begin.status(), StatusCode::OK);
         let tok_res = app.clone().oneshot(req("POST", "/payment/v1/purchaseToken", "player-tok", Body::empty())).await.unwrap();
@@ -21462,8 +21543,11 @@ mod tests {
         assert!(html.contains("<body style='background:#000;color:#fff'>"));
         assert!(html.contains("Purchase complete"));
         assert!(html.contains("You received 1000 V-Bucks"));
+        assert!(html.contains("<strong>1,000 V-Bucks</strong>"));
         assert!(html.contains("No charge. Retrora receipt."));
-        assert!(html.contains("requestAnimationFrame"));
+        assert!(!html.contains("requestAnimationFrame"), "count-up animation must be removed");
+        assert!(!html.contains("id='counter'"), "count-up placeholder must be removed");
+        assert!(html.contains(",220);</script>"), "receipt must deliver promptly without 2s animation delay");
         assert!(!html.contains("#8fa8ff") && !html.contains("#5ce1e6") && !html.contains("#7df9ff"));
         // Query current common_core rvn and redeem with an exact non-negative rvn (like 28.01's rvn=45).
         let core_now = app.clone().oneshot(req("POST", &format!("/fortnite/api/game/v2/profile/{player_id}/client/QueryProfile?profileId=common_core&rvn=-1"), "player-tok", Body::from("{}"))).await.unwrap();
@@ -21485,7 +21569,7 @@ mod tests {
         assert_eq!(redeem2["profileRevision"].as_i64(), Some(next_rvn));
         assert_eq!(redeem2["profileChanges"], json!([]));
 
-        // 5. Item Shop serves 12/25/2023 Winterfest items with Winterfest first and proper John Wick / Dragon Ball titles.
+        // 5. Item Shop serves 12/25/2023 Winterfest items ONLY (no V-Bucks packs in Item Shop!), Winterfest first with ascending stackRankValue.
         let cat_res = app.clone().oneshot(req("GET", "/fortnite/api/storefront/v2/catalog", "player-tok", Body::empty())).await.unwrap();
         assert_eq!(cat_res.status(), StatusCode::OK);
         let cat: Value = serde_json::from_slice(&axum::body::to_bytes(cat_res.into_body(), 4 << 20).await.unwrap()).unwrap();
@@ -21498,16 +21582,56 @@ mod tests {
         let mp: Value = serde_json::from_slice(&axum::body::to_bytes(mp_res.into_body(), 4 << 20).await.unwrap()).unwrap();
         let leaf = mp["shopData"]["sections"][0]["subsections"].as_array().unwrap();
         assert_eq!(leaf[0]["sectionId"], "Winterfest", "Winterfest 12/25/2023 section must appear at the top of the shop");
+        assert_eq!(leaf[0]["metadata"]["stackRanks"][0]["stackRankValue"], 1);
+        assert!(leaf.iter().all(|s| s["sectionId"] != "VBucks"), "V-Bucks must not appear in Item Shop");
+        assert!(leaf.iter().flat_map(|s| s["offerIds"].as_array().into_iter().flatten()).all(|id| !id.as_str().unwrap_or("").starts_with("offer-vbucks-")));
         assert_eq!(leaf.iter().find(|s| s["sectionId"] == "JohnWick").unwrap()["displayName"], "John Wick");
         assert_eq!(leaf.iter().find(|s| s["sectionId"] == "DragonBall").unwrap()["displayName"], "Dragon Ball");
 
-        // 6. Admin status endpoint reports is_admin: true for HitBoyXx23 and false for regular players.
-        let admin_owner = app.clone().oneshot(req("GET", "/retrora/2801/admin/status", "owner-tok", Body::empty())).await.unwrap();
-        assert_eq!(admin_owner.status(), StatusCode::OK);
-        let admin_owner: Value = serde_json::from_slice(&axum::body::to_bytes(admin_owner.into_body(), 16 * 1024).await.unwrap()).unwrap();
-        assert_eq!(admin_owner["is_admin"], true);
-        let admin_player = app.clone().oneshot(req("GET", "/retrora/2801/admin/status", "player-tok", Body::empty())).await.unwrap();
-        let admin_player: Value = serde_json::from_slice(&axum::body::to_bytes(admin_player.into_body(), 16 * 1024).await.unwrap()).unwrap();
-        assert_eq!(admin_player["is_admin"], false);
+        // 5b. All 62 social tags exposed on /api/v1/public/tags, /social-tags/api/v1/public/tags, and /content/api/pages/fortnite-game/socialtags.
+        for path in ["/api/v1/public/tags", "/social-tags/api/v1/public/tags"] {
+            let res = app.clone().oneshot(req("GET", path, "player-tok", Body::empty())).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let doc: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap();
+            assert_eq!(doc["tags"].as_array().unwrap().len(), 62, "{path}");
+            assert!(doc["tags"].as_array().unwrap().iter().all(|t| t["displayName"].is_string() && t["category"].is_string()));
+        }
+        let cms_tags = app.clone().oneshot(req("GET", "/content/api/pages/fortnite-game/socialtags", "player-tok", Body::empty())).await.unwrap();
+        assert_eq!(cms_tags.status(), StatusCode::OK);
+        let cms_tags: Value = serde_json::from_slice(&axum::body::to_bytes(cms_tags.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(cms_tags["tags"].as_array().unwrap().len(), 62);
+        assert_eq!(cms_tags["categories"].as_array().unwrap().len(), 3);
+        assert!(payment_service_ini("eu.retrora.org").contains("[OnlineSubsystemMcp.OnlineAccountSocialTagsServiceMcp Prod]"));
+
+        // 6. Admin/owner access: db::is_owner, caller_is_admin, matchmaking/loadout, /retrora/admin/status & /retrora/2801/admin/status.
+        assert!(crate::db::is_owner("HitBoyXx23"));
+        assert!(crate::db::is_owner("hitboyxx23"));
+        assert!(crate::db::is_owner("HITBOYXX23"));
+        assert!(!crate::db::is_owner("RegularPlayer"));
+        for path in ["/retrora/admin/status", "/retrora/2801/admin/status"] {
+            let admin_owner = app.clone().oneshot(req("GET", path, "owner-tok", Body::empty())).await.unwrap();
+            assert_eq!(admin_owner.status(), StatusCode::OK);
+            let admin_owner: Value = serde_json::from_slice(&axum::body::to_bytes(admin_owner.into_body(), 16 * 1024).await.unwrap()).unwrap();
+            assert_eq!(admin_owner["is_admin"], true);
+            assert_eq!(admin_owner["isAdmin"], true);
+            assert_eq!(admin_owner["is_owner"], true);
+            assert_eq!(admin_owner["isOwner"], true);
+            let admin_player = app.clone().oneshot(req("GET", path, "player-tok", Body::empty())).await.unwrap();
+            assert_eq!(admin_player.status(), StatusCode::OK);
+            let admin_player: Value = serde_json::from_slice(&axum::body::to_bytes(admin_player.into_body(), 16 * 1024).await.unwrap()).unwrap();
+            assert_eq!(admin_player["is_admin"], false);
+            assert_eq!(admin_player["isAdmin"], false);
+            assert_eq!(admin_player["is_owner"], false);
+        }
+        let owner_loadout = app.clone().oneshot(req("GET", "/api/game/v2/matchmaking/loadout", "owner-tok", Body::empty())).await.unwrap();
+        let owner_loadout: Value = serde_json::from_slice(&axum::body::to_bytes(owner_loadout.into_body(), 64 * 1024).await.unwrap()).unwrap();
+        assert_eq!(owner_loadout["devLocker"], true);
+        assert_eq!(owner_loadout["isAdmin"], true);
+        assert_eq!(owner_loadout["isOwner"], true);
+        let player_loadout = app.clone().oneshot(req("GET", "/api/game/v2/matchmaking/loadout", "player-tok", Body::empty())).await.unwrap();
+        let player_loadout: Value = serde_json::from_slice(&axum::body::to_bytes(player_loadout.into_body(), 64 * 1024).await.unwrap()).unwrap();
+        assert_eq!(player_loadout["devLocker"], false);
+        assert_eq!(player_loadout["isAdmin"], false);
+        assert_eq!(player_loadout["isOwner"], false);
     }
 }

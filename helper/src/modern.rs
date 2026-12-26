@@ -255,8 +255,12 @@ fn capture_auth_headers(slist_ptr: usize) {
         if !node.data.is_null() {
             if let Ok(line) = unsafe { CStr::from_ptr(node.data) }.to_str() {
                 if let Some(tok) = extract_bearer_token(line) {
+                    let was_empty = UE5_AUTH_TOKEN.lock().ok().is_some_and(|slot| slot.is_none());
                     if let Ok(mut slot) = UE5_AUTH_TOKEN.lock() {
                         *slot = Some(tok.to_string());
+                    }
+                    if was_empty {
+                        fetch_equipped_loadout_async();
                     }
                     remember_rac_account_token(tok);
                     bind_public_rac_session(tok);
@@ -992,8 +996,8 @@ fn fetch_equipped_loadout_now() -> Option<EquippedLoadout> {
     let (200, body) = winhttp_get_json(&host, 8444, "/api/game/v2/matchmaking/loadout", token.as_deref())? else { return None };
     let parsed = parse_equipped_loadout_json(&body);
     super::log(&format!(
-        "modern build: fetched equipped loadout from {host}:8444 -> name='{}' char='{}' backpack='{}' pickaxe='{}' glider='{}' emotes={:?}",
-        parsed.display_name, parsed.character, parsed.backpack, parsed.pickaxe, parsed.glider, parsed.emotes
+        "modern build: fetched equipped loadout from {host}:8444 -> name='{}' dev_locker={} char='{}' backpack='{}' pickaxe='{}' glider='{}' emotes={:?}",
+        parsed.display_name, parsed.dev_locker, parsed.character, parsed.backpack, parsed.pickaxe, parsed.glider, parsed.emotes
     ));
     if let Ok(mut slot) = UE5_EQUIPPED_LOADOUT.lock() {
         *slot = Some(parsed.clone());
@@ -2048,14 +2052,21 @@ impl BotWeapon {
 /// 6-phase shrinking Storm / Safe Zone on `Helios_Terrain` (`elapsed_ms` since match bot fill started).
 /// Returns `(phase 0..=5, current_radius_uu, dps_outside_zone)`.
 fn helios_storm_state(elapsed_ms: u64) -> (u8, f64, f32) {
-    let idx = ((elapsed_ms / HELIOS_STORM_PHASE_MS) as usize).min(HELIOS_STORM_PHASES.len() - 1);
-    let frac = if elapsed_ms >= HELIOS_STORM_PHASE_MS * (HELIOS_STORM_PHASES.len() as u64) {
+    helios_storm_state_for(elapsed_ms, false)
+}
+
+fn helios_storm_state_for(elapsed_ms: u64, blitz: bool) -> (u8, f64, f32) {
+    let phase_ms = if blitz { HELIOS_BLITZ_STORM_PHASE_MS } else { HELIOS_STORM_PHASE_MS };
+    let idx = ((elapsed_ms / phase_ms) as usize).min(HELIOS_STORM_PHASES.len() - 1);
+    let frac = if elapsed_ms >= phase_ms * (HELIOS_STORM_PHASES.len() as u64) {
         1.0
     } else {
-        (elapsed_ms % HELIOS_STORM_PHASE_MS) as f64 / HELIOS_STORM_PHASE_MS as f64
+        (elapsed_ms % phase_ms) as f64 / phase_ms as f64
     };
     let (r0, r1, dps) = HELIOS_STORM_PHASES[idx];
-    let radius = r0 + (r1 - r0) * frac;
+    let scale = if blitz { 0.72 } else { 1.0 };
+    let radius = (r0 + (r1 - r0) * frac) * scale;
+    let dps = if blitz && dps > 0.0 { dps + 1.0 } else { dps };
     (idx as u8, radius.max(0.0), dps)
 }
 
@@ -2122,6 +2133,7 @@ struct HeliosBot {
     last_jump_ms: u64,
     next_strafe_flip_ms: u64,
     roam_waypoint: [f64; 2],
+    last_pos: [f64; 3],
     strafe_sign: f64,
     remote_id: u32,
     vps_bot_id: u32,
@@ -2688,6 +2700,8 @@ const MOVE_FLYING: u8 = 5;
 const HELIOS_BOT_RUN_SPEED: f64 = 480.0;
 const HELIOS_WARMUP_RESPAWN_MS: u64 = 3_000;
 const HELIOS_STORM_PHASE_MS: u64 = 120_000;
+const HELIOS_BLITZ_STORM_PHASE_MS: u64 = 45_000;
+const BLITZ_MATERIAL_CAP: i32 = 500;
 const HELIOS_BOT_ROTATE_SPEED: f64 = 300.0;
 const HELIOS_BOT_ROTATE_MARGIN_SECS: f64 = 20.0;
 const HELIOS_STORM_PHASES: [(f64, f64, f32); 6] = [
@@ -3105,8 +3119,21 @@ fn helios_playlist_is_team_rumble(playlist: &str) -> bool {
     lower.contains("respawn") || lower.contains("rumble")
 }
 
+fn helios_playlist_is_blitz(playlist: &str) -> bool {
+    playlist.to_ascii_lowercase().contains("blitz")
+}
+
 fn helios_team_rumble_active() -> bool {
     helios_playlist_is_team_rumble(&helios_current_playlist())
+}
+
+fn helios_blitz_active() -> bool {
+    helios_playlist_is_blitz(&helios_current_playlist())
+}
+
+fn helios_real_creative_active() -> bool {
+    let pl = helios_current_playlist();
+    helios_playlist_is_creative(&pl) && !helios_playlist_is_boxfight(&pl)
 }
 
 fn helios_fallback_playlist_asset_path(playlist: &str) -> &'static str {
@@ -3159,21 +3186,26 @@ fn helios_zero_build_active() -> bool {
     helios_playlist_is_zero_build(&helios_current_playlist())
 }
 
+const HELIOS_CREATIVE_ISLAND_Z: f64 = 1_024.0;
+const HELIOS_CREATIVE_ISLAND_SPAWN: [f64; 3] = [0.0, 0.0, HELIOS_CREATIVE_ISLAND_Z + 180.0];
+
 fn helios_creative_spawn(attempt: usize) -> [f64; 3] {
     if helios_playlist_is_boxfight(&helios_current_playlist()) {
         return HELIOS_BUILDFIGHT_SPAWN;
     }
-    // Real Creative Hub / Island (`Creative_NoApollo_Terrain`) is centered around origin (0, 0).
+    // Real Creative Island (`Creative_NoApollo_Terrain`) spawns directly onto our solid grid-aligned
+    // Creative Sandbox Island at (0, 0, 1024) so the player never falls into water or gets stuck in Hub portals.
     if attempt == 0 {
-        [0.0, 0.0, 1_800.0]
+        HELIOS_CREATIVE_ISLAND_SPAWN
     } else {
-        [0.0, 0.0, 900.0]
+        [0.0, 0.0, HELIOS_CREATIVE_ISLAND_Z + 130.0]
     }
 }
 
 const HELIOS_BUILDFIGHT_CENTER: [f64; 3] = [17_408.0, 4_608.0, 18_432.0];
 const HELIOS_BUILDFIGHT_SPAWN: [f64; 3] = [17_408.0 - 1_024.0, 4_608.0, 18_432.0 + 130.0];
 const HELIOS_BUILDFIGHT_OPPONENT_SPAWN: [f64; 3] = [17_408.0 + 1_024.0, 4_608.0, 18_432.0 + 130.0];
+static UE5_CREATIVE_ISLAND_BUILT: AtomicU32 = AtomicU32::new(0);
 static UE5_BUILDFIGHT_BUILT: AtomicU32 = AtomicU32::new(0);
 static UE5_BUILDFIGHT_ROUNDS_WON: AtomicU32 = AtomicU32::new(0);
 static UE5_BUILDFIGHT_RESET_AT_MS: AtomicUsize = AtomicUsize::new(0);
@@ -3334,6 +3366,34 @@ fn ensure_buildfight_arena(gs: usize, pc: usize) {
         "modern build: 1v1 Build Fight arena built (floors={floors}/81, ramps={ramps}/2, barriers={barriers}/6, floor_cls={}, stair_cls={})",
         super::object_name(floor_cls),
         if stair_cls != 0 { super::object_name(stair_cls) } else { "none".into() }
+    ));
+}
+
+/// Builds a solid 11x11 buildable Creative Sandbox Island platform at `(0, 0, 1024)` aligned to
+/// Fortnite's 512-unit build grid so Creative players land directly on a playable Creative Island
+/// instead of falling into water or being blocked by unlinked Hub portals.
+fn ensure_creative_island_platform(gs: usize, pc: usize) {
+    if UE5_CREATIVE_ISLAND_BUILT.swap(1, Ordering::Relaxed) != 0 {
+        return;
+    }
+    let (floor_cls, _, _) = pick_buildfight_classes(gs);
+    if floor_cls == 0 {
+        UE5_CREATIVE_ISLAND_BUILT.store(0, Ordering::Relaxed);
+        super::log("modern build: Creative Island platform waiting for BuildingActorClasses");
+        return;
+    }
+    let mut floors = 0usize;
+    for dx in -5..=5 {
+        for dy in -5..=5 {
+            let loc = [dx as f64 * 512.0, dy as f64 * 512.0, HELIOS_CREATIVE_ISLAND_Z];
+            if spawn_arena_building(pc, floor_cls, loc, 0.0) > 0x10000 {
+                floors += 1;
+            }
+        }
+    }
+    super::log(&format!(
+        "modern build: Creative Island sandbox platform built (floors={floors}/121 at z={HELIOS_CREATIVE_ISLAND_Z:.0}, cls={})",
+        super::object_name(floor_cls)
     ));
 }
 
@@ -3763,7 +3823,14 @@ fn helios_creative_keep_playing(gm: usize, gs: usize, pc: usize, pawn: usize) {
     if is_boxfight {
         tick_buildfight_1v1(gs, pc, pawn, now as u64);
     } else {
-        ue5_keep_local_player_playing(pc, pawn);
+        ensure_creative_island_platform(gs, pc);
+        // Only assert Authority/controller state once per pawn and keep HP topped up only when hurt
+        // (avoids per-frame camera/health resets that caused Creative camera shake).
+        static CREATIVE_CAM_RESTORED_FOR: AtomicUsize = AtomicUsize::new(0);
+        if CREATIVE_CAM_RESTORED_FOR.swap(pawn, Ordering::Relaxed) != pawn {
+            ue5_keep_local_player_playing(pc, pawn);
+            ue5_restore_player_camera(pc, pawn);
+        }
         tick_creative_flight(pawn, now);
         static LAST_CREATIVE_MAT_MS: AtomicUsize = AtomicUsize::new(0);
         if now.saturating_sub(LAST_CREATIVE_MAT_MS.load(Ordering::Relaxed)) >= 4_000 {
@@ -3771,7 +3838,7 @@ fn helios_creative_keep_playing(gm: usize, gs: usize, pc: usize, pawn: usize) {
             ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
         }
         if ue5_actor_location(pawn).is_some_and(|at| at[2] < HELIOS_RESCUE_HEIGHT) {
-            super::log("modern build: Creative player fell below the island -> returned to spawn");
+            super::log("modern build: Creative player fell below the island -> returned to Creative Island spawn");
             ue5_set_actor_location_only(pawn, helios_creative_spawn(1));
         }
     }
@@ -3915,9 +3982,23 @@ fn clear_runtime_content_controls_cdo(module: usize) {
     }
 }
 
-const SUPERVISED_GET_SETTING_VALUE_SLOT: usize = 0x328;
-const SUPERVISED_GET_SETTING_VALUE_RVA: usize = 0x9382b04;
+const SUPERVISED_FIND_SETTING_SLOT: usize = 0x310;
+const SUPERVISED_FIND_SETTING_RVA: usize = 0x93829b8;
+const SUPERVISED_GET_SETTING_VALUE_SLOT: usize = 0x318;
+const SUPERVISED_GET_SETTING_VALUE_RVA: usize = 0x9382cd8;
+const SUPERVISED_GET_SETTING_LIMIT_SLOT: usize = 0x328;
+const SUPERVISED_GET_SETTING_LIMIT_RVA: usize = 0x9382b04;
+const UE5_FSTRING_FROM_WIDE_RVA: usize = 0x1503080;
+const UE5_FSTRING_FROM_WIDE_CODE: &[u8] = &[
+    0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x20, 0x33,
+];
+const UE5_FSTRING_MOVE_ASSIGN_RVA: usize = 0xf53b98;
+const UE5_FSTRING_MOVE_ASSIGN_CODE: &[u8] = &[
+    0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xfa, 0x48, 0x8b, 0xd9,
+];
+static REAL_SUPERVISED_FIND_SETTING: AtomicUsize = AtomicUsize::new(0);
 static REAL_SUPERVISED_GET_SETTING_VALUE: AtomicUsize = AtomicUsize::new(0);
+static REAL_SUPERVISED_GET_SETTING_LIMIT: AtomicUsize = AtomicUsize::new(0);
 
 fn normalize_voice_option_string(raw: &str) -> Option<&'static str> {
     let trimmed = raw.trim();
@@ -3940,6 +4021,156 @@ fn normalize_voice_option_string(raw: &str) -> Option<&'static str> {
     }
 }
 
+fn ue5_read_fstring(addr: usize) -> String {
+    if !ue5_canonical_ptr(addr) {
+        return String::new();
+    }
+    let data_ptr = super::read_u64(addr) as usize;
+    let len = (super::read_u64(addr + 8) & 0xffff_ffff) as i32;
+    if ue5_canonical_ptr(data_ptr) && len > 1 && len <= 128 {
+        read_wide(data_ptr as *const u16)
+    } else {
+        String::new()
+    }
+}
+
+fn ue5_assign_fstring(dest: usize, value: &str) -> bool {
+    if !ue5_canonical_ptr(dest) {
+        return false;
+    }
+    let from_wide = ue5_code_at(UE5_FSTRING_FROM_WIDE_RVA, UE5_FSTRING_FROM_WIDE_CODE);
+    let move_assign = ue5_code_at(UE5_FSTRING_MOVE_ASSIGN_RVA, UE5_FSTRING_MOVE_ASSIGN_CODE);
+    if from_wide == 0 || move_assign == 0 {
+        return false;
+    }
+    let wide_val = super::wide(value);
+    let mut temp = [0u64; 2];
+    let ctor: extern "C" fn(*mut [u64; 2], *const u16) -> *mut [u64; 2] = unsafe { std::mem::transmute(from_wide) };
+    let assign: extern "C" fn(usize, *mut [u64; 2]) -> usize = unsafe { std::mem::transmute(move_assign) };
+    ctor(&mut temp, wide_val.as_ptr());
+    assign(dest, &mut temp);
+    true
+}
+
+fn supervised_most_permissive_option(options: &[String], restrictive_order: u8) -> Option<String> {
+    if options.is_empty() {
+        return None;
+    }
+    if let Some(ev) = options.iter().find(|o| o.eq_ignore_ascii_case("everybody")) {
+        return Some(ev.clone());
+    }
+    // Matches `0x95833a5` (`test al, 0xf9; jne -> firstPermissive; cmp al, 6; je -> firstPermissive`):
+    // `firstPermissive` lists options permissive -> restrictive, so index 0 is most permissive;
+    // `firstRestrictive` lists options restrictive -> permissive, so the last index is most permissive.
+    let first_permissive = (restrictive_order & 0xf9) != 0 || restrictive_order == 6;
+    if first_permissive {
+        options.first().cloned()
+    } else {
+        options.last().cloned()
+    }
+}
+
+fn repair_supervised_option_setting(setting: usize) {
+    if !ue5_canonical_ptr(setting) {
+        return;
+    }
+    let value_type = unsafe { std::ptr::read_volatile((setting + 0x29) as *const u8) };
+    if value_type != 2 {
+        return;
+    }
+    let restrictive_order = unsafe { std::ptr::read_volatile((setting + 0x28) as *const u8) };
+    let opts_ptr = super::read_u64(setting + 0x30) as usize;
+    let opts_num = (super::read_u64(setting + 0x38) & 0xffff_ffff) as usize;
+    if !ue5_canonical_ptr(opts_ptr) || opts_num == 0 || opts_num > 16 {
+        return;
+    }
+    let mut options = Vec::with_capacity(opts_num);
+    for idx in 0..opts_num {
+        let opt_fstr = opts_ptr + idx * 0x68 + 0x08;
+        let mut s = ue5_read_fstring(opt_fstr);
+        if let Some(canon) = normalize_voice_option_string(&s) {
+            if ue5_assign_fstring(opt_fstr, canon) {
+                s = canon.to_string();
+            }
+        }
+        if !s.is_empty() {
+            options.push(s);
+        }
+    }
+    let Some(most_permissive) = supervised_most_permissive_option(&options, restrictive_order) else {
+        return;
+    };
+    let mut repaired = false;
+    // In `FSupervisedSetting::GetAvailableValues` (`0x9583370`), an empty `parentLimit` (+0xc8) or
+    // `enforcedLimit` (+0x108) fails to match any option under `firstPermissive`, causing 0 options
+    // to be returned and leaving both `VOICE CHAT [{OPTION}]` and `Voice Chat < {Option} >` broken.
+    for limit_off in [0xc8usize, 0x108usize] {
+        let cur = ue5_read_fstring(setting + limit_off);
+        let cur_canon = normalize_voice_option_string(&cur).map(str::to_string).unwrap_or_else(|| cur.clone());
+        let matches_option = !cur_canon.is_empty() && options.iter().any(|o| o.eq_ignore_ascii_case(&cur_canon));
+        if !matches_option {
+            if ue5_assign_fstring(setting + limit_off, &most_permissive) {
+                repaired = true;
+            }
+        } else if cur != cur_canon {
+            if ue5_assign_fstring(setting + limit_off, &cur_canon) {
+                repaired = true;
+            }
+        }
+    }
+    let cur_val = ue5_read_fstring(setting + 0xd8);
+    if let Some(canon) = normalize_voice_option_string(&cur_val) {
+        if ue5_assign_fstring(setting + 0xd8, canon) {
+            repaired = true;
+        }
+    } else if cur_val.is_empty() || !options.iter().any(|o| o.eq_ignore_ascii_case(&cur_val)) {
+        if ue5_assign_fstring(setting + 0xd8, &most_permissive) {
+            repaired = true;
+        }
+    }
+    if repaired {
+        static REPAIRED_LOGGED: AtomicU32 = AtomicU32::new(0);
+        if REPAIRED_LOGGED.fetch_add(1, Ordering::Relaxed) < 4 {
+            super::log(&format!(
+                "modern build: repaired FSupervisedSetting option limits -> '{most_permissive}' (options={opts_num}, order={restrictive_order})"
+            ));
+        }
+    }
+}
+
+extern "C" fn supervised_find_setting_wrapper(this: usize, setting_fname: u32) -> usize {
+    let real_addr = REAL_SUPERVISED_FIND_SETTING.load(Ordering::Relaxed);
+    if real_addr == 0 {
+        return 0;
+    }
+    let real: extern "C" fn(usize, u32) -> usize = unsafe { std::mem::transmute(real_addr) };
+    let setting = real(this, setting_fname);
+    if ue5_canonical_ptr(setting) {
+        repair_supervised_option_setting(setting);
+    }
+    setting
+}
+
+fn normalize_supervised_fstring_out(out_fstring: usize) {
+    if !ue5_canonical_ptr(out_fstring) {
+        return;
+    }
+    let current = ue5_read_fstring(out_fstring);
+    if let Some(canonical) = normalize_voice_option_string(&current) {
+        if !ue5_assign_fstring(out_fstring, canonical) {
+            let data_ptr = super::read_u64(out_fstring) as usize;
+            let cap = (super::read_u64(out_fstring + 8) >> 32) as i32;
+            let wide_val = super::wide(canonical);
+            if ue5_canonical_ptr(data_ptr) && (wide_val.len() as i32) <= cap {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(wide_val.as_ptr(), data_ptr as *mut u16, wide_val.len());
+                    std::ptr::write_volatile((out_fstring + 8) as *mut i32, wide_val.len() as i32);
+                }
+            }
+        }
+    }
+}
+
 extern "C" fn supervised_get_setting_value_wrapper(
     this: usize,
     out_fstring: usize,
@@ -3950,38 +4181,70 @@ extern "C" fn supervised_get_setting_value_wrapper(
     if real_addr == 0 {
         return out_fstring;
     }
+    let find_addr = REAL_SUPERVISED_FIND_SETTING.load(Ordering::Relaxed);
+    if find_addr != 0 {
+        let find: extern "C" fn(usize, u32) -> usize = unsafe { std::mem::transmute(find_addr) };
+        repair_supervised_option_setting(find(this, setting_fname));
+    }
     let real: extern "C" fn(usize, usize, u32, usize) -> usize = unsafe { std::mem::transmute(real_addr) };
     let ret = real(this, out_fstring, setting_fname, default_fstring);
-    if ue5_canonical_ptr(out_fstring) {
-        let data_ptr = super::read_u64(out_fstring) as usize;
-        let len = (super::read_u64(out_fstring + 8) & 0xffff_ffff) as i32;
-        let cap = (super::read_u64(out_fstring + 8) >> 32) as i32;
-        if ue5_canonical_ptr(data_ptr) && len > 1 && len <= 64 {
-            let current = read_wide(data_ptr as *const u16);
-            if let Some(canonical) = normalize_voice_option_string(&current) {
-                let wide_val = super::wide(canonical);
-                if (wide_val.len() as i32) <= cap {
-                    unsafe {
-                        std::ptr::copy_nonoverlapping(wide_val.as_ptr(), data_ptr as *mut u16, wide_val.len());
-                        std::ptr::write_volatile((out_fstring + 8) as *mut i32, wide_val.len() as i32);
-                    }
-                }
-            }
-        }
+    normalize_supervised_fstring_out(out_fstring);
+    ret
+}
+
+extern "C" fn supervised_get_setting_limit_wrapper(
+    this: usize,
+    out_fstring: usize,
+    setting_fname: u32,
+    default_fstring: usize,
+) -> usize {
+    let real_addr = REAL_SUPERVISED_GET_SETTING_LIMIT.load(Ordering::Relaxed);
+    if real_addr == 0 {
+        return out_fstring;
     }
+    let find_addr = REAL_SUPERVISED_FIND_SETTING.load(Ordering::Relaxed);
+    if find_addr != 0 {
+        let find: extern "C" fn(usize, u32) -> usize = unsafe { std::mem::transmute(find_addr) };
+        repair_supervised_option_setting(find(this, setting_fname));
+    }
+    let real: extern "C" fn(usize, usize, u32, usize) -> usize = unsafe { std::mem::transmute(real_addr) };
+    let ret = real(this, out_fstring, setting_fname, default_fstring);
+    normalize_supervised_fstring_out(out_fstring);
     ret
 }
 
 fn hook_supervised_get_setting_value(module: usize) {
-    let slot = module + SUPERVISED_MANAGER_VTABLE_RVA + SUPERVISED_GET_SETTING_VALUE_SLOT;
-    let target = module + SUPERVISED_GET_SETTING_VALUE_RVA;
-    if super::read_bytes(slot, 8) != target.to_le_bytes() {
-        super::log("modern build: SupervisedSettingsManager::GetSettingValue slot did not match");
-        return;
+    let find_slot = module + SUPERVISED_MANAGER_VTABLE_RVA + SUPERVISED_FIND_SETTING_SLOT;
+    let find_target = module + SUPERVISED_FIND_SETTING_RVA;
+    if super::read_bytes(find_slot, 8) == find_target.to_le_bytes() {
+        REAL_SUPERVISED_FIND_SETTING.store(find_target, Ordering::Relaxed);
+        if write_pointer_patch(find_slot, supervised_find_setting_wrapper as *const () as usize) {
+            super::log("modern build: SupervisedSettingsManager::FindSettingByName (+0x310) hooked (repairing empty option limits)");
+        }
+    } else {
+        super::log("modern build: SupervisedSettingsManager::FindSettingByName (+0x310) slot did not match");
     }
-    REAL_SUPERVISED_GET_SETTING_VALUE.store(target, Ordering::Relaxed);
-    if write_pointer_patch(slot, supervised_get_setting_value_wrapper as *const () as usize) {
-        super::log("modern build: SupervisedSettingsManager::GetSettingValue hooked (normalizing voice option tokens)");
+
+    let val_slot = module + SUPERVISED_MANAGER_VTABLE_RVA + SUPERVISED_GET_SETTING_VALUE_SLOT;
+    let val_target = module + SUPERVISED_GET_SETTING_VALUE_RVA;
+    if super::read_bytes(val_slot, 8) == val_target.to_le_bytes() {
+        REAL_SUPERVISED_GET_SETTING_VALUE.store(val_target, Ordering::Relaxed);
+        if write_pointer_patch(val_slot, supervised_get_setting_value_wrapper as *const () as usize) {
+            super::log("modern build: SupervisedSettingsManager::GetSettingValue (+0x318) hooked (normalizing voice option tokens)");
+        }
+    } else {
+        super::log("modern build: SupervisedSettingsManager::GetSettingValue (+0x318) slot did not match");
+    }
+
+    let lim_slot = module + SUPERVISED_MANAGER_VTABLE_RVA + SUPERVISED_GET_SETTING_LIMIT_SLOT;
+    let lim_target = module + SUPERVISED_GET_SETTING_LIMIT_RVA;
+    if super::read_bytes(lim_slot, 8) == lim_target.to_le_bytes() {
+        REAL_SUPERVISED_GET_SETTING_LIMIT.store(lim_target, Ordering::Relaxed);
+        if write_pointer_patch(lim_slot, supervised_get_setting_limit_wrapper as *const () as usize) {
+            super::log("modern build: SupervisedSettingsManager::GetSettingLimit (+0x328) hooked (normalizing voice option tokens)");
+        }
+    } else {
+        super::log("modern build: SupervisedSettingsManager::GetSettingLimit (+0x328) slot did not match");
     }
 }
 
@@ -4025,6 +4288,8 @@ fn helios_creative_try_spawn(gm: usize, gs: usize, pc: usize, attempts: u32, now
     let is_boxfight = helios_playlist_is_boxfight(&helios_current_playlist());
     if is_boxfight {
         ensure_buildfight_arena(gs, pc);
+    } else {
+        ensure_creative_island_platform(gs, pc);
     }
     UE5_PLAYLIST_LOADED_AT_MS.store(now, Ordering::Relaxed);
     ue5_ensure_player_hero_type(pc);
@@ -4041,8 +4306,10 @@ fn helios_creative_try_spawn(gm: usize, gs: usize, pc: usize, attempts: u32, now
     helios_creative_keep_playing(gm, gs, pc, spawned);
     if is_boxfight {
         ue5_set_actor_pose(spawned, HELIOS_BUILDFIGHT_SPAWN, 0.0);
+        ue5_restore_player_camera(pc, spawned);
     } else {
-        ue5_set_movement_mode(spawned, MOVE_WALKING);
+        ue5_set_actor_pose(spawned, HELIOS_CREATIVE_ISLAND_SPAWN, 0.0);
+        ue5_restore_player_camera(pc, spawned);
     }
 }
 
@@ -4066,14 +4333,21 @@ fn helios_extract_playlist_from_target(target: &str) -> Option<String> {
             }
         }
     }
-    // `playlist_retrora_boxfight` uses `override_playlist = playlist_playgroundv2` so 28.01 accepts it
-    // as a valid Creative playlist; keep the boxfight tag if the URL carries it in linkId/mnemonic.
+    // Custom Retrora playlists (`playlist_retrora_boxfight`, `playlist_retrora_blitz`) use cooked
+    // base playlists so 28.01 accepts them; preserve the custom Retrora mnemonic from linkId/URL.
     if link_mnemonic
         .as_deref()
         .is_some_and(|m| m.to_ascii_lowercase().contains("boxfight"))
         || target.to_ascii_lowercase().contains("boxfight")
     {
         return Some("playlist_retrora_boxfight".to_string());
+    }
+    if link_mnemonic
+        .as_deref()
+        .is_some_and(|m| m.to_ascii_lowercase().contains("blitz"))
+        || target.to_ascii_lowercase().contains("blitz")
+    {
+        return Some("playlist_retrora_blitz".to_string());
     }
     found.or(link_mnemonic)
 }
@@ -4772,6 +5046,8 @@ fn reset_helios_match_state() {
     UE5_BUILDFIGHT_ROUNDS_WON.store(0, Ordering::Relaxed);
     UE5_BUILDFIGHT_RESET_AT_MS.store(0, Ordering::Relaxed);
     UE5_CREATIVE_HAS_SPAWNED.store(0, Ordering::Relaxed);
+    UE5_CREATIVE_ISLAND_BUILT.store(0, Ordering::Relaxed);
+    UE5_BUILDFIGHT_BUILT.store(0, Ordering::Relaxed);
     UE5_CREATIVE_FLYING.store(0, Ordering::Relaxed);
     UE5_CREATIVE_SPACE_LAST_MS.store(0, Ordering::Relaxed);
     UE5_CREATIVE_SPACE_HELD.store(0, Ordering::Relaxed);
@@ -5009,6 +5285,8 @@ const CHEST_RARITY: &[LootRarity] = &[("UC", 4082), ("R", 714), ("VR", 163), ("S
 const CHEST_SNIPER_RARITY: &[LootRarity] = &[("UC", 3077), ("R", 5385), ("VR", 1231), ("SR", 308)];
 const FLOOR_RARITY: &[LootRarity] = &[("C", 3401), ("UC", 1361), ("R", 238)];
 const FLOOR_SNIPER_RARITY: &[LootRarity] = &[("UC", 8511), ("R", 1489)];
+const BLITZ_CHEST_RARITY: &[LootRarity] = &[("VR", 55), ("SR", 45)];
+const BLITZ_FLOOR_RARITY: &[LootRarity] = &[("R", 35), ("VR", 45), ("SR", 20)];
 const SHELL_AMMO: &[LootOption] = &[("/Game/Athena/Items/Ammo/AthenaAmmoDataShells", 4, 1)];
 const LIGHT_AMMO: &[LootOption] = &[("/Game/Athena/Items/Ammo/AthenaAmmoDataBulletsLight", 20, 1)];
 const MEDIUM_AMMO: &[LootOption] = &[
@@ -5166,7 +5444,8 @@ fn roll_weapon(roll: &mut LootRoll, family: &WeaponFamily, rarities: &[LootRarit
 
 fn roll_chest_loot(roll: &mut LootRoll, materials: bool) -> Vec<LootDrop> {
     let family = roll.pick(WEAPON_FAMILIES, |family| family.chest_weight);
-    let mut drops = roll_weapon(roll, family, family.chest_rarity).to_vec();
+    let rarities = if helios_blitz_active() { BLITZ_CHEST_RARITY } else { family.chest_rarity };
+    let mut drops = roll_weapon(roll, family, rarities).to_vec();
     drops.push(roll.item(CHEST_CONSUMABLES));
     if materials {
         drops.push(roll.item(MATERIAL_LOOT));
@@ -5189,7 +5468,8 @@ fn roll_floor_loot(roll: &mut LootRoll, materials: bool) -> Vec<LootDrop> {
     match roll.pick(&kinds, |kind| kind.1).0 {
         0 => {
             let family = roll.pick(WEAPON_FAMILIES, |family| family.floor_weight);
-            roll_weapon(roll, family, family.floor_rarity).to_vec()
+            let rarities = if helios_blitz_active() { BLITZ_FLOOR_RARITY } else { family.floor_rarity };
+            roll_weapon(roll, family, rarities).to_vec()
         }
         1 => vec![roll.item(FLOOR_CONSUMABLES)],
         2 => vec![roll.item(FLOOR_AMMO_LOOT)],
@@ -5736,7 +6016,7 @@ fn tick_floor_loot(gs: usize, pawn: usize, now: usize) {
     static SPAWNERS: AtomicUsize = AtomicUsize::new(0);
     static PICKUPS: AtomicUsize = AtomicUsize::new(0);
     static LOGGED_MS: AtomicUsize = AtomicUsize::new(0);
-    if !ue5_pickups_ready() {
+    if !ue5_pickups_ready() || helios_real_creative_active() {
         return;
     }
     let Some(player) = ue5_actor_location(pawn) else { return };
@@ -6838,18 +7118,84 @@ fn ue5_drive_bot(pawn: usize, direction: [f64; 2], scale: f32) {
     if movement == 0 {
         return;
     }
+    let mode = ue5_movement_mode(pawn);
+    if mode == MOVE_NONE || mode == MOVE_FALLING {
+        ue5_set_movement_mode(pawn, MOVE_WALKING);
+    }
     match ue5_movement_mode(pawn) {
-        MOVE_NONE => ue5_set_movement_mode(pawn, MOVE_FALLING),
-        MOVE_WALKING | MOVE_NAV_WALKING => unsafe {
+        MOVE_WALKING | MOVE_NAV_WALKING | MOVE_FALLING => unsafe {
             let velocity = (movement + 0xb8) as *mut [f64; 2];
             let current = std::ptr::read_volatile(velocity);
             let speed = helios_bot_speed(ue5_max_speed(movement)) * scale as f64;
-            if current[0].hypot(current[1]) < speed * 0.6 {
+            if scale <= 0.01 {
+                std::ptr::write_volatile(velocity, [0.0, 0.0]);
+            } else if current[0].hypot(current[1]) < speed * 0.6 {
                 std::ptr::write_volatile(velocity, [direction[0] * speed, direction[1] * speed]);
             }
         },
         _ => {}
     }
+}
+
+/// Advances a standalone bot along `direction` when UE5's `UCharacterMovementComponent` leaves a
+/// locally-spawned AI pawn stationary (`velocity=[0,0,0]` / `farthest=0`) while keeping ground Z
+/// snapped cleanly to the baked 28.01 Helios heightmap (or the 1v1 Build Fight arena deck).
+fn ue5_step_bot_locomotion(
+    pawn: usize,
+    last_pos: &mut [f64; 3],
+    direction: [f64; 2],
+    scale: f32,
+    dt_secs: f64,
+    is_boxfight: bool,
+    ground_ref_z: f64,
+) {
+    let Some(cur) = ue5_actor_location(pawn) else { return };
+    if scale <= 0.01 || dt_secs <= 0.0 {
+        *last_pos = cur;
+        return;
+    }
+    let dlen = direction[0].hypot(direction[1]);
+    if !dlen.is_finite() || dlen < 1e-3 {
+        *last_pos = cur;
+        return;
+    }
+    let movement = ue5_character_movement(pawn);
+    let max_speed = if movement != 0 { ue5_max_speed(movement) } else { -1.0 };
+    let speed = helios_bot_speed(max_speed) * (scale as f64).clamp(0.25, 1.25);
+    let expected = speed * dt_secs;
+    let moved_xy = (cur[0] - last_pos[0]).hypot(cur[1] - last_pos[1]);
+    // If UE5 physics already moved the bot at least 25% of expected distance, don't double-step it.
+    if moved_xy >= expected * 0.25 {
+        *last_pos = cur;
+        return;
+    }
+    let nx = cur[0] + (direction[0] / dlen) * expected;
+    let ny = cur[1] + (direction[1] / dlen) * expected;
+    let nz = if is_boxfight {
+        HELIOS_BUILDFIGHT_CENTER[2] + 130.0
+    } else if let Some(g) = helios_ground(nx, ny) {
+        let target_z = g + 92.0;
+        if (target_z - cur[2]).abs() <= 900.0 {
+            cur[2] + (target_z - cur[2]).clamp(-45.0, 45.0)
+        } else if (target_z - ground_ref_z).abs() <= 1_400.0 {
+            target_z
+        } else {
+            cur[2]
+        }
+    } else {
+        cur[2]
+    };
+    let next = [nx, ny, nz];
+    ue5_set_actor_location_only(pawn, next);
+    if movement != 0 {
+        unsafe {
+            std::ptr::write_volatile(
+                (movement + 0xb8) as *mut [f64; 3],
+                [(direction[0] / dlen) * speed, (direction[1] / dlen) * speed, 0.0],
+            );
+        }
+    }
+    *last_pos = next;
 }
 
 fn helios_bot_speed(max_speed: f32) -> f64 {
@@ -9673,6 +10019,7 @@ fn ue5_spawn_single_helios_bot(
     }
     let untouched_max = ue5_max_health(bot_pawn);
     ue5_copy_combat_stats(player_pawn, bot_pawn);
+    ue5_set_movement_mode(bot_pawn, MOVE_WALKING);
     if stagger_idx == 0 {
         super::log(&format!(
             "modern build: bot max health {untouched_max:.0} -> {:.0}; {}",
@@ -9759,6 +10106,7 @@ fn ue5_spawn_single_helios_bot(
             bx + (((stagger_idx as f64) * 2.1).cos() * 1_600.0),
             by + (((stagger_idx as f64) * 2.1).sin() * 1_600.0),
         ],
+        last_pos: [bx, by, bz],
         strafe_sign: if skin_idx % 2 == 0 { 1.0 } else { -1.0 },
         remote_id: 0,
         vps_bot_id: 0,
@@ -9966,7 +10314,7 @@ fn ue5_spawn_helios_bots(gs: usize, pc: usize, player_pawn: usize) {
         st.player_medallions = 0;
         st.boss_loot = BossLootLedger::new();
         st.player_medallion_shield = 0.0;
-        st.player_overshield = if helios_zero_build_active() { 50.0 } else { 0.0 };
+        st.player_overshield = if helios_zero_build_active() || helios_blitz_active() { 50.0 } else { 0.0 };
         st.last_player_hp = 100.0;
         st.last_player_hurt_ms = now_u64;
         st.last_medallion_regen_ms = now_u64;
@@ -10113,6 +10461,7 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
     if now_ms.saturating_sub(prev) < 16 {
         return;
     }
+    let dt_secs = (now_ms.saturating_sub(prev) as f64 / 1_000.0).clamp(0.016, 0.12);
     UE5_BOTS_TICK_MS.store(now_ms as usize, Ordering::Relaxed);
     let player_root = super::read_u64(player_pawn + 0x198) as usize;
     if player_root <= 0x10000 {
@@ -10181,8 +10530,10 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
                 finished_dances.push(bot.pawn);
             }
             let heading = helios_warmup_heading(now_ms, idx, from_home);
+            let dir = [heading.cos(), heading.sin()];
             ue5_set_actor_yaw(bot.pawn, heading.to_degrees());
-            ue5_drive_bot(bot.pawn, [heading.cos(), heading.sin()], 1.0);
+            ue5_drive_bot(bot.pawn, dir, 1.0);
+            ue5_step_bot_locomotion(bot.pawn, &mut bot.last_pos, dir, 1.0, dt_secs, false, ploc[2]);
             sample_pawn = bot.pawn;
         }
         let bot_count = st.bots.len();
@@ -10220,9 +10571,10 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
     } else {
         None
     };
+    let is_blitz = helios_blitz_active();
     let (storm_phase, storm_radius, storm_dps) = match vps_storm {
         Some(s) => (s.phase.clamp(0, 5) as u8, s.radius.max(0.0), s.dps),
-        None => helios_storm_state(now_ms.saturating_sub(st.match_start_ms)),
+        None => helios_storm_state_for(now_ms.saturating_sub(st.match_start_ms), is_blitz),
     };
     if storm_phase != st.storm_phase {
         st.storm_phase = storm_phase;
@@ -10282,11 +10634,12 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
             apply_player_medallion_shield = Some(st.player_medallion_shield);
         }
     }
-    // Zero Build & Ship It Express: rechargeable 50-HP Tactical Overshield (+15/s after 6.5s out of combat).
-    if is_zero_build
+    // Zero Build, Ship It Express & Retrora Blitz: rechargeable 50-HP Tactical Overshield (+15/s).
+    let overshield_delay_ms = if is_blitz { 5_000 } else { 6_500 };
+    if (is_zero_build || is_blitz)
         && !st.player_eliminated
         && !st.victory_triggered
-        && now_ms.saturating_sub(st.last_player_hurt_ms) >= 6_500
+        && now_ms.saturating_sub(st.last_player_hurt_ms) >= overshield_delay_ms
         && now_ms.saturating_sub(st.last_overshield_regen_ms) >= 1_000
     {
         let cur_sh = ue5_pawn_shield(player_pawn).unwrap_or(0.0);
@@ -10295,6 +10648,21 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
             st.last_overshield_regen_ms = now_ms;
             let desired = cur_sh.max(st.player_overshield);
             apply_player_medallion_shield = Some(apply_player_medallion_shield.map_or(desired, |v| v.max(desired)));
+        }
+    }
+    // Retrora Blitz: boosted sprint velocity when player is sprinting on foot.
+    if is_blitz && !st.player_eliminated && ue5_movement_mode(player_pawn) == MOVE_WALKING {
+        let pm = ue5_character_movement(player_pawn);
+        if pm > 0x10000 {
+            unsafe {
+                let vel = (pm + 0xb8) as *mut [f64; 2];
+                let v = std::ptr::read_volatile(vel);
+                let spd = v[0].hypot(v[1]);
+                if spd > 430.0 && spd < 860.0 {
+                    let boost = (spd * 1.18).min(860.0) / spd;
+                    std::ptr::write_volatile(vel, [v[0] * boost, v[1] * boost]);
+                }
+            }
         }
     }
     let match_elapsed_ms = now_ms.saturating_sub(st.match_start_ms);
@@ -10768,6 +11136,7 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
                 (bot.tier.move_scale() * bot.personality.speed_scale()).clamp(0.45, 1.0)
             };
             ue5_drive_bot(bot.pawn, [mx, my], speed);
+            ue5_step_bot_locomotion(bot.pawn, &mut bot.last_pos, [mx, my], speed, dt_secs, is_boxfight, ploc[2]);
         }
         // Tier- and weapon-scaled combat range, fire cooldown, and burst duration.
         let elapsed = now_ms.saturating_sub(bot.last_fire_ms);
@@ -10963,21 +11332,40 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
                 f(player_ps);
             }
         }
-        // Siphon: +50 Wood, +30 Brick, +20 Metal, +30 Medium Ammo, +4 Shells, +25 HP (plus bonus boss loot!)
-        let _ = ue5_add_item_count(pc, 0x2801_0015, 50 * new_player_kills + 50 * new_boss_kills, 999);
-        let _ = ue5_add_item_count(pc, 0x2801_0016, 30 * new_player_kills + 70 * new_boss_kills, 999);
-        let _ = ue5_add_item_count(pc, 0x2801_0017, 20 * new_player_kills + 80 * new_boss_kills, 999);
+        // Siphon: Retrora Blitz grants 50 HP/Shield siphon + 50/50/50 mats (cap 500);
+        // standard BR grants +50/+30/+20 mats + 25 HP + ammo (plus bonus boss loot!).
+        let mat_cap = if helios_blitz_active() { BLITZ_MATERIAL_CAP } else { 999 };
+        let (w_gain, s_gain, m_gain) = if helios_blitz_active() {
+            (50 * new_player_kills + 50 * new_boss_kills, 50 * new_player_kills + 70 * new_boss_kills, 50 * new_player_kills + 80 * new_boss_kills)
+        } else {
+            (50 * new_player_kills + 50 * new_boss_kills, 30 * new_player_kills + 70 * new_boss_kills, 20 * new_player_kills + 80 * new_boss_kills)
+        };
+        let _ = ue5_add_item_count(pc, 0x2801_0015, w_gain, mat_cap);
+        let _ = ue5_add_item_count(pc, 0x2801_0016, s_gain, mat_cap);
+        let _ = ue5_add_item_count(pc, 0x2801_0017, m_gain, mat_cap);
         let _ = ue5_add_item_count(pc, 0x2801_0019, 30 * new_player_kills + 30 * new_boss_kills, 999);
         let _ = ue5_add_item_count(pc, 0x2801_001b, 4 * new_player_kills + 8 * new_boss_kills, 999);
         let pvt = super::read_u64(player_pawn) as usize;
         let get_hp = if pvt > 0x10000 { super::read_u64(pvt + 0xda0) as usize } else { 0 };
         let set_hp = UE5_SET_HEALTH.load(Ordering::Relaxed);
+        let set_sh = UE5_SET_SHIELD.load(Ordering::Relaxed);
         if get_hp > game && get_hp - game < 0x1200_0000 && set_hp != 0 {
             let gfn: extern "C" fn(usize) -> f32 = unsafe { std::mem::transmute(get_hp) };
             let sfn: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_hp) };
             let cur_hp = gfn(player_pawn);
-            if cur_hp > 0.0 && cur_hp < 100.0 {
-                sfn(player_pawn, (cur_hp + 25.0 * new_player_kills as f32).min(100.0));
+            if cur_hp > 0.0 {
+                let siphon_total = if helios_blitz_active() { 50.0 } else { 25.0 } * new_player_kills as f32;
+                let hp_needed = (100.0 - cur_hp).max(0.0);
+                let hp_gain = siphon_total.min(hp_needed);
+                if hp_gain > 0.0 {
+                    sfn(player_pawn, (cur_hp + hp_gain).min(100.0));
+                }
+                let overflow_shield = (siphon_total - hp_gain).max(0.0);
+                if helios_blitz_active() && overflow_shield > 0.0 && set_sh != 0 {
+                    let cur_sh = ue5_pawn_shield(player_pawn).unwrap_or(0.0);
+                    let ss: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_sh) };
+                    ss(player_pawn, (cur_sh + overflow_shield).min(100.0));
+                }
             }
         }
     }
@@ -11040,7 +11428,11 @@ fn ue5_add_item_count(pc: usize, target_guid_word: u32, delta: i32, max_cap: i32
             let g = unsafe { std::ptr::read_volatile((e + 0x68) as *const Ue5Guid) };
             if g.0[0] == target_guid_word {
                 let count = unsafe { std::ptr::read_volatile((e + 0x0c) as *const i32) };
-                updated = (count + delta).min(max_cap);
+                let next = (count + delta).min(max_cap);
+                if next == count {
+                    return -1;
+                }
+                updated = next;
                 unsafe {
                     std::ptr::write_volatile((e + 0x0c) as *mut i32, updated);
                     let rk = (e + 0x04) as *mut i32;
@@ -11083,7 +11475,7 @@ extern "C" fn ue5_server_attempt_interact_wrapper(
     interaction_being_attempted: u8,
     request_id: i32,
 ) {
-    if comp > 0x10000 && receiving_actor > 0x10000 && UE5_BROWSE_FIRED.load(Ordering::Relaxed) != 0 {
+    if comp > 0x10000 && receiving_actor > 0x10000 && UE5_BROWSE_FIRED.load(Ordering::Relaxed) != 0 && !helios_real_creative_active() {
         let container_cls = UE5_BUILDING_CONTAINER_CLS.load(Ordering::Relaxed);
         if ue5_is_a(receiving_actor, container_cls) {
             let searched_ptr = (receiving_actor + 0xd92) as *mut u8;
@@ -11769,10 +12161,12 @@ fn seed_helios_inventory(pc: usize, pawn: usize, cosmetic_pickaxe: usize) {
         // (asset_path, count, loaded_ammo, Option<(quickbar: 0=Primary/1=Secondary, slot)>)
         let is_creative = helios_creative_active();
         let is_boxfight = helios_playlist_is_boxfight(&helios_current_playlist());
+        let is_real_creative = is_creative && !is_boxfight;
         let is_rumble = helios_team_rumble_active();
+        let is_blitz = helios_blitz_active();
         let start_mats = if is_creative {
             CREATIVE_MATERIAL_CAP
-        } else if is_rumble {
+        } else if is_rumble || is_blitz {
             150
         } else {
             MATCH_START_MATERIALS
@@ -11797,16 +12191,17 @@ fn seed_helios_inventory(pc: usize, pawn: usize, cosmetic_pickaxe: usize) {
         ];
         let live_prematch = helios_prematch_stage(UE5_WARMUP_STAGE.load(Ordering::Relaxed));
         let loot_on_island = ue5_pickups_ready() && !is_creative && !is_rumble;
-        // Real Creative Mode (`playlist_playgroundv2`): grant the cooked Creative Phone (`WID_CreativeTool`)!
-        if is_creative && !is_boxfight && !live_prematch {
+        // Real Creative Mode (`playlist_playgroundv2`): grant ONLY Pickaxe + Creative Phone (`WID_CreativeTool`)
+        // + building tools & 999 materials (NO Battle Royale weapons, ammo, shields, or medkits!).
+        if is_real_creative && !live_prematch {
             let phone_def = static_load_ue5_object("/Game/Athena/Items/Weapons/Prototype/WID_CreativeTool.WID_CreativeTool");
             if phone_def > 0x10000 {
                 let phone_guid = Ue5Guid([0x2801_0009, 1, 1, 1]);
                 if ue5_give_world_item(pc, world_inv, phone_def, 1, 0, phone_guid, next_rep_id) != 0 {
-                    slot_in_qb(phone_guid, 0, 5);
+                    slot_in_qb(phone_guid, 0, 1);
                     items_added += 1;
                     next_rep_id += 1;
-                    super::log("modern build: granted Creative Phone (WID_CreativeTool)");
+                    super::log("modern build: granted Creative Phone (WID_CreativeTool) in slot 1 (no BR loot)");
                 }
             }
         }
@@ -11881,7 +12276,7 @@ fn seed_helios_inventory(pc: usize, pawn: usize, cosmetic_pickaxe: usize) {
                 if loadout_kind == 3 && is_building_kit {
                     continue;
                 }
-                if loot_on_island && !is_building_kit {
+                if (loot_on_island || is_real_creative) && !is_building_kit {
                     continue;
                 }
                 let def = static_load_ue5_object(path);
@@ -12006,7 +12401,9 @@ fn ue5_set_player_vitals(pawn: usize) {
     }
     let shield = if helios_playlist_is_boxfight(&helios_current_playlist()) {
         100.0
-    } else if helios_zero_build_active() && UE5_WARMUP_STAGE.load(Ordering::Relaxed) == HELIOS_STAGE_MATCH {
+    } else if (helios_zero_build_active() || helios_blitz_active())
+        && UE5_WARMUP_STAGE.load(Ordering::Relaxed) == HELIOS_STAGE_MATCH
+    {
         50.0
     } else {
         0.0
@@ -12369,14 +12766,107 @@ extern "C" fn setopt_wrapper_eos(handle: usize, option: i32, arg: usize) -> i32 
     result
 }
 
+fn helios_custom_playlist_browse_target(mnemonic: &str) -> Option<String> {
+    let lower = mnemonic.trim().to_ascii_lowercase();
+    if lower.contains("boxfight") {
+        return Some(
+            "/Game/Athena/Helios/Maps/Helios_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist=Playlist_PlaygroundV2&linkId=playlist_retrora_boxfight".to_string(),
+        );
+    }
+    if lower.contains("blitz") {
+        let base = if lower.contains("duo") {
+            "Playlist_DefaultDuo"
+        } else if lower.contains("trio") {
+            "Playlist_Trios"
+        } else if lower.contains("squad") {
+            "Playlist_DefaultSquad"
+        } else {
+            "Playlist_DefaultSolo"
+        };
+        return Some(format!(
+            "/Game/Athena/Helios/Maps/Helios_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist={base}&linkId=playlist_retrora_blitz"
+        ));
+    }
+    None
+}
+
+const MM_FLOW_INIT_PLAYLIST_RVA: usize = 0x941ea1c;
+const MM_FLOW_INIT_PLAYLIST_PROLOGUE: &[u8] = &[
+    0x48, 0x89, 0x5c, 0x24, 0x18, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57,
+];
+static REAL_MM_FLOW_INIT_PLAYLIST: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn ue5_mm_flow_init_playlist_wrapper(this: usize, arg2: usize) {
+    if helios_local_match_enabled() && ue5_canonical_ptr(this) {
+        let mnemonic = ue5_read_fstring(this + 0x370);
+        if let Some(target) = helios_custom_playlist_browse_target(&mnemonic) {
+            if UE5_BROWSE_FIRED.load(Ordering::Relaxed) != 0 && !helios_match_objects_alive() {
+                UE5_BROWSE_FIRED.store(0, Ordering::Relaxed);
+                reset_helios_match_state();
+            }
+            if UE5_BROWSE_FIRED.load(Ordering::Relaxed) == 0 {
+                helios_store_playlist_from_target(&target);
+                if let Ok(mut slot) = UE5_BROWSE_TARGET.lock() {
+                    *slot = Some(target.clone());
+                }
+                fetch_equipped_loadout_async();
+                UE5_MM_FALLBACK_AT_MS.store(super::now_ms() + 150, Ordering::Relaxed);
+                super::log(&format!(
+                    "modern build: Play clicked (custom Retrora playlist '{mnemonic}') -> arming immediate Helios Browse: {target}"
+                ));
+            }
+        }
+    }
+    let real = REAL_MM_FLOW_INIT_PLAYLIST.load(Ordering::Relaxed);
+    if real != 0 {
+        let f: extern "C" fn(usize, usize) = unsafe { std::mem::transmute(real) };
+        f(this, arg2);
+    }
+}
+
+fn hook_custom_matchmaking_flow(module: usize) {
+    let site = module + MM_FLOW_INIT_PLAYLIST_RVA;
+    if super::read_bytes(site, MM_FLOW_INIT_PLAYLIST_PROLOGUE.len()) != MM_FLOW_INIT_PLAYLIST_PROLOGUE {
+        super::log("modern build: FlowStep_InitializePlaylistSelection prologue did not match");
+        return;
+    }
+    match unsafe { super::detour(site, MM_FLOW_INIT_PLAYLIST_PROLOGUE.len(), ue5_mm_flow_init_playlist_wrapper as usize) } {
+        Ok(tramp) => {
+            REAL_MM_FLOW_INIT_PLAYLIST.store(tramp, Ordering::Relaxed);
+            super::log("modern build: FlowStep_InitializePlaylistSelection hooked (custom Retrora playlists: 1v1 Build Fight & Retrora Blitz)");
+        }
+        Err(err) => super::log(&format!("modern build: FlowStep_InitializePlaylistSelection detour failed ({err})")),
+    }
+}
+
+const DEMO_NET_DRIVER_TICK_FLUSH_RVA: usize = 0x63a633c;
+const DEMO_NET_DRIVER_TICK_FLUSH_CODE: &[u8] = &[
+    0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x40, 0x0f, 0x29, 0x74, 0x24, 0x30,
+];
+
+/// Disables `UDemoNetDriver::TickFlush` (`STAT_ReplayRecordTime`, rva `0x63a633c`) on 28.01.
+/// Automatic client replay recording starts on Battle Royale / Zero Build matches and crashes
+/// inside `FRepLayout::CompareProperties` -> `VCRUNTIME140.dll!memcpy(dst, NULL)` on the first
+/// record tick (`EXCEPTION_ACCESS_VIOLATION reading 0x0`).
+fn disable_demo_replay_recording(module: usize) {
+    let site = module + DEMO_NET_DRIVER_TICK_FLUSH_RVA;
+    if super::read_bytes(site, DEMO_NET_DRIVER_TICK_FLUSH_CODE.len()) != DEMO_NET_DRIVER_TICK_FLUSH_CODE {
+        super::log("modern build: UDemoNetDriver::TickFlush prologue did not match");
+        return;
+    }
+    if write_code_patch(site, &[0xc3]) {
+        super::log("modern build: disabled UDemoNetDriver::TickFlush (rva 0x63a633c) to prevent BR/ZB replay crash");
+    } else {
+        super::log("modern build: failed to patch UDemoNetDriver::TickFlush");
+    }
+}
+
 fn helios_browse_target_from_ticket_url(url: &str) -> Option<String> {
     if !url.contains("/matchmakingservice/ticket/player/") {
         return None;
     }
-    if url.to_ascii_lowercase().contains("boxfight") {
-        return Some(
-            "/Game/Athena/Helios/Maps/Helios_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist=Playlist_PlaygroundV2&linkId=playlist_retrora_boxfight".to_string(),
-        );
+    if let Some(custom) = helios_custom_playlist_browse_target(url) {
+        return Some(custom);
     }
     let mut playlist = "Playlist_DefaultSolo".to_string();
     if let Some((_, query)) = url.split_once('?') {
@@ -14215,6 +14705,8 @@ pub fn main(module: usize) {
                 }
             }
             hide_parental_controls_ui(module);
+            hook_custom_matchmaking_flow(module);
+            disable_demo_replay_recording(module);
             if std::env::var("RETRORA_NO_ADMIN_PANEL").as_deref() != Ok("1") {
                 start_helios_admin_bridge();
             }
@@ -15837,5 +16329,44 @@ mod tests {
         let page = vbucks_page_html(1000);
         assert!(page.contains("background:#000000"), "{page}");
         assert!(!page.contains("#123a78"), "{page}");
+    }
+
+    #[test]
+    fn voice_limits_blitz_and_custom_playlist_flow() {
+        let fp = vec![
+            "everybody".to_string(),
+            "friends-and-teammates".to_string(),
+            "friends".to_string(),
+            "nobody".to_string(),
+        ];
+        assert_eq!(supervised_most_permissive_option(&fp, 1).as_deref(), Some("everybody"));
+        let fr = vec![
+            "nobody".to_string(),
+            "friends".to_string(),
+            "friends-and-teammates".to_string(),
+            "everybody".to_string(),
+        ];
+        assert_eq!(supervised_most_permissive_option(&fr, 0).as_deref(), Some("everybody"));
+        let non_voice = vec!["high".to_string(), "low".to_string()];
+        assert_eq!(supervised_most_permissive_option(&non_voice, 1).as_deref(), Some("high"));
+        assert_eq!(supervised_most_permissive_option(&non_voice, 0).as_deref(), Some("low"));
+
+        // Custom playlists (1v1 Build Fight & Retrora Blitz) map directly to valid Helios Browse targets
+        let bf = helios_custom_playlist_browse_target("playlist_retrora_boxfight").unwrap();
+        assert!(bf.contains("Playlist=Playlist_PlaygroundV2"), "{bf}");
+        assert!(bf.contains("linkId=playlist_retrora_boxfight"), "{bf}");
+        assert_eq!(helios_extract_playlist_from_target(&bf).as_deref(), Some("playlist_retrora_boxfight"));
+
+        let blitz = helios_custom_playlist_browse_target("playlist_retrora_blitz").unwrap();
+        assert!(blitz.contains("Playlist=Playlist_DefaultSolo"), "{blitz}");
+        assert!(blitz.contains("linkId=playlist_retrora_blitz"), "{blitz}");
+        assert_eq!(helios_extract_playlist_from_target(&blitz).as_deref(), Some("playlist_retrora_blitz"));
+        assert!(helios_playlist_is_blitz("playlist_retrora_blitz"));
+
+        // Blitz storm is faster & tighter than standard BR storm
+        let (std_phase, std_r, _) = helios_storm_state_for(60_000, false);
+        let (blitz_phase, blitz_r, _) = helios_storm_state_for(60_000, true);
+        assert!(blitz_phase > std_phase, "blitz_phase={blitz_phase} std_phase={std_phase}");
+        assert!(blitz_r < std_r, "blitz_r={blitz_r} std_r={std_r}");
     }
 }

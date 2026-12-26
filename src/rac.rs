@@ -94,7 +94,14 @@ pub fn stop_if_running() {
             return;
         }
         if let Some(setup) = setup_path() {
-            let _ = Command::new(&setup).arg("stop").status();
+            use std::os::windows::process::CommandExt;
+            let _ = Command::new(&setup)
+                .arg("stop")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(0x0800_0000)
+                .status();
         }
     }
 }
@@ -212,13 +219,17 @@ fn start_installed() -> bool {
     let Some(exe) = installed_service() else {
         return false;
     };
-    Command::new(exe)
-        .arg("--console")
+    let mut cmd = Command::new(exe);
+    cmd.arg("--console")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .is_ok()
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.spawn().is_ok()
 }
 
 fn rac_client() -> Result<reqwest::blocking::Client, String> {
