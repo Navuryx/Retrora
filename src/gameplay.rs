@@ -732,6 +732,90 @@ pub fn set_dev_locker(enabled: bool) -> Result<(), String> {
     std::fs::write(&path, format!("{{\"enabled\":{enabled}}}")).map_err(|e| format!("Couldn't save {}: {e}", path.display()))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetroraIngameSettings {
+    /// Adds the "Retrora Settings" tab at the end in Fortnite (press F10 or click the tab pill).
+    pub enabled: bool,
+    pub simple_edit: bool,
+    pub simple_build: bool,
+    pub stretched_res: bool,
+    pub stretched_width: u32,
+    pub stretched_height: u32,
+    pub zero_latency: bool,
+    pub show_ping: bool,
+    /// 0 means uncapped.
+    pub max_fps: u32,
+}
+
+impl Default for RetroraIngameSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            simple_edit: false,
+            simple_build: false,
+            stretched_res: false,
+            stretched_width: 1440,
+            stretched_height: 1080,
+            zero_latency: true,
+            show_ping: true,
+            max_fps: 0,
+        }
+    }
+}
+
+impl RetroraIngameSettings {
+    pub fn to_json(self) -> String {
+        json!({
+            "enabled": self.enabled,
+            "simple_edit": self.simple_edit,
+            "simple_build": self.simple_build,
+            "stretched_res": self.stretched_res,
+            "stretched_width": self.stretched_width,
+            "stretched_height": self.stretched_height,
+            "zero_latency": self.zero_latency,
+            "show_ping": self.show_ping,
+            "max_fps": self.max_fps,
+        })
+        .to_string()
+    }
+
+    pub fn from_json(text: &str) -> Self {
+        let mut s = Self::default();
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
+            return s;
+        };
+        if let Some(b) = v["enabled"].as_bool() { s.enabled = b; }
+        if let Some(b) = v["simple_edit"].as_bool() { s.simple_edit = b; }
+        if let Some(b) = v["simple_build"].as_bool() { s.simple_build = b; }
+        if let Some(b) = v["stretched_res"].as_bool() { s.stretched_res = b; }
+        if let Some(n) = v["stretched_width"].as_u64() { s.stretched_width = (n as u32).clamp(640, 7680); }
+        if let Some(n) = v["stretched_height"].as_u64() { s.stretched_height = (n as u32).clamp(480, 4320); }
+        if let Some(b) = v["zero_latency"].as_bool() { s.zero_latency = b; }
+        if let Some(b) = v["show_ping"].as_bool() { s.show_ping = b; }
+        if let Some(n) = v["max_fps"].as_u64() { s.max_fps = (n as u32).min(1000); }
+        s
+    }
+}
+
+pub fn retrora_settings_path() -> PathBuf {
+    crate::auth::data_dir().join("retrora-settings.json")
+}
+
+pub fn retrora_ingame_settings() -> RetroraIngameSettings {
+    std::fs::read_to_string(retrora_settings_path())
+        .ok()
+        .map(|t| RetroraIngameSettings::from_json(&t))
+        .unwrap_or_default()
+}
+
+pub fn set_retrora_ingame_settings(settings: RetroraIngameSettings) -> Result<(), String> {
+    let path = retrora_settings_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+    }
+    std::fs::write(&path, settings.to_json()).map_err(|e| format!("Couldn't save {}: {e}", path.display()))
+}
+
 fn pass_start_path() -> PathBuf {
     crate::auth::data_dir().join("pass-start.json")
 }
@@ -1257,6 +1341,22 @@ mod tests {
         assert_eq!(unlocked_on(def, &rule, 0, &three).len(), 3, "seven items were asked for, three exist");
         assert!(!is_complete(def, &rule, 0, &three), "and it is not complete with three of seven");
         assert!(unlocked_on(def, &rule, 0, &[]).is_empty());
+    }
+
+    #[test]
+    fn retrora_ingame_settings_round_trip_json() {
+        let s = RetroraIngameSettings {
+            enabled: true,
+            simple_edit: true,
+            simple_build: true,
+            stretched_res: true,
+            stretched_width: 1440,
+            stretched_height: 1080,
+            zero_latency: true,
+            show_ping: true,
+            max_fps: 240,
+        };
+        assert_eq!(RetroraIngameSettings::from_json(&s.to_json()), s);
     }
 
     #[test]

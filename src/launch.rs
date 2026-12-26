@@ -110,7 +110,14 @@ pub fn launch_with(build: &Build, creds: &Credentials, options: &LaunchOptions) 
             // any other, so 1.8.1 and 28.01 keep their own behaviour.
             let pinned = is_domain_pinned(exe);
             set_verify_peer_override(exe, pinned);
-            set_low_latency_override(is_modern(build));
+            let retrora_settings = crate::gameplay::retrora_ingame_settings();
+            set_low_latency_override(is_modern(build) || (retrora_settings.enabled && retrora_settings.zero_latency));
+            if retrora_settings.enabled {
+                apply_retrora_game_user_settings(&retrora_settings);
+                cmd.env("RETRORA_SETTINGS_FILE", crate::gameplay::retrora_settings_path());
+            } else {
+                cmd.env_remove("RETRORA_SETTINGS_FILE");
+            }
             // Chapter 2's OpenSSL reads OPENSSLDIR/cert.pem (and may honour these). The helper rewrites the baked path to
             // C:\Retrora\ca.pem; the env vars cover builds that check SSL_CERT_FILE before that string is patched.
             if pinned {
@@ -987,6 +994,44 @@ fn with_low_latency_settings(current: &str) -> String {
         text = set_ini_key(&text, "[/Script/FortniteGame.FortGameUserSettings]", prefix, line, true);
     }
     text
+}
+
+fn apply_retrora_game_user_settings(rs: &crate::gameplay::RetroraIngameSettings) {
+    let Some(local) = dirs::data_local_dir() else { return };
+    let path = local.join("FortniteGame/Saved/Config/WindowsClient/GameUserSettings.ini");
+    let current = std::fs::read_to_string(&path).unwrap_or_default();
+    let section = "[/Script/FortniteGame.FortGameUserSettings]";
+    let mut updated = current.clone();
+    if rs.stretched_res {
+        let w = rs.stretched_width.to_string();
+        let h = rs.stretched_height.to_string();
+        for (k, v) in [
+            ("ResolutionSizeX=", w.as_str()),
+            ("ResolutionSizeY=", h.as_str()),
+            ("LastUserConfirmedResolutionSizeX=", w.as_str()),
+            ("LastUserConfirmedResolutionSizeY=", h.as_str()),
+        ] {
+            updated = set_ini_key(&updated, section, k, &format!("{k}{v}"), true);
+        }
+    }
+    if rs.zero_latency {
+        updated = set_ini_key(&updated, section, "bUseVSync=", "bUseVSync=False", true);
+        updated = set_ini_key(&updated, section, "bDisableMouseAcceleration=", "bDisableMouseAcceleration=True", true);
+    }
+    let show = if rs.show_ping { "True" } else { "False" };
+    updated = set_ini_key(&updated, section, "bShowFPS=", &format!("bShowFPS={show}"), true);
+    if rs.max_fps > 0 {
+        let lim = format!("{:.6}", rs.max_fps as f32);
+        updated = set_ini_key(&updated, section, "FrameRateLimit=", &format!("FrameRateLimit={lim}"), true);
+    }
+    if updated != current {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Err(error) = std::fs::write(&path, updated) {
+            crate::notes::note(format!("Could not update {}: {error}", path.display()));
+        }
+    }
 }
 
 fn set_verify_peer_override(exe: &Path, on: bool) {

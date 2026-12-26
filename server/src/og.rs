@@ -8153,6 +8153,7 @@ fn account_storefronts(state: &OgState, gameplay: Option<&crate::gameplay::Gamep
     if let Some(db) = &state.inner.db {
         crate::cosmetics::add_shop_offers(db, &mut fronts);
     }
+    let shop = gameplay.map(|settings| settings.vbucks).unwrap_or_else(|| crate::gameplay::current().vbucks) == crate::gameplay::VBucks::Shop;
     if winterfest {
         if let Some(list) = fronts.as_array_mut() {
             list.sort_by_key(|front| match front["name"].as_str() {
@@ -8172,10 +8173,8 @@ fn account_storefronts(state: &OgState, gameplay: Option<&crate::gameplay::Gamep
                     "Featured"
                 },
                 Some("CurrencyStorefront") => {
-                    *front = currency_storefront(true);
-                    let shop = gameplay.map(|settings| settings.vbucks).unwrap_or_else(|| crate::gameplay::current().vbucks) == crate::gameplay::VBucks::Shop;
-                    if !shop {
-                        front["catalogEntries"] = json!([]);
+                    if shop {
+                        *front = currency_storefront(true);
                     }
                     continue;
                 }
@@ -8239,12 +8238,22 @@ fn account_storefronts(state: &OgState, gameplay: Option<&crate::gameplay::Gamep
             fronts.push(subscription_28_storefront());
         }
     }
+    if let Some(list) = fronts.as_array_mut() {
+        if !shop {
+            list.retain(|front| front["name"].as_str() != Some("CurrencyStorefront"));
+        }
+    }
     fronts
 }
 
 pub fn browser_shop_catalog(db: &crate::db::Db, gameplay: &crate::gameplay::Gameplay) -> Value {
     let mut fronts = storefronts_for(gameplay, now() / 86_400);
     crate::cosmetics::add_shop_offers(db, &mut fronts);
+    if let Some(list) = fronts.as_array_mut() {
+        if gameplay.vbucks != crate::gameplay::VBucks::Shop {
+            list.retain(|front| front["name"].as_str() != Some("CurrencyStorefront"));
+        }
+    }
     fronts
 }
 
@@ -8437,8 +8446,6 @@ fn storefronts_for(g: &crate::gameplay::Gameplay, day: i64) -> Value {
     ];
     if g.vbucks == crate::gameplay::VBucks::Shop {
         fronts.insert(0, currency_storefront(false));
-    } else {
-        fronts.insert(0, json!({ "name": "CurrencyStorefront", "catalogEntries": [] }));
     }
     Value::Array(fronts)
 }
@@ -18998,7 +19005,12 @@ mod tests {
         };
         assert!(packs(Gameplay { vbucks: VBucks::Shop, ..Gameplay::default() }) > 0);
         for vbucks in [VBucks::Infinite, VBucks::Matches, VBucks::MatchesEasy, VBucks::Custom] {
-            assert_eq!(packs(Gameplay { vbucks, ..Gameplay::default() }), 0, "{vbucks:?}");
+            let g = Gameplay { vbucks, ..Gameplay::default() };
+            assert_eq!(packs(g), 0, "{vbucks:?}");
+            assert!(
+                !storefronts_for(&g, 1).as_array().unwrap().iter().any(|front| front["name"] == "CurrencyStorefront"),
+                "CurrencyStorefront must be omitted completely from catalog when vbucks={vbucks:?}"
+            );
         }
     }
 

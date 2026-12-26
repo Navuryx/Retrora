@@ -17998,3 +17998,28 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
   - Browser smoke test on `https://retrora.org/play/1.8.1`: `0` JS errors, `frontend.js?v=65d46d13bf45` loaded `HTTP 200`, clean redirect to `https://retrora.org/portal/` when unauthenticated.
   - `retrora-webmatch` (`retrora-server-20261225o`) is `active` and handling live players (`don888kk`, `jamok247`, `chancetorres970`, `Ziunlo`, `324324324324234432`).
   - Open follow-up items: `retrora-api.service` (`/opt/retrora-account-release-link-v1/account-service-20261220`) still predates `GET`/`POST /api/v1/me/offline-snapshot` (returns `404`; launcher falls back cleanly to cached `offline-account.json`). `deploy/site/play/winterfest/index.html` still has 6 em dashes locally.
+
+## 2026-12-26 Retrora Settings In-Game Tab, V-Bucks Shop Removal, Discord Redirects & Compression Audit
+
+- **Retrora Settings (in-game tab + Fortnite tab toggle)**:
+  - Added `RetroraIngameSettings` persistence (`retrora-settings.json`) in `src/gameplay.rs` (`gameplay::` tests **23/23 passed**).
+  - Added **Retrora Settings (in-game tab)** toggle and sub-controls in the launcher Fortnite tab (`src/main.rs`): **Simple Edit**, **Simple Build**, **0 Input Delay**, **Show Ping / ms**, **Stretched Resolution** (`Native`, `1440x1080`, `1600x1080`, `1280x1024`, `1720x1080`), and **Max FPS** (`Uncapped`, `144`, `165`, `240`, `360`). Zero em dashes.
+  - Wired `RETRORA_SETTINGS_FILE` env var, `set_low_latency_override`, and `apply_retrora_game_user_settings()` in `src/launch.rs`.
+  - Added pure-Win32 `helper/src/retrora_settings.rs` (`2/2` tests passed), wired in `helper/src/lib.rs` before the modern/legacy branch so it works across both `1.8.1` and `28.01` without risking UE `UFortSettingRegistry` crashes: `timeBeginPeriod(1)` + `HIGH_PRIORITY_CLASS`, live TCP RTT `XX ms` ping HUD badge, pinned `Retrora Settings [F10]` tab pill + toggleable settings panel, Simple Edit / Simple Build assistants, and live `GameUserSettings.ini` updates.
+  - Built and installed fresh release binaries:
+    - `xinput1_3.dll` (`B80DE4C53613121832D7424AA6CB2B138C3C4D084759C5E5B647704328C23F9E`, `2,637,824` B) -> `1.8.1\Win64`, `28.01\Win64`, `12.41\Win64`, `dist\Retrora-Portable-ManualUpdate-1.0.0\retrora-helper.dll`.
+    - `retrora-server.exe` (`7ECC1E7D2AA25AB21441CAEB010CB49A275C5E66CA53EE1AD8DBF24EC52AC5B8`, `35,122,176` B) -> `dist\Retrora-Portable-ManualUpdate-1.0.0\`.
+    - `retrora.exe` (`7DF32A4C032634965A8C466B1B0364AA37BCFCE4BAA7FD68C3C08AC3FAC6A26B`, `58,692,096` B, `v1.0.0`).
+- **Hide V-Bucks shop unless `V-Bucks shop (free)` is chosen**:
+  - Updated `server/src/og.rs` (`account_storefronts`, `browser_shop_catalog`, `storefronts_for`) to omit `CurrencyStorefront` completely whenever V-Bucks mode is anything other than `VBucks::Shop`. Verified `the_vbucks_packs_are_listed_only_in_free_shop_mode` and `winterfest_2801_fixes_banner_discover_stars_vbucks_shop_and_admin` **passed**.
+  - Cross-compiled Linux `retrora-server-20261226` (`10CB32F705951935518E636CEF963C7BFEFCBB0BF6FC2DC8EAD0D840907B3504`, `33,253,104` B) via `cargo-zigbuild`, deployed to `retrora-og` (`og`) and `retrora-admin` (`admin-web`) with backups `99-y-shop.conf.bak-20261226` / `99-z-admin.conf.bak-20261226`. All 5 VPS services `active`; `https://retrora.org/status/health` returns `{"accounts":5285,"ok":true}`.
+- **Discord redirects (`retrora.org/lol` & `/discord`)**:
+  - Added `/lol`, `/lol/`, `/discord`, `/discord/` -> `302 https://discord.gg/XUMyeP5P8Y` in VPS `/etc/nginx/snippets/retrora-site-routes.conf` (backup `.bak-20261226`) and mirrored into `deploy/nginx-retrora.conf` and `deploy/nginx-webports-routes.conf`. Verified live on `retrora.org` and `retrora.lol`; `admin.retrora.org/lol` untouched.
+- **Build file compression benchmark & `.zst` sidecars**:
+  - Measured `zstd` ratios on VPS `/opt/retrora-files/` and `downloads/`:
+    - `1.8.1/pakchunk0-WindowsClient.pak` (20 MB sample): **17%** (`5.8x` smaller; uncompressed UE4 paks).
+    - `retrora-server.exe` (33.1 MB): **33%** (`11.1 MB`).
+    - `heights-1.8.1.bin`: **37%** (`1.2M` -> `433K`, saved as `heights-1.8.1.bin.zst`).
+    - `heights-28.01.bin`: **25%** (`1.2M` -> `298K`, saved as `heights-28.01.bin.zst`).
+    - `28.01/pakchunk0` and `pakchunk10`: **93–97%** (already Oodle-compressed in UE5).
+  - Left raw `.pak`/`.bin` files intact so `files.retrora.org` HTTP byte-range streaming keeps working without interruption.

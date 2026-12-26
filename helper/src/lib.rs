@@ -11,6 +11,7 @@
 mod helios_starts;
 mod bot_policy;
 mod modern;
+mod retrora_settings;
 use std::ffi::c_void;
 use std::io::Write;
 use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
@@ -3679,11 +3680,16 @@ fn helper_main() {
         }
         log("RAC: Retrora Anti-Cheat heartbeat is live");
     }
+    if is_browser_subprocess(&module_path(exe)) {
+        log("browser subprocess: game patches are skipped");
+        return;
+    }
+    retrora_settings::maybe_start();
     // A build that redirects inside libcurl instead of by rewritten hostnames: Unreal Engine 5 (Winterfest 2023 is 28.01), and any
     // build with domain pinning (Chapter 2 on, e.g. 12.41 / 13.40), whose hostnames the launcher leaves as Epic's so the pinning
     // check passes. None of the 1.8.1 patches apply to either; the requests go to Retrora through `modern.rs`.
     if modern::release_major(exe as usize).is_some_and(|season| season >= modern::MODERN_FROM) || modern::has_domain_pinning(exe as usize) {
-        if !is_browser_subprocess(&module_path(exe)) && std::env::var("RETRORA_NO_ADMIN_PANEL").as_deref() != Ok("1") {
+        if std::env::var("RETRORA_NO_ADMIN_PANEL").as_deref() != Ok("1") {
             start_web_view_thread();
         }
         modern::main(exe as usize);
@@ -3691,10 +3697,6 @@ fn helper_main() {
     }
     if ROOT_TRUST.load(Ordering::Relaxed) {
         log(&format!("certificate: the game reads Windows' root store, so it is given Retrora's certificate from {}; nothing else is changed in this client", server_certificate_file().display()));
-        return;
-    }
-    if is_browser_subprocess(&module_path(exe)) {
-        log("browser subprocess: game patches are skipped");
         return;
     }
     if std::env::var("RETRORA_NO_IME_FIX").as_deref() != Ok("1") {

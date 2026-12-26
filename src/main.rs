@@ -4452,6 +4452,72 @@ impl App {
             });
 
             ui.add_space(18.0);
+            ui.label(heading("Retrora Settings (in-game tab)"));
+            theme::prose(ui, "Adds a Retrora Settings tab at the end in Fortnite (press F10 or click the Retrora Settings pill) with Simple Edit, Simple Build, stretched resolution, zero input delay tweaks, and live ping/ms.");
+            ui.add_space(6.0);
+            let rs_before = gameplay::retrora_ingame_settings();
+            let mut rs = rs_before;
+            ui.horizontal(|ui| {
+                for (label, on) in [("Off", false), ("On (add Retrora Settings tab)", true)] {
+                    if ui.add(theme::segment(label, rs.enabled == on)).clicked() {
+                        rs.enabled = on;
+                    }
+                }
+            });
+            if rs.enabled {
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add(theme::segment(if rs.simple_edit { "Simple Edit: On" } else { "Simple Edit: Off" }, rs.simple_edit)).clicked() {
+                        rs.simple_edit = !rs.simple_edit;
+                    }
+                    if ui.add(theme::segment(if rs.simple_build { "Simple Build: On" } else { "Simple Build: Off" }, rs.simple_build)).clicked() {
+                        rs.simple_build = !rs.simple_build;
+                    }
+                    if ui.add(theme::segment(if rs.zero_latency { "0 Input Delay: On" } else { "0 Input Delay: Off" }, rs.zero_latency)).clicked() {
+                        rs.zero_latency = !rs.zero_latency;
+                    }
+                    if ui.add(theme::segment(if rs.show_ping { "Show Ping / ms: On" } else { "Show Ping / ms: Off" }, rs.show_ping)).clicked() {
+                        rs.show_ping = !rs.show_ping;
+                    }
+                });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(theme::muted("Resolution:"));
+                    let presets = [
+                        ("Native", false, 1920u32, 1080u32),
+                        ("1440x1080", true, 1440, 1080),
+                        ("1600x1080", true, 1600, 1080),
+                        ("1280x1024", true, 1280, 1024),
+                        ("1720x1080", true, 1720, 1080),
+                    ];
+                    for (label, stretched, w, h) in presets {
+                        let active = rs.stretched_res == stretched && (!stretched || (rs.stretched_width == w && rs.stretched_height == h));
+                        if ui.add(theme::segment(label, active)).clicked() {
+                            rs.stretched_res = stretched;
+                            rs.stretched_width = w;
+                            rs.stretched_height = h;
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(theme::muted("Max FPS:"));
+                    for fps in [0u32, 144, 165, 240, 360] {
+                        let label = if fps == 0 { "Uncapped".to_string() } else { fps.to_string() };
+                        if ui.add(theme::segment(&label, rs.max_fps == fps)).clicked() {
+                            rs.max_fps = fps;
+                        }
+                    }
+                });
+            }
+            if rs != rs_before {
+                self.status = match gameplay::set_retrora_ingame_settings(rs) {
+                    Ok(()) => "Retrora Settings saved.".into(),
+                    Err(e) => e,
+                };
+            }
+
+            ui.add_space(18.0);
             let reveal_id = egui::Id::new("retrora_hidden_dev_locker_open");
             let mut show_dev_locker = ui.ctx().data(|d| d.get_temp::<bool>(reveal_id).unwrap_or(false));
             let dev_now = gameplay::dev_locker();
