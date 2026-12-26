@@ -18045,3 +18045,14 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
     - Total: **`17.5 GB` -> `7.5 GB`** (`10 GB` saved, `~2.3x` smaller download) with SHA-256 `manifest.json`.
 - **Winterfest em dash cleanup**:
   - Removed the last 6 em dashes from `webport/winterfest/index.html` and `deploy/site/play/winterfest/index.html` (`em_dashes=0` verified).
+
+## 2026-12-26 V-Bucks Receipt Fix Across All PCs & Removed F10 Pill
+
+- **V-Bucks receipt hardened for all Windows PCs**:
+  - `helper/src/modern.rs`: Fixed `vbucks_page_response()` — `GET /payment/v1/purchase` previously returned the old hardcoded blue-card `V-BUCKS` HTML (`#1ec8e6`, `display: flex`) instead of proxying `GET` + `?purchaseToken=...` + `Authorization` to `services_host():8444`, and `POST /payment/v1/confirm` sent `Content-Type: application/json` for HTML receipts. Now proxies both `GET` and `POST`, detects `text/html` vs `application/json` automatically (`payment_content_type()`), and falls back to the exact monochrome black-and-white Retrora receipt (IE11-safe CSS, no `flex`) if the server is momentarily unreachable. Test `vbucks_page_paints_the_winterfest_packs` **passed**.
+  - `helper/src/lib.rs`: Added `enable_ie11_browser_emulation()` setting `HKCU\Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_BROWSER_EMULATION\FortniteClient-Win64-Shipping.exe = 11001` before `AtlAxWin` init so fresh Windows PCs do not default MSHTML to IE7 mode.
+  - `server/src/og.rs`: Hardened `vbucks_payment_page` XHR (`onerror`, `ontimeout`, HTTP `5xx` retry) and added a third idempotent delivery retry (`+780ms`). Deployed Linux `retrora-server-20261226b` (`78EAE126866D9233851B974E5314A5FBBA13F1612812F6CF94F26BA83E598655`) to `retrora-og` (`active`, `{"accounts":5289,"ok":true}`).
+- **Removed `F10` hotkey & floating pill popup**:
+  - Updated `helper/src/retrora_settings.rs` and `src/main.rs` to remove `F10`, the floating `Retrora Settings [F10]` pill, and the Win32 popup window while keeping live `retrora-settings.json` sync, zero-latency OS/INI tweaks, Simple Edit/Build assistants, and the optional `XX ms` ping HUD badge.
+  - Installed updated `xinput1_3.dll` (`1E55ADD8BF623421317C65BD8D258420611434332274DB6DDE9E5B66671F2088`) to `1.8.1\Win64`, `28.01\Win64`, `12.41\Win64`, `dist\Retrora-Portable-ManualUpdate-1.0.0\retrora-helper.dll`, and `Programs\Retrora\retrora-helper.dll`.
+  - Audited `28.01` executable for native UE5 Settings tab injection: confirmed `OnSettingsTabListPopulated` (`0x10328680` / UTF-16 `0xed1f7a0`) and `FortGameSettingRegistry` (`0xd8d9b91` / `0x1033df72`); shipping build strips `UGameSettingCollection` / `GameSettingValue*` reflection names, so native tab injection is deferred until exact RVAs are reverse-engineered safely.

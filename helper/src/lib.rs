@@ -2718,6 +2718,43 @@ fn trace_purchase_args(a: usize, b: usize, c: usize, d: usize) {
 // web control (MSHTML, hosted through `atl.dll`'s `AtlAxWin`; nothing to ship). It is built once, hidden, on its own UI thread as soon
 // as the game window exists, so a purchase only has to navigate and show it (no start-up delay, and a machine where it cannot be built
 // is reported in the log at start-up). There is no other confirmation: no drawn card, no browser window.
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn RegCreateKeyExW(
+        key: isize,
+        subkey: *const u16,
+        reserved: u32,
+        class: *const u16,
+        options: u32,
+        sam: u32,
+        sec: *const c_void,
+        result: *mut isize,
+        disp: *mut u32,
+    ) -> i32;
+    fn RegSetValueExW(key: isize, name: *const u16, reserved: u32, kind: u32, data: *const u8, len: u32) -> i32;
+    fn RegCloseKey(key: isize) -> i32;
+}
+
+/// Ensures embedded MSHTML (`AtlAxWin` / `IWebBrowser2`) runs in IE11 Edge mode (`11001`) instead
+/// of Windows' default IE7 compatibility mode so the monochrome V-Bucks receipt JS/CSS renders
+/// identically on every Windows PC.
+fn enable_ie11_browser_emulation() {
+    const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as isize;
+    const KEY_SET_VALUE: u32 = 0x0002;
+    const REG_DWORD: u32 = 4;
+    const IE11_EDGE_MODE: u32 = 11001;
+    let subkey = wide(r"Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_BROWSER_EMULATION");
+    let exe_name = wide("FortniteClient-Win64-Shipping.exe");
+    let mut hkey: isize = 0;
+    unsafe {
+        if RegCreateKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, std::ptr::null(), 0, KEY_SET_VALUE, std::ptr::null(), &mut hkey, std::ptr::null_mut()) == 0 && hkey != 0 {
+            let val = IE11_EDGE_MODE.to_le_bytes();
+            RegSetValueExW(hkey, exe_name.as_ptr(), 0, REG_DWORD, val.as_ptr(), val.len() as u32);
+            RegCloseKey(hkey);
+        }
+    }
+}
+
 #[link(name = "ole32")]
 unsafe extern "system" {
     fn OleInitialize(reserved: *const c_void) -> i32;
@@ -3160,6 +3197,7 @@ fn web_view_thread() {
             return;
         }
         OleInitialize(std::ptr::null());
+        enable_ie11_browser_emulation();
         let atl = LoadLibraryW(wide("atl.dll").as_ptr());
         let init = if atl != 0 { GetProcAddress(atl, b"AtlAxWinInit\0".as_ptr()) } else { 0 };
         let get_control = if atl != 0 { GetProcAddress(atl, b"AtlAxGetControl\0".as_ptr()) } else { 0 };

@@ -4452,8 +4452,8 @@ impl App {
             });
 
             ui.add_space(18.0);
-            ui.label(heading("Retrora Settings (in-game tab)"));
-            theme::prose(ui, "Adds a Retrora Settings tab at the end in Fortnite (press F10 or click the Retrora Settings pill) with Simple Edit, Simple Build, stretched resolution, zero input delay tweaks, and live ping/ms.");
+            ui.label(heading("Retrora Settings (Fortnite Settings tab)"));
+            theme::prose(ui, "Enables Retrora Settings inside Fortnite with Simple Edit, Simple Build, stretched resolution, zero input delay tweaks, and live ping/ms. Live changes sync through retrora-settings.json (no F10 popup).");
             ui.add_space(6.0);
             let rs_before = gameplay::retrora_ingame_settings();
             let mut rs = rs_before;

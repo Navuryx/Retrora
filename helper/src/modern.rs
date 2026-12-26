@@ -14805,27 +14805,28 @@ fn vbucks_page_html(pack: i64) -> String {
         1000 | 2800 | 4200 | 5000 | 7500 | 13500 => pack,
         _ => 1000,
     };
-    let cards = [(1000_i64, "1,000", "$8.99"), (2800, "2,800", "$22.99"), (5000, "5,000", "$36.99"), (13500, "13,500", "$89.99")];
-    let mut row = String::new();
-    for (amount, label, price) in cards {
-        let edge = if amount == pack { "4px solid #fff" } else { "0" };
-        row.push_str(&format!(
-            "<article style=\"outline:{edge};flex:1;background:#1ec8e6;color:#042033;text-align:center;min-height:320px\"><b style=\"display:block;margin-top:170px;font-size:28px\">{label}</b><span style=\"display:block;font-size:14px\">V-BUCKS</span><span style=\"display:block;background:#ffe14a;color:#111;font-weight:700;padding:16px;margin-top:18px;font-size:22px\">{price}</span></article>"
-        ));
-    }
+    let formatted = match pack {
+        1000 => "1,000",
+        2800 => "2,800",
+        4200 => "4,200",
+        5000 => "5,000",
+        7500 => "7,500",
+        13500 => "13,500",
+        _ => "1,000",
+    };
+    let reference = format!("RTR-{pack}");
     let receipt = format!(
-        r#"{{"TransactionState":"Purchased","TransactionId":"RTR-{pack}","Offers":[{{"OfferNamespace":"fn","OfferId":"offer-vbucks-{pack}","Items":[{{"EntitlementId":"RTR-{pack}","ItemId":"vbucks-{pack}","ValidationInfo":""}}]}}]}}"#
+        r#"{{"TransactionState":"Purchased","TransactionId":"{reference}","Offers":[{{"OfferNamespace":"fn","OfferId":"offer-vbucks-{pack}","Items":[{{"EntitlementId":"{reference}","ItemId":"vbucks-{pack}","ValidationInfo":""}}]}}]}}"#
     );
     let mut page = String::new();
-    page.push_str("<!doctype html><html><head><meta charset=utf-8><title>V-Bucks</title>");
-    page.push_str("<style>html,body{margin:0;height:100%;background:#000000;color:#fff;font-family:Arial,sans-serif}main{padding:48px 56px;background:#000000;min-height:100%;box-sizing:border-box}h1{margin:0 0 28px;font-size:42px}.row{display:flex;gap:18px}</style></head><body bgcolor=\"#000000\"><main><h1>V-BUCKS</h1><div class=row>");
-    page.push_str(&row);
-    page.push_str("</div><p>No charge. Retrora receipt.</p></main><script>");
+    page.push_str("<!doctype html><html style='background:#000'><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><meta name=viewport content='width=device-width,initial-scale=1'><title>Purchase confirmation</title>");
+    page.push_str("<style>html,body{margin:0;min-height:100%;background:#000000;color:#fff;font:400 20px Arial,sans-serif;overflow:hidden}main{position:absolute;left:50%;top:50%;width:560px;max-width:88%;padding:24px 0;margin-left:-280px;margin-top:-170px;text-align:center}.brand{font-size:11px;font-weight:600;line-height:1.5;letter-spacing:4px;margin:0 0 40px;color:#fff}.status{font-size:13px;line-height:1.5;color:#aaa;margin:0 0 14px}h1{margin:0;font-size:20px;line-height:1.5;font-weight:400;color:#ddd}strong{display:block;margin-top:10px;font-size:64px;line-height:1.15;font-weight:600;letter-spacing:-1.5px;color:#fff}p{font-size:15px;line-height:1.5;color:#bbb;margin:12px 0 0}.details{max-width:380px;margin:32px auto 0;border-top:1px solid #252525;padding-top:22px}.details p{font-size:11px;line-height:1.5;margin:0;color:#888;letter-spacing:1px}.details span{display:block;margin-top:8px;color:#bbb;word-break:break-all;font:400 12px/1.6 Consolas,monospace;letter-spacing:0}.returning{margin:28px 0 0;font-size:12px;line-height:1.5;color:#777}</style></head><body bgcolor=\"#000000\" style='background:#000000;color:#fff'>");
+    page.push_str(&format!("<main role=status aria-live=polite><p class=brand>RETRORA</p><p class=status>Purchase complete</p><h1>You received {pack} V-Bucks</h1><strong>{formatted} V-Bucks</strong><p>No charge. Retrora receipt.</p><div class=details><p>Invoice ID <span>{reference}</span></p></div><p class=returning>Returning to the V-Bucks store&hellip;</p></main><script>"));
     page.push_str("function deliver(){var receipt=");
     page.push_str(&receipt);
     page.push_str(";var payload;try{payload=JSON.stringify(receipt);}catch(e){payload='';}");
     page.push_str("function hit(bridge){if(!bridge||typeof bridge!=='object')return;for(var method in bridge){if(typeof bridge[method]!=='function')continue;var name=String(method).toLowerCase();if(name==='receipt'||name==='purchaseflowreceipt'){try{bridge[method](payload);}catch(e1){}try{bridge[method](receipt);}catch(e2){}}if(name==='requestclose'){try{bridge[method]('{}');}catch(e3){}}}}");
-    page.push_str("try{var root=window.ue||{};hit(root.purchaseflow);hit(root.payment);hit(root.paymentweb);for(var key in root)hit(root[key]);}catch(e){}}deliver();setTimeout(deliver,200);</script></body></html>");
+    page.push_str("try{var root=window.ue||{};hit(root.purchaseflow);hit(root.payment);hit(root.paymentweb);for(var key in root)hit(root[key]);}catch(e){}}setTimeout(function(){deliver();setTimeout(deliver,200);setTimeout(deliver,780);},220);</script></body></html>");
     page
 }
 
@@ -14891,22 +14892,45 @@ fn read_http_request(stream: &mut std::net::TcpStream) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
+fn payment_content_type(body: &str) -> &'static str {
+    let trimmed = body.trim_start();
+    if trimmed.starts_with("<!") || trimmed.starts_with('<') {
+        "text/html; charset=utf-8"
+    } else {
+        "application/json; charset=utf-8"
+    }
+}
+
 fn vbucks_page_response(request: &str) -> Vec<u8> {
     let start = request.lines().next().unwrap_or("");
     let mut parts = start.split_whitespace();
     let method = parts.next().unwrap_or("");
     let target = parts.next().unwrap_or("/");
     let path = target.split('?').next().unwrap_or(target);
+    let token = request_header(request, "authorization").split_whitespace().nth(1).filter(|s| !s.is_empty());
     if method.eq_ignore_ascii_case("GET") && path == "/payment/v1/purchase" {
+        if !cfg!(test) {
+            if let Some((status, text)) = winhttp_get_json(&services_host(), 8444, target, token) {
+                if status == 200 && !text.trim().is_empty() {
+                    return http_message(200, payment_content_type(&text), &text);
+                }
+            }
+        }
         let page = vbucks_page_html(PENDING_VBUCKS_PACK.load(Ordering::Relaxed));
         return http_message(200, "text/html; charset=utf-8", &page);
     }
     if method.eq_ignore_ascii_case("POST") && (path == "/payment/v1/purchaseToken" || path == "/payment/v1/confirm") {
-        let token = request_header(request, "authorization").split_whitespace().nth(1).unwrap_or("");
         let body = request.split("\r\n\r\n").nth(1).unwrap_or("");
-        return match winhttp_post_read(&services_host(), 8444, target, token, body) {
-            Some((status, text)) => http_message(status as u16, "application/json; charset=utf-8", &text),
-            None => http_message(502, "text/plain; charset=utf-8", "Retrora did not answer"),
+        return match winhttp_post_read(&services_host(), 8444, target, token.unwrap_or(""), body) {
+            Some((status, text)) => http_message(status as u16, payment_content_type(&text), &text),
+            None => {
+                if path == "/payment/v1/confirm" {
+                    let page = vbucks_page_html(PENDING_VBUCKS_PACK.load(Ordering::Relaxed));
+                    http_message(200, "text/html; charset=utf-8", &page)
+                } else {
+                    http_message(502, "text/plain; charset=utf-8", "Retrora did not answer")
+                }
+            }
         };
     }
     http_message(404, "text/plain; charset=utf-8", "not found")
@@ -15092,22 +15116,20 @@ mod tests {
     fn vbucks_page_paints_the_winterfest_packs() {
         let page = vbucks_page_html(5000);
         assert!(page.contains("background:#000000"));
-        assert!(page.contains("1,000"));
-        assert!(page.contains("2,800"));
-        assert!(page.contains("5,000"));
-        assert!(page.contains("13,500"));
-        assert!(page.contains("$8.99"));
-        assert!(page.contains("$22.99"));
-        assert!(page.contains("$36.99"));
-        assert!(page.contains("$89.99"));
+        assert!(page.contains("RETRORA"));
+        assert!(page.contains("Purchase complete"));
+        assert!(page.contains("5,000 V-Bucks"));
+        assert!(page.contains("RTR-5000"));
         assert!(page.contains("offer-vbucks-5000"));
         assert!(page.contains("No charge. Retrora receipt."));
+        assert!(!page.contains("#1ec8e6"));
         assert!(!page.contains("background:#fff"));
+        assert_eq!(payment_content_type("<!doctype html><html></html>"), "text/html; charset=utf-8");
+        assert_eq!(payment_content_type(r#"{"token":"abc"}"#), "application/json; charset=utf-8");
         let response = String::from_utf8(vbucks_page_response("GET /payment/v1/purchase?purchaseToken=rtr HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")).unwrap();
         assert!(response.starts_with("HTTP/1.1 200"));
         assert!(response.contains("text/html"));
-        assert!(response.contains("5,000"));
-        assert!(response.contains("V-BUCKS"));
+        assert!(response.contains("No charge. Retrora receipt."));
     }
 
     #[test]
