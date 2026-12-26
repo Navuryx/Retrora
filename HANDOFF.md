@@ -18023,3 +18023,25 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
     - `heights-28.01.bin`: **25%** (`1.2M` -> `298K`, saved as `heights-28.01.bin.zst`).
     - `28.01/pakchunk0` and `pakchunk10`: **93–97%** (already Oodle-compressed in UE5).
   - Left raw `.pak`/`.bin` files intact so `files.retrora.org` HTTP byte-range streaming keeps working without interruption.
+
+## 2026-12-26 Live Rollout: Auto-Update `v1.0.0`, Offline Sync Fix, `1.8.1` `.zst` Sidecars & Winterfest Cleanup
+
+- **Windows `v1.0.0` Auto-Update Feed (`1.0.0-202612260820`)**:
+  - Published live `https://retrora.org/downloads/update/latest.json` with SHA-256 verified binaries:
+    - `Retrora.exe`: `7df32a4c032634965a8c466b1b0364aa37bcfce4baa7fd68c3c08ac3fac6a26b` (`58,692,096` B)
+    - `retrora-server.exe`: `7ecc1e7d2aa25ab21441caeb010cb49a275c5e66ca53ee1ad8dbf24ec52ac5b8` (`35,122,176` B)
+    - `retrora-helper.dll`: `b80de4c53613121832d7424aa6cb2b138c3c4d084759c5e5b647704328c23f9e` (`2,637,824` B)
+- **Live `/api/v1/me/offline-snapshot` (bidirectional launcher sync)**:
+  - Upgraded `retrora-webports-api.service` (`127.0.0.1:8792`) from Dec 7 (`retrora-server-20261207-fcbd96c7`) to `retrora-server-20261226 serve` (backup `95-20261207.conf.bak-20261226`).
+  - Added exact nginx route `location = /api/v1/me/offline-snapshot` -> `http://127.0.0.1:8792` in `/etc/nginx/conf.d/retrora-acme.conf` (backup `.bak-20261226`).
+  - Verified live: `https://api.retrora.org/api/v1/me/offline-snapshot` -> **`401`** (was `404`), `https://api.retrora.org/api/v1/me/authenticator` -> **`401`**, `retrora-account-link-sidecar` (`18879`) and `retrora-api` (`8787`) untouched and `active`.
+- **Full `1.8.1` `.pak.zst` Compressed Sidecars (`/opt/retrora-files/1.8.1/zst/`)**:
+  - Compressed all 5 `1.8.1` `.pak` files at low priority (`nice -n 19 ionice -c3 zstd -3 -T0`), leaving raw `.pak` files intact for `files.retrora.org` byte-range streaming:
+    - `pakchunk0-WindowsClient.pak`: `4,447 MiB` -> `2,156 MiB` (`48%`)
+    - `pakchunk0_s1-WindowsClient.pak`: `4,129 MiB` -> `1,849 MiB` (`44%`)
+    - `pakchunk0_s2-WindowsClient.pak`: `4,116 MiB` -> `1,717 MiB` (`41%`)
+    - `pakchunk0_s3-WindowsClient.pak`: `4,119 MiB` -> `1,640 MiB` (`39%`)
+    - `pakchunk0_s4-WindowsClient.pak`: `693 MiB` -> `264 MiB` (`38%`)
+    - Total: **`17.5 GB` -> `7.5 GB`** (`10 GB` saved, `~2.3x` smaller download) with SHA-256 `manifest.json`.
+- **Winterfest em dash cleanup**:
+  - Removed the last 6 em dashes from `webport/winterfest/index.html` and `deploy/site/play/winterfest/index.html` (`em_dashes=0` verified).

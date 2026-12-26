@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#070c20">
+<title>Winterfest 2023 | Retrora</title>
+<link rel="stylesheet" href="./startup.css?v=a4903cdce990">
+<link rel="stylesheet" href="./social.css">
+</head>
+<body>
+<main id="startup" aria-labelledby="title">
+  <div id="backdrop" aria-hidden="true"></div>
+  <img id="art" alt="" hidden>
+  <section class="launch-panel">
+    <h1 id="title"><img id="wordmark" alt="Fortnite" hidden><span id="wordmark-fallback" hidden></span></h1>
+    <div class="launch-status">
+      <p id="status" role="status" aria-live="polite">Starting Winterfest…</p>
+      <progress id="progress" aria-label="Loading Winterfest"></progress>
+      <p id="detail">Preparing your session</p>
+    </div>
+    <div class="actions">
+      <button id="continue" type="button" hidden>Click to Start</button>
+      <button id="retry" type="button" hidden>Try again</button>
+      <a id="home" href="/">Back to Retrora</a>
+    </div>
+  </section>
+</main>
+<section id="lobby" aria-label="Winterfest lobby preview" hidden>
+  <canvas id="scene" aria-label="Original Winterfest lobby geometry"></canvas>
+  <header class="lobby-header">
+    <div class="lobby-brand" aria-hidden="true"><img id="lobby-wordmark" alt="" hidden><strong id="lobby-wordmark-fallback" hidden></strong></div>
+    <nav class="lobby-navigation" aria-label="Lobby">
+      <span class="lobby-library" aria-hidden="true"></span>
+      <button id="lobby-play-tab" class="lobby-tab selected" aria-current="page" type="button">PLAY</button>
+      <button id="locker-open" class="lobby-tab" type="button" aria-controls="locker" disabled>LOCKER</button>
+      <button id="item-shop-open" class="lobby-tab" type="button" aria-controls="item-shop">SHOP</button>
+      <button id="battlepass-open" class="lobby-tab" type="button" aria-haspopup="dialog" aria-controls="winterfest-battlepass">BATTLE PASS</button>
+      <button id="winterfest-gifts-open" class="lobby-tab" type="button" aria-haspopup="dialog">QUESTS</button>
+      <button id="compete-open" class="lobby-tab" type="button" aria-haspopup="dialog" aria-controls="winterfest-compete">COMPETE</button>
+      <button id="career-open" class="lobby-tab" type="button" aria-controls="winterfest-career">CAREER</button>
+    </nav>
+    <div class="lobby-account"><button id="wallet" type="button" aria-label="Open V-Bucks" aria-controls="vbucks-store"><img id="wallet-icon" alt="" hidden><span id="wallet-balance" role="status" aria-live="polite" aria-label="V-Bucks balance unavailable">--</span></button><button id="wallet-retry" type="button" hidden>Retry balance</button><button id="lobby-friends-open" type="button" aria-haspopup="dialog" aria-controls="party-finder">Friends</button><button id="lobby-menu-open" type="button" aria-haspopup="dialog" aria-controls="winterfest-menu" aria-keyshortcuts="Escape" aria-label="Menu" title="Menu (Esc)"><img id="menu-outfit" src="../cosmetics/CID_001_Athena_Commando_F_Default.png" alt=""></button></div>
+  </header>
+  <section id="item-shop" aria-labelledby="item-shop-title" hidden><header class="item-shop-heading"><h2 id="item-shop-title">ITEM SHOP</h2><button id="item-shop-back" type="button">Back</button></header><p class="item-shop-notice">Cosmetic items grant no competitive advantage. Select Purchase, then Confirm to buy with V-Bucks.</p><p id="item-shop-status" role="status" aria-live="polite"></p><button id="item-shop-retry" type="button" hidden>Try again</button><div id="item-shop-rows"></div></section>
+  <section id="locker" aria-labelledby="locker-heading" hidden>
+    <nav class="locker-categories" aria-label="Locker categories">
+      <button type="button" data-locker-category="character" aria-current="page" aria-label="Character"><span class="locker-category-icon"><img data-locker-icon="Character" alt=""></span><span>CHARACTER</span></button>
+      <button type="button" data-locker-category="emotes" aria-label="Emotes"><span class="locker-category-icon"><img data-locker-icon="Emote" alt=""></span><span>EMOTES</span></button>
+      <button type="button" data-locker-category="wraps" aria-label="Wraps"><span class="locker-category-icon"><img data-locker-icon="Wraps" alt=""></span><span>WRAPS</span></button>
+      <button type="button" data-locker-category="lobby" aria-label="Lobby"><span class="locker-category-icon"><img data-locker-icon="Lobby_Image" alt=""></span><span>LOBBY</span></button>
+      <button type="button" disabled title="Instrument loadouts are not available yet"><span class="locker-category-icon"><img data-locker-icon="Instruments" alt=""></span><span>INSTRUMENTS</span></button>
+      <button type="button" disabled title="Car loadouts are not available yet"><span class="locker-category-icon"><img data-locker-icon="Vehicle" alt=""></span><span>CARS</span></button>
+      <button type="button" disabled title="Jam Track loadouts are not available yet"><span class="locker-category-icon"><img data-locker-icon="Music" alt=""></span><span>JAM TRACKS</span></button>
+    </nav>
+    <div class="locker-content"><h2 id="locker-heading">CHARACTER</h2><p class="locker-preview-notice">Select an item to preview. Double-click to equip. With touch, keyboard or controller, activate the same item twice quickly to equip.</p><p id="locker-status" role="status" aria-live="polite"></p><button id="locker-retry" type="button" hidden>Reload Locker</button><div id="locker-slots" aria-label="Character loadout"></div><div id="locker-items" aria-label="Available items" hidden></div><section id="locker-preview" aria-labelledby="locker-preview-name" hidden><h3 id="locker-preview-name"></h3><img id="locker-preview-image" alt="" hidden><p id="locker-preview-status" role="status" aria-live="polite"></p></section><button id="locker-back" type="button">Back</button></div>
+  </section>
+  <div class="lobby-player"><span id="username"></span><span id="lobby-readiness" class="lobby-readiness" role="status">Not Ready</span></div>
+  <div class="lobby-party-slots" aria-label="Party slots"><button type="button" data-party-slot aria-label="Open Social" aria-haspopup="dialog" aria-controls="party-finder">+</button><button type="button" data-party-slot aria-label="Open Social" aria-haspopup="dialog" aria-controls="party-finder">+</button><button type="button" data-party-slot aria-label="Open Social" aria-haspopup="dialog" aria-controls="party-finder">+</button></div>
+  <aside class="lobby-play-panel" aria-labelledby="lobby-experience"><h2 id="lobby-experience">BATTLE ROYALE</h2><button id="lobby-mode" class="lobby-mode" type="button" aria-haspopup="dialog" aria-controls="mode-selection"><strong id="lobby-ranked-status">RANKED: OFF</strong><span id="lobby-mode-label">SQUADS - NO FILL</span></button><button class="lobby-play" type="button" aria-describedby="lobby-status">PLAY</button><p id="lobby-status">Helios Island · Chapter 5 Season 1</p></aside>
+  <div id="lobby-level" class="lobby-level" aria-label="Chapter 5 level 1"><span>LVL</span><strong id="lobby-level-value">1</strong></div>
+  <section id="winterfest-career" aria-labelledby="winterfest-career-title" hidden>
+    <h2 id="winterfest-career-title">Career</h2>
+    <nav class="career-navigation" aria-label="Career views">
+      <button id="career-stats-open" type="button" aria-controls="career-stats" aria-pressed="true">Stats</button>
+      <button id="career-replays-open" type="button" aria-controls="career-replays" aria-pressed="false">Replays</button>
+    </nav>
+    <section id="career-stats" aria-label="Season stats">
+    <p id="winterfest-career-status" role="status"></p>
+    <dl id="winterfest-career-progress" hidden>
+      <div><dt>Chapter 5 level</dt><dd id="career-level">-</dd></div>
+      <div><dt>Season XP</dt><dd id="career-xp">-</dd></div>
+      <div><dt>XP to next level</dt><dd id="career-next-xp">-</dd></div>
+      <div><dt>Completed matches</dt><dd id="career-matches">-</dd></div>
+      <div><dt>Victories</dt><dd id="career-victories">-</dd></div>
+      <div><dt>Win rate</dt><dd id="career-win-rate">-</dd></div>
+    </dl>
+    <button id="career-retry" type="button" hidden>Try again</button>
+    </section>
+    <section id="career-replays" aria-label="Map replays" hidden>
+      <p id="career-replay-empty">No matches recorded on this device.</p>
+      <div id="career-replay-list"></div>
+      <section id="career-replay-player" aria-label="Replay player" hidden>
+        <canvas id="career-replay-map" width="480" height="360" aria-label="Player route"></canvas>
+        <div class="career-replay-controls">
+          <button id="career-replay-play" type="button">Play</button>
+          <input id="career-replay-time" aria-label="Replay position" type="range" min="0" step="1" value="0">
+        </div>
+        <p id="career-replay-frame"></p>
+      </section>
+    </section>
+    <button id="career-back" type="button">Back</button>
+  </section>
+  <section id="discover" aria-labelledby="discover-title" hidden>
+    <div class="discover-heading"><h2 id="discover-title">Browse modes</h2><button id="discover-back" type="button">Back to Play</button></div>
+    <div class="discover-cards">
+      <button type="button" data-experience="battle"><img src="./ui/battle-royale-mode.jpg" alt=""><strong>Battle Royale</strong></button>
+      <button type="button" data-experience="zero"><img src="./ui/zero-build-mode.jpg" alt=""><strong>Zero Build</strong></button>
+      <button type="button" data-experience="ranked"><img src="./ui/battle-royale-mode.jpg" alt=""><strong>Ranked Battle Royale</strong></button>
+      <button type="button" data-experience="ranked-zero"><img src="./ui/zero-build-mode.jpg" alt=""><strong>Ranked Zero Build</strong></button>
+      <button type="button" data-experience="creative"><strong>Creative Practice</strong><span>Free build on Helios · Play locally</span></button>
+    </div>
+  </section>
+  <footer class="lobby-actions"><button id="discover-open" type="button" aria-controls="discover">Browse modes <span aria-hidden="true">↓</span></button><button id="lobby-emote" type="button" aria-haspopup="dialog" aria-controls="lobby-emotes" aria-keyshortcuts="B">Emote <kbd>B</kbd></button></footer>
+</section>
+<dialog id="winterfest-menu" aria-labelledby="winterfest-menu-title">
+  <h2 id="winterfest-menu-title">Menu</h2>
+  <div class="lobby-menu-options">
+    <button id="lobby-settings-open" type="button" aria-haspopup="dialog" aria-controls="winterfest-settings">Match Settings</button>
+    <button id="lobby-chat-open" type="button" aria-haspopup="dialog" aria-controls="winterfest-chat">Chat</button>
+    <button id="exit" type="button">Return to Retrora</button>
+    <form method="dialog"><button>Back</button></form>
+  </div>
+</dialog>
+<dialog id="lobby-emotes" aria-labelledby="lobby-emotes-title">
+  <div id="lobby-emote-options">
+    <h2 id="lobby-emotes-title">Emotes</h2>
+    <button type="button" data-lobby-emote="dance" autofocus>Dance Moves</button>
+    <button type="button" data-lobby-emote="pony">Ride the Pony</button>
+    <button type="button" data-lobby-emote="stop">Stop emote</button>
+    <button type="button" data-lobby-emote="hoppindih">Hoppin Dih</button>
+  </div>
+  <p id="lobby-emote-status" role="status" hidden></p>
+  <form method="dialog"><button>Back</button></form>
+</dialog>
+<section id="party-finder" role="dialog" aria-modal="true" aria-labelledby="social-title" hidden>
+  <div id="party-dismiss" aria-hidden="true"></div>
+  <div class="social-panel">
+    <nav class="social-rail" aria-label="Social pages">
+      <div class="social-profile-space"></div>
+      <button type="button" data-social-tab="social" aria-label="Social" aria-selected="true"><span class="social-icon" data-social-icon="online" aria-hidden="true"></span></button>
+      <button type="button" data-social-tab="find" aria-label="Add Friends" aria-selected="false"><span class="social-icon" data-social-icon="addfriend" aria-hidden="true"></span></button>
+      <button type="button" data-social-tab="looking" aria-label="Looking for Party" aria-selected="false"><span class="social-icon" data-social-icon="tagstab" aria-hidden="true"></span></button>
+      <button type="button" disabled aria-label="Voice Chat" title="Team voice activates inside Duo, Trio, and Squad matches"><span class="social-icon social-icon-luminance" data-social-icon="mic" aria-hidden="true"></span></button>
+      <button id="party-close" type="button">BACK</button>
+    </nav>
+    <div class="social-content">
+      <header class="social-header"><h2 id="social-title">SOCIAL</h2><form id="social-search" role="search" hidden><label for="social-query" class="social-search-label">Find player by Display Name</label><input id="social-query" name="query" type="search" minlength="2" maxlength="64" placeholder="Find player by Display Name" autocomplete="off" enterkeyhint="search" required></form></header>
+      <p id="social-status" role="status" aria-live="polite"></p><button id="social-retry" type="button" hidden>Retry</button>
+      <div id="social-friends">
+        <section id="social-party-group" class="social-group"><button type="button" aria-expanded="true">PARTY <span data-social-count>1</span></button><div data-social-list></div></section>
+        <section id="social-online" class="social-group"><button type="button" aria-expanded="true">EPIC ONLINE <span data-social-count>0</span></button><div data-social-list></div></section>
+        <div id="social-empty" class="social-empty"><span class="social-icon social-large-icon" data-social-icon="add" aria-hidden="true"></span><p>Try Looking For Party to find new players.</p><button id="social-looking" type="button">GO TO LOOKING FOR PARTY</button></div>
+        <section id="social-away" class="social-group"><button type="button" disabled title="Away presence is not reported by this service">AWAY <span data-social-count>--</span></button><div data-social-list hidden></div></section>
+        <section id="social-offline" class="social-group"><button type="button" aria-expanded="false">OFFLINE <span data-social-count>0</span></button><div data-social-list hidden></div></section>
+        <section id="social-blocked" class="social-group"><button type="button" disabled title="Blocked players are not reported by this service">BLOCKED <span data-social-count>--</span></button><div data-social-list hidden></div></section>
+      </div>
+      <div id="social-find" hidden><p id="social-search-status" role="status" aria-live="polite"></p><section id="social-search-results" class="social-group" hidden><button type="button" aria-expanded="true">SEARCH RESULTS <span data-social-count>0</span></button><div data-social-list></div></section><section id="social-invites" class="social-group"><button type="button" aria-expanded="true">FRIEND INVITES <span data-social-count>0</span></button><div data-social-list></div></section><section class="social-group"><button type="button" disabled title="Recent players are not reported by this service">RECENT PLAYERS <span>--</span></button></section><section class="social-group"><button type="button" disabled title="Friend suggestions are not reported by this service">SUGGESTED FRIENDS <span>--</span></button></section></div>
+      <div id="social-tags" class="social-empty social-tags" hidden><span class="social-icon social-large-icon" data-social-icon="search" aria-hidden="true"></span><p>Looking For Party is a new way to find players based on your common Social Tags. Add Social Tags to your profile now and Look For Party to start finding players!</p><button type="button" disabled title="Social Tag matching is not available yet">ADD TAGS &amp; LOOK FOR PARTY</button></div>
+    </div>
+  </div>
+</section>
+<section id="mode-selection" role="dialog" aria-modal="true" aria-labelledby="mode-title" hidden>
+  <div id="mode-dismiss" aria-hidden="true"></div>
+  <div class="mode-panel">
+    <div class="mode-header"><button id="mode-close" type="button">Back</button><h2 id="mode-title">BATTLE ROYALE</h2></div>
+    <h3 class="mode-heading"><span class="mode-icon" aria-hidden="true"></span>Mode Selection</h3>
+    <button id="mode-build" class="mode-option" type="button" aria-pressed="false"><span>Experience</span><strong>Battle Royale</strong></button>
+    <button id="mode-ranked" class="mode-option" type="button" aria-pressed="false"><span>Ranked</span><strong>Off</strong></button>
+    <button id="mode-fill" class="mode-option" type="button" aria-pressed="false"><span>Team Fill</span><strong>No Fill</strong></button>
+    <div class="mode-list" role="group" aria-label="Party size">
+      <button type="button" data-mode-size="solo" aria-pressed="false">Solo</button>
+      <button type="button" data-mode-size="duo" aria-pressed="false">Duos</button>
+      <button type="button" data-mode-size="trio" aria-pressed="false">Trios</button>
+      <button type="button" data-mode-size="squad" aria-pressed="true">Squads</button>
+    </div>
+  </div>
+</section>
+<dialog id="winterfest-battlepass" aria-labelledby="winterfest-bp-title">
+  <h2 id="winterfest-bp-title">Underground Battle Pass</h2>
+  <div id="winterfest-bp-summary" hidden><span id="bp-level">Level 1</span><strong id="bp-stars">5 Battle Stars</strong></div>
+  <p id="winterfest-bp-status" role="status" aria-live="polite"></p>
+  <ol id="winterfest-bp-list"></ol>
+  <button id="winterfest-bp-retry" type="button" hidden>Try again</button>
+  <form method="dialog"><button>Back</button></form>
+</dialog>
+<dialog id="winterfest-compete" aria-labelledby="winterfest-compete-title">
+  <h2 id="winterfest-compete-title">Ranked Solo standings</h2>
+  <label for="compete-mode">Experience</label>
+  <select id="compete-mode"><option value="false">Battle Royale</option><option value="true">Zero Build</option></select>
+  <p>Ranked matches are human-only. Eliminations earn 10 points and a victory earns 50.</p>
+  <p id="compete-status" role="status"></p>
+  <ol id="compete-standings"></ol>
+  <form method="dialog"><button>Back</button></form>
+</dialog>
+<dialog id="winterfest-gifts" aria-labelledby="winterfest-gifts-title">
+  <h2 id="winterfest-gifts-title">Winterfest Quests &amp; Cabin Presents</h2>
+  <p id="winterfest-gifts-status" role="status" aria-live="polite"></p>
+  <section id="winterfest-quests-section" hidden><h3>Match Quests</h3><ul id="winterfest-quests-list"></ul></section>
+  <h3>14 Days of Winterfest Presents</h3>
+  <ol id="winterfest-gifts-list"></ol>
+  <button id="winterfest-gifts-retry" type="button" hidden>Try again</button>
+  <form method="dialog"><button>Back</button></form>
+</dialog>
+<dialog id="winterfest-settings" aria-labelledby="winterfest-settings-title">
+  <h2 id="winterfest-settings-title">Match settings</h2>
+  <form id="winterfest-settings-form">
+    <label>Connection<select name="connection" autofocus><option value="online">Online</option><option value="offline">Offline</option></select></label>
+    <label>Graphics<select name="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+    <label>Offline bots<input name="bots" type="checkbox"></label>
+    <label>Bot count<input name="botCount" type="number" min="0" max="99" step="1" required></label>
+    <label>Bot difficulty<select name="botDifficulty"><option value="mixed">Mixed</option><option value="easy">Easy</option><option value="normal">Normal</option><option value="normal_pro">Normal Pro</option><option value="hard">Hard</option><option value="fnc_pro">FNC Pro</option></select></label>
+    <p id="winterfest-settings-status" role="status" aria-live="polite"></p>
+    <div class="match-settings-actions"><button id="winterfest-settings-back" type="button">Back</button><button type="submit">Save</button></div>
+  </form>
+</dialog>
+<dialog id="winterfest-chat" aria-labelledby="winterfest-chat-title">
+  <header class="winterfest-chat-head"><h2 id="winterfest-chat-title">Global Chat</h2><span id="winterfest-chat-status">Offline</span></header>
+  <div id="winterfest-chat-log" role="log" aria-live="polite"></div>
+  <form id="winterfest-chat-form"><input id="winterfest-chat-input" maxlength="240" autocomplete="off" placeholder="Send a message or /dance, /clear" aria-label="Chat message"><button type="submit">Send</button></form>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<section id="vbucks-store" role="dialog" aria-modal="true" aria-labelledby="vbucks-title" hidden>
+  <div class="store-content"><h2 id="vbucks-title">V-BUCKS</h2><p class="store-notice">Free Retrora V-Bucks. No payment is taken.</p><div id="vbucks-offers"></div><p id="store-status" role="status" aria-live="polite"></p><button id="store-retry" type="button" hidden>Try again</button><button id="store-back" type="button">Back</button></div>
+</section>
+<section id="purchase-receipt" role="alertdialog" aria-modal="true" aria-labelledby="receipt-title" tabindex="-1" hidden>
+  <h2 id="receipt-title">You have purchased</h2><p id="receipt-amount"></p><p id="receipt-invoice"></p>
+</section>
+<script type="module" src="./app.js?v=a4903cdce990"></script>
+</body>
+</html>
