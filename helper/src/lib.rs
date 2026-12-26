@@ -80,7 +80,15 @@ fn rac_pipe_request_on(pipe: &str, command: &str) -> Option<String> {
 }
 
 fn rac_service_running() -> bool {
-    rac_pipe_request("HEARTBEAT").as_deref().is_some_and(rac_heartbeat_ok)
+    for attempt in 0..8 {
+        if rac_pipe_request("HEARTBEAT").as_deref().is_some_and(rac_heartbeat_ok) {
+            return true;
+        }
+        if attempt < 7 {
+            unsafe { Sleep(500); }
+        }
+    }
+    false
 }
 
 #[repr(C)]
