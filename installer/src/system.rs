@@ -220,15 +220,63 @@ pub fn close_processes(pids: &[u32], patience: Duration) -> Vec<u32> {
     pids.iter().copied().filter(|&pid| process_alive(pid)).collect()
 }
 
-pub fn launch(exe: &Path, dir: &Path) -> Result<(), String> {
-    Command::new(exe)
+/// Starts the installed launcher on its own: detached from this setup (and from a job the setup may run in, as when a browser
+/// started it, so closing the setup cannot take the launcher with it). Waits a moment to see it is still running. The error
+/// says what happened in words a player can act on (the owner, 2026-10-31: "open launcher when i click finish doesnt work").
+pub fn run_wait(exe: &Path, dir: &Path, arg: &str) -> Result<(), String> {
+    let status = Command::new(exe)
         .current_dir(dir)
+        .arg(arg)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Could not start {}: {e}", exe.display()))
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|e| format!("Could not start {}: {e}", exe.display()))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{} {arg} failed with exit code {}.", exe.display(), status.code().unwrap_or(-1)))
+    }
+}
+
+pub fn launch(exe: &Path, dir: &Path) -> Result<(), String> {
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+    if !exe.is_file() {
+        return Err(format!(
+            "Retrora is not at {}. If Windows Security removed it, restore it from Protection history and press Finish again.",
+            exe.display()
+        ));
+    }
+    let start = |flags: u32| Command::new(exe).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags).spawn();
+    let mut child = start(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB)
+        // A job that does not allow breaking away refuses that flag; then it starts as an ordinary child.
+        .or_else(|_| start(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP))
+        .map_err(|e| launch_problem(exe, &e))?;
+    std::thread::sleep(Duration::from_millis(1500));
+    match child.try_wait() {
+        Ok(Some(status)) if !status.success() => Err(format!(
+            "Retrora started and closed again at once (exit code {}). Start it from the Start menu or desktop shortcut; if it closes \
+             again, the details are in launcher.log in Retrora's logs folder.",
+            status.code().unwrap_or(-1)
+        )),
+        // Still running, or it handed over to a Retrora that was already open and ended cleanly.
+        _ => Ok(()),
+    }
+}
+
+/// What to tell the player when the launcher could not be started at all.
+fn launch_problem(exe: &Path, error: &std::io::Error) -> String {
+    match error.raw_os_error() {
+        // ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED: Windows Security stopped it.
+        Some(225) | Some(226) => format!(
+            "Windows Security stopped Retrora from starting ({}). It is a false alarm on a new, unsigned program: open Windows \
+             Security, Protection history, and allow or restore it, then start Retrora from the Start menu.",
+            exe.display()
+        ),
+        Some(5) => format!("Windows would not let setup start {} (access denied). Start Retrora from the Start menu.", exe.display()),
+        _ => format!("Could not start {}: {error}", exe.display()),
+    }
 }
 
 pub fn relaunch_from_temp(install_dir: &Path, silent: bool) -> Result<(), String> {

@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+
 fn main() {
     #[cfg(windows)]
     {
@@ -162,8 +164,11 @@ fn delete_service() -> Result<(), String> {
 
 #[cfg(windows)]
 fn sc(args: &[&str]) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let output = std::process::Command::new("sc.exe")
         .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("Could not run sc.exe: {e}"))?;
     if output.status.success() {

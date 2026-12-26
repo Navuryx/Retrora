@@ -18125,3 +18125,20 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
     - `RetroraAntiCheat.exe`: `263,680` B, SHA-256 `53eba0a37d0bdb6543e7c7a76e63d592444e36a551bc6cf8fe8a0898f458c5cd`.
     - `RetroraAntiCheatSetup.exe`: `270,336` B, SHA-256 `c4ed071fe9ae9d69da2ab522b4507dc1d7604eeb2016d879d03a71b99b38d29d`.
   - Documented honest ring-0 kernel driver requirements (EV code-signing cert, Microsoft WHCP attestation signing, KMDF `ObRegisterCallbacks`/`PsSetLoadImageNotifyRoutine`, HVCI/PatchGuard compliance).
+
+## 2026-12-26 Windowless RAC Audit & ChatGPT 28.01 Bugfix Handoff Doc
+
+- **Audited PE subsystem across all non-server binaries**:
+  - Verified `retrora.exe`, `RetroraSetup.exe`, `RetroraSetup-1.0.0.exe`, `Retrora181.exe`, `RetroraAdmin.exe`, and `retrora-creator.exe` are all PE subsystem `2` (`GUI`, no console). Only `retrora-server.exe` is `3` (`CONSOLE`).
+  - Added `#![cfg_attr(not(test), windows_subsystem = "windows")]` to `rac/src/bin/retrora-rac.rs` and `rac/src/bin/retrora-rac-setup.rs`, plus `CREATE_NO_WINDOW` to `sc.exe` calls (`rac/src/bin/retrora-rac-setup.rs`) and `installer/src/system.rs::run_wait`.
+  - Rebuilt hardened windowless RAC binaries (`subsystem=2`):
+    - `RetroraAntiCheat.exe`: `263,680` B, SHA-256 `45a1221eb2ce39551b14b063ad7872a6e538e164d2cbefe9406acf4d42d4fb29`.
+    - `RetroraAntiCheatSetup.exe`: `270,336` B, SHA-256 `61884d817a52d6ea6b9f3c5a7c67158b9063a8b8e8ef6b95d0e38af71f139a58`.
+  - Updated SHA-256 hashes on `deploy/site/rac/lol/index.html` and uploaded both windowless `.exe` files live to `rac.retrora.org/downloads/`.
+- **Created `docs/chatgpt-28.01-bugfix-handoff.md`** covering:
+  - Native `Retrora` Settings tab RVAs & child toggle wiring (`AddSetting` `0x19c57d4`).
+  - `Shatterpoint` mode verification, UI bugs (`{OPTION}`, `{PLAYERS (SQUADS) LEFT}`, `Chapter 2 · Season 12 · 12.41` label bug, `bShowFPS` overlap, `MinFPS` warning).
+  - Gameplay/feature bugs (`1v1 Build Fight`, Creative, V-Bucks monochrome receipt, Battle Stars, Crew, Item Shop 12/25/2023, `Insert` admin menu, BR physics/bots).
+  - Voice chat & `retrora-global` XMPP MUC leave fix verification.
+  - 5 pre-existing `server` test failures and priority build matrix (`28.01`, `12.41`, `13.40`, `11.31`/`11.40`, `1.8.1`).
+- **Live 28.01 playtest left running uninterrupted** (`FortniteClient-Win64-Shipping.exe` PID `29088`, `RetroraAntiCheat.exe` PID `35048`).

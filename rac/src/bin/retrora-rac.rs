@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+
 fn ticket_key() -> &'static [u8] {
     include_str!("../../signing/ticket.key").trim().as_bytes()
 }
