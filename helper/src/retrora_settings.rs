@@ -46,7 +46,13 @@ impl Default for Settings {
 }
 
 static STARTED: AtomicBool = AtomicBool::new(false);
+static IN_MATCH: AtomicBool = AtomicBool::new(false);
 static PING_MS: AtomicI64 = AtomicI64::new(-1);
+
+/// Controls whether the in-game ping HUD badge is allowed to appear (hidden in lobby/Settings/menus).
+pub fn set_in_match(in_match: bool) {
+    IN_MATCH.store(in_match, Ordering::Relaxed);
+}
 static GAME_HWND: AtomicIsize = AtomicIsize::new(0);
 static HUD_HWND: AtomicIsize = AtomicIsize::new(0);
 
@@ -398,7 +404,7 @@ extern "system" fn hud_wnd_proc(hwnd: isize, msg: u32, w: usize, l: isize) -> is
             let game = locate_game_hwnd();
             let focused = is_game_focused();
             if game != 0 && focused {
-                if OPT_SHOW_PING.load(Ordering::Relaxed) {
+                if IN_MATCH.load(Ordering::Relaxed) && OPT_SHOW_PING.load(Ordering::Relaxed) {
                     let mut r = Rect { left: 0, top: 0, right: 1280, bottom: 720 };
                     unsafe {
                         GetWindowRect(game, &mut r);

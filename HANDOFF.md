@@ -18062,3 +18062,23 @@ On the VPS, Ollama is installed and active with 23 GiB RAM and 8 CPUs. `qwen3:0.
 - **Fixed RAC version mismatch (`OK 1.0.0 <pid>`) in `helper/src/lib.rs`**:
   - `RetroraAntiCheat.exe` replies `OK 1.0.0 <pid>` (`rac::VERSION = "1.0.0"`, `rac::COMPAT_VERSIONS = &["1.0.0", "1.0.1"]`), while `helper/src/lib.rs::rac_heartbeat_ok()` only accepted `"1.0.1"` — blocking every public online launch with exit code `65`. Updated `rac_heartbeat_ok()` to accept both `"1.0.0"` and `"1.0.1"` (`ime_tests::rac_heartbeat_requires_the_live_service_version` **passed**).
   - Rebuilt & installed `xinput1_3.dll` (`CC9C1DE41DD1CCFF61911301FA980C76759DC3B9A73EAFC6FC56BE7D06D217FC`) to all 5 paths including `28.01\Win64\xinput1_3.dll`.
+
+## 2026-12-26 Shatterpoint Mode, 1v1 Ready Flow, KWS `{Option}` Disassembly Fix & Ping HUD
+
+- **Replaced `Retrora Blitz` with original `Shatterpoint` (`playlist_retrora_shatterpoint`)**:
+  - Updated `server/src/og.rs` and `helper/src/modern.rs` (zero "Blitz" naming under `By Retrora`; full `100` siphon + overflow shield, weapon upgrade flag, low-gravity surge boost flag, `1.45x` Fracture Zone storm speed, rare starting tier; cleaned last 2 em dashes in `server/src/og.rs`).
+- **Fixed `1v1 Build Fight` & `Shatterpoint` skipping Ready/Matchmaking (`Neon auditor ab75571a`)**:
+  - Populated `CurrentMatchmakingRequest.DesiredPlaylist` (`this + 0x308`) with the cooked base playlist (`Playlist_PlaygroundV2` / `Playlist_DefaultSolo`) inside `ue5_mm_flow_init_playlist_wrapper` instead of jumping to `UEngine::Browse` after 150ms, routing the real ticket via `UE5_PENDING_CUSTOM_PLAYLIST` in `maybe_arm_play_browse()` so native `Ready -> Checking for Updates -> Matchmaking -> Cancel` works.
+  - Fixed malformed UE5 `FURL` separator (`&linkId=` -> `?linkId=`) in `helios_custom_playlist_browse_target`.
+  - Passed `pc` owner in `spawn_arena_building()` and skipped joining the 100-player BR VPS bot overlay during `1v1 Build Fight`.
+- **Fixed all `{OPTION}` / `{Option}` settings (`Neon auditor 9473419d`, disassembly-verified)**:
+  - `server/src/og.rs`: Fixed `definition.ageBracket` from integer `0` to `{ "defaultValue", "enforcedLimit" }` object, changed `"true"` boolean `restrictiveOrder` from `"firstPermissive"` to `"falseRestrictive"`, added `translations: { label, userNotice, parentNotice }` inside option entries, added 8 missing KWS keys (`party|party-joinability`, `profile|can-receive-gifts`, `stats|show-in-leaderboard`, `profile|require-pin-to-add-friend`, `profile|playtime-reporting-frequency`, `profile|allow-create-experiences`, `profile|allow-strikethrough-prices`, `prm|functional`), added `GET /profile/privacy_settings`, and allowed `PATCH`/`PUT` on `/party/api/v1/Fortnite/user/{id}/settings/privacy`.
+  - `helper/src/modern.rs`: Extended `repair_supervised_option_setting()` to also repair `value_type == 0` (boolean) limits (`+0xc8`/`+0x108`/`+0xd8`) and broadened repair logging to 16 entries.
+- **Hidden ping HUD outside active matches**:
+  - Added `retrora_settings::set_in_match(bool)` wired to match start (`true`) and `reset_helios_match_state()` (`false`) so `XX ms` no longer appears in Lobby or Settings.
+- **Synced stale `target\release\retrora-helper.dll`**:
+  - Earlier `target\release\retrora-helper.dll` was still the Dec 25 copy (`BF73586D...`) and silently overwrote `28.01\Win64\xinput1_3.dll` on launch. All 6 paths now synced to **`675B797FE114FF0F6831C59E8A764F5DBD80345492412951627E5244A2BE86EE`**.
+- **Tests & Deploys**:
+  - `helper`: **94/94 passed** (`0.19s`). `server`: `epic_settings`, `parental_controls`, `winterfest_2801_fixes_banner_discover_stars_vbucks_shop_and_admin` **passed**.
+  - Linux `retrora-server-20261226d`: `07C853FE5518A89B05926E6CF04FA147B745A40A63B80CDE5E7FEDAFF7D802CE`.
+  - Verified native `Retrora Settings` tab RVAs in `28.01` for next step: `UFortGameSettingRegistry::OnInitialize` vtable slot `0xd8c4ae0` (target `0x259ed40`), `RegisterSetting` `0x259f038`, `NewObject<UFortSettingCollection>` `0x25bfd94`, class global `0x117cc588`, `DevName` setter `0x3cc2db0`.

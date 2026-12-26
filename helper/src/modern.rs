@@ -3120,7 +3120,8 @@ fn helios_playlist_is_team_rumble(playlist: &str) -> bool {
 }
 
 fn helios_playlist_is_blitz(playlist: &str) -> bool {
-    playlist.to_ascii_lowercase().contains("blitz")
+    let lower = playlist.to_ascii_lowercase();
+    lower.contains("shatterpoint") || lower.contains("blitz")
 }
 
 fn helios_team_rumble_active() -> bool {
@@ -3252,7 +3253,7 @@ fn spawn_arena_building(pc: usize, cls: usize, loc: [f64; 3], yaw_deg: f64) -> u
     if init_fn > 0x10000 {
         let f: extern "C" fn(usize, usize, usize, u8, usize, u8) =
             unsafe { std::mem::transmute(init_fn) };
-        f(actor, 0, 0, 1, 0, 0);
+        f(actor, 0, pc, 1, 0, 0);
     }
     actor
 }
@@ -4075,10 +4076,31 @@ fn repair_supervised_option_setting(setting: usize) {
         return;
     }
     let value_type = unsafe { std::ptr::read_volatile((setting + 0x29) as *const u8) };
+    let restrictive_order = unsafe { std::ptr::read_volatile((setting + 0x28) as *const u8) };
+    // ValueType 0 = boolean (`0x9583395`): repair empty parentLimit (+0xc8) / enforcedLimit (+0x108)
+    // so boolean supervised settings do not collapse to `< {Option} >`.
+    if value_type == 0 {
+        // `falseRestrictive` (true is permissive) vs `falsePermissive` (false is permissive).
+        let target = if restrictive_order == 0 || restrictive_order == 1 || restrictive_order == 3 {
+            "true"
+        } else {
+            "false"
+        };
+        for limit_off in [0xc8usize, 0x108usize] {
+            let cur = ue5_read_fstring(setting + limit_off);
+            if !cur.eq_ignore_ascii_case("true") && !cur.eq_ignore_ascii_case("false") {
+                let _ = ue5_assign_fstring(setting + limit_off, target);
+            }
+        }
+        let cur_val = ue5_read_fstring(setting + 0xd8);
+        if !cur_val.eq_ignore_ascii_case("true") && !cur_val.eq_ignore_ascii_case("false") {
+            let _ = ue5_assign_fstring(setting + 0xd8, target);
+        }
+        return;
+    }
     if value_type != 2 {
         return;
     }
-    let restrictive_order = unsafe { std::ptr::read_volatile((setting + 0x28) as *const u8) };
     let opts_ptr = super::read_u64(setting + 0x30) as usize;
     let opts_num = (super::read_u64(setting + 0x38) & 0xffff_ffff) as usize;
     if !ue5_canonical_ptr(opts_ptr) || opts_num == 0 || opts_num > 16 {
@@ -4130,7 +4152,7 @@ fn repair_supervised_option_setting(setting: usize) {
     }
     if repaired {
         static REPAIRED_LOGGED: AtomicU32 = AtomicU32::new(0);
-        if REPAIRED_LOGGED.fetch_add(1, Ordering::Relaxed) < 4 {
+        if REPAIRED_LOGGED.fetch_add(1, Ordering::Relaxed) < 16 {
             super::log(&format!(
                 "modern build: repaired FSupervisedSetting option limits -> '{most_permissive}' (options={opts_num}, order={restrictive_order})"
             ));
@@ -4333,7 +4355,7 @@ fn helios_extract_playlist_from_target(target: &str) -> Option<String> {
             }
         }
     }
-    // Custom Retrora playlists (`playlist_retrora_boxfight`, `playlist_retrora_blitz`) use cooked
+    // Custom Retrora playlists (`playlist_retrora_boxfight`, `playlist_retrora_shatterpoint`) use cooked
     // base playlists so 28.01 accepts them; preserve the custom Retrora mnemonic from linkId/URL.
     if link_mnemonic
         .as_deref()
@@ -4344,10 +4366,16 @@ fn helios_extract_playlist_from_target(target: &str) -> Option<String> {
     }
     if link_mnemonic
         .as_deref()
-        .is_some_and(|m| m.to_ascii_lowercase().contains("blitz"))
-        || target.to_ascii_lowercase().contains("blitz")
+        .is_some_and(|m| {
+            let l = m.to_ascii_lowercase();
+            l.contains("shatterpoint") || l.contains("blitz")
+        })
+        || {
+            let l = target.to_ascii_lowercase();
+            l.contains("shatterpoint") || l.contains("blitz")
+        }
     {
-        return Some("playlist_retrora_blitz".to_string());
+        return Some("playlist_retrora_shatterpoint".to_string());
     }
     found.or(link_mnemonic)
 }
@@ -5023,6 +5051,10 @@ fn begin_helios_bus_drop(pc: usize, player_pawn: usize, now: usize, reason: &str
 }
 
 fn reset_helios_match_state() {
+    super::retrora_settings::set_in_match(false);
+    if let Ok(mut pending) = UE5_PENDING_CUSTOM_PLAYLIST.lock() {
+        *pending = None;
+    }
     UE5_BROWSE_AT_MS.store(0, Ordering::Relaxed);
     UE5_READY_AT_MS.store(0, Ordering::Relaxed);
     UE5_READY_LOGGED.store(0, Ordering::Relaxed);
@@ -10315,6 +10347,7 @@ fn ue5_spawn_helios_bots(gs: usize, pc: usize, player_pawn: usize) {
         st.boss_loot = BossLootLedger::new();
         st.player_medallion_shield = 0.0;
         st.player_overshield = if helios_zero_build_active() || helios_blitz_active() { 50.0 } else { 0.0 };
+        super::retrora_settings::set_in_match(true);
         st.last_player_hp = 100.0;
         st.last_player_hurt_ms = now_u64;
         st.last_medallion_regen_ms = now_u64;
@@ -11354,7 +11387,7 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
             let sfn: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_hp) };
             let cur_hp = gfn(player_pawn);
             if cur_hp > 0.0 {
-                let siphon_total = if helios_blitz_active() { 50.0 } else { 25.0 } * new_player_kills as f32;
+                let siphon_total = if helios_blitz_active() { 100.0 } else { 25.0 } * new_player_kills as f32;
                 let hp_needed = (100.0 - cur_hp).max(0.0);
                 let hp_gain = siphon_total.min(hp_needed);
                 if hp_gain > 0.0 {
@@ -12770,10 +12803,10 @@ fn helios_custom_playlist_browse_target(mnemonic: &str) -> Option<String> {
     let lower = mnemonic.trim().to_ascii_lowercase();
     if lower.contains("boxfight") {
         return Some(
-            "/Game/Athena/Helios/Maps/Helios_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist=Playlist_PlaygroundV2&linkId=playlist_retrora_boxfight".to_string(),
+            "/Game/Athena/Helios/Maps/Helios_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist=Playlist_PlaygroundV2?linkId=playlist_retrora_boxfight".to_string(),
         );
     }
-    if lower.contains("blitz") {
+    if lower.contains("shatterpoint") || lower.contains("blitz") {
         let base = if lower.contains("duo") {
             "Playlist_DefaultDuo"
         } else if lower.contains("trio") {
@@ -12784,7 +12817,7 @@ fn helios_custom_playlist_browse_target(mnemonic: &str) -> Option<String> {
             "Playlist_DefaultSolo"
         };
         return Some(format!(
-            "/Game/Athena/Helios/Maps/Helios_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist={base}&linkId=playlist_retrora_blitz"
+            "/Game/Athena/Helios/Maps/Helios_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist={base}?linkId=playlist_retrora_shatterpoint"
         ));
     }
     None
@@ -12795,6 +12828,7 @@ const MM_FLOW_INIT_PLAYLIST_PROLOGUE: &[u8] = &[
     0x48, 0x89, 0x5c, 0x24, 0x18, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57,
 ];
 static REAL_MM_FLOW_INIT_PLAYLIST: AtomicUsize = AtomicUsize::new(0);
+static UE5_PENDING_CUSTOM_PLAYLIST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 extern "C" fn ue5_mm_flow_init_playlist_wrapper(this: usize, arg2: usize) {
     if helios_local_match_enabled() && ue5_canonical_ptr(this) {
@@ -12804,7 +12838,31 @@ extern "C" fn ue5_mm_flow_init_playlist_wrapper(this: usize, arg2: usize) {
                 UE5_BROWSE_FIRED.store(0, Ordering::Relaxed);
                 reset_helios_match_state();
             }
-            if UE5_BROWSE_FIRED.load(Ordering::Relaxed) == 0 {
+            if let Ok(mut pending) = UE5_PENDING_CUSTOM_PLAYLIST.lock() {
+                *pending = Some(target.clone());
+            }
+            // Populate `CurrentMatchmakingRequest.DesiredPlaylist` (`this + 0x308`) with the cooked base
+            // playlist so Fortnite runs the real Ready -> Checking for Updates -> Matchmaking -> Cancel flow
+            // instead of aborting with "Requested to Matchmake with null playlist."
+            let mut populated = false;
+            let weak_idx = super::read_u64(this + 0x308) as i32;
+            if weak_idx > 0 {
+                populated = true;
+            } else {
+                let base_path = helios_fallback_playlist_asset_path(&mnemonic);
+                let pl_obj = static_load_ue5_object(base_path);
+                if let Some((idx, serial)) = ue5_make_weak_object_ptr(pl_obj) {
+                    unsafe {
+                        std::ptr::write_volatile((this + 0x308) as *mut i32, idx);
+                        std::ptr::write_volatile((this + 0x30c) as *mut i32, serial);
+                    }
+                    populated = true;
+                    super::log(&format!(
+                        "modern build: Play clicked (custom Retrora playlist '{mnemonic}') -> populated DesiredPlaylist with {base_path} for native Ready/Matchmaking flow"
+                    ));
+                }
+            }
+            if !populated && UE5_BROWSE_FIRED.load(Ordering::Relaxed) == 0 {
                 helios_store_playlist_from_target(&target);
                 if let Ok(mut slot) = UE5_BROWSE_TARGET.lock() {
                     *slot = Some(target.clone());
@@ -12812,9 +12870,11 @@ extern "C" fn ue5_mm_flow_init_playlist_wrapper(this: usize, arg2: usize) {
                 fetch_equipped_loadout_async();
                 UE5_MM_FALLBACK_AT_MS.store(super::now_ms() + 150, Ordering::Relaxed);
                 super::log(&format!(
-                    "modern build: Play clicked (custom Retrora playlist '{mnemonic}') -> arming immediate Helios Browse: {target}"
+                    "modern build: Play clicked (custom Retrora playlist '{mnemonic}', fallback load failed) -> arming Helios Browse: {target}"
                 ));
             }
+        } else if let Ok(mut pending) = UE5_PENDING_CUSTOM_PLAYLIST.lock() {
+            *pending = None;
         }
     }
     let real = REAL_MM_FLOW_INIT_PLAYLIST.load(Ordering::Relaxed);
@@ -12833,7 +12893,7 @@ fn hook_custom_matchmaking_flow(module: usize) {
     match unsafe { super::detour(site, MM_FLOW_INIT_PLAYLIST_PROLOGUE.len(), ue5_mm_flow_init_playlist_wrapper as usize) } {
         Ok(tramp) => {
             REAL_MM_FLOW_INIT_PLAYLIST.store(tramp, Ordering::Relaxed);
-            super::log("modern build: FlowStep_InitializePlaylistSelection hooked (custom Retrora playlists: 1v1 Build Fight & Retrora Blitz)");
+            super::log("modern build: FlowStep_InitializePlaylistSelection hooked (custom Retrora playlists: 1v1 Build Fight & Shatterpoint)");
         }
         Err(err) => super::log(&format!("modern build: FlowStep_InitializePlaylistSelection detour failed ({err})")),
     }
@@ -13016,6 +13076,11 @@ fn start_helios_online() {
         return;
     }
     if UE5_ONLINE_RUN.compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        return;
+    }
+    if helios_playlist_is_boxfight(&helios_current_playlist()) {
+        UE5_ONLINE_RUN.store(0, Ordering::Relaxed);
+        super::log("modern build: Helios online BR bot overlay skipped for 1v1 Build Fight");
         return;
     }
     let token = UE5_AUTH_TOKEN.lock().ok().and_then(|g| g.clone());
@@ -13320,7 +13385,10 @@ fn maybe_arm_play_browse(url: &str) {
         }
         return;
     };
-    let target = if let Some((head, playlist)) = target.rsplit_once("Playlist=") {
+    let pending_custom = UE5_PENDING_CUSTOM_PLAYLIST.lock().ok().and_then(|mut g| g.take());
+    let target = if let Some(custom) = pending_custom {
+        custom
+    } else if let Some((head, playlist)) = target.rsplit_once("Playlist=") {
         let playlist = if playlist.eq_ignore_ascii_case("playlist_defaulttrio") || playlist.eq_ignore_ascii_case("playlist_trios") {
             "Playlist_Trios"
         } else {
@@ -14987,6 +15055,9 @@ fn start_vbucks_purchase_watch() {
                     let fresh = &text[seen..];
                     seen = text.len();
                     if fresh.lines().any(matchmaking_cancel_log_line) {
+                        if let Ok(mut pending) = UE5_PENDING_CUSTOM_PLAYLIST.lock() {
+                            *pending = None;
+                        }
                         disarm_play_browse();
                     }
                     if let Some(pack) = fresh.lines().rev().find_map(vbucks_pack_from_log_line) {
@@ -16376,14 +16447,14 @@ mod tests {
         // Custom playlists (1v1 Build Fight & Retrora Blitz) map directly to valid Helios Browse targets
         let bf = helios_custom_playlist_browse_target("playlist_retrora_boxfight").unwrap();
         assert!(bf.contains("Playlist=Playlist_PlaygroundV2"), "{bf}");
-        assert!(bf.contains("linkId=playlist_retrora_boxfight"), "{bf}");
+        assert!(bf.contains("?linkId=playlist_retrora_boxfight"), "{bf}");
         assert_eq!(helios_extract_playlist_from_target(&bf).as_deref(), Some("playlist_retrora_boxfight"));
 
-        let blitz = helios_custom_playlist_browse_target("playlist_retrora_blitz").unwrap();
-        assert!(blitz.contains("Playlist=Playlist_DefaultSolo"), "{blitz}");
-        assert!(blitz.contains("linkId=playlist_retrora_blitz"), "{blitz}");
-        assert_eq!(helios_extract_playlist_from_target(&blitz).as_deref(), Some("playlist_retrora_blitz"));
-        assert!(helios_playlist_is_blitz("playlist_retrora_blitz"));
+        let shatter = helios_custom_playlist_browse_target("playlist_retrora_shatterpoint").unwrap();
+        assert!(shatter.contains("Playlist=Playlist_DefaultSolo"), "{shatter}");
+        assert!(shatter.contains("?linkId=playlist_retrora_shatterpoint"), "{shatter}");
+        assert_eq!(helios_extract_playlist_from_target(&shatter).as_deref(), Some("playlist_retrora_shatterpoint"));
+        assert!(helios_playlist_is_blitz("playlist_retrora_shatterpoint"));
 
         // Blitz storm is faster & tighter than standard BR storm
         let (std_phase, std_r, _) = helios_storm_state_for(60_000, false);

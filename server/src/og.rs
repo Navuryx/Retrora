@@ -615,7 +615,7 @@ fn routes() -> Router<OgState> {
         .route("/statsproxy/api/statsv2/account/{id}", get(player_stats))
         .route("/presence/api/v1/_/{id}/last-online", get(last_online))
         .route("/party/api/v1/Fortnite/user/{id}", get(party_document))
-        .route("/party/api/v1/Fortnite/user/{id}/settings/privacy", get(party_privacy_settings))
+        .route("/party/api/v1/Fortnite/user/{id}/settings/privacy", get(party_privacy_settings).patch(party_privacy_settings).put(party_privacy_settings))
         .route("/party/api/v1/Fortnite/parties", post(party_v2_create))
         .route("/party/api/v1/Fortnite/parties/{party_id}", get(party_v2_get).patch(party_v2_patch))
         .route("/party/api/v1/Fortnite/parties/{party_id}/members/{account_id}/meta", patch(party_v2_member_meta).post(party_v2_member_meta))
@@ -666,7 +666,7 @@ fn routes() -> Router<OgState> {
         .route("/epic/oauth/v2/tokenInfo", post(eos_token_info))
         .route("/telemetry/data/datarouter/api/v1/public/data", post(no_content))
         .route("/api/v1/public/data/clients", post(empty_object))
-        .route("/profile/privacy_settings", axum::routing::put(no_content))
+        .route("/profile/privacy_settings", get(profile_privacy_settings).put(no_content))
         .route("/profile/play_region", axum::routing::put(no_content))
         .route("/profile/languages", axum::routing::put(no_content))
         .route("/content/api/pages/fortnite-game/spark-tracks", get(spark_tracks))
@@ -1924,7 +1924,7 @@ async fn matchmaking_ticket(State(state): State<OgState>, Path(id): Path<String>
         }
     });
     // Retrora Original modes override their playlist so 28.01 accepts them (`playlist_retrora_boxfight`
-    // -> `playlist_playgroundv2`, `playlist_retrora_blitz` -> `playlist_defaultsolo`); preserve the
+    // -> `playlist_playgroundv2`, `playlist_retrora_shatterpoint` -> `playlist_defaultsolo`); preserve the
     // original mnemonic when the client passes it via linkCode/linkId/mnemonic.
     let decoded_lower = decoded.to_ascii_lowercase();
     let requested_playlist = if requested_link_code
@@ -1933,10 +1933,10 @@ async fn matchmaking_ticket(State(state): State<OgState>, Path(id): Path<String>
     {
         Some("playlist_retrora_boxfight")
     } else if requested_link_code
-        .is_some_and(|code| code.eq_ignore_ascii_case("playlist_retrora_blitz"))
-        || decoded_lower.contains("playlist_retrora_blitz")
+        .is_some_and(|code| code.eq_ignore_ascii_case("playlist_retrora_shatterpoint"))
+        || decoded_lower.contains("playlist_retrora_shatterpoint")
     {
-        Some("playlist_retrora_blitz")
+        Some("playlist_retrora_shatterpoint")
     } else if bucket_playlist.is_some() {
         bucket_playlist
     } else {
@@ -4677,7 +4677,7 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
         let override_playlist = match mnemonic.as_str() {
             "playlist_defaulttrio" => "playlist_trios",
             "playlist_retrora_boxfight" => "playlist_playgroundv2",
-            "playlist_retrora_blitz" => "playlist_defaultsolo",
+            "playlist_retrora_shatterpoint" => "playlist_defaultsolo",
             other => other,
         };
         let mut metadata = json!({
@@ -4752,7 +4752,7 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
         let image = match *code {
             "playlist_playgroundv2" => "creative-mode.jpg",
             "playlist_retrora_boxfight" => "boxfight-mode.jpg",
-            "playlist_retrora_blitz" => "retrora-banner.jpg",
+            "playlist_retrora_shatterpoint" => "retrora-banner.jpg",
             _ => "battle-royale-mode.jpg",
         };
         set_mode_image(&mut metadata, image);
@@ -4779,11 +4779,11 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
                 "MaxTeamCount": 2,
                 "AllowSquadFillOption": false,
             });
-        } else if *code == "playlist_retrora_blitz" {
+        } else if *code == "playlist_retrora_shatterpoint" {
             let origin = mode_image_origin();
             let badge_url = format!("{origin}/content/images/retrora-badge.jpg");
             let banner_url = format!("{origin}/content/images/retrora-banner.jpg");
-            let tagline = "Fast-paced Battle Royale twist: turbo storm, high-tier loot, 50 siphon on elim, regenerating overshield, and boosted sprint & mats.";
+            let tagline = "Original Retrora mode: every elim triggers a Shatter Surge (full siphon, weapon upgrade +1 tier, low-gravity dash boost) as Fracture Zones shrink fast.";
             metadata["tagline"] = json!(tagline);
             metadata["introduction"] = json!(tagline);
             metadata["creator_name"] = json!("Retrora");
@@ -4801,13 +4801,12 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
                 "MaxTeamCount": 100,
                 "AllowSquadFillOption": false,
             });
-            metadata["retrora_blitz_rules"] = json!({
-                "turboStorm": true,
-                "highTierLoot": true,
-                "siphonOnElim": 50,
-                "regeneratingOvershield": true,
-                "boostedSprint": true,
-                "boostedMats": true,
+            metadata["retrora_shatterpoint_rules"] = json!({
+                "fullSiphonOnElim": true,
+                "weaponUpgradeOnElim": true,
+                "surgeGravityBoost": true,
+                "fractureStormSpeed": 1.45,
+                "startingLoadoutTier": "rare",
             });
         }
     } else if mnemonic.starts_with("playlist_") {
@@ -4815,13 +4814,13 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
     }
     metadata["suggested"] = json!([]);
     let when = "2023-12-02T00:00:00.000Z";
-    let (link_account, link_creator) = if matches!(mnemonic.as_str(), "playlist_retrora_boxfight" | "playlist_retrora_blitz") {
+    let (link_account, link_creator) = if matches!(mnemonic.as_str(), "playlist_retrora_boxfight" | "playlist_retrora_shatterpoint") {
         ("retrora", "Retrora")
     } else {
         ("epic", "Epic")
     };
-    let description_tags = if mnemonic == "playlist_retrora_blitz" {
-        json!(["Retrora Original", "Blitz", "Siphon", "Fast-Paced"])
+    let description_tags = if mnemonic == "playlist_retrora_shatterpoint" {
+        json!(["Retrora Original", "Shatterpoint", "Siphon", "Weapon Upgrade", "Low Gravity"])
     } else {
         json!([])
     };
@@ -4895,7 +4894,7 @@ const STANDALONE_MODES: [(&str, &str); 4] = [
     ("playlist_respawn_24", "Team Rumble"),
     ("playlist_playgroundv2", "Creative"),
     ("playlist_retrora_boxfight", "1v1 Build Fight"),
-    ("playlist_retrora_blitz", "Retrora Blitz"),
+    ("playlist_retrora_shatterpoint", "Shatterpoint"),
 ];
 
 fn ranked_counterpart(mnemonic: &str) -> Option<&'static str> {
@@ -4917,7 +4916,7 @@ const DISCOVERY_MODES: [&str; 7] = [
     "playlist_toss_squads",
     "playlist_playgroundv2",
     "playlist_retrora_boxfight",
-    "playlist_retrora_blitz",
+    "playlist_retrora_shatterpoint",
 ];
 
 const DISCOVERY_BY_EPIC: [&str; 5] = [
@@ -4930,7 +4929,7 @@ const DISCOVERY_BY_EPIC: [&str; 5] = [
 
 const DISCOVERY_CREATIVE: [&str; 2] = [
     "playlist_retrora_boxfight",
-    "playlist_retrora_blitz",
+    "playlist_retrora_shatterpoint",
 ];
 
 fn discovery_result(code: &str) -> Value {
@@ -4961,7 +4960,7 @@ const EPIC_PLAYLIST_NAMES: [(&str, &str); 24] = [
     ("playlist_respawn_24", "Playlist_Respawn_24"),
     ("playlist_playgroundv2", "Playlist_PlaygroundV2"),
     ("playlist_retrora_boxfight", "Playlist_Retrora_BoxFight"),
-    ("playlist_retrora_blitz", "Playlist_Retrora_Blitz"),
+    ("playlist_retrora_shatterpoint", "Playlist_Retrora_Shatterpoint"),
 ];
 
 /// The two CMS panels the Play screen draws its mode tiles from, filled from [`MODE_SETS`].
@@ -5077,7 +5076,7 @@ fn playlist_panels() -> (Value, Value) {
         let standalone_image = match *playlist {
             "playlist_playgroundv2" => "creative-mode.jpg",
             "playlist_retrora_boxfight" => "boxfight-mode.jpg",
-            "playlist_retrora_blitz" => "retrora-banner.jpg",
+            "playlist_retrora_shatterpoint" => "retrora-banner.jpg",
             _ => "battle-royale-mode.jpg",
         };
         let standalone_url = format!("{}/content/images/{standalone_image}", mode_image_origin());
@@ -5088,11 +5087,11 @@ fn playlist_panels() -> (Value, Value) {
             .unwrap_or(playlist);
         let (sub_type, game_type, fill, team_size, max_teams, description) = match *playlist {
             "playlist_playgroundv2" => ("playground", "Creative", true, 4, 4, "Creative sandbox with building and unlimited practice."),
-            "playlist_retrora_boxfight" => ("playground", "Creative", false, 1, 2, "Retrora 1v1 Build Fight arena — opposing metal V-ramps on a dark grid floor with full materials."),
-            "playlist_retrora_blitz" => ("solo", "BattleRoyale", false, 1, 100, "Fast-paced Battle Royale twist: turbo storm, high-tier loot, 50 siphon on elim, regenerating overshield, and boosted sprint & mats."),
+            "playlist_retrora_boxfight" => ("playground", "Creative", false, 1, 2, "Retrora 1v1 Build Fight arena - opposing metal V-ramps on a dark grid floor with full materials."),
+            "playlist_retrora_shatterpoint" => ("solo", "BattleRoyale", false, 1, 100, "Original Retrora mode: every elim triggers a Shatter Surge (full siphon, weapon upgrade +1 tier, low-gravity dash boost) as Fracture Zones shrink fast."),
             _ => ("respawn", "Respawn", true, 4, 4, *display),
         };
-        let is_retrora_map = matches!(*playlist, "playlist_retrora_boxfight" | "playlist_retrora_blitz");
+        let is_retrora_map = matches!(*playlist, "playlist_retrora_boxfight" | "playlist_retrora_shatterpoint");
         entries.push(json!({
             "_type": "Playlist Information Entry",
             "image": standalone_url,
@@ -5443,7 +5442,7 @@ async fn discovery_surface(Path(surface): Path<String>) -> Response {
             {
                 "panelName": "ByRetrora",
                 "panelDisplayName": "By Retrora",
-                "panelSubtitle": "Retrora Originals — 1v1 Build Fight & Retrora Blitz",
+                "panelSubtitle": "Retrora Originals - 1v1 Build Fight & Shatterpoint",
                 "featureTags": ["col:4"],
                 "firstPage": { "results": by_retrora, "hasMore": false, "panelTargetName": "", "suggested": [] },
                 "panelType": "AnalyticsList",
@@ -5611,36 +5610,79 @@ const ADULT_SUPERVISED: &[(&str, &str, &str)] = &[
     ("chat", "text", "everybody"),
     ("chat", "filter-out-mature-language", "false"),
     ("chat", "enhanced-voice-reporting", "false"),
+    ("party", "party-joinability", "open"),
     ("profile", "player-surveys", "true"),
     ("profile", "allow-non-squad-users-to-see-my-username", "true"),
     ("profile", "show-season-level", "true"),
     ("profile", "can-see-player-usernames-from-other-squads", "true"),
+    ("profile", "can-receive-gifts", "true"),
+    ("profile", "require-pin-to-add-friend", "false"),
+    ("profile", "playtime-reporting-frequency", "never"),
+    ("profile", "allow-create-experiences", "true"),
+    ("profile", "allow-strikethrough-prices", "true"),
+    ("stats", "show-in-leaderboard", "true"),
     ("prm", "experience", "true"),
     ("prm", "marketing", "true"),
+    ("prm", "functional", "true"),
     ("discovery-browser", "experience-browser", "true"),
     ("purchases", "mtx", "true"),
     ("purchases", "real-money", "true"),
 ];
 
+async fn profile_privacy_settings() -> Json<Value> {
+    Json(json!({
+        "privacySettings": {
+            "playRegion": "PUBLIC",
+            "languages": "PUBLIC",
+            "badges": "PUBLIC",
+            "seasonlevel": "PUBLIC",
+            "mutualFriends": "PUBLIC",
+        }
+    }))
+}
+
 fn adult_supervised_value(namespace: &str, name: &str) -> Option<&'static str> {
     ADULT_SUPERVISED.iter().find(|(ns, setting, _)| *ns == namespace && *setting == name).map(|(_, _, value)| *value)
 }
 
+fn supervised_option_entry(value: &str, label: &str) -> Value {
+    json!({
+        "value": value,
+        "label": label,
+        "translations": {
+            "label": label,
+            "userNotice": "",
+            "parentNotice": "",
+        },
+    })
+}
+
 fn supervised_setting(namespace: &str, name: &str, value: &str) -> Value {
-    let (typed, value_type, restrictive_order, options) = match value {
-        "true" => (json!(true), "boolean", "firstPermissive", Value::Null),
-        "false" => (json!(false), "boolean", "falsePermissive", Value::Null),
-        other => (
-            json!(other),
-            "option",
-            "firstPermissive",
-            json!([
-                { "value": "everybody", "label": "Everybody" },
-                { "value": "friends-and-teammates", "label": "Friends and Teammates" },
-                { "value": "friends", "label": "Friends" },
-                { "value": "nobody", "label": "Nobody" },
-            ]),
-        ),
+    let (typed, str_val, value_type, restrictive_order, options) = match value {
+        "true" => (json!(true), "true", "boolean", "falseRestrictive", Value::Null),
+        "false" => (json!(false), "false", "boolean", "falsePermissive", Value::Null),
+        other => {
+            let opts = if namespace == "party" && name == "party-joinability" {
+                json!([
+                    supervised_option_entry("open", "Public"),
+                    supervised_option_entry("friends", "Friends Only"),
+                    supervised_option_entry("invite-only", "Invite Only"),
+                ])
+            } else if namespace == "profile" && name == "playtime-reporting-frequency" {
+                json!([
+                    supervised_option_entry("never", "Never"),
+                    supervised_option_entry("weekly", "Weekly"),
+                ])
+            } else {
+                json!([
+                    supervised_option_entry("everybody", "Everybody"),
+                    supervised_option_entry("friends-and-teammates", "Friends and Teammates"),
+                    supervised_option_entry("friends", "Friends"),
+                    supervised_option_entry("nobody", "Nobody"),
+                ])
+            };
+            (json!(other), other, "option", "firstPermissive", opts)
+        }
     };
     let mut definition = json!({
         "namespace": namespace,
@@ -5648,7 +5690,10 @@ fn supervised_setting(namespace: &str, name: &str, value: &str) -> Value {
         "valueType": value_type,
         "restrictiveOrder": restrictive_order,
         "defaultValue": typed.clone(),
-        "ageBracket": 0,
+        "ageBracket": {
+            "defaultValue": str_val,
+            "enforcedLimit": str_val,
+        },
     });
     if !options.is_null() {
         definition["options"] = options;
@@ -5659,9 +5704,9 @@ fn supervised_setting(namespace: &str, name: &str, value: &str) -> Value {
         "preferredValue": typed.clone(),
         "preferredValueFromOrgLevel": typed.clone(),
         "effectiveValue": typed.clone(),
-        "maxAllowedValue": typed,
-        "parentLimit": Value::Null,
-        "enforcedLimit": Value::Null,
+        "maxAllowedValue": typed.clone(),
+        "parentLimit": typed.clone(),
+        "enforcedLimit": typed,
         "definition": definition,
     })
 }
@@ -15398,7 +15443,7 @@ mod tests {
         assert!(!codes.iter().any(|code| code.contains("ranked") || code.contains("habanero")));
         assert!(codes.contains(&"playlist_toss_squads"));
         assert!(codes.contains(&"playlist_retrora_boxfight"));
-        assert!(codes.contains(&"playlist_retrora_blitz"));
+        assert!(codes.contains(&"playlist_retrora_shatterpoint"));
 
         for code in DISCOVERY_BY_EPIC.iter().chain(DISCOVERY_CREATIVE.iter()) {
             let entry = link_entry(code).unwrap();
@@ -15426,7 +15471,7 @@ mod tests {
             let expected_override = match mnemonic {
                 "playlist_defaulttrio" => "playlist_trios",
                 "playlist_retrora_boxfight" => "playlist_playgroundv2",
-                "playlist_retrora_blitz" => "playlist_defaultsolo",
+                "playlist_retrora_shatterpoint" => "playlist_defaultsolo",
                 other => other,
             };
             assert_eq!(entry["metadata"]["matchmaking"]["override_playlist"], expected_override);
@@ -19757,7 +19802,17 @@ mod tests {
         assert_eq!(voice["effectiveValue"], json!("everybody"));
         assert_eq!(voice["definition"]["valueType"], json!("option"));
         assert_eq!(voice["definition"]["restrictiveOrder"], json!("firstPermissive"));
+        assert_eq!(voice["definition"]["ageBracket"]["enforcedLimit"], json!("everybody"));
+        assert_eq!(voice["definition"]["options"][0]["translations"]["label"], json!("Everybody"));
         assert!(voice.get("effectiveSource").is_none());
+        let surveys = body["response"]["settings"].as_array().and_then(|list| {
+            list.iter().find(|s| s["namespace"] == "profile" && s["settingName"] == "player-surveys")
+        }).expect("profile|player-surveys missing");
+        assert_eq!(surveys["definition"]["restrictiveOrder"], json!("falseRestrictive"));
+        assert_eq!(surveys["definition"]["ageBracket"]["enforcedLimit"], json!("true"));
+        let (priv_status, priv_body) = send(&app, "GET", "/profile/privacy_settings").await;
+        assert_eq!(priv_status, StatusCode::OK);
+        assert_eq!(priv_body["privacySettings"]["playRegion"], json!("PUBLIC"));
 
         let (status, body) = send(&app, "GET", "/api/v1/public/accounts").await;
         assert_eq!(status, StatusCode::OK);
@@ -21462,30 +21517,30 @@ mod tests {
         );
         assert!(!epic_codes.contains(&"set_habanero_br_playlists"));
         assert!(!epic_codes.contains(&"set_habanero_nobuild_playlists"));
-        assert_eq!(retrora_codes, vec!["playlist_retrora_boxfight", "playlist_retrora_blitz"]);
+        assert_eq!(retrora_codes, vec!["playlist_retrora_boxfight", "playlist_retrora_shatterpoint"]);
         let creative = link_entry("playlist_playgroundv2").unwrap();
         assert_eq!(creative["creatorName"], "Epic");
         assert_eq!(creative["accountId"], "epic");
         assert_eq!(link_entry("playlist_retrora_boxfight").unwrap()["creatorName"], "Retrora");
-        let blitz = link_entry("playlist_retrora_blitz").unwrap();
-        assert_eq!(blitz["creatorName"], "Retrora");
-        assert_eq!(blitz["accountId"], "retrora");
-        assert_eq!(blitz["metadata"]["title"], "Retrora Blitz");
-        assert_eq!(blitz["metadata"]["matchmaking"]["override_playlist"], "playlist_defaultsolo");
-        assert!(blitz["metadata"]["badge_url"].as_str().unwrap().ends_with("/retrora-badge.jpg"));
-        assert!(blitz["metadata"]["banner_url"].as_str().unwrap().ends_with("/retrora-banner.jpg"));
-        assert_eq!(blitz["metadata"]["retrora_blitz_rules"]["siphonOnElim"], 50);
-        assert_eq!(blitz["metadata"]["retrora_blitz_rules"]["turboStorm"], true);
-        assert_eq!(blitz["metadata"]["retrora_blitz_rules"]["regeneratingOvershield"], true);
+        let shatter = link_entry("playlist_retrora_shatterpoint").unwrap();
+        assert_eq!(shatter["creatorName"], "Retrora");
+        assert_eq!(shatter["accountId"], "retrora");
+        assert_eq!(shatter["metadata"]["title"], "Shatterpoint");
+        assert_eq!(shatter["metadata"]["matchmaking"]["override_playlist"], "playlist_defaultsolo");
+        assert!(shatter["metadata"]["badge_url"].as_str().unwrap().ends_with("/retrora-badge.jpg"));
+        assert!(shatter["metadata"]["banner_url"].as_str().unwrap().ends_with("/retrora-banner.jpg"));
+        assert_eq!(shatter["metadata"]["retrora_shatterpoint_rules"]["fullSiphonOnElim"], true);
+        assert_eq!(shatter["metadata"]["retrora_shatterpoint_rules"]["weaponUpgradeOnElim"], true);
+        assert_eq!(shatter["metadata"]["retrora_shatterpoint_rules"]["surgeGravityBoost"], true);
         assert_eq!(link_entry("set_habanero_br_playlists").unwrap()["metadata"]["title"], "Ranked Battle Royale");
         assert_eq!(link_entry("set_habanero_nobuild_playlists").unwrap()["metadata"]["title"], "Ranked Zero Build");
-        let blitz_ticket = app.clone().oneshot(req(
+        let shatter_ticket = app.clone().oneshot(req(
             "GET",
-            &format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{player_id}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}%3A1%3AEU%3Aplaylist_defaultsolo&linkCode=playlist_retrora_blitz"),
+            &format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{player_id}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}%3A1%3AEU%3Aplaylist_defaultsolo&linkCode=playlist_retrora_shatterpoint"),
             "player-tok",
             Body::empty(),
         )).await.unwrap();
-        assert_eq!(blitz_ticket.status(), StatusCode::OK);
+        assert_eq!(shatter_ticket.status(), StatusCode::OK);
         let ranked_ticket = app.clone().oneshot(req(
             "GET",
             &format!("/fortnite/api/game/v2/matchmakingservice/ticket/player/{player_id}?bucketId={WINTERFEST_NATIVE_BUCKET_BUILD}%3A1%3AEU%3Aplaylist_habanerosolo"),
