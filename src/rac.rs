@@ -91,6 +91,12 @@ pub fn stop_if_running() {
             return;
         }
         if retrora_rac::pipe::request_shutdown() {
+            for _ in 0..30 {
+                if !heartbeat() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
             return;
         }
         if let Some(setup) = setup_path() {

@@ -680,8 +680,8 @@ pub(crate) fn run_checked_with_dev_styles(
     if let Some(config) = &athena_config {
         touched |= prune_default_outfits(&mut profile, caller.gameplay.cosmetics == crate::gameplay::Cosmetics::All, caller.unlock);
         touched |= apply_athena_unlocks(&mut profile, &athena_unlock, config);
-        touched |= ensure_christmas_2026_athena(&mut profile, caller.now, caller.account, caller.display);
         if caller.family == "modern" {
+            touched |= ensure_christmas_2026_athena(&mut profile, caller.now, caller.account, caller.display);
             touched |= ensure_modern_loadouts(&mut profile);
         }
         if caller.build_major == Some(28) || caller.season == 28 {

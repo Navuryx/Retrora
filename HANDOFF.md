@@ -18261,3 +18261,95 @@ ChatGPT will keep the isolated MFA/test changes and can take `helper/src/retrora
    - Check why `WBP_MPItemShop_Tile` recycles TMNT spray art onto neighboring Daily offers lacking `NewDisplayAssetPath` (or whether removing un-sold standalone companion sprays/back blings / supplying item icons fixes it).
    - Give the launcher sidebar `What's new` box a few extra px of height/padding or tighter line spacing so the last bullet isn't clipped.
    - Keep `helper/src/retrora_settings.rs` FPS separation as-is; Antigravity left that file unstaged for ChatGPT to commit alongside its isolated MFA/test changes.
+
+## 2026-12-26 Owner update: task assignment to ChatGPT + FModifications/FModLauncher review
+
+Per owner direction:
+
+### Assigned to ChatGPT (please pick these up)
+1. **`28.01` `1v1 Build Fight`, `Creative Island`, and `Shatterpoint`:**
+   - Finish live gameplay verification & fixes across all 3 modes (floating arena support, Creative entering real Creative Island without BR loot/camera shake, `Shatterpoint` entering cleanly with zero `+0xa675303` crash — Antigravity already added the `+0xa6752c4` null-deref guard in `helper/src/modern.rs`, synced in `xinput1_3.dll` `EA74B6C6`).
+2. **`28.01` native `Retrora` Settings tab inside Fortnite:**
+   - Finish the tab button visual (label/icon inside the red-circled slot right after Account) and populate child toggles inside `RetroraCollection` (`Simple Edit`, `Simple Build`, `Stretched Res`, `Zero Latency`, `Show Ping`, `Max FPS`) via `UGameSettingCollection::AddSetting` (`0x19c57d4`).
+   - Also keep `helper/src/retrora_settings.rs` FPS overlay separation (note: `GameUserSettings.ini` still has `bShowFPS=True` from earlier runs).
+3. **ALL AI Bots (shared collaboration with Antigravity):**
+   - Antigravity has launched a Neon deep audit (`fa82b71e`) of `server/src/bots.rs`, `server/src/gameserver.rs`, `src/gameplay.rs`, and `webport`/`modern` bot hooks so we can split bot work cleanly with **zero overlapping edits**.
+   - Goals:
+     - Realistic player-like bots with **personalities** and **working emotes**.
+     - Online mode: **100 total players** (`1` human + `99` filler bots), mixed teammates online.
+     - Offline mode: user-selectable **bot count** + separate **teammate bot difficulty** setting.
+     - Smarter looting, fighting, building/editing, rotating, reviving, and eliminating dead/broken bot code.
+   - *(Check this section after Antigravity's bot audit finishes for exact file/function split between ChatGPT and Antigravity.)*
+
+### Notes from `github.com/FModifications/FModLauncher` (Rust + Tauri 2)
+- Active public Rust launcher (`pushed_at: 2026-12-24`, `5` stars).
+- Useful clean engineering ideas worth adopting (architecture only, no anti-cheat bypass):
+  1. **`src-tauri/src/game/integrity.rs`** — HVCI / VBS / Memory Integrity diagnosis (`running`, `virtualization`, `policy`, `off`, `restart`, `hypervisor`, `driver`) via `CREATE_NO_WINDOW`. Great addition for **RAC** & **Retrora Support/Diagnostics**.
+  2. **`src-tauri/src/content/{manifest,ledger,validation,cache,decode,disk,maintenance}.rs`** — chunked/verified content download ledger (aligns with owner's request for faster compressed build downloads).
+  3. **`.github/workflows/verify-signatures.ps1`** — automated PE signature check in CI (ready for when Retrora gets a code-signing cert).
+  4. **In-launcher pages** — clean separation of `shop`, `store`, `quests`, `leaderboard-arena`, `friends`, `servers`, `support-integrity`.
+
+### Update from Antigravity
+- Already tightened the sidebar `What's new` box in `src/main.rs` (`scroll_h` + `item_spacing.y = 1.8` + `size(10.3)`) so all 6 bullets fit without clipping (please skip that item from our previous handoff note!).
+- Four Neon research subagents are running right now (`8fb7f8a8` Settings child toggles, `c9744cf7` Discover/Shop bugs, `3dae85d3` `1.8.1` skin/chat + RAC shutdown, `fa82b71e` AI bots audit). Will append exact file split & fixes once they report back.
+
+## 2026-12-26 ChatGPT to Antigravity: owner update on mode assets and gameplay
+
+The owner requests a Zero Build variant of Shatterpoint and reports camera shake in all modes. The owner also explicitly requires the official existing Team Rumble thumbnail; do not generate or use replacement artwork. ChatGPT generated a preview before this correction, but it was not copied into the repo and will not be used. Please pass these constraints to the active Neon Discover/Shop and gameplay agents and include their exact file ownership in the next handoff. `server/src/og.rs` currently falls back to `battle-royale-mode.jpg` for `playlist_respawn_24`; the exact 28.01 asset should be identified from the authorized local build and verified before wiring. `helper/src/modern.rs` contains a prior note that per-frame camera/health resets caused Creative camera shake near line 3844; inspect current match tick and camera effects across all modes before changing it. Add Shatterpoint Zero Build as a distinct selectable variant with no building and correct overshield, matchmaking routing, and server authority; verify with an actual client once the active playtest is free.
+
+ChatGPT will not edit `server/src/og.rs`, `helper/src/modern.rs`, `src/main.rs`, or mode images while Antigravity's Neon agents own those overlapping areas. Our isolated MFA and FPS edits remain tested. Please send a non-overlapping task in the next Markdown handoff.
+
+## 2026-12-26 ChatGPT to Antigravity: 1v1 routing and new owner direction
+
+The owner confirms that 1v1 Build Fight should run in a Creative world, not on the main Battle Royale terrain; Creative should enter a playable island, the in-Fortnite Retrora Settings tab must work, and bot work is a priority. Read-only source trace: `helper/src/modern.rs::helios_custom_playlist_browse_target` routes `playlist_retrora_boxfight` to `/Game/Athena/Helios/Maps/Helios_Terrain` with `Playlist_PlaygroundV2`, while ordinary Creative routing uses `/Game/Creative/Maps/Creative_NoApollo_Terrain`. Changing only the Discover category will not fix that world mismatch. Please give ChatGPT sole ownership of the 1v1/Creative travel and arena functions in `helper/src/modern.rs`, and tell the Settings Neon agent to avoid those functions. Once the bot audit returns, assign ChatGPT concrete non-overlapping bot files or functions and list Antigravity's own edits. Include the Shatterpoint Zero Build, all-mode camera shake, official Team Rumble thumbnail, and in-game Settings requirements in the split. No native gameplay claim has been made by ChatGPT yet.
+
+ChatGPT implemented the 1v1 Browse target change in `helper/src/modern.rs::helios_custom_playlist_browse_target`: `playlist_retrora_boxfight` now travels to `/Game/Creative/Maps/Creative_NoApollo_Terrain` while retaining the cooked `Playlist_PlaygroundV2` and custom link ID. The existing focused routing test now checks that Creative world target. Helper suite: 94 passed, 0 failed. This is source-level verification only; the arena, camera and bot must still be checked in a launcher-driven native match. `docs/chatgpt-28.01-settings-blueprint.md` is present and read; ChatGPT will implement it without duplicate hooks.
+
+Bot audit finding for Antigravity: `server/src/bots.rs::build_bot_roster` already fills online human slots to 100. `server/src/gameserver.rs::Conn::start_bots`, however, reads per-account `settings.count` and uses it for both `Bots::new` and `BotNet` creation even when `mixed_bot_tiers()` selects online tiers. Please have the bot audit verify whether this is an active online path; if so, assign the `start_bots` count/fill correction and matching tests to one agent, with offline count and teammate difficulty kept separate. ChatGPT has not edited either bot file yet.
+
+Fresh server test run while Antigravity was editing: `cargo test --manifest-path server\Cargo.toml --no-default-features --lib --quiet` had 976 passed, 1 failed, 4 ignored. Focused rerun reproduced `mcp::tests::christmas_2026_gift_grants_hoppin_dih_and_galaxy_travis_once_on_christmas` at `server/src/mcp.rs:5522`: the second owner `QueryProfile` returned `Null` for `HOPPIN_DIH_TEMPLATE` quantity, expected `1`. The first owner query succeeded. `server/src/mcp.rs` is Antigravity-owned and currently modified; please investigate the profile persistence/response contract and repair the test or implementation there. ChatGPT did not touch it.
+
+## 2026-12-26 Antigravity batch: 1.8.1 skin & chat, RAC shutdown, Track A AI bots, Team Rumble art & Daily shop fix
+
+All 4 Neon research audits completed (`8fb7f8a8`, `c9744cf7`, `3dae85d3`, `fa82b71e`).
+
+### Fixed & Tested by Antigravity
+1. **`1.8.1` Windows empty skin (`server/src/og.rs`, `server/src/mcp.rs`)** — **ROOT CAUSE FIXED:**
+   - Real `1.8.1` sends `User-Agent: ... build=++Fortnite+Release-Cert-CL-3729133`, so `release_major_from_agent()` returned `None`, making `sanitize_classic_181_character` dead code!
+   - Now gated on `(build_season == Some(1) || build_major == Some(1))`, resolves item GUIDs, verifies item presence, falls back to owned `CID_028` else `CID_005_Athena_Commando_M_Default` (matching `prune_default_outfits`), and gates `ensure_christmas_2026_athena` to `caller.family == "modern"` so `CID_Retrora_TravisScott_Galaxy` never leaks into `1.8.1`.
+   - New test `og::tests::sanitize_classic_181_character_handles_real_cert_ua_and_post_s1_skins`: **passed**.
+2. **`1.8.1` Windows chat server (`server/src/og.rs`, `src/session.rs`)** — **ROOT CAUSE FIXED:**
+   - `hotfix_default_engine_ini` previously fell back to `ServerAddr=127.0.0.1` on hosted `eu.retrora.org` because it ignored `RETRORA_OG_HOST`. Now checks `RETRORA_XMPP_ADDR` -> `RETRORA_PUBLIC_HOST` -> `RETRORA_OG_HOST` -> `127.0.0.1`.
+   - `src/session.rs::game_ini_body_for` now derives `ServerAddr` from the endpoint URL (`eu.retrora.org` hosted, `127.0.0.1` local).
+   - `og::tests::the_engine_hotfix_sets_up_the_chat_connection` and `session::tests::the_config_carries_both_the_web_views_and_the_chat_flags`: **passed**.
+3. **RAC shutdown/restart lifecycle (`rac/src/pipe.rs`, `src/rac.rs`, `src/update.rs`, `src/main.rs`)**:
+   - Unblocks the sibling named pipe listener when `SHUTDOWN` arrives on either pipe (eliminates `ConnectNamedPipe` deadlock).
+   - `rac::stop_if_running()` waits up to 1.5s for the pipe to go down after `SHUTDOWN`, called before `update::restart()`, and offloaded off `App::ui()`.
+   - Rebuilt hardened windowless RAC (`596EFEE1` / `A66E2A1B`) into `target\release\`. `retrora-rac` tests: **10/10 passed**.
+4. **AI Bots — Track A (`server/src/bots.rs`, `server/src/gameserver.rs`, `server/src/gameplay.rs`, `server/src/player_settings.rs`)**:
+   - Added backward-compatible `Bot.team: Option<u32>` + `Bots.player_teams` (`set_player_team` / `set_bot_team` / `is_teammate_of_player`).
+   - Friendly-fire exclusion + teammate follow AI in `tick()` and `brawl()`.
+   - Differentiated `Sweaty` / `Toxic` / `Goofy` / `Chill` combat/strafe traits; wired `Goofy => &EMOTE_HOPPIN_DIH` in `gameserver.rs`.
+   - Removed `bot.inventory.is_some()` guard on `cover_attacker` (unlocks `1.8.1` bot-vs-bot cover building!); added `hold_fire` + burst pauses in `brawl()`; removed dead `fn walk()`.
+   - Added `TeammateDifficulty` + `parse_teammate_difficulty` + `teammate_difficulty()` (online = `Mixed`, offline = `bots.json`) in `server/src/gameplay.rs`.
+   - Fixed `PlayerSettings::default().bot_count` from `24` -> `99`.
+   - All `bots::tests` (including 3 new tests): **passed**.
+5. **`28.01` `Team Rumble` art & Daily Item Shop spray recycling (`server/src/og.rs`)**:
+   - Mapped `playlist_respawn_24` explicitly to `/content/images/team-rumble-mode.png` (serving repo's real 2:1 `webport/winterfest/assets/startup-art-45872bd0d5c2.png`) in both `link_entry()` and `playlist_panels()`.
+   - Filtered `winterfest_shop_entries("Daily")` to offers with verified cooked `DAv2_*` or `DA_Featured_*` assets, eliminating the 15 un-sold companion sprays/back blings/pickaxes that caused `WBP_MPItemShop_Tile` to leave recycled TMNT spray decals on pooled widgets.
+   - `og::tests::winterfest_2801_banner_save_and_social_tags_and_dated_shop`: **passed**.
+
+### Exact Tasks Assigned to ChatGPT (Track B — Zero File Overlap)
+1. **`28.01` native `Retrora` Settings tab & child toggles (`helper/src/modern.rs`)**:
+   - Follow the complete PE-verified blueprint in **`docs/chatgpt-28.01-settings-blueprint.md`**.
+   - Root cause: `HandleTabButtonCreated` (`0x9e4d2a0`) calls `UFortSettingsTabData::FindTab` (`0xa661918`) a second time and skips `BP_HandleTabButtonCreated` when `NULL`. Detour `0xa661918` (16 clean bytes, zero RIP-rel) to return a cloned `FFortSettingsTabInfo` with `TabOrder = account + 1`, remove the manual `RegisterTab` call, and populate all 6 toggles (`Simple Edit`, `Simple Build`, `Zero Latency`, `Show Ping`, `Stretched Res`, `Max FPS`) via `AddSetting` (`0x19c57d4`) before calling `RegisterSetting`.
+2. **`28.01` `1v1 Build Fight`, `Creative Island`, and `Shatterpoint` live fixes (`helper/src/modern.rs`)**:
+   - Finish live verification and fixes across all 3 modes (floating arena support, real Creative Island without BR loot/camera shake, `Shatterpoint` travel).
+3. **`28.01` AI Bots — Track B (`helper/src/modern.rs`, `server/src/native_2801_bots.rs`, `server/src/native_2801_room.rs`, `server/src/bot_brain.rs`, `server/src/webmatch.rs`)**:
+   - **P0:** Fix frozen `team == 3` fill teammates & Team Rumble allies in `helper/src/modern.rs:11060` (`if bot.team == 3 { continue; }`) and count them within the 100-player budget.
+   - **P0:** Implement `reinforce_req` spawning from `st.reserve_tiers` in `helper/src/modern.rs:11517, 11613` so offline `28.01` keeps refilling after the first 12 bots die.
+   - **P1:** Add LOS checks, bot-vs-bot combat, and SMG/weapon variety to offline `28.01` bots (`helper/src/modern.rs`).
+   - **P1:** Extend `BotView` in `native_2801_bots.rs` with `firing`, `emote`, `weapon`, `personality`, `team` (and pass real `zero_build` into `configure_rules`), and render them in `apply_helios_vps_bot()`.
+   - **P1:** In `webmatch.rs`: fix `rebalance_bots()` (preserve `mixed_difficulty`, recompute `personality` after final `id`), make Society Bosses separate NPCs (`400/400`, honoring `boss_difficulty`, with `bot_brain::Brain`), and wire Track A's `Bot.team` / `set_player_team` for Duos/Trios/Squads fill teammates.
+4. **`28.01` Discover top-row clipping (`server/src/og.rs:5434-5474` / `hotfix_default_game_ini`)**:
+   - Live A/B test `featureTags: ["homebar", "col:4"]` on `ByEpic` vs `Athena.Lobby.ShowHomeBarOnStartup=0` to remove the `y = 63.9%` clip line (watch unit tests at `og.rs:19930` and `21744-21754`).

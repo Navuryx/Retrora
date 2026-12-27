@@ -1656,7 +1656,14 @@ pub fn content_base(endpoint: &crate::host_patch::Endpoint) -> String {
     }
 }
 
+fn xmpp_host_from_web(web: &str) -> &str {
+    let bare = web.trim_start_matches("https://").trim_start_matches("http://");
+    let host_port = bare.split('/').next().unwrap_or(bare);
+    host_port.split(':').next().filter(|h| !h.is_empty()).unwrap_or("127.0.0.1")
+}
+
 fn game_ini_body_for(web: &str) -> String {
+    let xmpp_host = xmpp_host_from_web(web);
     format!(
         "; Written by Retrora. Rewritten on every launch, so edit the launcher rather than this
 ; file - it is the only copy, and a hand edit is lost at the next start.
@@ -1699,7 +1706,7 @@ bEnablePartyFeatures=True
 [/Script/OnlineSubsystemMcp.Xmpp]
 bPrivateChatFriendsOnly=False
 bUseSSL=True
-ServerAddr=127.0.0.1
+ServerAddr={xmpp_host}
 ServerPort=5222
 
 [/Script/FortniteGame.FortOnlineAccount]
@@ -1831,7 +1838,11 @@ mod tests {
         let body = game_ini_body();
         assert!(body.contains("EpicContentService"), "web views missing");
         assert!(body.contains("bEnableXmpp=True"), "chat flags missing");
-        assert!(body.contains("ServerAddr=127.0.0.1"), "chat server address missing");
+        let base = content_base(&crate::host_patch::Endpoint::from_env());
+        let expected_host = xmpp_host_from_web(&base);
+        assert!(body.contains(&format!("ServerAddr={expected_host}")), "chat server address missing for {expected_host}: {body}");
+        assert!(game_ini_body_for("http://127.0.0.1:8445").contains("ServerAddr=127.0.0.1"));
+        assert!(game_ini_body_for("http://eu.retrora.org:8445").contains("ServerAddr=eu.retrora.org"));
         assert!(body.contains("ServerPort=5222"), "chat server port missing");
         assert!(body.contains("bShouldJoinGlobalChat=True"), "global chat missing");
         assert!(body.contains("[EpicPurchaseFlow]"));

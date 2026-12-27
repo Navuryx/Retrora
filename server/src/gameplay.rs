@@ -468,6 +468,73 @@ pub fn boss_difficulty() -> BossDifficulty {
         .unwrap_or_default()
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TeammateDifficulty {
+    Off,
+    Easy,
+    #[default]
+    Mid,
+    Hard,
+    FncPro,
+    Mixed,
+}
+
+impl TeammateDifficulty {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Easy => "easy",
+            Self::Mid => "mid",
+            Self::Hard => "hard",
+            Self::FncPro => "fnc_pro",
+            Self::Mixed => "mixed",
+        }
+    }
+
+    pub fn from_word(word: &str) -> Option<Self> {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "off" | "none" | "disabled" => Some(Self::Off),
+            "easy" | "rookie" => Some(Self::Easy),
+            "mid" | "normal" | "medium" | "balanced" => Some(Self::Mid),
+            "hard" | "sharp" => Some(Self::Hard),
+            "fnc_pro" | "pro" | "sweat" => Some(Self::FncPro),
+            "mixed" | "random" => Some(Self::Mixed),
+            _ => None,
+        }
+    }
+
+    pub fn combat_tier(self) -> Option<Difficulty> {
+        match self {
+            Self::Off => None,
+            Self::Easy => Some(Difficulty::Easy),
+            Self::Mid => Some(Difficulty::Normal),
+            Self::Hard => Some(Difficulty::Hard),
+            Self::FncPro => Some(Difficulty::NormalPro),
+            Self::Mixed => Some(Difficulty::Normal),
+        }
+    }
+}
+
+pub fn parse_teammate_difficulty(text: &str) -> TeammateDifficulty {
+    serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|doc| doc["teammate_difficulty"].as_str().and_then(TeammateDifficulty::from_word))
+        .unwrap_or_default()
+}
+
+pub fn teammate_difficulty() -> TeammateDifficulty {
+    if cfg!(test) {
+        return TeammateDifficulty::default();
+    }
+    if !local_bot_host() {
+        return TeammateDifficulty::Mixed;
+    }
+    local_bot_file()
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .map(|text| parse_teammate_difficulty(&text))
+        .unwrap_or_default()
+}
+
 /// Bots in Battle Royale matches (`bots.json` beside the settings, written by the launcher's Fortnite settings).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BotSettings {

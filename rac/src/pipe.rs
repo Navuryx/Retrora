@@ -258,6 +258,9 @@ fn serve_one(pipe: &str, key: &[u8]) -> Result<(), String> {
     }
     if trimmed == "SHUTDOWN" {
         SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);
+        // Unblock the sibling pipe listener so serve_forever exits promptly no matter which pipe received SHUTDOWN.
+        let sibling = if pipe == PIPE_NAME { LEGACY_PIPE_NAME } else { PIPE_NAME };
+        let _ = request_on(sibling, "HEARTBEAT");
     }
     Ok(())
 }

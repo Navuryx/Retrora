@@ -7575,6 +7575,7 @@ impl Conn {
             }
             let want_emote: Option<&'static Asset> = bot.emoting(elapsed).then(|| match bot.personality {
                 super::bots::Personality::Sweaty => &EMOTE_DANCE,
+                super::bots::Personality::Goofy => &EMOTE_HOPPIN_DIH,
                 _ => &EMOTE_PONY,
             });
             let mut emote_update = None;

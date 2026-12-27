@@ -2173,7 +2173,7 @@ impl eframe::App for App {
             let (_, began, began_wall, label, game_dir) = self.running_meta.remove(at);
             if self.running_meta.is_empty() {
                 crash_capture::forget_run(&logs_dir);
-                rac::stop_if_running();
+                std::thread::spawn(rac::stop_if_running);
             }
             let ran = began.elapsed();
             let Some(saved) = crash_capture::client_saved() else { continue };
@@ -2581,10 +2581,10 @@ impl eframe::App for App {
                     ui.add_space(5.0);
                     // Fill the remaining sidebar height cleanly with real v1.0.0 changelog highlights
                     // so there is zero dead vertical gap in either Auto or Manual update launchers.
-                    let footer_reserve = 66.0;
+                    let footer_reserve = 60.0;
                     let notes_h = (ui.available_height() - footer_reserve).max(0.0);
                     if notes_h >= 62.0 {
-                        let scroll_h = (notes_h - 44.0).max(18.0);
+                        let scroll_h = (notes_h - 36.0).max(18.0);
                         ui.allocate_ui_with_layout(
                             egui::vec2(ui.available_width(), notes_h),
                             egui::Layout::top_down(egui::Align::Min),
@@ -2611,7 +2611,7 @@ impl eframe::App for App {
                                             .min_scrolled_height(18.0)
                                             .max_height(scroll_h)
                                             .show(ui, |ui| {
-                                                ui.spacing_mut().item_spacing.y = 2.5;
+                                                ui.spacing_mut().item_spacing.y = 1.8;
                                                 for note in [
                                                     "28.01 Shop, V-Bucks, BP & Crew",
                                                     "Creative BR & 1v1 Build Fight",
@@ -2624,7 +2624,7 @@ impl eframe::App for App {
                                                         egui::Label::new(
                                                             RichText::new(format!("• {note}"))
                                                                 .color(TEXT_DIM)
-                                                                .size(10.8),
+                                                                .size(10.3),
                                                         )
                                                         .wrap(),
                                                     );

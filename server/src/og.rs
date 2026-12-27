@@ -3213,7 +3213,7 @@ async fn profile_command(
         &[]
     };
     let (mut reply, violations) = crate::mcp::run_checked_with_dev_styles(&state.inner.mcp, &caller, &profile_id, &command, &body, client_rvn, &seed, dev_styles);
-    if profile_id == "athena" && build_major == Some(1) {
+    if profile_id == "athena" && (build_season == Some(1) || build_major == Some(1)) {
         sanitize_classic_181_character(&mut reply);
     }
     if let (Some(ac), Some(row)) = (&state.inner.anticheat, row) {
@@ -3235,14 +3235,27 @@ fn sanitize_classic_181_character(reply: &mut Value) {
                 .as_str()
                 .unwrap_or("")
                 .to_string();
-            if !cur.is_empty() && !crate::mcp::is_181_compatible_character(&cur) {
-                let fallback = if change["profile"]["items"]
-                    .get("AthenaCharacter:CID_028_Athena_Commando_F")
-                    .is_some()
-                {
+            let resolved = change["profile"]["items"]
+                .get(&cur)
+                .and_then(|item| item["templateId"].as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| cur.clone());
+            let present = !cur.is_empty()
+                && (change["profile"]["items"].get(&cur).is_some()
+                    || change["profile"]["items"].as_object().is_some_and(|items| {
+                        items.values().any(|item| item["templateId"].as_str() == Some(resolved.as_str()))
+                    }));
+            if !cur.is_empty() && (!present || !crate::mcp::is_181_compatible_character(&resolved)) {
+                let has_item = |tid: &str| {
+                    change["profile"]["items"].get(tid).is_some()
+                        || change["profile"]["items"].as_object().is_some_and(|items| {
+                            items.values().any(|item| item["templateId"].as_str() == Some(tid))
+                        })
+                };
+                let fallback = if has_item("AthenaCharacter:CID_028_Athena_Commando_F") {
                     "AthenaCharacter:CID_028_Athena_Commando_F"
                 } else {
-                    "AthenaCharacter:CID_001_Athena_Commando_F_Default"
+                    "AthenaCharacter:CID_005_Athena_Commando_M_Default"
                 };
                 change["profile"]["stats"]["attributes"]["favorite_character"] = json!(fallback);
             }
@@ -3252,7 +3265,7 @@ fn sanitize_classic_181_character(reply: &mut Value) {
                 .as_str()
                 .is_some_and(|v| !v.is_empty() && !crate::mcp::is_181_compatible_character(v))
         {
-            change["value"] = json!("AthenaCharacter:CID_028_Athena_Commando_F");
+            change["value"] = json!("AthenaCharacter:CID_005_Athena_Commando_M_Default");
         }
     }
 }
@@ -4753,6 +4766,7 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
     } else if let Some((code, title)) = standalone {
         metadata["title"] = json!(title);
         let image = match *code {
+            "playlist_respawn_24" => "team-rumble-mode.png",
             "playlist_playgroundv2" => "creative-mode.jpg",
             "playlist_retrora_boxfight" => "boxfight-mode.jpg",
             "playlist_retrora_shatterpoint" => "retrora-banner.jpg",
@@ -5077,6 +5091,7 @@ fn playlist_panels() -> (Value, Value) {
     }
     for (index, (playlist, display)) in STANDALONE_MODES.iter().enumerate() {
         let standalone_image = match *playlist {
+            "playlist_respawn_24" => "team-rumble-mode.png",
             "playlist_playgroundv2" => "creative-mode.jpg",
             "playlist_retrora_boxfight" => "boxfight-mode.jpg",
             "playlist_retrora_shatterpoint" => "retrora-banner.jpg",
@@ -8119,7 +8134,21 @@ fn winterfest_legacy_display_asset(offer_id: &str) -> Option<&'static str> {
 }
 
 fn winterfest_shop_entries(section: &str) -> Value {
-    let entries: Vec<Value> = winterfest_shop_doc()["offers"].as_array().into_iter().flatten().filter(|offer| offer["section"].as_str() == Some(section)).map(|offer| {
+    let entries: Vec<Value> = winterfest_shop_doc()["offers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|offer| offer["section"].as_str() == Some(section))
+        // Bundled companion items in the 2023-12-25 Daily list lack standalone DAv2_*/DA_Featured_*
+        // assets in local 28.01; rendering them causes WBP_MPItemShop_Tile to recycle spray decals.
+        .filter(|offer| {
+            section != "Daily"
+                || offer["offerId"].as_str().is_some_and(|oid| {
+                    winterfest_display_asset(oid).is_some()
+                        || winterfest_legacy_display_asset(oid).is_some()
+                })
+        })
+        .map(|offer| {
         let grants: Vec<&str> = offer["grants"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         let id = offer["offerId"].as_str().unwrap_or("offer").trim_start_matches("offer-");
         let template = grants.first().copied().unwrap_or("");
@@ -9311,6 +9340,13 @@ pub(crate) async fn content_image(Path(name): Path<String>) -> Response {
         return (
             [(axum::http::header::CONTENT_TYPE, "image/png")],
             account_bin_asset!("../../webport/winterfest/ui/mode-thumbnail.png", "webport/winterfest/ui/mode-thumbnail.png"),
+        )
+            .into_response();
+    }
+    if name == "team-rumble-mode.png" {
+        return (
+            [(axum::http::header::CONTENT_TYPE, "image/png")],
+            account_bin_asset!("../../webport/winterfest/assets/startup-art-45872bd0d5c2.png", "webport/winterfest/assets/startup-art-45872bd0d5c2.png"),
         )
             .into_response();
     }
@@ -11063,9 +11099,7 @@ fn hotfix_default_engine_ini(disable_oodle: bool) -> String {
     // lobby stays on "Unable to connect to the chat server" / "Waiting for players to ready up",
     // so Play never reaches ObtainTicket or gameserver `[match]`. Local default is loopback;
     // hosted sets RETRORA_XMPP_ADDR (or RETRORA_PUBLIC_HOST) to the name clients dial.
-    let xmpp_addr = std::env::var("RETRORA_XMPP_ADDR")
-        .or_else(|_| std::env::var("RETRORA_PUBLIC_HOST"))
-        .unwrap_or_else(|_| "127.0.0.1".to_string());
+    let xmpp_addr = xmpp_server_addr();
     out.push_str(&format!(
         "\r\n[OnlineSubsystemMcp.Xmpp]\r\nbUseSSL=true\r\nServerAddr={xmpp_addr}\r\nServerPort=5222\r\nbPrivateChatFriendsOnly=false\r\n"
     ));
@@ -11120,6 +11154,26 @@ fn hotfix_default_engine_ini(disable_oodle: bool) -> String {
     }
     out.push_str(&payment_service_ini(&std::env::var("RETRORA_OG_HOST").unwrap_or_default()));
     out
+}
+
+fn xmpp_server_addr_from(explicit: Option<&str>, public_host: Option<&str>, og_host: Option<&str>) -> String {
+    for raw in [explicit, public_host, og_host].into_iter().flatten() {
+        let host = raw.trim();
+        if !host.is_empty()
+            && host.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
+        {
+            return host.to_string();
+        }
+    }
+    "127.0.0.1".to_string()
+}
+
+fn xmpp_server_addr() -> String {
+    xmpp_server_addr_from(
+        std::env::var("RETRORA_XMPP_ADDR").ok().as_deref(),
+        std::env::var("RETRORA_PUBLIC_HOST").ok().as_deref(),
+        std::env::var("RETRORA_OG_HOST").ok().as_deref(),
+    )
 }
 
 fn payment_service_ini(host: &str) -> String {
@@ -19206,7 +19260,12 @@ mod tests {
         let ini = hotfix_default_engine_ini(false);
         assert!(ini.contains("[OnlineSubsystemMcp.Xmpp]"), "{ini}");
         assert!(ini.contains("bUseSSL=true"), "{ini}");
-        assert!(ini.contains("ServerAddr=127.0.0.1"), "{ini}");
+        assert!(ini.contains(&format!("ServerAddr={}", xmpp_server_addr())), "{ini}");
+        assert_eq!(xmpp_server_addr_from(None, None, None), "127.0.0.1");
+        assert_eq!(xmpp_server_addr_from(None, None, Some("eu.retrora.org")), "eu.retrora.org");
+        assert_eq!(xmpp_server_addr_from(None, Some("pub.retrora.org"), Some("eu.retrora.org")), "pub.retrora.org");
+        assert_eq!(xmpp_server_addr_from(Some("chat.retrora.org"), Some("pub.retrora.org"), Some("eu.retrora.org")), "chat.retrora.org");
+        assert_eq!(xmpp_server_addr_from(Some("bad\r\nhost"), None, Some("eu.retrora.org")), "eu.retrora.org");
         assert!(ini.contains("ServerPort=5222"), "{ini}");
         assert!(ini.contains("bEnableXmpp=true"), "{ini}");
         let hosted = payment_service_ini(&std::env::var("RETRORA_OG_HOST").unwrap_or_default());
@@ -19234,6 +19293,38 @@ mod tests {
         }
         assert!(!ini.contains("ForceRegionId="), "must not force-lock region dropdown: {ini}");
         assert!(hotfix_files().iter().any(|(n, _)| *n == "DefaultEngine.ini"));
+    }
+
+    #[test]
+    fn sanitize_classic_181_character_handles_real_cert_ua_and_post_s1_skins() {
+        let ua = "game=Fortnite, engine=UE4, build=++Fortnite+Release-Cert-CL-3729133";
+        assert_eq!(release_major_from_agent(ua), None);
+        let cl = cl_from_user_agent(ua).unwrap();
+        let season = BUILD_BY_CL.iter().find(|(known, _)| *known as u64 == cl).map(|(_, v)| season_of_version(v));
+        assert_eq!(season, Some(1));
+        for bad in [
+            "AthenaCharacter:Character_SkeleProbe",
+            "AthenaCharacter:CID_Retrora_TravisScott_Galaxy",
+            "AthenaCharacter:CID_035_Athena_Commando_M_Medieval",
+        ] {
+            let mut reply = json!({
+                "profileChanges": [{
+                    "changeType": "fullProfileUpdate",
+                    "profile": {
+                        "items": {
+                            "i1": { "templateId": "AthenaCharacter:CID_005_Athena_Commando_M_Default" }
+                        },
+                        "stats": { "attributes": { "favorite_character": bad } }
+                    }
+                }]
+            });
+            sanitize_classic_181_character(&mut reply);
+            assert_eq!(
+                reply["profileChanges"][0]["profile"]["stats"]["attributes"]["favorite_character"],
+                "AthenaCharacter:CID_005_Athena_Commando_M_Default",
+                "{bad} must fall back to owned CID_005"
+            );
+        }
     }
 
     #[test]
@@ -21250,7 +21341,17 @@ mod tests {
         let featured = catalog["storefronts"].as_array().unwrap().iter().find(|front| front["name"] == "BRWeeklyStorefront").unwrap();
         let daily = catalog["storefronts"].as_array().unwrap().iter().find(|front| front["name"] == "BRDailyStorefront").unwrap();
         assert!(featured["catalogEntries"].as_array().unwrap().iter().any(|offer| offer["title"] == "Daryl Dixon"));
-        assert!(daily["catalogEntries"].as_array().unwrap().iter().any(|offer| offer["title"] == "Channel 6"));
+        let daily_entries = daily["catalogEntries"].as_array().unwrap();
+        assert!(!daily_entries.is_empty(), "Daily must retain verified DAv2 entries");
+        assert!(daily_entries.iter().any(|offer| offer["offerId"] == "offer-EID_VectorSparkv2"));
+        assert!(!daily_entries.iter().any(|offer| offer["offerId"] == "offer-Spray_QualityCreek"), "unmapped companion sprays must stay out of standalone Daily to avoid recycled tile art");
+        for entry in daily_entries {
+            assert!(
+                entry["meta"]["NewDisplayAssetPath"].as_str().is_some_and(|p| p.contains("DAv2_"))
+                    || entry["displayAssetPath"].as_str().is_some_and(|p| p.contains("DA_Featured_")),
+                "Daily offer missing verified display asset: {entry}"
+            );
+        }
         assert_eq!(featured["catalogEntries"][0]["meta"]["inDate"], "2023-12-25T00:00:00.000Z");
         assert!(featured["catalogEntries"].as_array().unwrap().iter().any(|offer| offer["title"] == "Ginger Gunner"));
         let expected_new_assets = [
@@ -21277,9 +21378,6 @@ mod tests {
         }
         let cookie_cutter = featured["catalogEntries"].as_array().unwrap().iter().find(|offer| offer["offerId"] == "offer-Pickaxe_ID_329_GingerbreadCookie1H").unwrap();
         assert_eq!(cookie_cutter["displayAssetPath"], "/Game/Catalog/DisplayAssets/DA_Featured_Pickaxe_ID_329_GingerbreadCookie1H.DA_Featured_Pickaxe_ID_329_GingerbreadCookie1H");
-        let channel6 = daily["catalogEntries"].as_array().unwrap().iter().find(|offer| offer["offerId"] == "offer-Spray_QualityCreek").unwrap();
-        assert!(channel6["meta"]["NewDisplayAssetPath"].is_null(), "Channel 6 has no cooked DAv2 in 28.01 and must not reuse unrelated art");
-        assert_eq!(channel6["displayAssetPath"], "");
         let tags = app.clone().oneshot(Request::builder().method("GET").uri("/api/v1/public/tags").header("user-agent", ua).body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(tags.status(), StatusCode::OK);
         let tags: Value = serde_json::from_slice(&axum::body::to_bytes(tags.into_body(), 1 << 20).await.unwrap()).unwrap();
