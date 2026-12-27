@@ -3214,7 +3214,7 @@ static UE5_CREATIVE_FLYING: AtomicU32 = AtomicU32::new(0);
 static UE5_CREATIVE_SPACE_LAST_MS: AtomicUsize = AtomicUsize::new(0);
 static UE5_CREATIVE_SPACE_HELD: AtomicU32 = AtomicU32::new(0);
 
-fn spawn_arena_building(pc: usize, cls: usize, loc: [f64; 3], yaw_deg: f64) -> usize {
+fn spawn_arena_building(pc: usize, cls: usize, loc: [f64; 3], yaw_deg: f64, player_placed: bool) -> usize {
     let begin_spawn = UE5_BEGIN_DEFERRED_SPAWN.load(Ordering::Relaxed);
     let finish_spawn = UE5_FINISH_SPAWNING_ACTOR.load(Ordering::Relaxed);
     if pc <= 0x10000 || cls <= 0x10000 || begin_spawn == 0 || finish_spawn == 0 {
@@ -3250,7 +3250,8 @@ fn spawn_arena_building(pc: usize, cls: usize, loc: [f64; 3], yaw_deg: f64) -> u
         let sup = (actor + 0x7ca) as *mut u8;
         std::ptr::write_volatile(sup, std::ptr::read_volatile(sup) | 0x10);
         let placed = (actor + 0x4be) as *mut u8;
-        std::ptr::write_volatile(placed, std::ptr::read_volatile(placed) | 0x40);
+        let v = std::ptr::read_volatile(placed);
+        std::ptr::write_volatile(placed, if player_placed { v | 0x40 } else { v & !0x40 });
     }
     let actor_vt = super::read_u64(actor) as usize;
     let init_fn = if actor_vt > 0x10000 {
@@ -3268,7 +3269,8 @@ fn spawn_arena_building(pc: usize, cls: usize, loc: [f64; 3], yaw_deg: f64) -> u
         let sup = (actor + 0x7ca) as *mut u8;
         std::ptr::write_volatile(sup, std::ptr::read_volatile(sup) | 0x10);
         let placed = (actor + 0x4be) as *mut u8;
-        std::ptr::write_volatile(placed, std::ptr::read_volatile(placed) | 0x40);
+        let v = std::ptr::read_volatile(placed);
+        std::ptr::write_volatile(placed, if player_placed { v | 0x40 } else { v & !0x40 });
     }
     actor
 }
@@ -3352,7 +3354,7 @@ fn ensure_buildfight_arena(gs: usize, pc: usize) {
     for dx in -4..=4 {
         for dy in -4..=4 {
             let loc = [cx + dx as f64 * 512.0, cy + dy as f64 * 512.0, cz];
-            if spawn_arena_building(pc, floor_cls, loc, 0.0) > 0x10000 {
+            if spawn_arena_building(pc, floor_cls, loc, 0.0, false) > 0x10000 {
                 floors += 1;
             }
         }
@@ -3360,20 +3362,20 @@ fn ensure_buildfight_arena(gs: usize, pc: usize) {
     let mut ramps = 0usize;
     if stair_cls != 0 {
         // Two opposing V-ramps aligned strictly to Fortnite's 512-unit build grid so player builds snap cleanly.
-        if spawn_arena_building(pc, stair_cls, [cx - 512.0, cy, cz], 0.0) > 0x10000 {
+        if spawn_arena_building(pc, stair_cls, [cx - 512.0, cy, cz], 0.0, false) > 0x10000 {
             ramps += 1;
         }
-        if spawn_arena_building(pc, stair_cls, [cx + 512.0, cy, cz], 180.0) > 0x10000 {
+        if spawn_arena_building(pc, stair_cls, [cx + 512.0, cy, cz], 180.0, false) > 0x10000 {
             ramps += 1;
         }
     }
     let mut barriers = 0usize;
     if wall_cls != 0 {
         for dy in -1..=1 {
-            if spawn_arena_building(pc, wall_cls, [cx - 4.0 * 512.0, cy + dy as f64 * 512.0, cz], 0.0) > 0x10000 {
+            if spawn_arena_building(pc, wall_cls, [cx - 4.0 * 512.0, cy + dy as f64 * 512.0, cz], 0.0, false) > 0x10000 {
                 barriers += 1;
             }
-            if spawn_arena_building(pc, wall_cls, [cx + 4.0 * 512.0, cy + dy as f64 * 512.0, cz], 180.0) > 0x10000 {
+            if spawn_arena_building(pc, wall_cls, [cx + 4.0 * 512.0, cy + dy as f64 * 512.0, cz], 180.0, false) > 0x10000 {
                 barriers += 1;
             }
         }
@@ -3402,7 +3404,7 @@ fn ensure_creative_island_platform(gs: usize, pc: usize) {
     for dx in -5..=5 {
         for dy in -5..=5 {
             let loc = [dx as f64 * 512.0, dy as f64 * 512.0, HELIOS_CREATIVE_ISLAND_Z];
-            if spawn_arena_building(pc, floor_cls, loc, 0.0) > 0x10000 {
+            if spawn_arena_building(pc, floor_cls, loc, 0.0, false) > 0x10000 {
                 floors += 1;
             }
         }
@@ -3823,6 +3825,20 @@ fn helios_creative_out_of_attempts(attempts: u32) -> bool {
 
 const CONTROLLER_VOLUME_LOADED: usize = 0x3fda;
 
+fn ue5_player_health(pawn: usize) -> f32 {
+    if !ue5_is_object_alive(pawn) {
+        return 100.0;
+    }
+    let pvt = super::read_u64(pawn) as usize;
+    let get_hp = if ue5_canonical_ptr(pvt) { super::read_u64(pvt + 0xda0) as usize } else { 0 };
+    if ue5_canonical_ptr(get_hp) {
+        let f: extern "C" fn(usize) -> f32 = unsafe { std::mem::transmute(get_hp) };
+        f(pawn)
+    } else {
+        100.0
+    }
+}
+
 fn helios_creative_keep_playing(gm: usize, gs: usize, pc: usize, pawn: usize) {
     unsafe { std::ptr::write_volatile((pc + CONTROLLER_VOLUME_LOADED) as *mut u8, 1) };
     UE5_WARMUP_STAGE.store(HELIOS_STAGE_MATCH, Ordering::Relaxed);
@@ -3857,9 +3873,19 @@ fn helios_creative_keep_playing(gm: usize, gs: usize, pc: usize, pawn: usize) {
             super::log("modern build: Creative player fell below the island -> returned to Creative Island spawn");
             ue5_set_actor_location_only(pawn, helios_creative_spawn(1));
         }
+        // Keep Creative sandbox player immune to fall damage.
+        if ue5_player_health(pawn) < 100.0 {
+            let set_hp = UE5_SET_HEALTH.load(Ordering::Relaxed);
+            if set_hp != 0 {
+                let sfn: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_hp) };
+                sfn(pawn, 100.0);
+            }
+        }
     }
-    start_helios_online();
-    tick_helios_online(pc, pawn);
+    if is_boxfight {
+        start_helios_online();
+        tick_helios_online(pc, pawn);
+    }
 }
 
 const CREATIVE_REGISTER_TAGS_RVA: usize = 0xb14c880;
@@ -4303,11 +4329,71 @@ const SETTINGS_TAB_LOOKUP_PROLOGUE: [u8; 16] = [
 ];
 const TAB_LABEL_INFO_CTOR_RVA: usize = 0x25b3880;
 const TAB_LABEL_INFO_COPY_RVA: usize = 0x25b3140;
+const CREATE_TEX_FROM_IMAGE_RVA: usize = 0x64494a8;
+const CREATE_TEX_FROM_IMAGE_PROLOGUE: [u8; 16] = [
+    0x48, 0x89, 0x5c, 0x24, 0x10, 0x57, 0x48, 0x83,
+    0xec, 0x60, 0x48, 0x8b, 0xd9, 0x48, 0x8d, 0x54,
+];
+const FSLATE_BRUSH_CTOR_RVA: usize = 0x14a9870;
+const FSLATE_BRUSH_CTOR_PROLOGUE: [u8; 16] = [
+    0xc7, 0x41, 0x11, 0x03, 0x00, 0x00, 0x00, 0x48,
+    0x8d, 0x05, 0x8a, 0xfa, 0x70, 0x0b, 0x48, 0x89,
+];
+const FSLATE_BRUSH_DTOR_RVA: usize = 0x14a9c18;
+const FSLATE_BRUSH_DTOR_PROLOGUE: [u8; 16] = [
+    0x48, 0x8d, 0x05, 0xe9, 0xf6, 0x70, 0x0b, 0x48,
+    0x89, 0x01, 0x48, 0x81, 0xc1, 0xb0, 0x00, 0x00,
+];
+const RETRORA_ICON_WHITE_64_BGRA: &[u8] = include_bytes!("../assets/retrora-icon-white-64.bgra");
+
+#[repr(C)]
+struct Ue5ImageView {
+    size_x: i32,
+    size_y: i32,
+    num_slices: i32,
+    format: u8,
+    gamma_space: u8,
+    _pad: [u8; 2],
+    raw_data: *const u8,
+}
+
 static REAL_SETTING_REGISTRY_ON_INIT: AtomicUsize = AtomicUsize::new(0);
 static REAL_SETTINGS_TAB_LOOKUP: AtomicUsize = AtomicUsize::new(0);
 static RETRORA_SETTINGS_TAB_ID: AtomicU32 = AtomicU32::new(0);
 static RETRORA_SETTINGS_TAB_INFO: AtomicUsize = AtomicUsize::new(0);
+static RETRORA_SETTINGS_ICON_TEX: AtomicUsize = AtomicUsize::new(0);
 static SETTING_REGISTRY_MODULE: AtomicUsize = AtomicUsize::new(0);
+
+fn ue5_retrora_settings_icon_texture(module: usize) -> usize {
+    let cached = RETRORA_SETTINGS_ICON_TEX.load(Ordering::Acquire);
+    if cached != 0 {
+        return cached;
+    }
+    let fn_addr = module + CREATE_TEX_FROM_IMAGE_RVA;
+    if super::read_bytes(fn_addr, CREATE_TEX_FROM_IMAGE_PROLOGUE.len()) != CREATE_TEX_FROM_IMAGE_PROLOGUE {
+        super::log("retrora settings tab: CreateTexture2DFromImage prologue mismatch");
+        return 0;
+    }
+    let view = Ue5ImageView {
+        size_x: 64,
+        size_y: 64,
+        num_slices: 1,
+        format: 1, // ERawImageFormat::BGRA8
+        gamma_space: 2, // EGammaSpace::sRGB
+        _pad: [0, 0],
+        raw_data: RETRORA_ICON_WHITE_64_BGRA.as_ptr(),
+    };
+    let create_tex: extern "C" fn(*const Ue5ImageView) -> usize = unsafe { std::mem::transmute(fn_addr) };
+    let tex = create_tex(&view);
+    if !ue5_canonical_ptr(tex) {
+        super::log("retrora settings tab: CreateTexture2DFromImage returned null");
+        return 0;
+    }
+    let _ = ue5_add_to_root(tex);
+    RETRORA_SETTINGS_ICON_TEX.store(tex, Ordering::Release);
+    super::log(&format!("retrora settings tab: created white Retrora icon texture {tex:#x} (64x64 BGRA8)"));
+    tex
+}
 
 fn ue5_retrora_settings_tab_info(tab_data: usize, real_lookup: extern "C" fn(usize, *const u32) -> usize) -> usize {
     let cached = RETRORA_SETTINGS_TAB_INFO.load(Ordering::Acquire);
@@ -4355,6 +4441,30 @@ fn ue5_retrora_settings_tab_info(tab_data: usize, real_lookup: extern "C" fn(usi
         ftext_assign(label as *mut [u64; 3], &display);
         ftext_dtor(&mut display);
         fstr_dtor(&mut name);
+    }
+    let tex = ue5_retrora_settings_icon_texture(module);
+    if tex != 0
+        && super::read_bytes(module + FSLATE_BRUSH_DTOR_RVA, FSLATE_BRUSH_DTOR_PROLOGUE.len()) == FSLATE_BRUSH_DTOR_PROLOGUE
+        && super::read_bytes(module + FSLATE_BRUSH_CTOR_RVA, FSLATE_BRUSH_CTOR_PROLOGUE.len()) == FSLATE_BRUSH_CTOR_PROLOGUE
+    {
+        let brush = unsafe { label.add(0x20) };
+        let brush_dtor: extern "C" fn(*mut u8) = unsafe { std::mem::transmute(module + FSLATE_BRUSH_DTOR_RVA) };
+        let brush_ctor: extern "C" fn(*mut u8) = unsafe { std::mem::transmute(module + FSLATE_BRUSH_CTOR_RVA) };
+        let fstr_dtor: extern "C" fn(*mut [u64; 2]) = unsafe { std::mem::transmute(module + FSTRING_DTOR_RVA) };
+        unsafe {
+            let saved_size = std::ptr::read_unaligned(label.add(0x38) as *const [u8; 8]);
+            brush_dtor(brush);
+            brush_ctor(brush);
+            std::ptr::write_unaligned(label.add(0x38) as *mut [u8; 8], saved_size);
+            let flags = brush.add(0x10);
+            std::ptr::write_unaligned(flags, std::ptr::read_unaligned(flags) | 0x02); // bHasUObject
+            std::ptr::write_unaligned(brush.add(0x11), 3u8); // DrawAs = Image
+            std::ptr::write_unaligned(brush.add(0x14), 1u8); // ImageType = FullColor
+            std::ptr::write_unaligned(brush.add(0x90) as *mut usize, tex); // ResourceObject
+            std::ptr::write_unaligned(brush.add(0x98) as *mut u64, 0u64); // ResourceName = NAME_None
+            fstr_dtor(label.add(0xf0) as *mut [u64; 2]);
+            std::ptr::write_bytes(label.add(0xe0), 0, 0x20); // clear IconResource TSoftObjectPtr
+        }
     }
     let entry = Box::into_raw(info) as usize;
     if RETRORA_SETTINGS_TAB_INFO.compare_exchange(0, entry, Ordering::AcqRel, Ordering::Acquire).is_ok() {
@@ -4455,11 +4565,301 @@ extern "C" fn ue5_setting_registry_on_init_wrapper(this: usize, local_player: us
         }
     }
 
+    let child_count = populate_retrora_settings_children(module, class_ptr, col, local_player);
+
     register(this, col);
     let after_count = (super::read_u64(this + 0xa8) & 0xffff_ffff) as u32;
     super::log(&format!(
-        "retrora settings tab: registered RetroraCollection col={col:#x} (top_level {top_count} -> {after_count})"
+        "retrora settings tab: registered RetroraCollection col={col:#x} children={child_count} (top_level {top_count} -> {after_count})"
     ));
+}
+
+const SETTING_ADD_RVA: usize = 0x19c57d4;
+const SETTING_NEW_SUBCOL_RVA: usize = 0x25bfd94;
+const SETTING_NEW_BOOL_RVA: usize = 0x27be6ec;
+const SETTING_NEW_ENUM_RVA: usize = 0x267c984;
+const SETTING_ADD_DYN_OPT_RVA: usize = 0x1a75ad0;
+const SETTING_BOOL_SET_DEF_RVA: usize = 0x1a75850;
+const SETTING_OPT_FSTR_ASSIGN_RVA: usize = 0x1d2e4d4;
+const SETTING_DS_STARTUP_RVA: usize = 0x19c4db0;
+
+#[repr(C)]
+struct RetroraDataSource {
+    vtable: *const [usize; 6],
+    key: u8, // 0=simple_edit, 1=simple_build, 2=zero_latency, 3=show_ping, 4=stretched_res, 5=max_fps
+}
+
+#[repr(C)]
+struct RetroraRefCtrl {
+    vtable: *const [usize; 3],
+    shared: std::sync::atomic::AtomicI32,
+    weak: std::sync::atomic::AtomicI32,
+}
+
+extern "C" fn ds_noop(_this: usize) {}
+extern "C" fn ds_dtor(this: usize, _flags: u32) -> usize { this }
+extern "C" fn ds_resolve(_this: usize, _lp: usize) -> u8 { 1 }
+
+fn retrora_setting_get_string(key: u8) -> String {
+    let s = super::retrora_settings::load_settings();
+    match key {
+        0 => if s.simple_edit { "true" } else { "false" }.into(),
+        1 => if s.simple_build { "true" } else { "false" }.into(),
+        2 => if s.zero_latency { "true" } else { "false" }.into(),
+        3 => if s.show_ping { "true" } else { "false" }.into(),
+        4 => if !s.stretched_res {
+            "off".into()
+        } else {
+            format!("{}x{}", s.stretched_width, s.stretched_height)
+        },
+        5 => s.max_fps.to_string(),
+        _ => "false".into(),
+    }
+}
+
+fn retrora_setting_set_string(key: u8, val: &str) {
+    let mut s = super::retrora_settings::load_settings();
+    let truthy = val.eq_ignore_ascii_case("true") || val == "1";
+    match key {
+        0 => s.simple_edit = truthy,
+        1 => s.simple_build = truthy,
+        2 => s.zero_latency = truthy,
+        3 => s.show_ping = truthy,
+        4 => match val {
+            "1440x1080" => { s.stretched_res = true; s.stretched_width = 1440; s.stretched_height = 1080; }
+            "1600x1080" => { s.stretched_res = true; s.stretched_width = 1600; s.stretched_height = 1080; }
+            "1720x1080" => { s.stretched_res = true; s.stretched_width = 1720; s.stretched_height = 1080; }
+            _ => { s.stretched_res = false; }
+        },
+        5 => s.max_fps = val.trim().parse::<u32>().unwrap_or(0),
+        _ => return,
+    }
+    super::retrora_settings::save_settings(s);
+    super::log(&format!("retrora settings tab: updated key={key} -> {val}"));
+}
+
+extern "C" fn ds_get_value(this: usize, out_fstr: *mut [u64; 2], _lp: usize) -> *mut [u64; 2] {
+    let from_wide = ue5_code_at(UE5_FSTRING_FROM_WIDE_RVA, UE5_FSTRING_FROM_WIDE_CODE);
+    if out_fstr.is_null() {
+        return out_fstr;
+    }
+    unsafe { *out_fstr = [0, 0]; }
+    if from_wide == 0 || !ue5_canonical_ptr(this) {
+        return out_fstr;
+    }
+    let key = unsafe { (*(this as *const RetroraDataSource)).key };
+    let val = retrora_setting_get_string(key);
+    let wide = super::wide(&val);
+    let fstr_ctor: extern "C" fn(*mut [u64; 2], *const u16) -> *mut [u64; 2] =
+        unsafe { std::mem::transmute(from_wide) };
+    fstr_ctor(out_fstr, wide.as_ptr());
+    out_fstr
+}
+
+extern "C" fn ds_set_value(this: usize, _lp: usize, in_fstr: *const [u64; 2]) {
+    if !ue5_canonical_ptr(this) || in_fstr.is_null() {
+        return;
+    }
+    let key = unsafe { (*(this as *const RetroraDataSource)).key };
+    if let Some((_, _, chars)) = ue5_read_fstring_utf16(in_fstr as usize) {
+        let val: String = chars.iter().copied().take_while(|c| *c != 0)
+            .map(|c| char::from_u32(c as u32).unwrap_or('?')).collect();
+        retrora_setting_set_string(key, &val);
+    }
+}
+
+extern "C" fn ds_to_string(this: usize, out_fstr: *mut [u64; 2]) -> *mut [u64; 2] {
+    ds_get_value(this, out_fstr, 0)
+}
+
+fn populate_retrora_settings_children(module: usize, class_ptr: usize, root_col: usize, local_player: usize) -> u32 {
+    let from_wide_addr = ue5_code_at(UE5_FSTRING_FROM_WIDE_RVA, UE5_FSTRING_FROM_WIDE_CODE);
+    if from_wide_addr == 0 {
+        return 0;
+    }
+    let add_setting: extern "C" fn(usize, usize, u8) = unsafe { std::mem::transmute(module + SETTING_ADD_RVA) };
+    let new_subcol: extern "C" fn(usize) -> usize = unsafe { std::mem::transmute(module + SETTING_NEW_SUBCOL_RVA) };
+    let new_bool: extern "C" fn(usize) -> usize = unsafe { std::mem::transmute(module + SETTING_NEW_BOOL_RVA) };
+    let new_enum: extern "C" fn(usize) -> usize = unsafe { std::mem::transmute(module + SETTING_NEW_ENUM_RVA) };
+    let add_opt: extern "C" fn(usize, *mut [u64; 2], *mut [u64; 3]) = unsafe { std::mem::transmute(module + SETTING_ADD_DYN_OPT_RVA) };
+    let bool_def: extern "C" fn(usize, u8) = unsafe { std::mem::transmute(module + SETTING_BOOL_SET_DEF_RVA) };
+    let opt_fstr: extern "C" fn(usize, *mut [u64; 2]) -> usize = unsafe { std::mem::transmute(module + SETTING_OPT_FSTR_ASSIGN_RVA) };
+    let fstr_ctor: extern "C" fn(*mut [u64; 2], *const u16) -> *mut [u64; 2] = unsafe { std::mem::transmute(from_wide_addr) };
+    let fstr_dtor: extern "C" fn(*mut [u64; 2]) = unsafe { std::mem::transmute(module + FSTRING_DTOR_RVA) };
+    let set_name: extern "C" fn(usize, *const [u64; 2]) -> usize = unsafe { std::mem::transmute(module + SETTING_COLLECTION_SET_DEVNAME_RVA) };
+    let ftext_from_fstr: extern "C" fn(*mut [u64; 3], *const [u64; 2]) -> *mut [u64; 3] = unsafe { std::mem::transmute(module + FTEXT_FROM_STRING_RVA) };
+    let ftext_assign: extern "C" fn(*mut [u64; 3], *const [u64; 3]) = unsafe { std::mem::transmute(module + FTEXT_ASSIGN_RVA) };
+    let ftext_dtor: extern "C" fn(*mut [u64; 3]) = unsafe { std::mem::transmute(module + FTEXT_DTOR_RVA) };
+
+    let set_meta = |obj: usize, dev: &str, disp: &str, desc: &str| {
+        let mut dev_s = [0u64; 2];
+        let wdev = super::wide(dev);
+        fstr_ctor(&mut dev_s, wdev.as_ptr());
+        set_name(obj + 0x88, &dev_s);
+        fstr_dtor(&mut dev_s);
+
+        let mut d_s = [0u64; 2];
+        let wd = super::wide(disp);
+        fstr_ctor(&mut d_s, wd.as_ptr());
+        let mut d_t = [0u64; 3];
+        ftext_from_fstr(&mut d_t, &d_s);
+        ftext_assign((obj + 0x98) as *mut [u64; 3], &d_t);
+        ftext_dtor(&mut d_t);
+        fstr_dtor(&mut d_s);
+
+        let mut r_s = [0u64; 2];
+        let wr = super::wide(desc);
+        fstr_ctor(&mut r_s, wr.as_ptr());
+        let mut r_t = [0u64; 3];
+        ftext_from_fstr(&mut r_t, &r_s);
+        ftext_assign((obj + 0xb8) as *mut [u64; 3], &r_t);
+        ftext_dtor(&mut r_t);
+        fstr_dtor(&mut r_s);
+    };
+
+    let make_ds = |key: u8| -> (usize, usize) {
+        let vtable = Box::leak(Box::new([
+            ds_dtor as *const () as usize,
+            module + SETTING_DS_STARTUP_RVA,
+            ds_resolve as *const () as usize,
+            ds_get_value as *const () as usize,
+            ds_set_value as *const () as usize,
+            ds_to_string as *const () as usize,
+        ]));
+        let ds = Box::leak(Box::new(RetroraDataSource { vtable, key }));
+        let ref_vt = Box::leak(Box::new([
+            ds_noop as *const () as usize,
+            ds_noop as *const () as usize,
+            ds_noop as *const () as usize,
+        ]));
+        let ref_ctrl = Box::leak(Box::new(RetroraRefCtrl {
+            vtable: ref_vt,
+            shared: std::sync::atomic::AtomicI32::new(0x4000_0000),
+            weak: std::sync::atomic::AtomicI32::new(0x4000_0000),
+        }));
+        (ds as *mut RetroraDataSource as usize, ref_ctrl as *mut RetroraRefCtrl as usize)
+    };
+
+    let wire_setting = |setting: usize, key: u8| {
+        let (ds, rc) = make_ds(key);
+        unsafe {
+            std::ptr::write_volatile((setting + 0x188) as *mut usize, ds);
+            std::ptr::write_volatile((setting + 0x190) as *mut usize, rc);
+            std::ptr::write_volatile((setting + 0x198) as *mut usize, ds);
+            std::ptr::write_volatile((setting + 0x1a0) as *mut usize, rc);
+        }
+        if ue5_canonical_ptr(local_player) {
+            let vt = super::read_u64(setting) as usize;
+            let init_fn = if vt > 0x10000 { super::read_u64(vt + 0x2b8) as usize } else { 0 };
+            if ue5_canonical_ptr(init_fn) {
+                let init: extern "C" fn(usize, usize) = unsafe { std::mem::transmute(init_fn) };
+                init(setting, local_player);
+            }
+        }
+    };
+
+    let mut added = 0u32;
+    let gp_col = new_subcol(class_ptr);
+    if ue5_canonical_ptr(gp_col) {
+        set_meta(gp_col, "RetroraGameplayHeader", "GAMEPLAY", "Retrora gameplay enhancements.");
+        if ue5_canonical_ptr(local_player) {
+            let vt = super::read_u64(gp_col) as usize;
+            let init_fn = if vt > 0x10000 { super::read_u64(vt + 0x2b8) as usize } else { 0 };
+            if ue5_canonical_ptr(init_fn) {
+                let init: extern "C" fn(usize, usize) = unsafe { std::mem::transmute(init_fn) };
+                init(gp_col, local_player);
+            }
+        }
+        for (key, dev, disp, desc, def) in [
+            (0u8, "RetroraSimpleEdit", "Simple Edit", "Single-tap edit helper while Fortnite is focused.", false),
+            (1u8, "RetroraSimpleBuild", "Simple Build", "Simplified building input assistant.", false),
+        ] {
+            let st = new_bool(class_ptr);
+            if ue5_canonical_ptr(st) {
+                set_meta(st, dev, disp, desc);
+                bool_def(st, u8::from(def));
+                wire_setting(st, key);
+                add_setting(gp_col, st, 0);
+                added += 1;
+            }
+        }
+        add_setting(root_col, gp_col, 0);
+    }
+
+    let perf_col = new_subcol(class_ptr);
+    if ue5_canonical_ptr(perf_col) {
+        set_meta(perf_col, "RetroraPerformanceHeader", "PERFORMANCE & DISPLAY", "Low latency, FPS cap, ping HUD, and stretched resolution.");
+        if ue5_canonical_ptr(local_player) {
+            let vt = super::read_u64(perf_col) as usize;
+            let init_fn = if vt > 0x10000 { super::read_u64(vt + 0x2b8) as usize } else { 0 };
+            if ue5_canonical_ptr(init_fn) {
+                let init: extern "C" fn(usize, usize) = unsafe { std::mem::transmute(init_fn) };
+                init(perf_col, local_player);
+            }
+        }
+        for (key, dev, disp, desc, def) in [
+            (2u8, "RetroraZeroLatency", "Zero Latency Mode", "Enable 1ms timer resolution and high process priority.", true),
+            (3u8, "RetroraShowPing", "Show Ping HUD", "Show the Retrora ping overlay during matches.", true),
+        ] {
+            let st = new_bool(class_ptr);
+            if ue5_canonical_ptr(st) {
+                set_meta(st, dev, disp, desc);
+                bool_def(st, u8::from(def));
+                wire_setting(st, key);
+                add_setting(perf_col, st, 0);
+                added += 1;
+            }
+        }
+        let add_enum = |dev: &str, disp: &str, desc: &str, key: u8, def_val: &str, opts: &[(&str, &str)]| -> bool {
+            let st = new_enum(class_ptr);
+            if !ue5_canonical_ptr(st) {
+                return false;
+            }
+            set_meta(st, dev, disp, desc);
+            for (v, label) in opts {
+                let mut v_s = [0u64; 2];
+                let wv = super::wide(v);
+                fstr_ctor(&mut v_s, wv.as_ptr());
+                let mut l_s = [0u64; 2];
+                let wl = super::wide(label);
+                fstr_ctor(&mut l_s, wl.as_ptr());
+                let mut l_t = [0u64; 3];
+                ftext_from_fstr(&mut l_t, &l_s);
+                fstr_dtor(&mut l_s);
+                // AddDynamicOption consumes both v_s and l_t by value.
+                add_opt(st, &mut v_s, &mut l_t);
+            }
+            let mut def_s = [0u64; 2];
+            let wd = super::wide(def_val);
+            fstr_ctor(&mut def_s, wd.as_ptr());
+            opt_fstr(st + 0x1a8, &mut def_s);
+            fstr_dtor(&mut def_s);
+            wire_setting(st, key);
+            add_setting(perf_col, st, 0);
+            true
+        };
+        if add_enum("RetroraStretchedRes", "Stretched Resolution", "Choose a competitive stretched resolution.", 4, "off", &[
+            ("off", "Off"),
+            ("1440x1080", "1440x1080 (4:3)"),
+            ("1600x1080", "1600x1080"),
+            ("1720x1080", "1720x1080"),
+        ]) {
+            added += 1;
+        }
+        if add_enum("RetroraMaxFps", "Max FPS Limit", "Override Fortnite's frame rate limit.", 5, "0", &[
+            ("0", "Unlimited"),
+            ("60", "60 FPS"),
+            ("120", "120 FPS"),
+            ("144", "144 FPS"),
+            ("165", "165 FPS"),
+            ("240", "240 FPS"),
+            ("360", "360 FPS"),
+        ]) {
+            added += 1;
+        }
+        add_setting(root_col, perf_col, 0);
+    }
+    added
 }
 
 const FRONTEND_NULL_310_RVA: usize = 0xa6752c4;
@@ -5521,14 +5921,32 @@ fn helios_ground(x: f64, y: f64) -> Option<f64> {
     let float = |at: usize| Some(f32::from_le_bytes(HELIOS_HEIGHTS.get(at..at + 4)?.try_into().ok()?) as f64);
     let count = |at: usize| Some(u32::from_le_bytes(HELIOS_HEIGHTS.get(at..at + 4)?.try_into().ok()?) as usize);
     let (columns, rows) = (count(16)?, count(20)?);
-    let column = ((x - float(4)?) / float(12)?).round();
-    let row = ((y - float(8)?) / float(12)?).round();
-    if column < 0.0 || row < 0.0 || column >= columns as f64 || row >= rows as f64 {
+    let fx = (x - float(4)?) / float(12)?;
+    let fy = (y - float(8)?) / float(12)?;
+    if fx < 0.0 || fy < 0.0 || fx > (columns.saturating_sub(1)) as f64 || fy > (rows.saturating_sub(1)) as f64 {
         return None;
     }
-    let at = 24 + (row as usize * columns + column as usize) * 4;
-    let height = i16::from_le_bytes(HELIOS_HEIGHTS.get(at..at + 2)?.try_into().ok()?);
-    (height != i16::MIN).then_some(height as f64)
+    let sample = |cx: usize, cy: usize| -> Option<f64> {
+        if cx >= columns || cy >= rows { return None; }
+        let at = 24 + (cy * columns + cx) * 4;
+        let h = i16::from_le_bytes(HELIOS_HEIGHTS.get(at..at + 2)?.try_into().ok()?);
+        (h != i16::MIN).then_some(h as f64)
+    };
+    let x0 = fx.floor() as usize;
+    let y0 = fy.floor() as usize;
+    let x1 = (x0 + 1).min(columns.saturating_sub(1));
+    let y1 = (y0 + 1).min(rows.saturating_sub(1));
+    let tx = fx - x0 as f64;
+    let ty = fy - y0 as f64;
+    let (h00, h10, h01, h11) = (sample(x0, y0), sample(x1, y0), sample(x0, y1), sample(x1, y1));
+    match (h00, h10, h01, h11) {
+        (Some(a), Some(b), Some(c), Some(d)) => {
+            let top = a + (b - a) * tx;
+            let bot = c + (d - c) * tx;
+            Some(top + (bot - top) * ty)
+        }
+        _ => sample(fx.round() as usize, fy.round() as usize),
+    }
 }
 
 fn helios_bot_spawn_height(x: f64, y: f64, player_z: f64, is_boss: bool) -> f64 {
@@ -7850,7 +8268,7 @@ fn ue5_keep_local_player_playing(pc: usize, pawn: usize) {
 fn ue5_log_bus_visibility(pc: usize, player_pawn: usize, bus: usize, bus_pos: [f64; 3]) {
     static LOGGED: AtomicU32 = AtomicU32::new(0);
     let n = LOGGED.fetch_add(1, Ordering::Relaxed);
-    if n > 2 && n % 120 != 0 {
+    if n >= 3 {
         return;
     }
     let pawn_loc = ue5_actor_location(player_pawn).unwrap_or([0.0, 0.0, 0.0]);
@@ -7893,11 +8311,19 @@ fn tick_helios_bus(pc: usize, player_pawn: usize, now: usize) {
                 super::log("modern build: camera view target -> Battle Bus");
             }
             if player_pawn > 0x10000 {
-                ue5_ride_helios_bus(player_pawn);
+                if UE5_BUS_RIDER.load(Ordering::Relaxed) != player_pawn {
+                    ue5_ride_helios_bus(player_pawn);
+                }
                 let ride = ue5_actor_location(bus)
                     .map(|[x, y, z]| [x, y, z + HELIOS_BUS_RIDE_OFFSET])
                     .unwrap_or_else(|| helios_bus_ride_position(progress));
-                ue5_set_actor_pose(player_pawn, ride, yaw);
+                let cur = ue5_actor_location(player_pawn);
+                let drifted = cur.is_none_or(|c| {
+                    (c[0] - ride[0]).abs() > 15.0 || (c[1] - ride[1]).abs() > 15.0 || (c[2] - ride[2]).abs() > 15.0
+                });
+                if drifted {
+                    ue5_set_actor_location_only(player_pawn, ride);
+                }
             }
         }
         if player_pawn > 0x10000 {
@@ -7942,6 +8368,9 @@ fn tick_helios_bus(pc: usize, player_pawn: usize, now: usize) {
                     let mm = ue5_movement_mode(player_pawn);
                     if alt <= 165.0 && elapsed >= HELIOS_DROP_MIN_MS {
                         touched_ground = true;
+                        if at[2] < ground + 96.0 {
+                            ue5_set_actor_location_only(player_pawn, [at[0], at[1], ground + 100.0]);
+                        }
                         if mm != MOVE_WALKING && mm != MOVE_SWIMMING {
                             ue5_set_movement_mode(player_pawn, MOVE_WALKING);
                         }
@@ -10198,6 +10627,70 @@ fn ue5_apply_bot_hero_skin(
     loaded
 }
 
+const HELIOS_BOT_NAMES: &[&str] = &[
+    "FrostyPeely42", "ShadowLlama", "CrispyBoi99", "TacoNinja", "TurboJonesy",
+    "GlacierWolf", "MistyRaven", "PixelDrift", "SnowyKnight", "BlizzardFox",
+    "ArcticSpark", "MintyClaw", "CloudSweat", "ZeroPulse", "SlurpKing",
+    "ChugChugger", "CrankMaster", "TiltedPro", "LootGoblin", "StormRunner",
+    "BusDriverFan", "SkyBaseKid", "PolarPanda", "IceBreaker", "WinterVibe",
+    "GingerSnap", "CobaltCat", "NovaHawk", "NeonViper", "DriftLord",
+    "RiftWalker", "ApexTomato",
+];
+static UE5_PS_NAME_OFFSET: AtomicUsize = AtomicUsize::new(0);
+
+fn ue5_detect_ps_name_offset(player_ps: usize) -> usize {
+    let cached = UE5_PS_NAME_OFFSET.load(Ordering::Relaxed);
+    if cached != 0 {
+        return cached;
+    }
+    if player_ps <= 0x10000 {
+        return 0;
+    }
+    let wanted = UE5_EQUIPPED_LOADOUT
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().map(|eq| eq.display_name.clone()))
+        .unwrap_or_default();
+    if wanted.is_empty() {
+        return 0;
+    }
+    for off in (0x200..0x900).step_by(8) {
+        let Some((_, _, chars)) = ue5_read_fstring_utf16(player_ps + off) else { continue };
+        let current: String = chars
+            .iter()
+            .copied()
+            .filter(|c| *c != 0)
+            .map(|c| char::from_u32(c as u32).unwrap_or('?'))
+            .collect();
+        if current.eq_ignore_ascii_case(&wanted) {
+            UE5_PS_NAME_OFFSET.store(off, Ordering::Relaxed);
+            super::log(&format!("modern build: detected PlayerNamePrivate offset {off:#x} (matched {wanted})"));
+            return off;
+        }
+    }
+    0
+}
+
+fn ue5_set_bot_display_name(player_ps: usize, bot_ps: usize, skin_idx: usize, boss_name: Option<&str>) {
+    let off = ue5_detect_ps_name_offset(player_ps);
+    let module = SETTING_REGISTRY_MODULE.load(Ordering::Relaxed);
+    let from_wide = ue5_code_at(UE5_FSTRING_FROM_WIDE_RVA, UE5_FSTRING_FROM_WIDE_CODE);
+    if off == 0 || module == 0 || from_wide == 0 || bot_ps <= 0x10000 {
+        return;
+    }
+    let bot_name = boss_name.unwrap_or(HELIOS_BOT_NAMES[skin_idx % HELIOS_BOT_NAMES.len()]);
+    let fstr_ctor: extern "C" fn(*mut [u64; 2], *const u16) -> *mut [u64; 2] =
+        unsafe { std::mem::transmute(from_wide) };
+    let fstr_dtor: extern "C" fn(*mut [u64; 2]) =
+        unsafe { std::mem::transmute(module + FSTRING_DTOR_RVA) };
+    unsafe {
+        let field = (bot_ps + off) as *mut [u64; 2];
+        fstr_dtor(field);
+        let wide = super::wide(bot_name);
+        fstr_ctor(field, wide.as_ptr());
+    }
+}
+
 /// Spawns one live Helios AI bot or Society Boss NPC actor (Pawn + AIController + PlayerState + GAS + health/shield + skin + weapon).
 #[allow(clippy::too_many_arguments)]
 fn ue5_spawn_single_helios_bot(
@@ -10286,6 +10779,7 @@ fn ue5_spawn_single_helios_bot(
             std::ptr::write_volatile((bot_ps + 0x10e0) as *mut u8, team);
             std::ptr::write_volatile((bot_ps + 0x124c) as *mut u8, team);
         }
+        ue5_set_bot_display_name(player_ps, bot_ps, skin_idx, boss_spec.map(|b| b.0));
     }
     possess_fn(bot_ctrl, bot_pawn);
     unsafe {
@@ -12451,8 +12945,14 @@ fn apply_helios_player_setup(gm: usize, gs: usize, pc: usize, pawn: usize) {
             } else {
                 (0, 0)
             };
+            let pl = helios_current_playlist();
+            let (creative_gas, creative_granted) = if helios_playlist_is_creative(&pl) || helios_playlist_is_boxfight(&pl) {
+                grant_ability_set("/Game/Athena/Playlists/Creative/GAS_Creative.GAS_Creative")
+            } else {
+                (0, 0)
+            };
             super::log(&format!(
-                "modern build: GAS_AthenaPlayer={gas:#x} ({granted}) AS_Clamber={clamber:#x} ({clamber_granted}) AS_TacOvershield={overshield_set:#x} ({overshield_granted}) granted to asc={ps_asc:#x}"
+                "modern build: GAS_AthenaPlayer={gas:#x} ({granted}) AS_Clamber={clamber:#x} ({clamber_granted}) AS_TacOvershield={overshield_set:#x} ({overshield_granted}) GAS_Creative={creative_gas:#x} ({creative_granted}) granted to asc={ps_asc:#x}"
             ));
         }
     }

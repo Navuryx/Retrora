@@ -5376,6 +5376,7 @@ fn multi_product_shop(shop: &Value, winterfest: bool) -> Value {
     panel["sections"] = shop["sectionList"]["sections"].clone();
 
     if winterfest {
+        let total_sections = panel["sections"].as_array().map(Vec::len).unwrap_or(0);
         for (index, section) in panel["sections"].as_array_mut().into_iter().flatten().enumerate() {
             let section_id = section["sectionId"].clone();
             let display_name = section_id
@@ -5383,20 +5384,26 @@ fn multi_product_shop(shop: &Value, winterfest: bool) -> Value {
                 .map(|id| shop_section_display_name(id, &section["sectionName"]))
                 .unwrap_or_else(|| section["sectionName"].clone());
             let offer_ids = section["offerIds"].as_array().cloned().unwrap_or_default();
+            let section_rank = ((total_sections.saturating_sub(index)) as i64) * 100;
             let stack_ranks = json!([{
                 "context": "BattleRoyale",
                 "startDate": "2023-12-03T00:00:00.000Z",
-                "stackRankValue": (index + 1) as i64,
+                "stackRankValue": section_rank,
             }]);
             let section_key = section_id.as_str().unwrap_or("section");
             let mut groups = Vec::new();
             for (page, chunk) in offer_ids.chunks(SHOP_GROUP_SIZE).enumerate() {
                 let group_id = shop_offer_group_id(section_key, offer_ids.len(), page);
+                let group_ranks = json!([{
+                    "context": "BattleRoyale",
+                    "startDate": "2023-12-03T00:00:00.000Z",
+                    "stackRankValue": section_rank - page as i64,
+                }]);
                 groups.push(json!({
                     "offerGroupId": group_id,
                     "bUseWidePreview": false,
                     "offerIds": chunk,
-                    "stackRanks": stack_ranks,
+                    "stackRanks": group_ranks,
                 }));
             }
             let offer_groups = Value::Array(groups);
@@ -8168,8 +8175,8 @@ fn winterfest_shop_entries(section: &str) -> Value {
         entry["devName"] = json!(display_name);
         entry["title"] = json!(display_name);
         entry["displayName"] = json!(display_name);
-        let subtitle = if id.to_ascii_lowercase().contains("bundle") {
-            display_name.to_string()
+        let subtitle = if grants.len() > 1 && id.to_ascii_lowercase().contains("bundle") {
+            "Item Bundle".to_string()
         } else if template.starts_with("AthenaCharacter:") {
             "Outfit".to_string()
         } else if template.starts_with("AthenaBackpack:") {
@@ -8381,8 +8388,10 @@ fn account_storefronts(state: &OgState, gameplay: Option<&crate::gameplay::Gamep
                 }
                 let offer_id = offer["offerId"].as_str().unwrap_or_default();
                 let is_crew = offer_id == crate::mcp::CREW_28_OFFER;
-                let is_bundle = offer_id.starts_with("offer-bundle-")
-                    || offer_id.to_ascii_lowercase().contains("bundle");
+                let grant_count = offer["itemGrants"].as_array().map(Vec::len).unwrap_or(0);
+                let is_bundle = grant_count > 1
+                    && (offer_id.starts_with("offer-bundle-")
+                        || offer_id.to_ascii_lowercase().contains("bundle"));
                 offer["metaInfo"] = Value::Array(meta);
                 offer["categories"] = json!([group]);
                 offer["sortPriority"] = json!(1000i64 - idx as i64);
@@ -12894,6 +12903,48 @@ fn profile(service: &str, state: &OgState) -> Value {
                 "stats": { "attributes": { "userId": id } },
             },
             "items": {},
+            "statsRevision": 1,
+        }),
+        "creative" => json!({
+            "stats": {
+                "attributes": {
+                    "userId": id,
+                    "Nickname": display_name(state),
+                    "currentLanguage": "en",
+                    "last_used_plot": "creative-plot-1",
+                    "max_island_plots": 50,
+                    "permissions": [],
+                    "support_a_creator_code": "",
+                },
+            },
+            "items": {
+                "creative-plot-1": {
+                    "templateId": "CreativePlot:creativeplot_105x105_flatgrass",
+                    "attributes": {
+                        "islandIndex": 0,
+                        "locale": "en",
+                        "title": "My Meadow Island",
+                        "tagline": "Created on Retrora",
+                        "max_memory": 100000,
+                        "last_used_date": iso8601(now()),
+                        "permissions": { "permission": "Private", "whitelist": [] },
+                    },
+                    "quantity": 1,
+                },
+                "creative-plot-2": {
+                    "templateId": "CreativePlot:creativeplot_105x105_flatgrid",
+                    "attributes": {
+                        "islandIndex": 1,
+                        "locale": "en",
+                        "title": "My Grid Island",
+                        "tagline": "1v1 and building sandbox",
+                        "max_memory": 100000,
+                        "last_used_date": iso8601(now()),
+                        "permissions": { "permission": "Private", "whitelist": [] },
+                    },
+                    "quantity": 1,
+                },
+            },
             "statsRevision": 1,
         }),
         // Anything else the client asks for by name. Still filled rather than empty: an empty
@@ -20308,7 +20359,7 @@ mod tests {
                 if offer["offerId"] == "offer-bundle-cyclone-bundle" {
                     assert_eq!(offer["title"], "Travis Scott");
                     assert_eq!(offer["displayName"], "Travis Scott");
-                    assert_eq!(offer["shortDescription"], "Travis Scott");
+                    assert_eq!(offer["shortDescription"], "Outfit");
                     assert_eq!(offer["devName"], "Travis Scott");
                     assert_eq!(offer["meta"]["DisplayName"], "Travis Scott");
                     assert_eq!(offer["itemGrants"][0]["templateId"], "AthenaCharacter:CID_703_Athena_Commando_M_Cyclone");
@@ -21895,7 +21946,7 @@ mod tests {
         assert_eq!(redeem2["profileRevision"].as_i64(), Some(next_rvn));
         assert_eq!(redeem2["profileChanges"], json!([]));
 
-        // 5. Item Shop serves 12/25/2023 Winterfest items ONLY (no V-Bucks packs in Item Shop!), Winterfest first with ascending stackRankValue.
+        // 5. Item Shop serves 12/25/2023 Winterfest items ONLY (no V-Bucks packs in Item Shop!), Winterfest first with descending stackRankValue (UE sorts higher ranks first).
         let cat_res = app.clone().oneshot(req("GET", "/fortnite/api/storefront/v2/catalog", "player-tok", Body::empty())).await.unwrap();
         assert_eq!(cat_res.status(), StatusCode::OK);
         let cat: Value = serde_json::from_slice(&axum::body::to_bytes(cat_res.into_body(), 4 << 20).await.unwrap()).unwrap();
@@ -21917,7 +21968,15 @@ mod tests {
         let mp: Value = serde_json::from_slice(&axum::body::to_bytes(mp_res.into_body(), 4 << 20).await.unwrap()).unwrap();
         let leaf = mp["shopData"]["sections"][0]["subsections"].as_array().unwrap();
         assert_eq!(leaf[0]["sectionId"], "Winterfest", "Winterfest 12/25/2023 section must appear at the top of the shop");
-        assert_eq!(leaf[0]["metadata"]["stackRanks"][0]["stackRankValue"], 1);
+        let winterfest_rank = leaf[0]["metadata"]["stackRanks"][0]["stackRankValue"].as_i64().unwrap();
+        let next_rank = leaf[1]["metadata"]["stackRanks"][0]["stackRankValue"].as_i64().unwrap();
+        assert!(winterfest_rank > next_rank, "Winterfest must sort above following sections ({winterfest_rank} <= {next_rank})");
+        let wf_groups = leaf[0]["offerGroups"].as_array().unwrap();
+        if wf_groups.len() >= 2 {
+            let g0 = wf_groups[0]["stackRanks"][0]["stackRankValue"].as_i64().unwrap();
+            let g1 = wf_groups[1]["stackRanks"][0]["stackRankValue"].as_i64().unwrap();
+            assert!(g0 > g1, "Winterfest pages must preserve order ({g0} <= {g1})");
+        }
         assert!(leaf.iter().all(|s| s["sectionId"] != "VBucks"), "V-Bucks must not appear in Item Shop");
         assert!(leaf.iter().flat_map(|s| s["offerIds"].as_array().into_iter().flatten()).all(|id| !id.as_str().unwrap_or("").starts_with("offer-vbucks-")));
         assert_eq!(leaf.iter().find(|s| s["sectionId"] == "JohnWick").unwrap()["displayName"], "John Wick");

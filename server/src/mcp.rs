@@ -753,6 +753,10 @@ pub(crate) fn run_checked_with_dev_styles(
             touched |= unlock_reward_node(&mut profile, body, caller.now, &mut changes, &mut pass_vbucks_credit)
         }
         "ClaimLoginReward" if matches!(profile_id, "profile0" | "campaign") => touched |= claim_login_reward(&mut profile, crate::og::now(), &mut changes, &mut notifications),
+        "CreateNewIsland" if profile_id == "creative" => touched |= create_creative_island(&mut profile, body, caller.now, &mut changes),
+        "SetCreativePlotMetadata" if profile_id == "creative" => touched |= set_creative_plot_metadata(&mut profile, body, caller.now, &mut changes),
+        "DeleteIsland" if profile_id == "creative" => touched |= delete_creative_island(&mut profile, body, &mut changes),
+        "DuplicateIsland" if profile_id == "creative" => touched |= duplicate_creative_island(&mut profile, body, caller.now, &mut changes),
         // Reading, refreshing, or a command this server has no behaviour for yet. All are answered
         // with the profile unchanged, which is a valid reply the client accepts; a refusal would
         // be read as the profile being broken.
@@ -3707,6 +3711,125 @@ fn claim_pass_offers(profile: &mut Value, offers: &[String], now: &str, changes:
     changes.push(json!({ "changeType": "itemAttrChanged", "itemId": graph_key, "attributeName": "offers_claimed", "attributeValue": offers_val }));
     changes.push(json!({ "changeType": "itemAttrChanged", "itemId": graph_key, "attributeName": "nodes_unlocked", "attributeValue": nodes_val }));
     changes.push(json!({ "changeType": "itemAttrChanged", "itemId": graph_key, "attributeName": "reward_nodes_claimed", "attributeValue": claimed_val }));
+    true
+}
+
+fn create_creative_island(profile: &mut Value, body: &Value, now: &str, changes: &mut Vec<Value>) -> bool {
+    let max_plots = profile["stats"]["attributes"]["max_island_plots"].as_i64().unwrap_or(50) as usize;
+    let items = match profile["items"].as_object_mut() {
+        Some(items) => items,
+        None => return false,
+    };
+    if items.len() >= max_plots {
+        return false;
+    }
+    let mut next_num = 1usize;
+    let mut next_idx = 0i64;
+    for (key, item) in items.iter() {
+        if let Some(n) = key.strip_prefix("creative-plot-").and_then(|s| s.parse::<usize>().ok()) {
+            next_num = next_num.max(n + 1);
+        }
+        if let Some(idx) = item["attributes"]["islandIndex"].as_i64() {
+            next_idx = next_idx.max(idx + 1);
+        }
+    }
+    let plot_id = format!("creative-plot-{next_num}");
+    let template = body["templateId"].as_str().filter(|s| !s.is_empty()).unwrap_or("CreativePlot:creativeplot_105x105_flatgrass");
+    let title = body["title"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("New Island");
+    let locale = body["locale"].as_str().filter(|s| !s.is_empty()).unwrap_or("en");
+    let item = json!({
+        "templateId": template,
+        "attributes": {
+            "islandIndex": next_idx,
+            "locale": locale,
+            "title": title,
+            "tagline": body["tagline"].as_str().unwrap_or("Created on Retrora"),
+            "max_memory": 100000,
+            "last_used_date": now,
+            "permissions": { "permission": "Private", "whitelist": [] },
+        },
+        "quantity": 1,
+    });
+    items.insert(plot_id.clone(), item.clone());
+    attributes_mut(profile).insert("last_used_plot".into(), json!(plot_id));
+    changes.push(json!({ "changeType": "itemAdded", "itemId": plot_id, "item": item }));
+    changes.push(json!({ "changeType": "statModified", "name": "last_used_plot", "value": plot_id }));
+    true
+}
+
+fn set_creative_plot_metadata(profile: &mut Value, body: &Value, now: &str, changes: &mut Vec<Value>) -> bool {
+    let plot_id = body["plotItemId"].as_str().or_else(|| body["islandId"].as_str()).unwrap_or("");
+    let Some(attrs) = profile["items"].get_mut(plot_id).and_then(|item| item["attributes"].as_object_mut()) else {
+        return false;
+    };
+    let mut changed = false;
+    for key in ["title", "tagline", "locale", "descriptionTags", "introduction", "creatorName", "youtubeVideoId"] {
+        if let Some(val) = body.get(key) {
+            attrs.insert(key.into(), val.clone());
+            changes.push(json!({ "changeType": "itemAttrChanged", "itemId": plot_id, "attributeName": key, "attributeValue": val }));
+            changed = true;
+        }
+    }
+    if changed {
+        attrs.insert("last_used_date".into(), json!(now));
+        changes.push(json!({ "changeType": "itemAttrChanged", "itemId": plot_id, "attributeName": "last_used_date", "attributeValue": now }));
+    }
+    changed
+}
+
+fn delete_creative_island(profile: &mut Value, body: &Value, changes: &mut Vec<Value>) -> bool {
+    let plot_id = body["islandId"].as_str().or_else(|| body["plotItemId"].as_str()).unwrap_or("");
+    if plot_id.is_empty() {
+        return false;
+    }
+    let removed = profile["items"].as_object_mut().and_then(|items| items.remove(plot_id)).is_some();
+    if !removed {
+        return false;
+    }
+    changes.push(json!({ "changeType": "itemRemoved", "itemId": plot_id }));
+    if profile["stats"]["attributes"]["last_used_plot"].as_str() == Some(plot_id) {
+        let fallback = profile["items"].as_object().and_then(|items| items.keys().next().cloned()).unwrap_or_default();
+        attributes_mut(profile).insert("last_used_plot".into(), json!(fallback));
+        changes.push(json!({ "changeType": "statModified", "name": "last_used_plot", "value": fallback }));
+    }
+    true
+}
+
+fn duplicate_creative_island(profile: &mut Value, body: &Value, now: &str, changes: &mut Vec<Value>) -> bool {
+    let src_id = body["islandId"].as_str().or_else(|| body["plotItemId"].as_str()).unwrap_or("");
+    let Some(mut copy) = profile["items"].get(src_id).cloned() else {
+        return false;
+    };
+    let max_plots = profile["stats"]["attributes"]["max_island_plots"].as_i64().unwrap_or(50) as usize;
+    let items = match profile["items"].as_object_mut() {
+        Some(items) => items,
+        None => return false,
+    };
+    if items.len() >= max_plots {
+        return false;
+    }
+    let mut next_num = 1usize;
+    let mut next_idx = 0i64;
+    for (key, item) in items.iter() {
+        if let Some(n) = key.strip_prefix("creative-plot-").and_then(|s| s.parse::<usize>().ok()) {
+            next_num = next_num.max(n + 1);
+        }
+        if let Some(idx) = item["attributes"]["islandIndex"].as_i64() {
+            next_idx = next_idx.max(idx + 1);
+        }
+    }
+    let new_id = format!("creative-plot-{next_num}");
+    if let Some(attrs) = copy["attributes"].as_object_mut() {
+        attrs.insert("islandIndex".into(), json!(next_idx));
+        let base_title = attrs.get("title").and_then(Value::as_str).unwrap_or("Island");
+        let new_title = body["newTitle"].as_str().filter(|s| !s.trim().is_empty()).map(str::to_owned).unwrap_or_else(|| format!("{base_title} Copy"));
+        attrs.insert("title".into(), json!(new_title));
+        attrs.insert("last_used_date".into(), json!(now));
+    }
+    items.insert(new_id.clone(), copy.clone());
+    attributes_mut(profile).insert("last_used_plot".into(), json!(new_id));
+    changes.push(json!({ "changeType": "itemAdded", "itemId": new_id, "item": copy }));
+    changes.push(json!({ "changeType": "statModified", "name": "last_used_plot", "value": new_id }));
     true
 }
 
