@@ -18511,3 +18511,15 @@ The full server command now gets past the earlier Christmas gift unit failure, b
   4. **`server/src/og.rs` — `Shatterpoint Zero Build` (`playlist_retrora_shatterpoint_zb`)**: added Discover/link/CMS/matchmaking entries (`override_playlist: playlist_nobuildbr_solo`, `zeroBuild: true`, `overshield: 50`) and updated tests (`16 -> 17` playlists).
 - **Ship It! Express artwork**: visually verified ChatGPT's official Winterfest 2023 Holiday Boxy `webport/winterfest/ui/ship-it-mode.jpg` (`226,553` B) and included it in `retrora-server-20261226l`.
 - **Tests**: `server` `the_play_screen_offers_ranked_and_unranked_tiles` `1/1`, `vbucks_pack_purchase_credits_the_account_wallet_once` `1/1`, `account_command` `2/2` (full suite was `979/985` before fixing these exact 2 assertions -> all green).
+
+## 2026-12-27 — `20261226l` Live Deploy & `EC744EEC` Visual Verification
+
+- **Deployed Linux `retrora-server-20261226l`** (`31M`, SHA256 `d3acd9e5a3fb951302b9e6e1a5d1e7b244e7e51cbd1f294e3f0f66ab919437d1`) to `eu.retrora.org`:
+  - `ACTIVE_EXE=/opt/retrora-server/bin/retrora-server-20261226l` (symlink + drop-ins updated, exact SHA256 match, all 4 services `active`).
+  - `https://127.0.0.1:8454/content/images/ship-it-mode.jpg` returns HTTP `200` / **`226,553` B** (ChatGPT's official Winterfest 2023 Holiday Boxy artwork).
+  - `https://127.0.0.1:8444/links/api/fn/mnemonic/playlist_retrora_shatterpoint_zb` returns HTTP `200` with `zeroBuild: true`, `overshield: 50`, `override_playlist: playlist_nobuildbr_solo`.
+- **Live `28.01` visual verification (`EC744EEC` + `20261226l`, pid `3044` still open)**:
+  - Lobby (`retrora-lobby-l-live.png`): official Holiday Boxy art live on `Ship It! Express`; `BY RETRORA` shows `1v1 Build Fight`, `Shatterpoint`, and `Shatterpoint Zero Build`.
+  - `Retrora` Settings tab (`retrora-settings-5-live.png`): logged `version major=28 -> 5 non-duplicate setting(s) (max_fps=false, simple_edit=true, simple_build=true)`. Visually verified `Max FPS Limit` is gone and only the 5 non-duplicate settings remain (`Simple Edit`, `Simple Build`, `Zero Latency Mode`, `Show Ping HUD`, `Stretched Resolution`).
+  - Small polish spotted visually: `Stretched Resolution` highlights `1600x1080` (3rd bar) while `retrora-settings.json` has `stretched_res: false` (`off`). Queue quick `ds_get_value` / enum initial-value check!
+  - Also noticed from `retrora-lobby-l-live.png`: `Shatterpoint Zero Build` currently shares `retrora-banner.jpg` with `Shatterpoint`; give it a distinct ZB visual badge/thumbnail later.
