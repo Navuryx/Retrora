@@ -5333,69 +5333,6 @@ fn patch_winterfest_shop_layout_ids(fronts: &mut Value) {
     }
 }
 
-fn wrap_winterfest_shop_navigator(panel: &mut Value) {
-    let Some(sections) = panel["sections"].as_array().cloned().filter(|sections| !sections.is_empty()) else {
-        return;
-    };
-    let mut subsections = Vec::with_capacity(sections.len());
-    for mut section in sections.clone() {
-        let section_id = section["sectionId"].clone();
-        section["subsectionId"] = section_id.clone();
-        section["sectionID"] = section_id.clone();
-        section["owningSectionId"] = json!("BattleRoyale");
-        section["subsections"] = json!([]);
-        subsections.push(section);
-    }
-    let stack_ranks = json!([{
-        "context": "BattleRoyale",
-        "startDate": "2023-12-03T00:00:00.000Z",
-        "stackRankValue": 0,
-    }]);
-    let subsection_meta: Vec<Value> = subsections
-        .iter()
-        .map(|section| json!({
-            "subsectionId": section["subsectionId"],
-            "offerGroups": section["offerGroups"],
-            "stackRanks": section["metadata"]["stackRanks"],
-        }))
-        .collect();
-    let parent = json!({
-        "sectionId": "BattleRoyale",
-        "sectionID": "BattleRoyale",
-        "sectionName": "BattleRoyale",
-        "displayName": "Battle Royale",
-        "sectionDisplayName": "Battle Royale",
-        "category": "BattleRoyale",
-        "context": "BattleRoyale",
-        "bEnabled": true,
-        "sectionPriority": 0,
-        "landingPriority": 0,
-        "bShowTimer": true,
-        "bShowIneligibleOffers": true,
-        "showIneligibleOffers": "Always",
-        "subsections": subsections,
-        "offerGroups": [],
-        "offerIds": [],
-        "offers": [],
-        "shopOfferVisuals": [],
-        "metadata": {
-            "showIneligibleOffers": "Always",
-            "bShowTimer": true,
-            "subsections": subsection_meta,
-            "offerGroups": [],
-            "background": {
-                "customTexture": "",
-                "cookedAssetKey": "",
-            },
-            "stackRanks": stack_ranks,
-        },
-    });
-    let mut visible = Vec::with_capacity(sections.len() + 1);
-    visible.push(parent);
-    visible.extend(sections);
-    panel["sections"] = Value::Array(visible);
-}
-
 fn multi_product_shop(shop: &Value, winterfest: bool) -> Value {
     let mut panel = shop.clone();
     panel["_type"] = json!("FortMPItemShopContent");
@@ -5436,9 +5373,12 @@ fn multi_product_shop(shop: &Value, winterfest: bool) -> Value {
             }
             let offer_groups = Value::Array(groups);
             section["displayName"] = display_name.clone();
-            section["sectionDisplayName"] = display_name;
+            section["sectionDisplayName"] = display_name.clone();
             section["sectionID"] = section_id;
-            section["category"] = json!("BattleRoyale");
+            // Use each section's own display name as its `category` so Fortnite 28.01's collapsed
+            // left rail shows 1 dot per section (12 dots) instead of collapsing all 12 under one
+            // "BattleRoyale" header. Keep `context` as "BattleRoyale" so `stackRanks` keep sorting.
+            section["category"] = display_name;
             section["context"] = json!("BattleRoyale");
             section["bShowTimer"] = json!(true);
             section["bShowIneligibleOffers"] = json!(true);
@@ -5457,7 +5397,8 @@ fn multi_product_shop(shop: &Value, winterfest: bool) -> Value {
                 "stackRanks": stack_ranks,
             });
         }
-        wrap_winterfest_shop_navigator(&mut panel);
+        // Emit all sections directly at the top level (no single "BattleRoyale" parent wrapper)
+        // so Fortnite 28.01's collapsed left rail shows 1 dot per section (12 dots, not 1).
         panel["sectionList"]["sections"] = panel["sections"].clone();
         panel["shopData"] = json!({
             "sections": panel["sections"],
@@ -15917,20 +15858,9 @@ mod tests {
         assert_eq!(mp["_type"].as_str(), Some("FortMPItemShopContent"), "{mp}");
         let mp_sections = mp["sections"].as_array().unwrap();
         assert!(!mp_sections.is_empty(), "the shop document carries no sections");
-        let rooted = mp_sections.first().and_then(|section| section["sectionId"].as_str()) == Some("BattleRoyale");
-        if rooted {
-            assert!(mp_sections.len() > 1, "the navigator root must not be the only section the VM sees");
-            let leaf_sections = mp_sections[0]["subsections"].as_array().unwrap();
-            assert!(!leaf_sections.is_empty(), "sidebar subsections keep the section dots");
-            let bound = mp_sections.iter().skip(1).filter(|section| {
-                section["offerIds"].as_array().is_some_and(|ids| !ids.is_empty())
-            }).count();
-            assert_eq!(bound, leaf_sections.len(), "each sidebar group is also a section the VM can bind");
-        } else {
-            assert_eq!(mp_sections.len(), sections.len(), "the two shop documents disagree");
-            for section in mp_sections {
-                assert!(!section["offers"].as_array().unwrap().is_empty(), "{section} names no offer");
-            }
+        assert_eq!(mp_sections.len(), sections.len(), "the two shop documents disagree");
+        for section in mp_sections {
+            assert!(!section["offers"].as_array().unwrap().is_empty(), "{section} names no offer");
         }
         assert_eq!(page["shopData"]["_type"].as_str(), Some("FortMPItemShopContent"));
         assert_eq!(mp["_templateName"].as_str(), Some("FortMPItemShopContent"), "a CMS document names its template");
@@ -15960,14 +15890,11 @@ mod tests {
             assert_eq!(document["_type"].as_str(), Some("FortMPItemShopContent"), "{document}");
             assert!(!document["sections"].as_array().unwrap().is_empty(), "the shop document carries no sections");
             let shop_sections = document["shopData"]["sections"].as_array().unwrap();
-            assert!(shop_sections.len() > 1, "the navigator root must not be the only section the VM sees");
-            assert_eq!(shop_sections[0]["sectionId"], "BattleRoyale");
-            let leaf_sections = shop_sections[0]["subsections"].as_array().expect("BattleRoyale subsections");
-            assert_eq!(shop_sections.len(), leaf_sections.len() + 1, "offering sections sit beside the navigator");
-            for section in shop_sections.iter().skip(1) {
+            assert!(shop_sections.len() >= 10, "each real shop section sits at top level for 1-dot-per-section nav");
+            for section in shop_sections {
                 assert!(!section["offerIds"].as_array().unwrap().is_empty(), "{section} names no offer");
             }
-            for section in leaf_sections {
+            for section in shop_sections {
                 let groups = section["offerGroups"].as_array().unwrap();
                 let mut paged = Vec::new();
                 for group in groups {
@@ -15975,8 +15902,8 @@ mod tests {
                 }
                 assert_eq!(paged, section["offerIds"].as_array().unwrap().clone());
                 let count = section["offerIds"].as_array().unwrap().len();
-                assert_eq!(groups.len(), count.div_ceil(5));
-                if count <= 5 {
+                assert_eq!(groups.len(), count.div_ceil(SHOP_GROUP_SIZE));
+                if count <= SHOP_GROUP_SIZE {
                     assert_eq!(groups[0]["offerGroupId"], section["sectionId"]);
                 }
             }
@@ -20312,10 +20239,7 @@ mod tests {
         assert_eq!(shop_res.status(), StatusCode::OK);
         let shop: Value = serde_json::from_slice(&axum::body::to_bytes(shop_res.into_body(), 1 << 20).await.unwrap()).unwrap();
         let sections = shop["shopData"]["sections"].as_array().expect("shopData.sections");
-        assert!(sections.len() > 1, "the navigator root must not be the only section the VM sees");
-        assert_eq!(sections[0]["sectionId"], "BattleRoyale");
-        let leaf_sections = sections[0]["subsections"].as_array().expect("subsections");
-        assert_eq!(sections.len(), leaf_sections.len() + 1);
+        let leaf_sections = sections;
         assert!(
             leaf_sections.len() >= 10,
             "expected full 12/19/2023 multi-section shop, got {}",
@@ -20325,9 +20249,8 @@ mod tests {
         for expected in ["Winterfest", "SurvivorsInArms", "TeenageMutantNinjaTurtles", "JujutsuKaisen", "FortniteCrew", "Daily"] {
             assert!(section_ids.contains(&expected), "missing section {expected} in {section_ids:?}");
         }
+        assert!(!section_ids.contains(&"BattleRoyale"), "flat top-level sections give 1 dot per section: {section_ids:?}");
         assert!(!section_ids.contains(&"VBucks"), "V-Bucks must not appear inside Item Shop sections: {section_ids:?}");
-        let top_ids: Vec<&str> = sections.iter().skip(1).filter_map(|section| section["sectionId"].as_str()).collect();
-        assert_eq!(top_ids, section_ids, "the VM section list must carry the same groups as the sidebar");
         for section in leaf_sections {
             assert_eq!(section["context"], json!("BattleRoyale"));
             assert_eq!(section["metadata"]["showIneligibleOffers"], "Always");
@@ -20342,8 +20265,6 @@ mod tests {
                 assert_eq!(section["sectionDisplayName"], json!(sid));
             }
         }
-        let subsection_nav = sections[0]["metadata"]["subsections"].as_array().expect("navigator subsections");
-        assert_eq!(subsection_nav.len(), leaf_sections.len());
 
         let cat_res = app.clone().oneshot(req("GET", "/fortnite/api/storefront/v2/catalog", Body::empty())).await.unwrap();
         assert_eq!(cat_res.status(), StatusCode::OK);
@@ -22003,7 +21924,8 @@ mod tests {
         assert_eq!(crew["shortDescription"], "Monthly Crew Subscription");
         let mp_res = app.clone().oneshot(req("GET", "/content/api/pages/fortnite-game/mpItemShop", "player-tok", Body::empty())).await.unwrap();
         let mp: Value = serde_json::from_slice(&axum::body::to_bytes(mp_res.into_body(), 4 << 20).await.unwrap()).unwrap();
-        let leaf = mp["shopData"]["sections"][0]["subsections"].as_array().unwrap();
+        let leaf = mp["shopData"]["sections"].as_array().unwrap();
+        assert_eq!(leaf.len(), 12, "all 12 Winterfest shop sections sit at top level (12 sidebar dots)");
         assert_eq!(leaf[0]["sectionId"], "Winterfest", "Winterfest 12/25/2023 section must appear at the top of the shop");
         let winterfest_rank = leaf[0]["metadata"]["stackRanks"][0]["stackRankValue"].as_i64().unwrap();
         let next_rank = leaf[1]["metadata"]["stackRanks"][0]["stackRankValue"].as_i64().unwrap();

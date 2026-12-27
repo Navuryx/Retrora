@@ -3102,6 +3102,8 @@ fn helios_playlist_is_zero_build(playlist: &str) -> bool {
         || lower.contains("zerobuild")
         || lower.contains("zero_build")
         || lower.contains("zero-build")
+        || lower.contains("shatterpoint_zb")
+        || lower.ends_with("_zb")
         || lower.contains("toss")
 }
 
@@ -3290,7 +3292,58 @@ fn spawn_arena_building(pc: usize, cls: usize, loc: [f64; 3], yaw_deg: f64, play
     actor
 }
 
+fn spawn_creative_prop(pc: usize, cls: usize, loc: [f64; 3], yaw_deg: f64) -> usize {
+    let begin_spawn = UE5_BEGIN_DEFERRED_SPAWN.load(Ordering::Relaxed);
+    let finish_spawn = UE5_FINISH_SPAWNING_ACTOR.load(Ordering::Relaxed);
+    if pc <= 0x10000 || cls <= 0x10000 || begin_spawn == 0 || finish_spawn == 0 {
+        return 0;
+    }
+    let half = (yaw_deg * 0.5).to_radians();
+    let xform = FTransformBuild {
+        rot: [0.0, 0.0, half.sin(), half.cos()],
+        trans: [loc[0], loc[1], loc[2], 0.0],
+        scale: [1.0, 1.0, 1.0, 0.0],
+    };
+    let begin_fn: extern "C" fn(usize, *const usize, *const FTransformBuild, u8, usize, u8) -> usize =
+        unsafe { std::mem::transmute(begin_spawn) };
+    let finish_fn: extern "C" fn(usize, *const FTransformBuild, u8) -> usize =
+        unsafe { std::mem::transmute(finish_spawn) };
+    let spawned = begin_fn(pc, &cls, &xform, 1, 0, 0);
+    if spawned <= 0x10000 {
+        return 0;
+    }
+    unsafe {
+        std::ptr::write_volatile((spawned + 0x14c) as *mut u8, 3);
+    }
+    finish_fn(spawned, &xform, 0)
+}
+
+fn load_first_ue5_class(paths: &[&str]) -> usize {
+    for path in paths {
+        let loaded = static_load_ue5_object(path);
+        if loaded > 0x10000 {
+            return loaded;
+        }
+    }
+    0
+}
+
 fn pick_buildfight_classes(gs: usize) -> (usize, usize, usize) {
+    // Prefer verified 28.01 cooked Creative arena building pieces (GrayBox / Obstacle Course / Glass)
+    // before falling back to Battle Royale metal pieces (`PBWA_M1_*`).
+    let mut floor = load_first_ue5_class(&[
+        "/Game/Creative/Sets/GrayBox/Blueprints/Floors/GrayBox_Floor.GrayBox_Floor_C",
+        "/Game/Building/ActorBlueprints/ObstacleCourse/Floors/Obstacle_Course_Floor_01.Obstacle_Course_Floor_01_C",
+        "/Game/Creative/Sets/Glass/BuildingPieces/CP_Glass_Floor.CP_Glass_Floor_C",
+    ]);
+    let mut stair = load_first_ue5_class(&[
+        "/Game/Building/ActorBlueprints/ObstacleCourse/Stair/Obstacle_Course_StairF.Obstacle_Course_StairF_C",
+        "/Game/Building/ActorBlueprints/ObstacleCourse/Stair/Obstacle_Course_Stairs_01.Obstacle_Course_Stairs_01_C",
+    ]);
+    let mut wall = load_first_ue5_class(&[
+        "/Game/Creative/Sets/GrayBox/Blueprints/Walls/GrayBox_Solid_Wall.GrayBox_Solid_Wall_C",
+        "/Game/Building/ActorBlueprints/ObstacleCourse/Walls/Obstacle_Course_Solid.Obstacle_Course_Solid_C",
+    ]);
     let classes_ptr = super::read_u64(gs + 0xe20) as usize;
     let classes_num = (super::read_u64(gs + 0xe28) & 0xffff_ffff) as usize;
     let mut metal_floor = 0usize;
@@ -3319,37 +3372,80 @@ fn pick_buildfight_classes(gs: usize) -> (usize, usize, usize) {
             }
         }
     }
-    let mut floor = if metal_floor != 0 { metal_floor } else { any_floor };
-    let mut stair = if metal_stair != 0 { metal_stair } else { any_stair };
-    let mut wall = if metal_wall != 0 { metal_wall } else { any_wall };
+    if floor == 0 { floor = if metal_floor != 0 { metal_floor } else { any_floor }; }
+    if stair == 0 { stair = if metal_stair != 0 { metal_stair } else { any_stair }; }
+    if wall == 0 { wall = if metal_wall != 0 { metal_wall } else { any_wall }; }
     if floor == 0 {
-        for path in [
+        floor = load_first_ue5_class(&[
             "/Game/Building/ActorBlueprints/Player/Metal/L1/PBWA_M1_Floor.PBWA_M1_Floor_C",
             "/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_Floor.PBWA_W1_Floor_C",
-        ] {
-            let loaded = static_load_ue5_object(path);
-            if loaded > 0x10000 { floor = loaded; break; }
-        }
+        ]);
     }
     if stair == 0 {
-        for path in [
+        stair = load_first_ue5_class(&[
             "/Game/Building/ActorBlueprints/Player/Metal/L1/PBWA_M1_StairW.PBWA_M1_StairW_C",
             "/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_StairW.PBWA_W1_StairW_C",
-        ] {
-            let loaded = static_load_ue5_object(path);
-            if loaded > 0x10000 { stair = loaded; break; }
-        }
+        ]);
     }
     if wall == 0 {
-        for path in [
+        wall = load_first_ue5_class(&[
             "/Game/Building/ActorBlueprints/Player/Metal/L1/PBWA_M1_Solid.PBWA_M1_Solid_C",
             "/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_Solid.PBWA_W1_Solid_C",
-        ] {
-            let loaded = static_load_ue5_object(path);
-            if loaded > 0x10000 { wall = loaded; break; }
-        }
+        ]);
     }
     (floor, stair, wall)
+}
+
+fn spawn_buildfight_creative_props(pc: usize, cx: f64, cy: f64, cz: f64) {
+    let mut rifts = 0usize;
+    let rift_cls = load_first_ue5_class(&[
+        "/Game/Creative/Devices/Teleporter/BP_Creative_Device_Teleporter.BP_Creative_Device_Teleporter_C",
+    ]);
+    if rift_cls != 0 {
+        for loc in [[cx - 128.0, cy - 260.0, cz + 12.0], [cx + 128.0, cy + 260.0, cz + 12.0]] {
+            if spawn_creative_prop(pc, rift_cls, loc, 0.0) > 0x10000 { rifts += 1; }
+        }
+    }
+    let mut buttons = 0usize;
+    let btn_cls = load_first_ue5_class(&[
+        "/Game/Creative/Devices/Button/BP_Creative_Button.BP_Creative_Button_C",
+    ]);
+    if btn_cls != 0 {
+        for (loc, yaw) in [
+            ([cx - 340.0, cy + 220.0, cz + 12.0], 0.0),
+            ([cx + 340.0, cy - 220.0, cz + 12.0], 180.0),
+        ] {
+            if spawn_creative_prop(pc, btn_cls, loc, yaw) > 0x10000 { buttons += 1; }
+        }
+    }
+    let mut vaults = 0usize;
+    let vault_cls = load_first_ue5_class(&[
+        "/Game/Building/ActorBlueprints/Prop/CP_Prop_ArtDeco_Vault_1.CP_Prop_ArtDeco_Vault_1_C",
+        "/Game/Creative/BuildingActors/Props/CP_Prop_Fortilla_Vault_Door.CP_Prop_Fortilla_Vault_Door_C",
+    ]);
+    if vault_cls != 0 && spawn_creative_prop(pc, vault_cls, [cx, cy + 4.4 * 512.0, cz + 12.0], 180.0) > 0x10000 {
+        vaults = 1;
+    }
+    let mut pads = 0usize;
+    let pad_cls = load_first_ue5_class(&[
+        "/Game/Athena/Items/Traps/LaunchPad/Blueprint/Trap_Floor_Player_Launch_Pad.Trap_Floor_Player_Launch_Pad_C",
+    ]);
+    if pad_cls != 0 {
+        for loc in [[cx, cy - 2.5 * 512.0, cz + 10.0], [cx, cy + 2.5 * 512.0, cz + 10.0]] {
+            if spawn_creative_prop(pc, pad_cls, loc, 0.0) > 0x10000 { pads += 1; }
+        }
+    }
+    let mut skydome = 0usize;
+    let sky_cls = load_first_ue5_class(&[
+        "/CRD_SkydomeDevice/Device_Skydome_V2.Device_Skydome_V2_C",
+        "/CRD_SkydomeDevice/BP_Skydome_Device.BP_Skydome_Device_C",
+    ]);
+    if sky_cls != 0 && spawn_creative_prop(pc, sky_cls, [cx - 4.0 * 512.0, cy - 4.0 * 512.0, cz + 12.0], 0.0) > 0x10000 {
+        skydome = 1;
+    }
+    super::log(&format!(
+        "modern build: 1v1 Creative props spawned (rifts={rifts}/2, buttons={buttons}/2, vaults={vaults}/1, launchpads={pads}/2, skydome={skydome}/1)"
+    ));
 }
 
 /// Builds the elevated 9x9 metal 1v1 Build Fight platform with two opposing center V-ramps and
@@ -3376,11 +3472,11 @@ fn ensure_buildfight_arena(gs: usize, pc: usize) {
     }
     let mut ramps = 0usize;
     if stair_cls != 0 {
-        // Two opposing V-ramps aligned strictly to Fortnite's 512-unit build grid so player builds snap cleanly.
-        if spawn_arena_building(pc, stair_cls, [cx - 512.0, cy, cz], 0.0, false) > 0x10000 {
+        // Two opposing V-ramps meeting at the center line, aligned to Fortnite's 512-unit build grid.
+        if spawn_arena_building(pc, stair_cls, [cx - 512.0, cy, cz], 180.0, false) > 0x10000 {
             ramps += 1;
         }
-        if spawn_arena_building(pc, stair_cls, [cx + 512.0, cy, cz], 180.0, false) > 0x10000 {
+        if spawn_arena_building(pc, stair_cls, [cx + 512.0, cy, cz], 0.0, false) > 0x10000 {
             ramps += 1;
         }
     }
@@ -3396,6 +3492,7 @@ fn ensure_buildfight_arena(gs: usize, pc: usize) {
             }
         }
     }
+    spawn_buildfight_creative_props(pc, cx, cy, cz);
     super::log(&format!(
         "modern build: 1v1 Build Fight arena built (floors={floors}/121, ramps={ramps}/2, barriers={barriers}/14, floor_cls={}, stair_cls={})",
         super::object_name(floor_cls),
@@ -3482,21 +3579,22 @@ fn tick_creative_flight(pawn: usize, now_ms: usize) {
 }
 
 fn buildfight_weapon_arsenal() -> Vec<LootDrop> {
+    // Package paths (no `.AssetName` suffix) to match `loot_object_path()` / `LOOT_ASSETS` keys.
     let entries: &[(&str, i32)] = &[
-        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaAR_DPS/WID_Assault_Paprika_DPS_Athena_SR.WID_Assault_Paprika_DPS_Athena_SR", 1),
-        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaAR_Heavy/WID_Assault_Paprika_Heavy_Athena_SR.WID_Assault_Paprika_Heavy_Athena_SR", 1),
-        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaShotgun_Pump/WID_Shotgun_Pump_Paprika_Athena_SR.WID_Shotgun_Pump_Paprika_Athena_SR", 1),
-        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaShotgun_DPS/WID_Shotgun_Auto_Paprika_Athena_SR.WID_Shotgun_Auto_Paprika_Athena_SR", 1),
-        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaSMG_Burst/WID_SMG_Paprika_Burst_Athena_SR.WID_SMG_Paprika_Burst_Athena_SR", 1),
-        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaSMG_DPS/WID_SMG_Paprika_DPS_Athena_SR.WID_SMG_Paprika_DPS_Athena_SR", 1),
-        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaSniper/WID_Sniper_Paprika_Athena_SR.WID_Sniper_Paprika_Athena_SR", 1),
-        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaPistol/WID_Pistol_Paprika_Auto_Athena_SR.WID_Pistol_Paprika_Auto_Athena_SR", 1),
-        ("/PaprikaConsumables/Gameplay/ShieldSmallRefresh/WID_Paprika_ShieldSmall.WID_Paprika_ShieldSmall", 6),
-        ("/PaprikaConsumables/Gameplay/ShieldRefresh/WID_Paprika_ShieldPot.WID_Paprika_ShieldPot", 3),
-        ("/PaprikaConsumables/Gameplay/MedRefresh/WID_Paprika_MedBox.WID_Paprika_MedBox", 3),
-        ("/PaprikaConsumables/Gameplay/SlapShot/WID_Paprika_SlapShot.WID_Paprika_SlapShot", 2),
-        ("/Game/Athena/Items/Consumables/ShockwaveGrenade/Athena_ShockGrenade.Athena_ShockGrenade", 6),
-        ("/GrappleWeapon/Items/GrappleKnife/V2/WID_GrappleKnife_VR.WID_GrappleKnife_VR", 1),
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaAR_DPS/WID_Assault_Paprika_DPS_Athena_SR", 1),
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaAR_Heavy/WID_Assault_Paprika_Heavy_Athena_SR", 1),
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaShotgun_Pump/WID_Shotgun_Pump_Paprika_Athena_SR", 1),
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaShotgun_DPS/WID_Shotgun_Auto_Paprika_Athena_SR", 1),
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaSMG_Burst/WID_SMG_Paprika_Burst_Athena_SR", 1),
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaSMG_DPS/WID_SMG_Paprika_DPS_Athena_SR", 1),
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaSniper/WID_Sniper_Paprika_Athena_SR", 1),
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaPistol/WID_Pistol_Paprika_Auto_Athena_SR", 1),
+        ("/PaprikaConsumables/Gameplay/ShieldSmallRefresh/WID_Paprika_ShieldSmall", 6),
+        ("/PaprikaConsumables/Gameplay/ShieldRefresh/WID_Paprika_ShieldPot", 3),
+        ("/PaprikaConsumables/Gameplay/MedRefresh/WID_Paprika_MedBox", 3),
+        ("/PaprikaConsumables/Gameplay/SlapShot/WID_Paprika_SlapShot", 2),
+        ("/Game/Athena/Items/Consumables/ShockwaveGrenade/Athena_ShockGrenade", 6),
+        ("/GrappleWeapon/Items/GrappleKnife/V2/WID_GrappleKnife_VR", 1),
     ];
     entries
         .iter()
@@ -3513,8 +3611,12 @@ fn ensure_buildfight_weapon_racks() {
     }
     let [cx, cy, cz] = HELIOS_BUILDFIGHT_CENTER;
     let drops = buildfight_weapon_arsenal();
+    for drop in &drops {
+        let _ = ue5_load_loot_asset(&drop.path);
+    }
     let spacing = 165.0;
     let mut spawned = 0usize;
+    let mut missed = 0usize;
     for side_x in [cx - 3.6 * 512.0, cx + 3.6 * 512.0] {
         for (idx, drop) in drops.iter().enumerate() {
             let row = idx / 7;
@@ -3524,13 +3626,17 @@ fn ensure_buildfight_weapon_racks() {
             let rest = [x, y, cz + 72.0];
             if ue5_spawn_pickup(drop, [x, y, cz + 110.0], rest, false) {
                 spawned += 1;
+            } else {
+                missed += 1;
             }
         }
     }
     if spawned == 0 {
+        static LOGGED_FAIL: AtomicU32 = AtomicU32::new(0);
+        log_once(&LOGGED_FAIL, &format!("modern build: 1v1 Build Fight spawned 0/{} weapon/heal pickups (missed={missed})", drops.len() * 2));
         UE5_BUILDFIGHT_LOOT_SPAWNED.store(0, Ordering::Relaxed);
     } else {
-        super::log(&format!("modern build: 1v1 Build Fight spawned {spawned}/{} weapon/heal pickups on both spawn racks", drops.len() * 2));
+        super::log(&format!("modern build: 1v1 Build Fight spawned {spawned}/{} weapon/heal pickups on both spawn racks (missed={missed})", drops.len() * 2));
     }
 }
 
@@ -5880,9 +5986,9 @@ fn reset_helios_match_state() {
     UE5_BUILDFIGHT_LOOT_SPAWNED.store(0, Ordering::Relaxed);
     UE5_BUILDFIGHT_ROUNDS_WON.store(0, Ordering::Relaxed);
     UE5_BUILDFIGHT_RESET_AT_MS.store(0, Ordering::Relaxed);
+    UE5_BOXFIGHT_ONLINE_SKIPPED_LOGGED.store(0, Ordering::Relaxed);
     UE5_CREATIVE_HAS_SPAWNED.store(0, Ordering::Relaxed);
     UE5_CREATIVE_ISLAND_BUILT.store(0, Ordering::Relaxed);
-    UE5_BUILDFIGHT_BUILT.store(0, Ordering::Relaxed);
     UE5_CREATIVE_FLYING.store(0, Ordering::Relaxed);
     UE5_CREATIVE_SPACE_LAST_MS.store(0, Ordering::Relaxed);
     UE5_CREATIVE_SPACE_HELD.store(0, Ordering::Relaxed);
@@ -7400,7 +7506,7 @@ fn credit_harvest(damage: f32, resource: u8, instigator: usize, causer: usize) {
     let pawn = UE5_LOCAL_PAWN.load(Ordering::Relaxed);
     let pickaxe = UE5_LOCAL_WEAPON.load(Ordering::Relaxed);
     let in_match = UE5_WARMUP_STAGE.load(Ordering::Relaxed) == HELIOS_STAGE_MATCH;
-    if !in_match || helios_zero_build_active() || !ue5_is_object_alive(pc) || !damage.is_finite() || damage <= 0.0 {
+    if !in_match || helios_zero_build_active() || helios_creative_active() || !ue5_is_object_alive(pc) || !damage.is_finite() || damage <= 0.0 {
         return;
     }
     if LOGGED.fetch_add(1, Ordering::Relaxed) < 12 {
@@ -12517,7 +12623,7 @@ fn ue5_add_item_count(pc: usize, target_guid_word: u32, delta: i32, max_cap: i32
             if g.0[0] == target_guid_word {
                 let count = unsafe { std::ptr::read_volatile((e + 0x0c) as *const i32) };
                 let next = (count + delta).min(max_cap);
-                if next == count {
+                if next <= count {
                     return -1;
                 }
                 updated = next;
@@ -13868,7 +13974,18 @@ fn helios_custom_playlist_browse_target(mnemonic: &str) -> Option<String> {
         );
     }
     if lower.contains("shatterpoint") || lower.contains("blitz") {
-        let base = if lower.contains("duo") {
+        let is_zb = lower.contains("shatterpoint_zb") || lower.contains("zerobuild") || lower.contains("nobuild") || lower.ends_with("_zb");
+        let base = if is_zb {
+            if lower.contains("duo") {
+                "Playlist_NoBuildBR_Duo"
+            } else if lower.contains("trio") {
+                "Playlist_NoBuildBR_Trio"
+            } else if lower.contains("squad") {
+                "Playlist_NoBuildBR_Squad"
+            } else {
+                "Playlist_NoBuildBR_Solo"
+            }
+        } else if lower.contains("duo") {
             "Playlist_DefaultDuo"
         } else if lower.contains("trio") {
             "Playlist_Trios"
@@ -13877,8 +13994,9 @@ fn helios_custom_playlist_browse_target(mnemonic: &str) -> Option<String> {
         } else {
             "Playlist_DefaultSolo"
         };
+        let link = if is_zb { "playlist_retrora_shatterpoint_zb" } else { "playlist_retrora_shatterpoint" };
         return Some(format!(
-            "/Game/Athena/Helios/Maps/Helios_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist={base}?linkId=playlist_retrora_shatterpoint"
+            "/Game/Athena/Helios/Maps/Helios_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist={base}?linkId={link}"
         ));
     }
     None
@@ -14132,6 +14250,8 @@ fn stop_helios_online() {
     }
 }
 
+static UE5_BOXFIGHT_ONLINE_SKIPPED_LOGGED: AtomicU32 = AtomicU32::new(0);
+
 fn start_helios_online() {
     if !helios_local_match_enabled() {
         return;
@@ -14141,7 +14261,9 @@ fn start_helios_online() {
     }
     if helios_playlist_is_boxfight(&helios_current_playlist()) {
         UE5_ONLINE_RUN.store(0, Ordering::Relaxed);
-        super::log("modern build: Helios online BR bot overlay skipped for 1v1 Build Fight");
+        if UE5_BOXFIGHT_ONLINE_SKIPPED_LOGGED.swap(1, Ordering::Relaxed) == 0 {
+            super::log("modern build: Helios online BR bot overlay skipped for 1v1 Build Fight");
+        }
         return;
     }
     let token = UE5_AUTH_TOKEN.lock().ok().and_then(|g| g.clone());
@@ -17467,6 +17589,18 @@ mod tests {
         ).unwrap();
         assert!(boxfight.starts_with("/Game/Creative/Maps/Creative_NoApollo_Terrain?"), "{boxfight}");
         assert!(boxfight.contains("linkId=playlist_retrora_boxfight"), "{boxfight}");
+        let sp = helios_browse_target_from_ticket_url(
+            "https://fngw-mcp-gc-livefn.ol.epicgames.com/fortnite/api/game/v2/matchmakingservice/ticket/player/0001?bucketId=30313795%3A1%3AEU%3Aplaylist_retrora_shatterpoint"
+        ).unwrap();
+        assert!(sp.contains("Playlist=Playlist_DefaultSolo?linkId=playlist_retrora_shatterpoint"), "{sp}");
+        assert!(!helios_playlist_is_zero_build("playlist_retrora_shatterpoint"));
+        assert!(helios_playlist_is_blitz("playlist_retrora_shatterpoint"));
+        let sp_zb = helios_browse_target_from_ticket_url(
+            "https://fngw-mcp-gc-livefn.ol.epicgames.com/fortnite/api/game/v2/matchmakingservice/ticket/player/0001?bucketId=30313795%3A1%3AEU%3Aplaylist_retrora_shatterpoint_zb"
+        ).unwrap();
+        assert!(sp_zb.contains("Playlist=Playlist_NoBuildBR_Solo?linkId=playlist_retrora_shatterpoint_zb"), "{sp_zb}");
+        assert!(helios_playlist_is_zero_build("playlist_retrora_shatterpoint_zb"));
+        assert!(helios_playlist_is_blitz("playlist_retrora_shatterpoint_zb"));
         assert_eq!(
             helios_fallback_playlist_asset_path("playlist_playgroundv2"),
             "/Game/Athena/Playlists/Creative/Playlist_PlaygroundV2.Playlist_PlaygroundV2"
