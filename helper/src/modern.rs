@@ -5283,7 +5283,19 @@ fn helios_extract_playlist_from_target(target: &str) -> Option<String> {
             l.contains("shatterpoint") || l.contains("blitz")
         }
     {
-        return Some("playlist_retrora_shatterpoint".to_string());
+        let m_lower = link_mnemonic.as_deref().unwrap_or("").to_ascii_lowercase();
+        let t_lower = target.to_ascii_lowercase();
+        let is_zb = m_lower.contains("shatterpoint_zb")
+            || m_lower.contains("zerobuild")
+            || m_lower.contains("nobuild")
+            || m_lower.ends_with("_zb")
+            || t_lower.contains("shatterpoint_zb")
+            || t_lower.contains("nobuildbr");
+        return Some(if is_zb {
+            "playlist_retrora_shatterpoint_zb".to_string()
+        } else {
+            "playlist_retrora_shatterpoint".to_string()
+        });
     }
     found.or(link_mnemonic)
 }
@@ -13969,6 +13981,9 @@ extern "C" fn setopt_wrapper_eos(handle: usize, option: i32, arg: usize) -> i32 
 fn helios_custom_playlist_browse_target(mnemonic: &str) -> Option<String> {
     let lower = mnemonic.trim().to_ascii_lowercase();
     if lower.contains("boxfight") {
+        // Creative_NoApollo_Terrain is the standalone Creative persistent world (includes sky, ocean,
+        // AFortAthenaMapInfo, and UI Director readiness). FlatGrid_Island_105x105 is a sublevel that
+        // stalls on "The UI Director is still waiting for game state to be ready" if booted as root.
         return Some(
             "/Game/Creative/Maps/Creative_NoApollo_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist=Playlist_PlaygroundV2?linkId=playlist_retrora_boxfight".to_string(),
         );
@@ -17592,13 +17607,17 @@ mod tests {
         let sp = helios_browse_target_from_ticket_url(
             "https://fngw-mcp-gc-livefn.ol.epicgames.com/fortnite/api/game/v2/matchmakingservice/ticket/player/0001?bucketId=30313795%3A1%3AEU%3Aplaylist_retrora_shatterpoint"
         ).unwrap();
+        assert!(sp.starts_with("/Game/Athena/Helios/Maps/Helios_Terrain?"), "{sp}");
         assert!(sp.contains("Playlist=Playlist_DefaultSolo?linkId=playlist_retrora_shatterpoint"), "{sp}");
+        assert_eq!(helios_extract_playlist_from_target(&sp).as_deref(), Some("playlist_retrora_shatterpoint"));
         assert!(!helios_playlist_is_zero_build("playlist_retrora_shatterpoint"));
         assert!(helios_playlist_is_blitz("playlist_retrora_shatterpoint"));
         let sp_zb = helios_browse_target_from_ticket_url(
             "https://fngw-mcp-gc-livefn.ol.epicgames.com/fortnite/api/game/v2/matchmakingservice/ticket/player/0001?bucketId=30313795%3A1%3AEU%3Aplaylist_retrora_shatterpoint_zb"
         ).unwrap();
+        assert!(sp_zb.starts_with("/Game/Athena/Helios/Maps/Helios_Terrain?"), "{sp_zb}");
         assert!(sp_zb.contains("Playlist=Playlist_NoBuildBR_Solo?linkId=playlist_retrora_shatterpoint_zb"), "{sp_zb}");
+        assert_eq!(helios_extract_playlist_from_target(&sp_zb).as_deref(), Some("playlist_retrora_shatterpoint_zb"));
         assert!(helios_playlist_is_zero_build("playlist_retrora_shatterpoint_zb"));
         assert!(helios_playlist_is_blitz("playlist_retrora_shatterpoint_zb"));
         assert_eq!(

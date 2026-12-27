@@ -629,7 +629,7 @@ fn routes() -> Router<OgState> {
         .route("/friends/api/v1/{id}/friends", get(friends_modern_list))
         .route("/friends/api/v1/{id}/friends/{friend}", post(friends_public_add).delete(friends_public_remove))
         .route("/friends/api/v1/{id}/blocklist", get(empty_array))
-        .route("/friends/api/v1/{id}/settings", get(friends_default_settings))
+        .route("/friends/api/v1/{id}/settings", get(friends_default_settings).put(friends_default_settings).patch(friends_default_settings))
         .route("/v1/{id}/blocklist", get(empty_array))
         .route("/region", get(region))
         .route("/hotconfigs/v2/livefn.json", get(empty_object))
@@ -667,6 +667,7 @@ fn routes() -> Router<OgState> {
         .route("/telemetry/data/datarouter/api/v1/public/data", post(no_content))
         .route("/api/v1/public/data/clients", post(empty_object))
         .route("/profile/privacy_settings", get(profile_privacy_settings).put(no_content))
+        .route("/profile/mutual_friends", axum::routing::put(no_content))
         .route("/profile/play_region", axum::routing::put(no_content))
         .route("/profile/languages", axum::routing::put(no_content))
         .route("/content/api/pages/fortnite-game/spark-tracks", get(spark_tracks))
@@ -12545,6 +12546,15 @@ async fn friends_summary(State(state): State<OgState>, Path(id): Path<String>, r
         "suggested": [],
         "suggestedFriends": [],
         "blocklist": [],
+        "settings": {
+            "acceptInvites": "public",
+            "mutualPrivacy": "ALL",
+        },
+        "limitsReached": {
+            "incoming": false,
+            "outgoing": false,
+            "accepted": false,
+        },
     }))
     .into_response()
 }
