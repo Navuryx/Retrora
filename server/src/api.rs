@@ -629,15 +629,8 @@ pub fn credit_vbucks(database: &db::Db, account: &Account, amount: i64, purchase
         rusqlite::params![account.id, purchase_id, amount, db::now()],
     ).map_err(|error| format!("Could not record the purchase: {error}"))?;
     let modern_key = format!("{account_key}@modern");
-    let modern_existed: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM mcp_profiles WHERE account = ?1 AND profile_id = 'common_core')",
-        [&modern_key],
-        |row| row.get(0),
-    ).map_err(|error| format!("Could not read the wallet: {error}"))?;
     let plain_balance = credit_pack_profile(&transaction, &account_key, &account_key, amount, inserted == 1, None)?;
-    if modern_existed {
-        let _ = credit_pack_profile(&transaction, &modern_key, &account_key, amount, inserted == 1, None)?;
-    }
+    let _ = credit_pack_profile(&transaction, &modern_key, &account_key, amount, inserted == 1, None)?;
     transaction.commit().map_err(|error| format!("Could not finish the wallet update: {error}"))?;
     Ok(plain_balance)
 }

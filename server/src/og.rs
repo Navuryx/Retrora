@@ -1576,6 +1576,11 @@ fn native_2801_helios_bot_feed(feed: crate::native_2801_room::BotFeed) -> Value 
             "health": bot.health,
             "shield": bot.shield,
             "air": bot.airborne,
+            "firing": bot.firing,
+            "emote": bot.emote,
+            "weapon": bot.weapon,
+            "personality": bot.personality,
+            "team": bot.team,
         })).collect::<Vec<_>>(),
     });
     if let Some(s) = storm {
@@ -1615,7 +1620,8 @@ async fn native_2801_helios_join(State(state): State<OgState>, request: Request)
         return response;
     }
     let host_bots = !crate::gameplay::local_bot_host();
-    match crate::native_2801_room::join(&session.account_id, &session.display, host_bots) {
+    let playlist = session.matchmaking_build.as_ref().and_then(|b| b.playlist);
+    match crate::native_2801_room::join_with_playlist(&session.account_id, &session.display, host_bots, playlist) {
         Ok((you, spawn, update)) => {
             let mut body = native_2801_helios_update(update);
             body.insert("you".into(), json!(you));
@@ -1932,6 +1938,11 @@ async fn matchmaking_ticket(State(state): State<OgState>, Path(id): Path<String>
         || decoded_lower.contains("playlist_retrora_boxfight")
     {
         Some("playlist_retrora_boxfight")
+    } else if requested_link_code
+        .is_some_and(|code| code.eq_ignore_ascii_case("playlist_retrora_shatterpoint_zb"))
+        || decoded_lower.contains("playlist_retrora_shatterpoint_zb")
+    {
+        Some("playlist_retrora_shatterpoint_zb")
     } else if requested_link_code
         .is_some_and(|code| code.eq_ignore_ascii_case("playlist_retrora_shatterpoint"))
         || decoded_lower.contains("playlist_retrora_shatterpoint")
@@ -4694,6 +4705,7 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
             "playlist_defaulttrio" => "playlist_trios",
             "playlist_retrora_boxfight" => "playlist_playgroundv2",
             "playlist_retrora_shatterpoint" => "playlist_defaultsolo",
+            "playlist_retrora_shatterpoint_zb" => "playlist_nobuildbr_solo",
             other => other,
         };
         let mut metadata = json!({
@@ -4769,7 +4781,7 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
             "playlist_respawn_24" => "team-rumble-mode.jpg",
             "playlist_playgroundv2" => "creative-mode.jpg",
             "playlist_retrora_boxfight" => "boxfight-mode.jpg",
-            "playlist_retrora_shatterpoint" => "retrora-banner.jpg",
+            "playlist_retrora_shatterpoint" | "playlist_retrora_shatterpoint_zb" => "retrora-banner.jpg",
             _ => "battle-royale-mode.jpg",
         };
         set_mode_image(&mut metadata, image);
@@ -4796,11 +4808,16 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
                 "MaxTeamCount": 2,
                 "AllowSquadFillOption": false,
             });
-        } else if *code == "playlist_retrora_shatterpoint" {
+        } else if *code == "playlist_retrora_shatterpoint" || *code == "playlist_retrora_shatterpoint_zb" {
+            let is_zb = *code == "playlist_retrora_shatterpoint_zb";
             let origin = mode_image_origin();
             let badge_url = format!("{origin}/content/images/retrora-badge.jpg");
             let banner_url = format!("{origin}/content/images/retrora-banner.jpg");
-            let tagline = "Original Retrora mode: every elim triggers a Shatter Surge (full siphon, weapon upgrade +1 tier, low-gravity dash boost) as Fracture Zones shrink fast.";
+            let tagline = if is_zb {
+                "Original Retrora Zero Build mode: no building + overshield, every elim triggers a Shatter Surge (full siphon, weapon upgrade +1 tier, low-gravity dash boost) as Fracture Zones shrink fast."
+            } else {
+                "Original Retrora mode: every elim triggers a Shatter Surge (full siphon, weapon upgrade +1 tier, low-gravity dash boost) as Fracture Zones shrink fast."
+            };
             metadata["tagline"] = json!(tagline);
             metadata["introduction"] = json!(tagline);
             metadata["creator_name"] = json!("Retrora");
@@ -4824,6 +4841,8 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
                 "surgeGravityBoost": true,
                 "fractureStormSpeed": 1.45,
                 "startingLoadoutTier": "rare",
+                "zeroBuild": is_zb,
+                "overshield": if is_zb { 50 } else { 0 },
             });
         }
     } else if mnemonic.starts_with("playlist_") {
@@ -4831,13 +4850,15 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
     }
     metadata["suggested"] = json!([]);
     let when = "2023-12-02T00:00:00.000Z";
-    let (link_account, link_creator) = if matches!(mnemonic.as_str(), "playlist_retrora_boxfight" | "playlist_retrora_shatterpoint") {
+    let (link_account, link_creator) = if matches!(mnemonic.as_str(), "playlist_retrora_boxfight" | "playlist_retrora_shatterpoint" | "playlist_retrora_shatterpoint_zb") {
         ("retrora", "Retrora")
     } else {
         ("epic", "Epic")
     };
     let description_tags = if mnemonic == "playlist_retrora_shatterpoint" {
         json!(["Retrora Original", "Shatterpoint", "Siphon", "Weapon Upgrade", "Low Gravity"])
+    } else if mnemonic == "playlist_retrora_shatterpoint_zb" {
+        json!(["Retrora Original", "Shatterpoint", "Zero Build", "Siphon", "Weapon Upgrade", "Low Gravity"])
     } else {
         json!([])
     };
@@ -4907,11 +4928,12 @@ const EXTRA_MODE_SETS: [(&str, &str, &[(&str, &str)]); 1] = [
     ),
 ];
 
-const STANDALONE_MODES: [(&str, &str); 4] = [
+const STANDALONE_MODES: [(&str, &str); 5] = [
     ("playlist_respawn_24", "Team Rumble"),
     ("playlist_playgroundv2", "Creative"),
     ("playlist_retrora_boxfight", "1v1 Build Fight"),
     ("playlist_retrora_shatterpoint", "Shatterpoint"),
+    ("playlist_retrora_shatterpoint_zb", "Shatterpoint Zero Build"),
 ];
 
 fn ranked_counterpart(mnemonic: &str) -> Option<&'static str> {
@@ -4926,7 +4948,7 @@ fn unranked_counterpart(mnemonic: &str) -> Option<&'static str> {
     })
 }
 
-const DISCOVERY_MODES: [&str; 7] = [
+const DISCOVERY_MODES: [&str; 8] = [
     "set_br_playlists",
     "set_nobuild_playlists",
     "playlist_respawn_24",
@@ -4934,6 +4956,7 @@ const DISCOVERY_MODES: [&str; 7] = [
     "playlist_playgroundv2",
     "playlist_retrora_boxfight",
     "playlist_retrora_shatterpoint",
+    "playlist_retrora_shatterpoint_zb",
 ];
 
 const DISCOVERY_BY_EPIC: [&str; 5] = [
@@ -4944,16 +4967,17 @@ const DISCOVERY_BY_EPIC: [&str; 5] = [
     "playlist_playgroundv2",
 ];
 
-const DISCOVERY_CREATIVE: [&str; 2] = [
+const DISCOVERY_CREATIVE: [&str; 3] = [
     "playlist_retrora_boxfight",
     "playlist_retrora_shatterpoint",
+    "playlist_retrora_shatterpoint_zb",
 ];
 
 fn discovery_result(code: &str) -> Value {
     json!({ "linkCode": code, "lastVisited": "", "isFavorite": false, "globalCCU": 0, "lockStatus": "UNLOCKED", "lockStatusReason": "NONE", "isVisible": true, "suggested": [] })
 }
 
-const EPIC_PLAYLIST_NAMES: [(&str, &str); 24] = [
+const EPIC_PLAYLIST_NAMES: [(&str, &str); 25] = [
     ("playlist_defaultsolo", "Playlist_DefaultSolo"),
     ("playlist_defaultduo", "Playlist_DefaultDuo"),
     ("playlist_defaulttrio", "Playlist_Trios"),
@@ -4978,6 +5002,7 @@ const EPIC_PLAYLIST_NAMES: [(&str, &str); 24] = [
     ("playlist_playgroundv2", "Playlist_PlaygroundV2"),
     ("playlist_retrora_boxfight", "Playlist_Retrora_BoxFight"),
     ("playlist_retrora_shatterpoint", "Playlist_Retrora_Shatterpoint"),
+    ("playlist_retrora_shatterpoint_zb", "Playlist_Retrora_Shatterpoint_ZB"),
 ];
 
 /// The two CMS panels the Play screen draws its mode tiles from, filled from [`MODE_SETS`].
@@ -5094,7 +5119,7 @@ fn playlist_panels() -> (Value, Value) {
             "playlist_respawn_24" => "team-rumble-mode.jpg",
             "playlist_playgroundv2" => "creative-mode.jpg",
             "playlist_retrora_boxfight" => "boxfight-mode.jpg",
-            "playlist_retrora_shatterpoint" => "retrora-banner.jpg",
+            "playlist_retrora_shatterpoint" | "playlist_retrora_shatterpoint_zb" => "retrora-banner.jpg",
             _ => "battle-royale-mode.jpg",
         };
         let standalone_url = format!("{}/content/images/{standalone_image}", mode_image_origin());
@@ -5107,9 +5132,10 @@ fn playlist_panels() -> (Value, Value) {
             "playlist_playgroundv2" => ("playground", "Creative", true, 4, 4, "Creative sandbox with building and unlimited practice."),
             "playlist_retrora_boxfight" => ("playground", "Creative", false, 1, 2, "Retrora 1v1 Build Fight arena - opposing metal V-ramps on a dark grid floor with full materials."),
             "playlist_retrora_shatterpoint" => ("solo", "BattleRoyale", false, 1, 100, "Original Retrora mode: every elim triggers a Shatter Surge (full siphon, weapon upgrade +1 tier, low-gravity dash boost) as Fracture Zones shrink fast."),
+            "playlist_retrora_shatterpoint_zb" => ("solo", "BattleRoyale", false, 1, 100, "Original Retrora Zero Build mode: no building + overshield, every elim triggers a Shatter Surge as Fracture Zones shrink fast."),
             _ => ("respawn", "Respawn", true, 4, 4, *display),
         };
-        let is_retrora_map = matches!(*playlist, "playlist_retrora_boxfight" | "playlist_retrora_shatterpoint");
+        let is_retrora_map = matches!(*playlist, "playlist_retrora_boxfight" | "playlist_retrora_shatterpoint" | "playlist_retrora_shatterpoint_zb");
         entries.push(json!({
             "_type": "Playlist Information Entry",
             "image": standalone_url,
@@ -15351,7 +15377,7 @@ mod region_tests {
         let ranked: Vec<&Value> = entries.iter().filter(|e| e["gameplay_tags"][0] == "Ranked").collect();
         let unranked: Vec<&Value> = entries.iter().filter(|e| e["gameplay_tags"][0] == "Unranked").collect();
         assert_eq!(ranked.len(), 0, "ranked stays a switch, not extra playlist rows: {panels}");
-        assert_eq!(unranked.len(), 16, "{panels}");
+        assert_eq!(unranked.len(), 17, "{panels}");
         let solo = entries.iter().find(|row| row["playlist_name"] == "Playlist_DefaultSolo").unwrap();
         assert_eq!(solo["alt_playlists"], json!(["playlist_habanerosolo"]));
         assert_eq!(solo["RatingType"], "ranked-br");
@@ -15675,6 +15701,7 @@ mod tests {
                 "playlist_defaulttrio" => "playlist_trios",
                 "playlist_retrora_boxfight" => "playlist_playgroundv2",
                 "playlist_retrora_shatterpoint" => "playlist_defaultsolo",
+                "playlist_retrora_shatterpoint_zb" => "playlist_nobuildbr_solo",
                 other => other,
             };
             assert_eq!(entry["metadata"]["matchmaking"]["override_playlist"], expected_override);
@@ -15840,7 +15867,7 @@ mod tests {
         let page: Value = serde_json::from_slice(&body).unwrap();
 
         let playlists = page["playlistinformation"]["playlist_info"]["playlists"].as_array().unwrap();
-        assert_eq!(playlists.len(), 16, "all BR, Zero Build, Ship It Express, Team Rumble, Creative, 1v1 Build Fight, and Retrora Blitz entries (no separate Ranked tiles)");
+        assert_eq!(playlists.len(), 17, "all BR, Zero Build, Ship It Express, Team Rumble, Creative, 1v1 Build Fight, Shatterpoint, and Shatterpoint Zero Build entries (no separate Ranked tiles)");
         for playlist in playlists {
             let name = playlist["playlist_name"].as_str().unwrap();
             assert!(name.starts_with("Playlist_"), "{name} is not the CMS name");
@@ -15856,7 +15883,7 @@ mod tests {
             assert!(playlist["max_players"].as_i64().is_some_and(|p| p >= team_size * max_teams), "{name}");
             assert!(playlist["lobby_background_image"].as_str().unwrap().starts_with(&content_origin()));
         }
-        assert_eq!(page["playlistimages"]["playlistimages"]["images"].as_array().unwrap().len(), 16);
+        assert_eq!(page["playlistimages"]["playlistimages"]["images"].as_array().unwrap().len(), 17);
         // The client's CMS reader keys off the panel's own `_type`; without it the panel parses to
         // nothing, `SetCurrentPlaylistData` gets null and the lobby draws no Play button.
         assert_eq!(page["playlistinformation"]["_type"], "Playlist Information", "{page}");
@@ -21827,7 +21854,7 @@ mod tests {
         );
         assert!(!epic_codes.contains(&"set_habanero_br_playlists"));
         assert!(!epic_codes.contains(&"set_habanero_nobuild_playlists"));
-        assert_eq!(retrora_codes, vec!["playlist_retrora_boxfight", "playlist_retrora_shatterpoint"]);
+        assert_eq!(retrora_codes, vec!["playlist_retrora_boxfight", "playlist_retrora_shatterpoint", "playlist_retrora_shatterpoint_zb"]);
         let creative = link_entry("playlist_playgroundv2").unwrap();
         assert_eq!(creative["creatorName"], "Epic");
         assert_eq!(creative["accountId"], "epic");
