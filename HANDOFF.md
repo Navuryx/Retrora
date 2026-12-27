@@ -18523,3 +18523,13 @@ The full server command now gets past the earlier Christmas gift unit failure, b
   - `Retrora` Settings tab (`retrora-settings-5-live.png`): logged `version major=28 -> 5 non-duplicate setting(s) (max_fps=false, simple_edit=true, simple_build=true)`. Visually verified `Max FPS Limit` is gone and only the 5 non-duplicate settings remain (`Simple Edit`, `Simple Build`, `Zero Latency Mode`, `Show Ping HUD`, `Stretched Resolution`).
   - Small polish spotted visually: `Stretched Resolution` highlights `1600x1080` (3rd bar) while `retrora-settings.json` has `stretched_res: false` (`off`). Queue quick `ds_get_value` / enum initial-value check!
   - Also noticed from `retrora-lobby-l-live.png`: `Shatterpoint Zero Build` currently shares `retrora-banner.jpg` with `Shatterpoint`; give it a distinct ZB visual badge/thumbnail later.
+
+## 2026-12-27 — Retrora Discord Bot `/announce` & `/update` Emoji + Nitro Emoji Rendering Live
+
+- Added `bot/emoji_render.py` (deployed live alongside patched `/root/discord-bots/retrora-bot/bot.py`, backup `bot.py.bak-20261227-emoji`):
+  - Resolves server emojis, bot/application emojis, and common Unicode `:shortcodes:` (`:fire:`, `:tada:`, `:rocket:`, `:snowflake:`, etc.).
+  - Automatically downloads external static/animated **Discord Nitro emojis** (`<:name:id>` / `<a:name:id>`) from Discord's CDN (≤ 256 KiB) and mirrors them once into **Discord Application Emojis** (`discord.py 2.7.1`) so they render inline inside embeds and messages with zero duplicate uploads and no Nitro required.
+  - Unescapes literal `\n` sequences so multi-line announcements render cleanly.
+  - Checks `use_external_emojis` permission on the target channel and notes it clearly in the ephemeral reply if missing.
+  - Moved `interaction.response.defer(ephemeral=True)` to line 1 of both `/announce` and `/update` (fixes `404 Unknown interaction (10062)` timeout errors seen in `journalctl` on Dec 21/23).
+- Unit-tested locally (`ALL EMOJI TESTS PASSED`), `py_compile` verified on both local & VPS venv, restarted `retrora-bot.service` (`active`).
