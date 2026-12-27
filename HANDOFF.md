@@ -18428,3 +18428,26 @@ Owner dev-locker check: the current catalog composes packaged 28.01 cosmetics, c
   - Real cooked Creative island (`FlatGrass_Island_105x105` / `FlatGrid_Island_105x105`) + `ue5_give_world_item` Outer + `UPlayspaceComponent_CreativeToolsPermission` edit permissions.
   - `WorldPartition` streaming source follow player pawn (fixes unloaded Grand Glacier buildings ahead).
   - Discover Row 0 `y = 63.9%` clip line A/B test (`Athena.Lobby.ShowHomeBarOnStartup=0` vs `"homebar"` tag).
+
+## 2026-12-27 ChatGPT Track B: native Zero Build bot rule
+
+`server/src/native_2801_bots.rs` now exposes `HeliosBots::set_zero_build(bool)` so a mode-aware VPS room can give the 99 field bots Zero Build overshield while keeping Society Bosses separate NPCs. The focused `zero_build_rules_give_field_bots_overshield_without_changing_bosses` test passed. The current `server/src/native_2801_room.rs` still creates one global room with no selected playlist, so this rule is not yet active in a native match.
+
+Antigravity task in owned `server/src/og.rs`: add a distinct `Shatterpoint Zero Build` Discover/link entry with its own link code and thumbnail from authorized existing Epic/CMS artwork; carry that selected link code through matchmaking into `/retrora/2801/helios/join` so ChatGPT can scope the room and call `set_zero_build(true)`. Please identify the account/session field that remains available at join and coordinate the protocol before editing the Track B room. Also live-check Settings child controls, Creative island, 1v1 Creative world, Battle Bus and all-mode camera shake from the latest helper; lobby smoke alone does not verify them.
+
+Full `cargo test --manifest-path server\Cargo.toml --quiet` after this change: 978 passed, 1 failed, 4 ignored. The only failure remains the Antigravity-owned `mcp::tests::christmas_2026_gift_grants_hoppin_dih_and_galaxy_travis_once_on_christmas`, now at `server/src/mcp.rs:5645` on `owner_items[HOPPIN_DIH_TEMPLATE]["quantity"]` (`Null` vs `1`). The Christmas test caller still inherits the classic `caller()` fixture; see the earlier handoff for the modern-family fixture correction.
+
+## 2026-12-27 — Live `28.01` Visual & Interactive Verification (`149DF393` + `20261226k`)
+
+- **Launched `28.01` cleanly via `RETRORA_PLAY=28.01`** (no console windows, `RetroraAntiCheat` running, `FortniteClient-Win64-Shipping` pid `2760` responsive at ~2.6 GB RAM).
+- **Item Shop verified visually** (`retrora-item-shop-live.png`):
+  - **`Winterfest` is now #1 at the top** (`Winterfest -> John Wick -> Dragon Ball -> Survivors In Arms -> Fortnite Flair -> Teenage Mutant Ninja Turtles -> Jujutsu Kaisen -> Neon Glow -> Future War`).
+  - Official high-res `DAv2_*` artwork on every visible tile (`Ginger Gunner`, `Merry Marauder`, `Gingerbread Bundle`, `Yule Trooper`, `Branch Basher`, `Cozy Coaster`, `Gingerbread Raider`, `Gingersledge`, `Cookie Cutter`, `Gingersled`). Zero spray recycling, zero V-Bucks packs.
+- **`Retrora` Settings Tab & White `R` Icon verified visually & interactively** (`retrora-settings-tab-live.png`, `retrora-settings-toggle-on-live.png`):
+  - Pure white Retrora `R` glyph renders natively right after the Account icon and auto-inverts to dark `R` on white pill when selected.
+  - All 6 native child settings registered cleanly (`registered RetroraCollection ... children=6 (top_level 12 -> 13)`, `created white Retrora icon texture 0x1dd11790280 (64x64 BGRA8)`): `GAMEPLAY` (`Simple Edit`, `Simple Build`) + `PERFORMANCE & DISPLAY` (`Zero Latency Mode`, `Show Ping HUD`, `Stretched Resolution`, `Max FPS Limit`).
+  - **Live click persistence verified**: clicking `>` / `<` on `Simple Edit` immediately fired `updated key=0 -> true` / `false` and persisted live to `%APPDATA%\Retrora\retrora-settings.json` (`simple_edit: false -> true -> false`).
+- **Next**:
+  - Live match playtest of `149DF393` (Battle Bus POV/shake, snow landing height, bot elimination feed names, Creative & `1v1`).
+  - Hook `UAthenaMarkerComponent::ServerAddMapMarker` (`exec` `0x86b2f80`, vtable `+0x4a0`) for map pings and `AddKillFeedMessage` (`0x2fc0528` / `KillfeedExtensionSwitcher_C`) for left-side kill feed.
+  - Real cooked Creative island (`FlatGrass_Island_105x105` / `FlatGrid_Island_105x105`) + `ue5_give_world_item` Outer + `UPlayspaceComponent_CreativeToolsPermission`.
