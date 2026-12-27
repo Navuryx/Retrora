@@ -4468,7 +4468,46 @@ extern "C" fn ue5_settings_screen_on_activated_wrapper(this: usize) {
     ));
 }
 
+const FRONTEND_NULL_310_RVA: usize = 0xa6752c4;
+const FRONTEND_NULL_310_PROLOGUE: [u8; 16] = [
+    0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x10, 0x48,
+    0x89, 0x68, 0x18, 0x48, 0x89, 0x70, 0x20, 0x57,
+];
+static REAL_FRONTEND_NULL_310: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn ue5_guard_frontend_null_310_wrapper(this: usize) {
+    if !ue5_canonical_ptr(this) {
+        return;
+    }
+    let skip_check = unsafe { std::ptr::read_volatile((this + 0x2f0) as *const u8) } != 0;
+    if !skip_check && !ue5_canonical_ptr(super::read_u64(this + 0x310) as usize) {
+        super::log("modern build: skipped Frontend teardown null deref at +0xa6752c4 ([this+0x310] == 0)");
+        return;
+    }
+    let real = REAL_FRONTEND_NULL_310.load(Ordering::Relaxed);
+    if real != 0 {
+        let f: extern "C" fn(usize) = unsafe { std::mem::transmute(real) };
+        f(this);
+    }
+}
+
+fn guard_frontend_null_310(module: usize) {
+    let site = module + FRONTEND_NULL_310_RVA;
+    if super::read_bytes(site, FRONTEND_NULL_310_PROLOGUE.len()) != FRONTEND_NULL_310_PROLOGUE {
+        super::log("modern build: +0xa6752c4 prologue did not match; null guard skipped");
+        return;
+    }
+    match unsafe { super::detour(site, FRONTEND_NULL_310_PROLOGUE.len(), ue5_guard_frontend_null_310_wrapper as *const () as usize) } {
+        Ok(tramp) => {
+            REAL_FRONTEND_NULL_310.store(tramp, Ordering::Relaxed);
+            super::log("modern build: guarded Frontend teardown null deref (+0xa6752c4)");
+        }
+        Err(err) => super::log(&format!("modern build: +0xa6752c4 null guard failed: {err}")),
+    }
+}
+
 fn hook_retrora_settings_registry(module: usize) {
+    guard_frontend_null_310(module);
     let slot = module + SETTING_REGISTRY_ON_INIT_SLOT_RVA;
     let target = module + SETTING_REGISTRY_ON_INIT_RVA;
     if super::read_bytes(slot, 8) != target.to_le_bytes() {

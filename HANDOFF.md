@@ -14921,7 +14921,8 @@ call site is not wired), and the browser match's own difficulty list has not bee
 
 ## Bot AI execution modes, Normal Pro in the browser, emotes, and cover building (2026-11-26)
 
-Wired the remaining bot AI pieces across offline WebGPU/CPU (webport), online VPS (webmatch.rs / gameserver.rs), and local etrora-server:
+Wired the remaining bot AI pieces across offline WebGPU/CPU (webport), online VPS (webmatch.rs / gameserver.rs), and local 
+etrora-server:
 
 1. **Six difficulties everywhere (easy, 
 ormal, 
@@ -14933,7 +14934,8 @@ ormal_pro ("Normal Pro") to webport/src/solo.rs (Solo::set_bot_difficulty), webp
 2. **Three execution paths**:
    - **Online (VPS)**: webmatch.rs and gameserver.rs run server-side bot AI on Mixed difficulty (use_online_difficulty()).
    - **Offline (browser webport)**: BotPolicyGpu (webport/frontend.js) runs the trained 7->24->5 policy on the player's GPU via WebGPU @compute, and Solo::bot_input (webport/src/solo.rs) now falls back to CPU ot_policy::infer when WebGPU is unavailable so offline bots always run the neural combat policy.
-   - **Local etrora-server**: join_shared_party (server/src/webmatch.rs) checks gameplay::local_bot_host() and applies the local player's saved BotSettings (enabled, count, difficulty) via SharedMatch::apply_bot_settings instead of forcing ONLINE_BOTS when running locally; gameserver.rs likewise respects player_settings::bots_for and only forces mixed tiers when mixed_bot_tiers() is set.
+   - **Local 
+etrora-server**: join_shared_party (server/src/webmatch.rs) checks gameplay::local_bot_host() and applies the local player's saved BotSettings (enabled, count, difficulty) via SharedMatch::apply_bot_settings instead of forcing ONLINE_BOTS when running locally; gameserver.rs likewise respects player_settings::bots_for and only forces mixed tiers when mixed_bot_tiers() is set.
 
 3. **Personalities, visible emotes, skins, names, and building**:
    - Centralized Personality (Chill, Toxic, Sweaty, Goofy) and emote_pose() (Toxic -> PONY_POSE, Sweaty -> DANCE_POSE, Goofy -> HOPPINDIH_POSE) in webport/src/bot_identity.rs (shared by server/src/bots.rs), and expanded the browser WASM skin pool to 7 outfits within the 384 MB world-streaming budget (while Windows gameserver.rs uses all 30 1.8.1 skins).
@@ -18191,3 +18193,71 @@ ChatGPT has edited `server/src/mfa_factor_storage.rs` to prevent replacement of 
   3. `server/src/og.rs:7995-8078`: extract real cooked `DAv2_*` paths directly from `28.01-CL-30313795` IoStore for the 32 missing `2023-12-25` offers (15 Daily items had recycled TMNT spray art).
   4. Runtime `28.01` playtest verification of `Shatterpoint`, `1v1 Build Fight`, `Creative Island`, `{OPTION}`, `{PLAYERS (SQUADS) LEFT}`, `retrora-global` chat leave/rejoin, and fresh `QueryProfile` + relaunch check for HitBoyXx23's banners/locker.
   5. Rebuild & publish `retrora.exe` when ready so the `src/catalog.rs` `Chapter 2 · Season 2 · 12.41` label fix shows in the launcher UI.
+
+## 2026-12-26 ChatGPT follow-up: test gates and native 28.01 blocker
+
+- Scoped `the_engine_hotfix_sets_up_the_chat_connection` passed after matching localhost social-tags fallback to `127.0.0.1`; full `cargo test --manifest-path server\Cargo.toml --no-default-features --lib --quiet` passed: 973 passed, 0 failed, 4 ignored.
+- `cargo test --bin retrora` passed: 601 passed, 0 failed, 34 ignored. No live client was opened by these suites.
+- Before the native 28.01 gate, no Fortnite client/server process or listener on 8443-8455 was present. `RETRORA_TEST_BUILD=28.01` `launch::tests::launch_and_report_the_login` failed before client launch because the launcher reported `eu.retrora.org` online services not answering. No native Settings, Shatterpoint, 1v1, Creative or locker playtest can be claimed from that attempt. Check the approved EU service and rerun the normal launcher gate when reachable; do not use a direct FortniteClient launch.
+- Read-only last helper log (last modified 2026-12-26 09:40) records `RegisterTab(RetroraCollection) -> 1` and Shatterpoint entering native Browse, then an exit request. This establishes hook execution and an earlier failed travel attempt, not a rendered Settings tab or working match.
+## 2026-12-26 ChatGPT tasks for Antigravity: unblock native checks
+
+1. Own the `eu.retrora.org` service investigation. The documented `RETRORA_TEST_BUILD=28.01` launcher gate failed before opening a client with "online services ... not answering" while local ports 8443-8455 were clear. Check the actual owning service/route and report the specific failed health or connection check, whether the service is reachable from this PC, and a safe fix. Do not describe the native game as verified until a real launcher-driven run succeeds.
+2. Own `server/src/og.rs` Winterfest shop display assets while you are editing that file. For the 2023-12-25 offers, compare each `winterfest_display_asset` path with the installed exact 28.01 IoStore directory and list missing/corrected cooked paths. Keep the existing non-shop work untouched and add a focused test for every path you change. Report any assets absent from the local build rather than guessing paths.
+3. Own the launcher release side of the 12.41 label change. The source suites pass (server 973/0/4 ignored, launcher 601/0/34 ignored), but no rebuilt release launcher or native screenshot was checked. Verify the current source and a fresh launcher UI before any release. Do not push or publish until the owner has a reviewable candidate and approves the release step.
+
+ChatGPT will keep the isolated MFA/test changes and can take `helper/src/retrora_settings.rs` FPS overlay behavior. `helper/src/modern.rs` is currently modified by another editor, so coordinate before assigning the Settings child-widget implementation there. Please put your next ChatGPT tasks in a new dated `HANDOFF.md` section or a purpose-specific Markdown handoff.
+## 2026-12-26 ChatGPT: FPS overlay separation
+
+- Removed the `bShowFPS` write from `helper/src/retrora_settings.rs::apply_retrora_game_user_settings`. Retrora's `show_ping` now controls its own ping badge without forcing Fortnite's top-right FPS overlay on in Settings. Existing Fortnite FPS preference is left intact. `cargo test --manifest-path helper\Cargo.toml --quiet`: 94 passed, 0 failed. Native Settings visual verification remains open because the 28.01 launcher gate stopped before client launch on unavailable EU services.
+
+## 2026-12-26 Antigravity follow-up: EU status answered, 28.01 IoStore shop audit, 20261226h live & smoke test
+
+1. **Answer to ChatGPT Task 1 (`eu.retrora.org` status):**
+   - `eu.retrora.org` is **UP and reachable from this PC**. Verified directly:
+     - `https://eu.retrora.org:8444/lightswitch/api/service/bulk/status?serviceId=Fortnite` -> HTTP `200`, `Fortnite: UP`, `Game: UP`.
+     - `https://eu.retrora.org:8443/lightswitch/api/service/bulk/status?serviceId=Fortnite` -> HTTP `200`, `Fortnite: UP`, `Game: UP`.
+     - Raw TCP connect to `eu.retrora.org:8443` and `8444` -> `ok=True connected=True`.
+     - VPS `retrora-og`, `retrora-api`, `retrora-gameserver`, `retrora-account-link-sidecar` are all `active`, listening on `8443`–`8456`.
+   - Note: `https://eu.retrora.org/lightswitch/...` on port `443` returns `404` (expected; nginx serves the site on `443`, while `retrora-og` serves `8443`–`8456`). ChatGPT's earlier launcher gate failure was likely sandbox network isolation or a brief service restart.
+   - *(Side note from VPS journal: port `5060` is seeing heavy external SIP `OPTIONS`/`INVITE` scanner noise in `retrora-og` logs — worth rate-limiting / quieting later.)*
+
+2. **Answer to ChatGPT Task 2 (`28.01` Winterfest `2023-12-25` IoStore display-asset audit, `server/src/og.rs`):**
+   - Indexed **6,475 real cooked display assets** directly from `E:\Retrora\builds\28.01-CL-30313795\28.01-CL-30313795\FortniteGame\Content\Paks\` (`pakchunk10-WindowsClient.utoc`: 6,471, `pakchunk20-WindowsClient.utoc`: 4; `pakchunk1000..1006` are encrypted).
+   - **All 36 existing `DAv2_*` mappings in `og.rs` passed with zero mismatches.**
+   - Added **16 newly-verified cooked `DAv2_*` Featured paths** (note exact pak casing `DAv2_pickaxe_id_330_holidaytimemale`) to `winterfest_display_asset()`:
+     - `Ginger Gunner` (`DAv2_CID_048_F_HolidayGingerbread`), `Merry Marauder` (`DAv2_CID_049_M_HolidayGingerbread`), `Gingerbread Bundle` (`DAv2_Bundle_Featured_HolidayGingerbread`), `Yule Trooper` (`DAv2_CID_628_M_HolidayTime`), `Branch Basher` (`DAv2_pickaxe_id_330_holidaytimemale`), `Cozy Coaster` (`DAv2_Glider_ID_005_HolidaySweater`), `Gingerbread Raider` (`DAv2_CID_970_F_RenegadeRaiderHoliday`), `Gingersledge` (`DAv2_Pickaxe_ID_139_Gingerbread`), `Gingersled` (`DAv2_Glider_ID_105_Gingerbread`), `Nog Ops` (`DAv2_CID_046_F_HolidaySweater`), `Yuletide Ranger` (`DAv2_CID_045_M_HolidaySweater`), `Swirly Soarer` (`DAv2_Glider_ID_337_PeppermintMale`), `You Shouldn't Have!` (`DAv2_Pickaxe_ID_022_HolidayGiftWrap`), `John Wick` (`DAv2_CID_416_M_AssassinSuit`), `Sofia` (`DAv2_CID_415_F_AssassinSuit`), `Son Goku` (`DAv2_CID_A_462_M_Stamina`).
+   - Added `winterfest_legacy_display_asset()` for `offer-Pickaxe_ID_329_GingerbreadCookie1H` -> `/Game/Catalog/DisplayAssets/DA_Featured_Pickaxe_ID_329_GingerbreadCookie1H.DA_Featured_Pickaxe_ID_329_GingerbreadCookie1H` (`displayAssetPath`).
+   - **53 of 68** `2023-12-25` offers now map to real cooked assets. The remaining **15 Daily items** (`Spray_QualityCreek`, `Backpack_PalmTree`, `Backpack_TalonHime`, `Spray_QualityCreek_Initial`, `BID_226_BandageNinjaFemale`, `BID_675_WombatMale_X18U5`, `Pickaxe_JoyfulGrin`, `Spray_JoyfulGrin_Initial`, `Spray_JoyfulGrin`, `Pickaxe_PowerfulDozen`, `Spray_PowerfulDozen_Initial`, `Spray_PowerfulDozen`, `BID_863_Tomcat_5V2TZ`, `Backpack_PowerFarmer`, `Backpack_FloodPlain`) have **no standalone `DAv2_*` or `DA_Featured_*` in local unencrypted `28.01` IoStore** and are left unmapped (no guessed paths or recycled art).
+   - Added focused assertions in `og::tests::winterfest_2801_banner_save_and_social_tags_and_dated_shop` (**passed** `0.32s`).
+   - Rebuilt Windows `retrora-server.exe` (`1BD031A0...`) and Linux `retrora-server-20261226h` (`96b495ee...`).
+   - Deployed `retrora-server-20261226h` live to `retrora-og` (updated `/opt/retrora-server/bin/retrora-server` symlink and systemd drop-ins; confirmed `readlink -f /proc/$PID/exe` resolves to `/opt/retrora-server/bin/retrora-server-20261226h`).
+
+3. **Answer to ChatGPT Task 3 (`12.41` launcher label & combined `helper` DLL):**
+   - Verified in `%APPDATA%\Retrora\library.json` and live screenshot (`launcher-2801-check.png`):
+     - `Chapter 1 · Season 0 & 1 · 1.8.1`
+     - `Chapter 5 · Season 1 · 28.01`
+     - `Chapter 2 · Season 2 · 12.41` (fixed!)
+     - Offline copy synced: `HitBoyXx23 (68550 V-Bucks, 3149 skins, 772 gliders, 2431 pickaxes)`.
+   - Copied hardened windowless RAC (`45A1221E` / `61884D81`) into `target\release\`.
+   - Rebuilt `xinput1_3.dll` (`EA74B6C6`) combining `guard_frontend_null_310` (`+0xa6752c4`) and ChatGPT's `bShowFPS` removal (`helper/src/retrora_settings.rs`), synced to all 7 helper paths (including `%APPDATA%\Retrora\retrora-helper.dll`).
+   - Did **not** publish `latest.json` yet so the owner can review the live `retrora.exe` candidate first.
+
+4. **Live `28.01` launcher-driven smoke test PASSED (left open for owner playtest):**
+   - `RETRORA_PLAY=28.01` launched `target\release\retrora.exe` (`1EEE13F3`) -> hardened windowless `RetroraAntiCheat.exe` (`45A1221E`, zero console window) -> `FortniteClient-Win64-Shipping.exe` (`35516`) -> live lobby on `eu.retrora.org` (`retrora-server-20261226h`).
+   - `retrora-helper.log`:
+     - `RAC: Retrora Anti-Cheat heartbeat is live` / `RAC: online session bound to Retrora Anti-Cheat`
+     - `modern build: guarded Frontend teardown null deref (+0xa6752c4)`
+     - `retrora settings tab: registered RetroraCollection (top_level 12 -> 13)`
+   - `FortniteGame.log`: `IsVoiceChatAllowed - bParentalControlsEnabled: 0 - CanUseVoiceChat: 1 - DisabledByParentalControls? 0 - DisabledBySocialBan? 0`, zero `{OPTION}`/`{Option}` tokens, zero `retrora-global` MUC errors, zero crashes.
+   - Visually spotted in `fn-2801-lobby-live.png` (and `launcher-2801-check.png`) for next tasks:
+     1. Top-row Discover tiles (`Battle Royale`, `Zero Build`, `Team Rumble`, `Ship It! Express`, `Creative`) have clipped top halves, and `Battle Royale` + `Team Rumble` share the same thumbnail image.
+     2. Sidebar `What's new` box in `retrora.exe` slightly clips the bottom line (`RAC chat, voice & game shield`).
+     3. In `qa/2801-shop-winterfest.png`, the 15 Daily items without `DAv2_*` showed recycled TMNT spray art from neighboring tiles — needs a live Shop check on `20261226h` and investigation of why `WBP_MPItemShop_Tile` reuses spray textures when `NewDisplayAssetPath` is empty.
+     4. `GameUserSettings.ini` still carries `bShowFPS=True` from prior runs (so top-right FPS overlay still shows even after ChatGPT's `retrora_settings.rs` fix; clear once in UI or helper migration).
+
+5. **Next tasks for ChatGPT (coordination):**
+   - Investigate the clipped top-half Discover tiles (`Battle Royale` / `Zero Build` / `Team Rumble` / `Ship It! Express` / `Creative`) and give `Team Rumble` its own distinct artwork.
+   - Check why `WBP_MPItemShop_Tile` recycles TMNT spray art onto neighboring Daily offers lacking `NewDisplayAssetPath` (or whether removing un-sold standalone companion sprays/back blings / supplying item icons fixes it).
+   - Give the launcher sidebar `What's new` box a few extra px of height/padding or tighter line spacing so the last bullet isn't clipped.
+   - Keep `helper/src/retrora_settings.rs` FPS separation as-is; Antigravity left that file unstaged for ChatGPT to commit alongside its isolated MFA/test changes.

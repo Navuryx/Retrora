@@ -7996,6 +7996,22 @@ fn winterfest_dated_offer(offer_id: &str) -> Option<crate::mcp::Offer> {
 
 fn winterfest_display_asset(offer_id: &str) -> Option<&'static str> {
     let name = match offer_id {
+        "offer-CID_048_Athena_Commando_F_HolidayGingerbread" => "DAv2_CID_048_F_HolidayGingerbread",
+        "offer-CID_049_Athena_Commando_M_HolidayGingerbread" => "DAv2_CID_049_M_HolidayGingerbread",
+        "offer-GingerbreadBundle-20231225" => "DAv2_Bundle_Featured_HolidayGingerbread",
+        "offer-CID_628_Athena_Commando_M_HolidayTime" => "DAv2_CID_628_M_HolidayTime",
+        "offer-Pickaxe_ID_330_HolidayTimeMale" => "DAv2_pickaxe_id_330_holidaytimemale",
+        "offer-Glider_ID_005_HolidaySweater" => "DAv2_Glider_ID_005_HolidaySweater",
+        "offer-CID_970_Athena_Commando_F_RenegadeRaiderHoliday" => "DAv2_CID_970_F_RenegadeRaiderHoliday",
+        "offer-Pickaxe_ID_139_Gingerbread" => "DAv2_Pickaxe_ID_139_Gingerbread",
+        "offer-Glider_ID_105_Gingerbread" => "DAv2_Glider_ID_105_Gingerbread",
+        "offer-CID_046_Athena_Commando_F_HolidaySweater" => "DAv2_CID_046_F_HolidaySweater",
+        "offer-CID_045_Athena_Commando_M_HolidaySweater" => "DAv2_CID_045_M_HolidaySweater",
+        "offer-Glider_ID_337_PeppermintMale" => "DAv2_Glider_ID_337_PeppermintMale",
+        "offer-Pickaxe_ID_022_HolidayGiftWrap" => "DAv2_Pickaxe_ID_022_HolidayGiftWrap",
+        "offer-CID_416_Athena_Commando_M_AssassinSuit" => "DAv2_CID_416_M_AssassinSuit",
+        "offer-CID_415_Athena_Commando_F_AssassinSuit" => "DAv2_CID_415_F_AssassinSuit",
+        "offer-CID_A_462_Athena_Commando_M_Stamina" => "DAv2_CID_A_462_M_Stamina",
         "offer-Glider_ID_263_FancyCandyMale" => "DAv2_Glider_ID_263_FancyCandyMale",
         "offer-Pickaxe_ID_520_FancyCandyMale1H" => "DAv2_Pickaxe_ID_520_FancyCandyMale1H",
         "offer-CID_977_Athena_Commando_M_Wombat_R7Q8K" => "DAv2_CID_977_M_Wombat_r7q8k",
@@ -8037,6 +8053,22 @@ fn winterfest_display_asset(offer_id: &str) -> Option<&'static str> {
         _ => return None,
     };
     Some(match name {
+        "DAv2_CID_048_F_HolidayGingerbread" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_048_F_HolidayGingerbread.DAv2_CID_048_F_HolidayGingerbread",
+        "DAv2_CID_049_M_HolidayGingerbread" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_049_M_HolidayGingerbread.DAv2_CID_049_M_HolidayGingerbread",
+        "DAv2_Bundle_Featured_HolidayGingerbread" => "/Game/Catalog/NewDisplayAssets/DAv2_Bundle_Featured_HolidayGingerbread.DAv2_Bundle_Featured_HolidayGingerbread",
+        "DAv2_CID_628_M_HolidayTime" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_628_M_HolidayTime.DAv2_CID_628_M_HolidayTime",
+        "DAv2_pickaxe_id_330_holidaytimemale" => "/Game/Catalog/NewDisplayAssets/DAv2_pickaxe_id_330_holidaytimemale.DAv2_pickaxe_id_330_holidaytimemale",
+        "DAv2_Glider_ID_005_HolidaySweater" => "/Game/Catalog/NewDisplayAssets/DAv2_Glider_ID_005_HolidaySweater.DAv2_Glider_ID_005_HolidaySweater",
+        "DAv2_CID_970_F_RenegadeRaiderHoliday" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_970_F_RenegadeRaiderHoliday.DAv2_CID_970_F_RenegadeRaiderHoliday",
+        "DAv2_Pickaxe_ID_139_Gingerbread" => "/Game/Catalog/NewDisplayAssets/DAv2_Pickaxe_ID_139_Gingerbread.DAv2_Pickaxe_ID_139_Gingerbread",
+        "DAv2_Glider_ID_105_Gingerbread" => "/Game/Catalog/NewDisplayAssets/DAv2_Glider_ID_105_Gingerbread.DAv2_Glider_ID_105_Gingerbread",
+        "DAv2_CID_046_F_HolidaySweater" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_046_F_HolidaySweater.DAv2_CID_046_F_HolidaySweater",
+        "DAv2_CID_045_M_HolidaySweater" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_045_M_HolidaySweater.DAv2_CID_045_M_HolidaySweater",
+        "DAv2_Glider_ID_337_PeppermintMale" => "/Game/Catalog/NewDisplayAssets/DAv2_Glider_ID_337_PeppermintMale.DAv2_Glider_ID_337_PeppermintMale",
+        "DAv2_Pickaxe_ID_022_HolidayGiftWrap" => "/Game/Catalog/NewDisplayAssets/DAv2_Pickaxe_ID_022_HolidayGiftWrap.DAv2_Pickaxe_ID_022_HolidayGiftWrap",
+        "DAv2_CID_416_M_AssassinSuit" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_416_M_AssassinSuit.DAv2_CID_416_M_AssassinSuit",
+        "DAv2_CID_415_F_AssassinSuit" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_415_F_AssassinSuit.DAv2_CID_415_F_AssassinSuit",
+        "DAv2_CID_A_462_M_Stamina" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_A_462_M_Stamina.DAv2_CID_A_462_M_Stamina",
         "DAv2_Glider_ID_263_FancyCandyMale" => "/Game/Catalog/NewDisplayAssets/DAv2_Glider_ID_263_FancyCandyMale.DAv2_Glider_ID_263_FancyCandyMale",
         "DAv2_Pickaxe_ID_520_FancyCandyMale1H" => "/Game/Catalog/NewDisplayAssets/DAv2_Pickaxe_ID_520_FancyCandyMale1H.DAv2_Pickaxe_ID_520_FancyCandyMale1H",
         "DAv2_CID_977_M_Wombat_r7q8k" => "/Game/Catalog/NewDisplayAssets/DAv2_CID_977_M_Wombat_r7q8k.DAv2_CID_977_M_Wombat_r7q8k",
@@ -8077,6 +8109,13 @@ fn winterfest_display_asset(offer_id: &str) -> Option<&'static str> {
         "DAv2_Bundle_Cyclone" => "/Game/Catalog/NewDisplayAssets/DAv2_Bundle_Cyclone.DAv2_Bundle_Cyclone",
         _ => return None,
     })
+}
+
+fn winterfest_legacy_display_asset(offer_id: &str) -> Option<&'static str> {
+    match offer_id {
+        "offer-Pickaxe_ID_329_GingerbreadCookie1H" => Some("/Game/Catalog/DisplayAssets/DA_Featured_Pickaxe_ID_329_GingerbreadCookie1H.DA_Featured_Pickaxe_ID_329_GingerbreadCookie1H"),
+        _ => None,
+    }
 }
 
 fn winterfest_shop_entries(section: &str) -> Value {
@@ -8128,6 +8167,9 @@ fn winterfest_shop_entries(section: &str) -> Value {
         }
         if let Some(asset) = offer["offerId"].as_str().and_then(winterfest_display_asset) {
             entry["meta"]["NewDisplayAssetPath"] = json!(asset);
+        }
+        if let Some(asset) = offer["offerId"].as_str().and_then(winterfest_legacy_display_asset) {
+            entry["displayAssetPath"] = json!(asset);
         }
         if let Some(meta) = entry["metaInfo"].as_array_mut() {
             meta.push(json!({ "key": "DisplayName", "value": display_name }));
@@ -11084,9 +11126,10 @@ fn payment_service_ini(host: &str) -> String {
     let host = host.trim();
     let valid_host = !host.is_empty()
         && host.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-');
-    let tags_host = if valid_host { host } else { "127.0.0.1" };
+    let public_host = valid_host && host != "127.0.0.1" && !host.eq_ignore_ascii_case("localhost");
+    let tags_host = if public_host { host } else { "127.0.0.1" };
     let mut out = String::new();
-    if valid_host && host != "127.0.0.1" && !host.eq_ignore_ascii_case("localhost") {
+    if public_host {
         out.push_str(&format!(
             "\r\n[OnlineSubsystemMcp.OnlinePaymentServiceMcp]\r\nProtocol=https\r\nDomain={host}:8444\r\n\r\n[OnlineSubsystemMcp.OnlinePaymentServiceMcp Prod]\r\nProtocol=https\r\nDomain={host}:8444\r\n"
         ));
@@ -21210,6 +21253,33 @@ mod tests {
         assert!(daily["catalogEntries"].as_array().unwrap().iter().any(|offer| offer["title"] == "Channel 6"));
         assert_eq!(featured["catalogEntries"][0]["meta"]["inDate"], "2023-12-25T00:00:00.000Z");
         assert!(featured["catalogEntries"].as_array().unwrap().iter().any(|offer| offer["title"] == "Ginger Gunner"));
+        let expected_new_assets = [
+            ("offer-CID_048_Athena_Commando_F_HolidayGingerbread", "/Game/Catalog/NewDisplayAssets/DAv2_CID_048_F_HolidayGingerbread.DAv2_CID_048_F_HolidayGingerbread"),
+            ("offer-CID_049_Athena_Commando_M_HolidayGingerbread", "/Game/Catalog/NewDisplayAssets/DAv2_CID_049_M_HolidayGingerbread.DAv2_CID_049_M_HolidayGingerbread"),
+            ("offer-GingerbreadBundle-20231225", "/Game/Catalog/NewDisplayAssets/DAv2_Bundle_Featured_HolidayGingerbread.DAv2_Bundle_Featured_HolidayGingerbread"),
+            ("offer-CID_628_Athena_Commando_M_HolidayTime", "/Game/Catalog/NewDisplayAssets/DAv2_CID_628_M_HolidayTime.DAv2_CID_628_M_HolidayTime"),
+            ("offer-Pickaxe_ID_330_HolidayTimeMale", "/Game/Catalog/NewDisplayAssets/DAv2_pickaxe_id_330_holidaytimemale.DAv2_pickaxe_id_330_holidaytimemale"),
+            ("offer-Glider_ID_005_HolidaySweater", "/Game/Catalog/NewDisplayAssets/DAv2_Glider_ID_005_HolidaySweater.DAv2_Glider_ID_005_HolidaySweater"),
+            ("offer-CID_970_Athena_Commando_F_RenegadeRaiderHoliday", "/Game/Catalog/NewDisplayAssets/DAv2_CID_970_F_RenegadeRaiderHoliday.DAv2_CID_970_F_RenegadeRaiderHoliday"),
+            ("offer-Pickaxe_ID_139_Gingerbread", "/Game/Catalog/NewDisplayAssets/DAv2_Pickaxe_ID_139_Gingerbread.DAv2_Pickaxe_ID_139_Gingerbread"),
+            ("offer-Glider_ID_105_Gingerbread", "/Game/Catalog/NewDisplayAssets/DAv2_Glider_ID_105_Gingerbread.DAv2_Glider_ID_105_Gingerbread"),
+            ("offer-CID_046_Athena_Commando_F_HolidaySweater", "/Game/Catalog/NewDisplayAssets/DAv2_CID_046_F_HolidaySweater.DAv2_CID_046_F_HolidaySweater"),
+            ("offer-CID_045_Athena_Commando_M_HolidaySweater", "/Game/Catalog/NewDisplayAssets/DAv2_CID_045_M_HolidaySweater.DAv2_CID_045_M_HolidaySweater"),
+            ("offer-Glider_ID_337_PeppermintMale", "/Game/Catalog/NewDisplayAssets/DAv2_Glider_ID_337_PeppermintMale.DAv2_Glider_ID_337_PeppermintMale"),
+            ("offer-Pickaxe_ID_022_HolidayGiftWrap", "/Game/Catalog/NewDisplayAssets/DAv2_Pickaxe_ID_022_HolidayGiftWrap.DAv2_Pickaxe_ID_022_HolidayGiftWrap"),
+            ("offer-CID_416_Athena_Commando_M_AssassinSuit", "/Game/Catalog/NewDisplayAssets/DAv2_CID_416_M_AssassinSuit.DAv2_CID_416_M_AssassinSuit"),
+            ("offer-CID_415_Athena_Commando_F_AssassinSuit", "/Game/Catalog/NewDisplayAssets/DAv2_CID_415_F_AssassinSuit.DAv2_CID_415_F_AssassinSuit"),
+            ("offer-CID_A_462_Athena_Commando_M_Stamina", "/Game/Catalog/NewDisplayAssets/DAv2_CID_A_462_M_Stamina.DAv2_CID_A_462_M_Stamina"),
+        ];
+        for (offer_id, expected_path) in expected_new_assets {
+            let entry = featured["catalogEntries"].as_array().unwrap().iter().find(|offer| offer["offerId"] == offer_id).unwrap_or_else(|| panic!("missing featured offer {offer_id}"));
+            assert_eq!(entry["meta"]["NewDisplayAssetPath"], expected_path, "{offer_id} NewDisplayAssetPath mismatch");
+        }
+        let cookie_cutter = featured["catalogEntries"].as_array().unwrap().iter().find(|offer| offer["offerId"] == "offer-Pickaxe_ID_329_GingerbreadCookie1H").unwrap();
+        assert_eq!(cookie_cutter["displayAssetPath"], "/Game/Catalog/DisplayAssets/DA_Featured_Pickaxe_ID_329_GingerbreadCookie1H.DA_Featured_Pickaxe_ID_329_GingerbreadCookie1H");
+        let channel6 = daily["catalogEntries"].as_array().unwrap().iter().find(|offer| offer["offerId"] == "offer-Spray_QualityCreek").unwrap();
+        assert!(channel6["meta"]["NewDisplayAssetPath"].is_null(), "Channel 6 has no cooked DAv2 in 28.01 and must not reuse unrelated art");
+        assert_eq!(channel6["displayAssetPath"], "");
         let tags = app.clone().oneshot(Request::builder().method("GET").uri("/api/v1/public/tags").header("user-agent", ua).body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(tags.status(), StatusCode::OK);
         let tags: Value = serde_json::from_slice(&axum::body::to_bytes(tags.into_body(), 1 << 20).await.unwrap()).unwrap();
