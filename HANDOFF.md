@@ -18533,3 +18533,18 @@ The full server command now gets past the earlier Christmas gift unit failure, b
   - Checks `use_external_emojis` permission on the target channel and notes it clearly in the ephemeral reply if missing.
   - Moved `interaction.response.defer(ephemeral=True)` to line 1 of both `/announce` and `/update` (fixes `404 Unknown interaction (10062)` timeout errors seen in `journalctl` on Dec 21/23).
 - Unit-tested locally (`ALL EMOJI TESTS PASSED`), `py_compile` verified on both local & VPS venv, restarted `retrora-bot.service` (`active`).
+
+## 2026-12-27 Antigravity: Shop 12-Dot Fix, Ship It v2 Cache-Bust, Shatterpoint ZB Art, 1v1 2-Player Cap & 14-Item Arsenal, INI Dedup
+
+- **Server (`server/src/og.rs`, `webport/winterfest/ui/shatterpoint-zb-mode.jpg`) — shipping in `retrora-server-20261226m`**:
+  - **Item Shop left-side dot count fixed**: raised `SHOP_GROUP_SIZE` from `5` to `20` so every section produces 1 offer group (**12 sections == 12 `offerGroups` == 12 dots**, eliminating the `Winterfest0..2` / `TMNT0..1` / `JJK0..1` 16-vs-12 mismatch).
+  - **`Ship It! Express` cache-bust**: added `/content/images/ship-it-mode-v2.jpg` alias (serving the official Winterfest 2023 Holiday Boxy `226,553` B bytes) + `Cache-Control: no-cache, must-revalidate` on `content_image()`.
+  - **`Shatterpoint Zero Build` distinct art**: generated & embedded crisp 1280x720 `webport/winterfest/ui/shatterpoint-zb-mode.jpg` (`167,190` B) for `playlist_retrora_shatterpoint_zb`.
+  - Tests: `winterfest_2801_lobby_endpoints_serve_shop_vbucks_privacy_and_ranked_tracks` `1/1`, `winterfest_discovery_links_point_to_served_mode_images` `1/1`, `the_content_page_carries_playlists_and_shop_sections` `1/1`.
+- **Helper (`helper/src/modern.rs`, `helper/src/retrora_settings.rs`) — `1D24F553` synced 7/7**:
+  - **Completed ChatGPT's in-progress `BotWeapon::Smg` match arms** (`preferred_dist`, `max_range`, `UE5_BOT_SMG_DEF` fallback).
+  - **`1v1 Build Fight` hard 2-player cap**: cleared `reserve_tiers` / `pending_bosses` / `vps_hosted`, enforced <= 1 local Builder bot (`team == 4`) or <= 1 remote human, fixed HUD fallback (`2/2` for boxfight, `1/1` for creative instead of `100/100`), and guarded `tick_helios_bots` `vps_hosted` overwrite & `refresh_alive_count`.
+  - **`1v1 Build Fight` 14-item arsenal on both spawn racks**: spawns 28 verified `28.01` `Paprika` pickups (`UE5_BUILDFIGHT_LOOT_SPAWNED`, `tossed=false`) behind both spawn ramps (Striker AR, Nemesis AR, Hammer Pump, Frenzy Auto, Burst SMG, Hyper SMG, Reaper Sniper, Ranger Pistol, Minis, Big Pots, Medkit, Slap, Shockwaves, Grapple Blade) + expanded `11x11` arena with 14 symmetrical backstop walls.
+  - **`Stretched Resolution` finding + INI fix**: confirmed `1600x1080` was genuinely saved in `%APPDATA%\Retrora\retrora-settings.json` by an earlier click (not a UI bug); fixed `set_ini_kv()` in `helper/src/retrora_settings.rs` to deduplicate all matching keys so `GameUserSettings.ini` never holds conflicting `ResolutionSizeX` entries.
+  - **Creative Hub root cause confirmed**: `/CreativeHub/SetupAssets/HubVolumeLevel` and all 8 `BGA_IslandPortal_*` actors **already load** in `Creative_NoApollo_Terrain`, they just close with `Closed_ByFlag` (`SetAccountOwner: []`) while `ensure_creative_island_platform` spawns the 121-floor metal raft. Next step: drive root playspace + portal claim + `SetAccountOwner` + `CreativePlot` loading (`FlatGrass`/`FlatGrid`) and swap `1v1` to real cooked Creative gallery/grid tiles once extracted from `pakchunk0-WindowsClient.utoc`.
+  - Tests: `helper` **`96/96 passed`**. Rebuilt `target\release\xinput1_3.dll` (`1D24F5536C356F6786B038838DA7398A8A57C8284419E03A34E604B9D7ADB65B`) and synced to **all 7/7 paths**.

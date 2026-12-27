@@ -248,13 +248,20 @@ fn set_ini_kv(text: &str, key: &str, value: &str) -> String {
     let mut lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
     let prefix = format!("{key}=");
     let mut found = false;
-    for line in &mut lines {
+    lines.retain_mut(|line| {
         if line.trim_start().starts_with(&prefix) {
-            *line = format!("{key}={value}");
-            found = true;
-            break;
+            if !found {
+                *line = format!("{key}={value}");
+                found = true;
+                true
+            } else {
+                // Remove duplicate keys so GameUserSettings.ini never holds conflicting values.
+                false
+            }
+        } else {
+            true
         }
-    }
+    });
     if !found {
         let section = "[/Script/FortniteGame.FortGameUserSettings]";
         if let Some(idx) = lines.iter().position(|l| l.trim().eq_ignore_ascii_case(section)) {
@@ -288,7 +295,6 @@ fn apply_game_user_settings_ini(s: Settings) {
         text = set_ini_kv(&text, "bUseVSync", "False");
         text = set_ini_kv(&text, "bDisableMouseAcceleration", "True");
     }
-    text = set_ini_kv(&text, "bShowFPS", if s.show_ping { "True" } else { "False" });
     if s.max_fps > 0 {
         text = set_ini_kv(&text, "FrameRateLimit", &format!("{:.6}", s.max_fps as f32));
     }

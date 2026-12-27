@@ -4774,14 +4774,15 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
             .map(|(_, title)| *title)
             .unwrap_or(*set_title);
         metadata["title"] = json!(title);
-        set_mode_image(&mut metadata, "ship-it-mode.jpg");
+        set_mode_image(&mut metadata, "ship-it-mode-v2.jpg");
     } else if let Some((code, title)) = standalone {
         metadata["title"] = json!(title);
         let image = match *code {
             "playlist_respawn_24" => "team-rumble-mode.jpg",
             "playlist_playgroundv2" => "creative-mode.jpg",
             "playlist_retrora_boxfight" => "boxfight-mode.jpg",
-            "playlist_retrora_shatterpoint" | "playlist_retrora_shatterpoint_zb" => "retrora-banner.jpg",
+            "playlist_retrora_shatterpoint" => "retrora-banner.jpg",
+            "playlist_retrora_shatterpoint_zb" => "shatterpoint-zb-mode.jpg",
             _ => "battle-royale-mode.jpg",
         };
         set_mode_image(&mut metadata, image);
@@ -5075,7 +5076,7 @@ fn playlist_panels() -> (Value, Value) {
             }));
         }
     }
-    let ship_it_url = format!("{}/content/images/ship-it-mode.jpg", mode_image_origin());
+    let ship_it_url = format!("{}/content/images/ship-it-mode-v2.jpg", mode_image_origin());
     for (_, _, subs) in EXTRA_MODE_SETS {
         for (index, (playlist, display)) in subs.iter().enumerate() {
             let team_size = index as i64 + 1;
@@ -5119,7 +5120,8 @@ fn playlist_panels() -> (Value, Value) {
             "playlist_respawn_24" => "team-rumble-mode.jpg",
             "playlist_playgroundv2" => "creative-mode.jpg",
             "playlist_retrora_boxfight" => "boxfight-mode.jpg",
-            "playlist_retrora_shatterpoint" | "playlist_retrora_shatterpoint_zb" => "retrora-banner.jpg",
+            "playlist_retrora_shatterpoint" => "retrora-banner.jpg",
+            "playlist_retrora_shatterpoint_zb" => "shatterpoint-zb-mode.jpg",
             _ => "battle-royale-mode.jpg",
         };
         let standalone_url = format!("{}/content/images/{standalone_image}", mode_image_origin());
@@ -5297,7 +5299,7 @@ fn set_offer_shop_layout(offer: &mut Value, layout_id: &str, group_id: &str) {
     offer["metaInfo"] = Value::Array(meta);
 }
 
-const SHOP_GROUP_SIZE: usize = 5;
+const SHOP_GROUP_SIZE: usize = 20;
 
 fn shop_offer_group_id(section_id: &str, total: usize, page: usize) -> String {
     if total <= SHOP_GROUP_SIZE {
@@ -9357,17 +9359,25 @@ pub(crate) async fn content_image(Path(name): Path<String>) -> Response {
     let embedded_jpeg: Option<&'static [u8]> = match name.as_str() {
         "battle-royale-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/battle-royale-mode.jpg", "webport/winterfest/ui/battle-royale-mode.jpg")),
         "zero-build-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/zero-build-mode.jpg", "webport/winterfest/ui/zero-build-mode.jpg")),
-        "ship-it-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/ship-it-mode.jpg", "webport/winterfest/ui/ship-it-mode.jpg")),
+        "ship-it-mode.jpg" | "ship-it-mode-v2.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/ship-it-mode.jpg", "webport/winterfest/ui/ship-it-mode.jpg")),
         "creative-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/creative-mode.jpg", "webport/winterfest/ui/creative-mode.jpg")),
         "team-rumble-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/team-rumble-mode.jpg", "webport/winterfest/ui/team-rumble-mode.jpg")),
         "boxfight-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/boxfight-mode.jpg", "webport/winterfest/ui/boxfight-mode.jpg")),
+        "shatterpoint-zb-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/shatterpoint-zb-mode.jpg", "webport/winterfest/ui/shatterpoint-zb-mode.jpg")),
         "retrora-badge.jpg" => Some(account_bin_asset!("../../assets/branding/retrora-badge.jpg", "assets/branding/retrora-badge.jpg")),
         "retrora-banner.jpg" => Some(account_bin_asset!("../../assets/branding/retrora-banner.jpg", "assets/branding/retrora-banner.jpg")),
         "winterfest-lobby.jpg" => Some(account_bin_asset!("../../webport/winterfest/assets/lobby-background-458502502aad.jpg", "webport/winterfest/assets/lobby-background-458502502aad.jpg")),
         _ => None,
     };
     if let Some(bytes) = embedded_jpeg {
-        return ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], bytes).into_response();
+        return (
+            [
+                (axum::http::header::CONTENT_TYPE, "image/jpeg"),
+                (axum::http::header::CACHE_CONTROL, "no-cache, must-revalidate"),
+            ],
+            bytes,
+        )
+            .into_response();
     }
     // The mode-select key art, extracted from the build's own UI textures
     // (`T_UI_SubModeSelect_Thumbnail`). The two `.jpg` files above are stand-ins drawn for the
@@ -15789,7 +15799,7 @@ mod tests {
         for (mnemonic, filename) in [
             ("set_br_playlists", "battle-royale-mode.jpg"),
             ("set_nobuild_playlists", "zero-build-mode.jpg"),
-            ("set_toss_playlists", "ship-it-mode.jpg"),
+            ("set_toss_playlists", "ship-it-mode-v2.jpg"),
         ] {
             let request = Request::builder()
                 .uri(format!("/links/api/fn/mnemonic/{mnemonic}"))
@@ -20362,7 +20372,7 @@ mod tests {
                     .and_then(|section| section["offerIds"].as_array())
                     .map(|ids| ids.len())
                     .unwrap_or(0);
-                if offer_count <= 5 {
+                if offer_count <= SHOP_GROUP_SIZE {
                     assert_eq!(group, sid, "{layout}");
                 } else {
                     assert!(group.starts_with(sid) && group != sid && !group.contains('.'), "{group}");

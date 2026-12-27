@@ -562,6 +562,11 @@ struct HeliosVpsBot {
     yaw: f64,
     health: f32,
     shield: f32,
+    firing: bool,
+    emote: String,
+    weapon: String,
+    personality: String,
+    team: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -668,6 +673,11 @@ fn parse_helios_vps_feed(body: &str) -> Option<HeliosVpsFeed> {
                     yaw: json_extract_f64(chunk, "yaw").unwrap_or(0.0),
                     health: json_extract_f64(chunk, "health").unwrap_or(100.0) as f32,
                     shield: json_extract_f64(chunk, "shield").unwrap_or(0.0) as f32,
+                    firing: json_extract_bool(chunk, "firing"),
+                    emote: json_extract_string(chunk, "emote"),
+                    weapon: json_extract_string(chunk, "weapon"),
+                    personality: json_extract_string(chunk, "personality"),
+                    team: json_extract_f64(chunk, "team").filter(|team| team.fract() == 0.0 && (1.0..=255.0).contains(team)).map(|team| team as u8),
                 });
             }
             from += rel + 5;
@@ -1416,6 +1426,7 @@ static UE5_ON_REP_KILLS: AtomicUsize = AtomicUsize::new(0);
 static UE5_ON_REP_WINNING_PS: AtomicUsize = AtomicUsize::new(0);
 static UE5_BOT_AR_DEF: AtomicUsize = AtomicUsize::new(0);
 static UE5_BOT_SG_DEF: AtomicUsize = AtomicUsize::new(0);
+static UE5_BOT_SMG_DEF: AtomicUsize = AtomicUsize::new(0);
 static UE5_EDIT_TOOL_DEF: AtomicUsize = AtomicUsize::new(0);
 static UE5_BUILDING_CONTAINER_CLS: AtomicUsize = AtomicUsize::new(0);
 static UE5_HUD_SYNC_AT_MS: AtomicUsize = AtomicUsize::new(0);
@@ -2023,14 +2034,15 @@ impl BotPersonality {
 enum BotWeapon {
     AssaultRifle,
     Shotgun,
+    Smg,
 }
 
 impl BotWeapon {
     fn for_slot(slot_idx: usize) -> Self {
-        if slot_idx % 3 == 2 {
-            Self::Shotgun
-        } else {
-            Self::AssaultRifle
+        match slot_idx % 3 {
+            0 => Self::AssaultRifle,
+            1 => Self::Shotgun,
+            _ => Self::Smg,
         }
     }
 
@@ -2038,6 +2050,7 @@ impl BotWeapon {
         match self {
             Self::AssaultRifle => (900.0, 1750.0),
             Self::Shotgun => (450.0, 1050.0),
+            Self::Smg => (600.0, 1250.0),
         }
     }
 
@@ -2045,6 +2058,7 @@ impl BotWeapon {
         match self {
             Self::AssaultRifle => tier_range,
             Self::Shotgun => tier_range.min(1_550.0),
+            Self::Smg => tier_range.min(1_850.0),
         }
     }
 }
@@ -3208,6 +3222,7 @@ const HELIOS_BUILDFIGHT_SPAWN: [f64; 3] = [17_408.0 - 1_024.0, 4_608.0, 18_432.0
 const HELIOS_BUILDFIGHT_OPPONENT_SPAWN: [f64; 3] = [17_408.0 + 1_024.0, 4_608.0, 18_432.0 + 130.0];
 static UE5_CREATIVE_ISLAND_BUILT: AtomicU32 = AtomicU32::new(0);
 static UE5_BUILDFIGHT_BUILT: AtomicU32 = AtomicU32::new(0);
+static UE5_BUILDFIGHT_LOOT_SPAWNED: AtomicU32 = AtomicU32::new(0);
 static UE5_BUILDFIGHT_ROUNDS_WON: AtomicU32 = AtomicU32::new(0);
 static UE5_BUILDFIGHT_RESET_AT_MS: AtomicUsize = AtomicUsize::new(0);
 static UE5_CREATIVE_FLYING: AtomicU32 = AtomicU32::new(0);
@@ -3351,8 +3366,8 @@ fn ensure_buildfight_arena(gs: usize, pc: usize) {
     }
     let [cx, cy, cz] = HELIOS_BUILDFIGHT_CENTER;
     let mut floors = 0usize;
-    for dx in -4..=4 {
-        for dy in -4..=4 {
+    for dx in -5..=5 {
+        for dy in -5..=5 {
             let loc = [cx + dx as f64 * 512.0, cy + dy as f64 * 512.0, cz];
             if spawn_arena_building(pc, floor_cls, loc, 0.0, false) > 0x10000 {
                 floors += 1;
@@ -3371,17 +3386,18 @@ fn ensure_buildfight_arena(gs: usize, pc: usize) {
     }
     let mut barriers = 0usize;
     if wall_cls != 0 {
-        for dy in -1..=1 {
-            if spawn_arena_building(pc, wall_cls, [cx - 4.0 * 512.0, cy + dy as f64 * 512.0, cz], 0.0, false) > 0x10000 {
+        // Symmetrical backstop + weapon-deck perimeter walls for a cleaner Creative 1v1 arena layout.
+        for dy in -3..=3 {
+            if spawn_arena_building(pc, wall_cls, [cx - 5.0 * 512.0, cy + dy as f64 * 512.0, cz], 0.0, false) > 0x10000 {
                 barriers += 1;
             }
-            if spawn_arena_building(pc, wall_cls, [cx + 4.0 * 512.0, cy + dy as f64 * 512.0, cz], 180.0, false) > 0x10000 {
+            if spawn_arena_building(pc, wall_cls, [cx + 5.0 * 512.0, cy + dy as f64 * 512.0, cz], 180.0, false) > 0x10000 {
                 barriers += 1;
             }
         }
     }
     super::log(&format!(
-        "modern build: 1v1 Build Fight arena built (floors={floors}/81, ramps={ramps}/2, barriers={barriers}/6, floor_cls={}, stair_cls={})",
+        "modern build: 1v1 Build Fight arena built (floors={floors}/121, ramps={ramps}/2, barriers={barriers}/14, floor_cls={}, stair_cls={})",
         super::object_name(floor_cls),
         if stair_cls != 0 { super::object_name(stair_cls) } else { "none".into() }
     ));
@@ -3465,8 +3481,62 @@ fn tick_creative_flight(pawn: usize, now_ms: usize) {
     }
 }
 
+fn buildfight_weapon_arsenal() -> Vec<LootDrop> {
+    let entries: &[(&str, i32)] = &[
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaAR_DPS/WID_Assault_Paprika_DPS_Athena_SR.WID_Assault_Paprika_DPS_Athena_SR", 1),
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaAR_Heavy/WID_Assault_Paprika_Heavy_Athena_SR.WID_Assault_Paprika_Heavy_Athena_SR", 1),
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaShotgun_Pump/WID_Shotgun_Pump_Paprika_Athena_SR.WID_Shotgun_Pump_Paprika_Athena_SR", 1),
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaShotgun_DPS/WID_Shotgun_Auto_Paprika_Athena_SR.WID_Shotgun_Auto_Paprika_Athena_SR", 1),
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaSMG_Burst/WID_SMG_Paprika_Burst_Athena_SR.WID_SMG_Paprika_Burst_Athena_SR", 1),
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaSMG_DPS/WID_SMG_Paprika_DPS_Athena_SR.WID_SMG_Paprika_DPS_Athena_SR", 1),
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaSniper/WID_Sniper_Paprika_Athena_SR.WID_Sniper_Paprika_Athena_SR", 1),
+        ("/PaprikaCoreWeapons/Items/Weapons/PaprikaPistol/WID_Pistol_Paprika_Auto_Athena_SR.WID_Pistol_Paprika_Auto_Athena_SR", 1),
+        ("/PaprikaConsumables/Gameplay/ShieldSmallRefresh/WID_Paprika_ShieldSmall.WID_Paprika_ShieldSmall", 6),
+        ("/PaprikaConsumables/Gameplay/ShieldRefresh/WID_Paprika_ShieldPot.WID_Paprika_ShieldPot", 3),
+        ("/PaprikaConsumables/Gameplay/MedRefresh/WID_Paprika_MedBox.WID_Paprika_MedBox", 3),
+        ("/PaprikaConsumables/Gameplay/SlapShot/WID_Paprika_SlapShot.WID_Paprika_SlapShot", 2),
+        ("/Game/Athena/Items/Consumables/ShockwaveGrenade/Athena_ShockGrenade.Athena_ShockGrenade", 6),
+        ("/GrappleWeapon/Items/GrappleKnife/V2/WID_GrappleKnife_VR.WID_GrappleKnife_VR", 1),
+    ];
+    entries
+        .iter()
+        .map(|(path, count)| LootDrop { path: (*path).to_string(), count: *count })
+        .collect()
+}
+
+fn ensure_buildfight_weapon_racks() {
+    if UE5_BUILDFIGHT_LOOT_SPAWNED.load(Ordering::Relaxed) != 0 || !ue5_pickups_ready() {
+        return;
+    }
+    if UE5_BUILDFIGHT_LOOT_SPAWNED.swap(1, Ordering::Relaxed) != 0 {
+        return;
+    }
+    let [cx, cy, cz] = HELIOS_BUILDFIGHT_CENTER;
+    let drops = buildfight_weapon_arsenal();
+    let spacing = 165.0;
+    let mut spawned = 0usize;
+    for side_x in [cx - 3.6 * 512.0, cx + 3.6 * 512.0] {
+        for (idx, drop) in drops.iter().enumerate() {
+            let row = idx / 7;
+            let col = idx % 7;
+            let y = cy + (col as f64 - 3.0) * spacing;
+            let x = if side_x < cx { side_x - row as f64 * 170.0 } else { side_x + row as f64 * 170.0 };
+            let rest = [x, y, cz + 72.0];
+            if ue5_spawn_pickup(drop, [x, y, cz + 110.0], rest, false) {
+                spawned += 1;
+            }
+        }
+    }
+    if spawned == 0 {
+        UE5_BUILDFIGHT_LOOT_SPAWNED.store(0, Ordering::Relaxed);
+    } else {
+        super::log(&format!("modern build: 1v1 Build Fight spawned {spawned}/{} weapon/heal pickups on both spawn racks", drops.len() * 2));
+    }
+}
+
 fn tick_buildfight_1v1(gs: usize, pc: usize, pawn: usize, now_ms: u64) {
     ensure_buildfight_arena(gs, pc);
+    ensure_buildfight_weapon_racks();
     static LAST_MAT_REFILL_MS: AtomicUsize = AtomicUsize::new(0);
     if (now_ms as usize).saturating_sub(LAST_MAT_REFILL_MS.load(Ordering::Relaxed)) >= 4_000 {
         LAST_MAT_REFILL_MS.store(now_ms as usize, Ordering::Relaxed);
@@ -3501,23 +3571,52 @@ fn tick_buildfight_1v1(gs: usize, pc: usize, pawn: usize, now_ms: u64) {
     let mut stale_bots: Vec<usize> = Vec::new();
     if let Ok(mut st) = UE5_BOTS_STATE.lock() {
         st.warmup_mode = false;
+        st.vps_hosted = false;
+        st.reserve_tiers.clear();
+        st.pending_bosses.clear();
+        st.total_players = 2;
         if has_remote_human {
+            let mut keep_remote = 0usize;
+            let mut retained = Vec::new();
             for b in st.bots.drain(..) {
-                if b.remote_id == 0 {
+                if b.remote_id != 0 && keep_remote < 1 {
+                    keep_remote += 1;
+                    retained.push(b);
+                } else {
                     stale_bots.push(b.pawn);
                 }
             }
+            st.bots = retained;
+            st.players_left = if keep_remote > 0 { 2 } else { 1 };
         } else {
-            let live_duel_bot = st.bots.iter().find(|b| b.remote_id == 0 && b.team == 4);
-            match live_duel_bot {
+            // Hard-cap offline 1v1 Build Fight to exactly 1 local Builder opponent bot (2 total players).
+            let mut kept_duel_bot = false;
+            let mut retained = Vec::new();
+            for b in st.bots.drain(..) {
+                if !kept_duel_bot && b.remote_id == 0 && b.team == 4 {
+                    kept_duel_bot = true;
+                    retained.push(b);
+                } else {
+                    stale_bots.push(b.pawn);
+                }
+            }
+            st.bots = retained;
+            match st.bots.first() {
                 None if reset_at == 0 || now_ms >= reset_at => {
+                    st.players_left = 1;
                     need_spawn_bot = true;
                 }
                 Some(b) if !b.alive => {
+                    st.players_left = 1;
                     opponent_won_round = true;
                     stale_bots.extend(st.bots.drain(..).filter(|x| x.remote_id == 0).map(|x| x.pawn));
                 }
-                _ => {}
+                Some(_) => {
+                    st.players_left = 2;
+                }
+                None => {
+                    st.players_left = 1;
+                }
             }
         }
     }
@@ -5778,6 +5877,7 @@ fn reset_helios_match_state() {
     UE5_MATCH_BOTS_SPAWNED.store(0, Ordering::Relaxed);
     UE5_MATCH_MUSIC_STARTED.store(0, Ordering::Relaxed);
     UE5_BUILDFIGHT_BUILT.store(0, Ordering::Relaxed);
+    UE5_BUILDFIGHT_LOOT_SPAWNED.store(0, Ordering::Relaxed);
     UE5_BUILDFIGHT_ROUNDS_WON.store(0, Ordering::Relaxed);
     UE5_BUILDFIGHT_RESET_AT_MS.store(0, Ordering::Relaxed);
     UE5_CREATIVE_HAS_SPAWNED.store(0, Ordering::Relaxed);
@@ -8296,7 +8396,14 @@ fn ue5_keep_local_player_playing(pc: usize, pawn: usize) {
             .filter(|st| st.total_players > 0 && st.players_left > 0)
             .map(|st| (st.total_players, st.players_left))
             .unwrap_or_else(|| {
-                let desired = 1 + resolve_current_helios_bot_plan().count as i32;
+                let pl = helios_current_playlist();
+                let desired = if helios_playlist_is_boxfight(&pl) {
+                    2
+                } else if helios_playlist_is_creative(&pl) {
+                    1
+                } else {
+                    1 + resolve_current_helios_bot_plan().count as i32
+                };
                 (desired, desired)
             });
         ue5_ensure_helios_hud_synced(gs, total_players, players_left);
@@ -11558,7 +11665,7 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
                     continue;
                 }
                 let boss_spec = if vbot.boss { helios_vps_boss_spec(&vbot.boss_poi) } else { None };
-                let team = 4 + (vbot.id % 40) as u8;
+                let team = vbot.team.unwrap_or(4 + (vbot.id % 40) as u8);
                 if let Some(mut spawned) = ue5_spawn_single_helios_bot(pc, player_pawn, vbot.pos, 0.0, 0.0, team, vbot.id as usize, vbot.tier, vbot.id as usize, boss_spec) {
                     spawned.vps_bot_id = vbot.id;
                     spawned.last_hp = vbot.health;
@@ -11863,6 +11970,10 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
                     let sg = UE5_BOT_SG_DEF.load(Ordering::Relaxed);
                     if sg > 0x10000 { sg } else { UE5_BOT_AR_DEF.load(Ordering::Relaxed) }
                 }
+                BotWeapon::Smg => {
+                    let smg = UE5_BOT_SMG_DEF.load(Ordering::Relaxed);
+                    if smg > 0x10000 { smg } else { UE5_BOT_AR_DEF.load(Ordering::Relaxed) }
+                }
                 BotWeapon::AssaultRifle => UE5_BOT_AR_DEF.load(Ordering::Relaxed),
             };
             if wdef > 0x10000 {
@@ -12122,7 +12233,7 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
             bot.last_fire_ms = now_ms;
         }
     }
-    let reinforce_req: Option<(BotTier, u8, usize)> = if st.vps_hosted {
+    let reinforce_req: Option<(BotTier, u8, usize)> = if st.vps_hosted && !is_boxfight {
         UE5_ONLINE_ALIVE.store(u32::from(player_alive), Ordering::Relaxed);
         if let Some(feed) = UE5_ONLINE_VPS_BOTS.lock().ok().and_then(|g| g.clone()) {
             let next_total = feed.total.max(1);
@@ -12179,6 +12290,10 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
             None
         };
         hud_dirty |= st.refresh_alive_count(active_alive + i32::from(request.is_some()));
+        if is_boxfight {
+            st.total_players = 2;
+            st.players_left = st.players_left.clamp(1, 2);
+        }
         request
     };
     let total_players = st.total_players;
@@ -14150,7 +14265,9 @@ fn tick_helios_online(pc: usize, player_pawn: usize) {
         }
     }
     let mut seated_teammates = st.bots.iter().filter(|bot| bot.team == 3 && bot.remote_id != 0).count();
-    for remote in &remotes {
+    let is_boxfight_online = helios_playlist_is_boxfight(&playlist);
+    let max_remotes = if is_boxfight_online { 1 } else { usize::MAX };
+    for remote in remotes.iter().take(max_remotes) {
         if st.bots.iter().any(|bot| bot.remote_id == remote.id) {
             continue;
         }
@@ -14249,6 +14366,15 @@ fn apply_helios_vps_bot(bot: &mut HeliosBot, vbot: &HeliosVpsBot) -> Option<f32>
     if local_hit.is_some() && bot.boss.is_some() {
         static BOSS_HIT_LOGGED: AtomicU32 = AtomicU32::new(0);
         log_once(&BOSS_HIT_LOGGED, &format!("modern build: first boss hit reported to the server: {:.0}", local_hit.unwrap_or(0.0)));
+    }
+    if vbot.firing != bot.firing && bvt > 0x10000 {
+        let offset = if vbot.firing { 0x738 } else { 0xdf8 };
+        let fire = super::read_u64(bvt + offset) as usize;
+        if fire > game && fire - game < 0x1200_0000 {
+            let call: extern "C" fn(usize, u8) = unsafe { std::mem::transmute(fire) };
+            call(bot.pawn, 0);
+            bot.firing = vbot.firing;
+        }
     }
     ue5_glide_actor(bot.pawn, vbot.pos, vbot.yaw);
     local_hit
@@ -17088,6 +17214,18 @@ mod tests {
         assert!(parse_helios_vps_feed(local).is_none());
         let wire = format_helios_pose_body([1.0, 2.0, 3.0, 4.0], true, &[(7, 30.0), (1001, 80.0)]);
         assert!(wire.contains("\"alive\":true") && wire.contains("\"bot\":7") && wire.contains("\"bot\":1001"));
+    }
+
+    #[test]
+    fn vps_bot_feed_parses_combat_and_team_fields() {
+        let body = r#"{"botHost":"vps","vpsBots":{"near":[{"bot":7,"tier":"hard","firing":true,"emote":"Floss","weapon":"SMG","personality":"sweaty","team":3}]}}"#;
+        let feed = parse_helios_vps_feed(body).unwrap();
+        let bot = &feed.near[0];
+        assert!(bot.firing);
+        assert_eq!(bot.emote, "Floss");
+        assert_eq!(bot.weapon, "SMG");
+        assert_eq!(bot.personality, "sweaty");
+        assert_eq!(bot.team, Some(3));
     }
 
     #[test]
