@@ -4672,7 +4672,33 @@ extern "C" fn ds_to_string(this: usize, out_fstr: *mut [u64; 2]) -> *mut [u64; 2
     ds_get_value(this, out_fstr, 0)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RetroraSettingsAvailability {
+    simple_edit: bool,
+    simple_build: bool,
+    zero_latency: bool,
+    show_ping: bool,
+    stretched_res: bool,
+    max_fps: bool,
+}
+
+/// Returns only the Retrora settings that the running Fortnite version does NOT already ship
+/// natively (e.g. `Frame Rate Limit` is already in `VIDEO`, `Simple Edit` became native in
+/// `v33.00`, and `Simple Build` became native in `v39.00–v40.10`).
+fn retrora_settings_for_version(major: u32) -> RetroraSettingsAvailability {
+    RetroraSettingsAvailability {
+        simple_edit: major < 33,
+        simple_build: major < 39,
+        zero_latency: true,
+        show_ping: true,
+        stretched_res: true,
+        max_fps: major == 0,
+    }
+}
+
 fn populate_retrora_settings_children(module: usize, class_ptr: usize, root_col: usize, local_player: usize) -> u32 {
+    let major = release_major(module).unwrap_or(28);
+    let avail = retrora_settings_for_version(major);
     let from_wide_addr = ue5_code_at(UE5_FSTRING_FROM_WIDE_RVA, UE5_FSTRING_FROM_WIDE_CODE);
     if from_wide_addr == 0 {
         return 0;
@@ -4759,36 +4785,41 @@ fn populate_retrora_settings_children(module: usize, class_ptr: usize, root_col:
     };
 
     let mut added = 0u32;
-    let gp_col = new_subcol(class_ptr);
-    if ue5_canonical_ptr(gp_col) {
-        set_meta(gp_col, "RetroraGameplayHeader", "GAMEPLAY", "Retrora gameplay enhancements.");
-        if ue5_canonical_ptr(local_player) {
-            let vt = super::read_u64(gp_col) as usize;
-            let init_fn = if vt > 0x10000 { super::read_u64(vt + 0x2b8) as usize } else { 0 };
-            if ue5_canonical_ptr(init_fn) {
-                let init: extern "C" fn(usize, usize) = unsafe { std::mem::transmute(init_fn) };
-                init(gp_col, local_player);
+    if avail.simple_edit || avail.simple_build {
+        let gp_col = new_subcol(class_ptr);
+        if ue5_canonical_ptr(gp_col) {
+            set_meta(gp_col, "RetroraGameplayHeader", "GAMEPLAY", "Modern Fortnite gameplay features missing in this version.");
+            if ue5_canonical_ptr(local_player) {
+                let vt = super::read_u64(gp_col) as usize;
+                let init_fn = if vt > 0x10000 { super::read_u64(vt + 0x2b8) as usize } else { 0 };
+                if ue5_canonical_ptr(init_fn) {
+                    let init: extern "C" fn(usize, usize) = unsafe { std::mem::transmute(init_fn) };
+                    init(gp_col, local_player);
+                }
             }
-        }
-        for (key, dev, disp, desc, def) in [
-            (0u8, "RetroraSimpleEdit", "Simple Edit", "Single-tap edit helper while Fortnite is focused.", false),
-            (1u8, "RetroraSimpleBuild", "Simple Build", "Simplified building input assistant.", false),
-        ] {
-            let st = new_bool(class_ptr);
-            if ue5_canonical_ptr(st) {
-                set_meta(st, dev, disp, desc);
-                bool_def(st, u8::from(def));
-                wire_setting(st, key);
-                add_setting(gp_col, st, 0);
-                added += 1;
+            for (enabled, key, dev, disp, desc, def) in [
+                (avail.simple_edit, 0u8, "RetroraSimpleEdit", "Simple Edit", "Single-tap edit helper (native in v33.00+, added here for older builds).", false),
+                (avail.simple_build, 1u8, "RetroraSimpleBuild", "Simple Build", "Simplified building input assistant (native in v39+/v40.10, added here for older builds).", false),
+            ] {
+                if !enabled {
+                    continue;
+                }
+                let st = new_bool(class_ptr);
+                if ue5_canonical_ptr(st) {
+                    set_meta(st, dev, disp, desc);
+                    bool_def(st, u8::from(def));
+                    wire_setting(st, key);
+                    add_setting(gp_col, st, 0);
+                    added += 1;
+                }
             }
+            add_setting(root_col, gp_col, 0);
         }
-        add_setting(root_col, gp_col, 0);
     }
 
     let perf_col = new_subcol(class_ptr);
     if ue5_canonical_ptr(perf_col) {
-        set_meta(perf_col, "RetroraPerformanceHeader", "PERFORMANCE & DISPLAY", "Low latency, FPS cap, ping HUD, and stretched resolution.");
+        set_meta(perf_col, "RetroraPerformanceHeader", "PERFORMANCE & DISPLAY", "Retrora-only latency, ping badge, and stretched resolution options.");
         if ue5_canonical_ptr(local_player) {
             let vt = super::read_u64(perf_col) as usize;
             let init_fn = if vt > 0x10000 { super::read_u64(vt + 0x2b8) as usize } else { 0 };
@@ -4797,10 +4828,13 @@ fn populate_retrora_settings_children(module: usize, class_ptr: usize, root_col:
                 init(perf_col, local_player);
             }
         }
-        for (key, dev, disp, desc, def) in [
-            (2u8, "RetroraZeroLatency", "Zero Latency Mode", "Enable 1ms timer resolution and high process priority.", true),
-            (3u8, "RetroraShowPing", "Show Ping HUD", "Show the Retrora ping overlay during matches.", true),
+        for (enabled, key, dev, disp, desc, def) in [
+            (avail.zero_latency, 2u8, "RetroraZeroLatency", "Zero Latency Mode", "Enable 1ms timer resolution and high process priority.", true),
+            (avail.show_ping, 3u8, "RetroraShowPing", "Show Ping HUD", "Show the compact Retrora ping-only badge during matches.", true),
         ] {
+            if !enabled {
+                continue;
+            }
             let st = new_bool(class_ptr);
             if ue5_canonical_ptr(st) {
                 set_meta(st, dev, disp, desc);
@@ -4838,7 +4872,7 @@ fn populate_retrora_settings_children(module: usize, class_ptr: usize, root_col:
             add_setting(perf_col, st, 0);
             true
         };
-        if add_enum("RetroraStretchedRes", "Stretched Resolution", "Choose a competitive stretched resolution.", 4, "off", &[
+        if avail.stretched_res && add_enum("RetroraStretchedRes", "Stretched Resolution", "Choose a competitive stretched resolution.", 4, "off", &[
             ("off", "Off"),
             ("1440x1080", "1440x1080 (4:3)"),
             ("1600x1080", "1600x1080"),
@@ -4846,7 +4880,7 @@ fn populate_retrora_settings_children(module: usize, class_ptr: usize, root_col:
         ]) {
             added += 1;
         }
-        if add_enum("RetroraMaxFps", "Max FPS Limit", "Override Fortnite's frame rate limit.", 5, "0", &[
+        if avail.max_fps && add_enum("RetroraMaxFps", "Max FPS Limit", "Override Fortnite's frame rate limit.", 5, "0", &[
             ("0", "Unlimited"),
             ("60", "60 FPS"),
             ("120", "120 FPS"),
@@ -4859,6 +4893,10 @@ fn populate_retrora_settings_children(module: usize, class_ptr: usize, root_col:
         }
         add_setting(root_col, perf_col, 0);
     }
+    super::log(&format!(
+        "retrora settings tab: version major={major} -> {} non-duplicate setting(s) (max_fps={}, simple_edit={}, simple_build={})",
+        added, avail.max_fps, avail.simple_edit, avail.simple_build
+    ));
     added
 }
 
@@ -17331,6 +17369,21 @@ mod tests {
         let page = vbucks_page_html(1000);
         assert!(page.contains("background:#000000"), "{page}");
         assert!(!page.contains("#123a78"), "{page}");
+    }
+
+    #[test]
+    fn retrora_settings_exclude_native_fortnite_duplicates_by_version() {
+        let v28 = retrora_settings_for_version(28);
+        assert!(v28.simple_edit && v28.simple_build && v28.zero_latency && v28.show_ping && v28.stretched_res);
+        assert!(!v28.max_fps, "28.01 already ships Frame Rate Limit in VIDEO -> DISPLAY");
+
+        let v33 = retrora_settings_for_version(33);
+        assert!(!v33.simple_edit, "v33.00+ ships native Simple Edit");
+        assert!(v33.simple_build);
+
+        let v40 = retrora_settings_for_version(40);
+        assert!(!v40.simple_edit && !v40.simple_build, "v40.10+ ships both Simple Edit and Simple Build natively");
+        assert!(v40.zero_latency && v40.show_ping && v40.stretched_res);
     }
 
     #[test]

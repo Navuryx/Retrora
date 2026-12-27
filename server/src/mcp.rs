@@ -5639,7 +5639,7 @@ mod tests {
         assert!(kept_items.get(crate::cosmetics::GALAXY_TRAVIS_TEMPLATE).is_none());
         assert_eq!(kept_items["AthenaCharacter:CID_Real"]["quantity"], 1);
 
-        let owner = Caller { account: "owner-id", display: "HitBoyXx23", now: "2026-12-25T00:00:00.000Z", ..caller() };
+        let owner = Caller { account: "owner-id", display: "HitBoyXx23", family: "modern", build_season: Some(28), now: "2026-12-25T00:00:00.000Z", ..caller() };
         let owner_athena = run(&store, &owner, "athena", "QueryProfile", &json!({}), -1, &seed);
         let owner_items = &owner_athena["profileChanges"][0]["profile"]["items"];
         assert_eq!(owner_items[crate::cosmetics::HOPPIN_DIH_TEMPLATE]["quantity"], 1);
@@ -5664,12 +5664,12 @@ mod tests {
         let core_after_items = core_after["profileChanges"][0]["profile"]["items"].as_object().unwrap();
         assert!(!core_after_items.values().any(|item| item["templateId"] == "GiftBox:gb_winterfest"));
 
-        let lower = Caller { account: "owner-lower", display: "hitboyxx23", now: "2026-12-25T00:00:00.000Z", ..caller() };
+        let lower = Caller { account: "owner-lower", display: "hitboyxx23", family: "modern", build_season: Some(28), now: "2026-12-25T00:00:00.000Z", ..caller() };
         let lower_athena = run(&store, &lower, "athena", "QueryProfile", &json!({}), -1, &seed);
         let lower_items = &lower_athena["profileChanges"][0]["profile"]["items"];
         assert_eq!(lower_items[crate::cosmetics::HOPPIN_DIH_TEMPLATE]["quantity"], 1);
         assert_eq!(lower_items[crate::cosmetics::GALAXY_TRAVIS_TEMPLATE]["quantity"], 1);
-        let named = Caller { account: "HitBoyXx23", display: "Guest", now: "2026-12-25T00:00:00.000Z", ..caller() };
+        let named = Caller { account: "HitBoyXx23", display: "Guest", family: "modern", build_season: Some(28), now: "2026-12-25T00:00:00.000Z", ..caller() };
         let named_athena = run(&store, &named, "athena", "QueryProfile", &json!({}), -1, &seed);
         let named_items = &named_athena["profileChanges"][0]["profile"]["items"];
         assert_eq!(named_items[crate::cosmetics::HOPPIN_DIH_TEMPLATE]["quantity"], 1);
