@@ -4296,16 +4296,90 @@ const FTEXT_ASSIGN_RVA: usize = 0x3cc322c;
 const FTEXT_DTOR_RVA: usize = 0xf244f4;
 const FSTRING_DTOR_RVA: usize = 0xf2b520;
 const FNAME_FROM_WIDE_RVA: usize = 0x10933bc;
-const SETTINGS_SCREEN_ON_ACTIVATED_SLOT_RVA: usize = 0xcdcb1d8;
-const SETTINGS_SCREEN_ON_ACTIVATED_RVA: usize = 0xa6697e4;
 const SETTINGS_TAB_LOOKUP_RVA: usize = 0xa661918;
-const TAB_LIST_REGISTER_TAB_RVA: usize = 0x25b1b48;
+const SETTINGS_TAB_LOOKUP_PROLOGUE: [u8; 16] = [
+    0x8b, 0x02, 0x4c, 0x8b, 0xd1, 0x44, 0x0f, 0xb7,
+    0xc8, 0x44, 0x8b, 0xc0, 0x41, 0xc1, 0xe8, 0x10,
+];
 const TAB_LABEL_INFO_CTOR_RVA: usize = 0x25b3880;
 const TAB_LABEL_INFO_COPY_RVA: usize = 0x25b3140;
-const TAB_LABEL_INFO_DTOR_RVA: usize = 0x25b2e70;
 static REAL_SETTING_REGISTRY_ON_INIT: AtomicUsize = AtomicUsize::new(0);
-static REAL_SETTINGS_SCREEN_ON_ACTIVATED: AtomicUsize = AtomicUsize::new(0);
+static REAL_SETTINGS_TAB_LOOKUP: AtomicUsize = AtomicUsize::new(0);
+static RETRORA_SETTINGS_TAB_ID: AtomicU32 = AtomicU32::new(0);
+static RETRORA_SETTINGS_TAB_INFO: AtomicUsize = AtomicUsize::new(0);
 static SETTING_REGISTRY_MODULE: AtomicUsize = AtomicUsize::new(0);
+
+fn ue5_retrora_settings_tab_info(tab_data: usize, real_lookup: extern "C" fn(usize, *const u32) -> usize) -> usize {
+    let cached = RETRORA_SETTINGS_TAB_INFO.load(Ordering::Acquire);
+    if cached != 0 {
+        return cached;
+    }
+    let module = SETTING_REGISTRY_MODULE.load(Ordering::Relaxed);
+    if module == 0 || !ue5_canonical_ptr(tab_data) {
+        return 0;
+    }
+    let fname_ctor: extern "C" fn(*mut u64, *const u16, u32) -> *mut u64 =
+        unsafe { std::mem::transmute(module + FNAME_FROM_WIDE_RVA) };
+    let mut account_fname = 0u64;
+    fname_ctor(&mut account_fname, super::wide("AccountCollection").as_ptr(), 1);
+    let account = real_lookup(tab_data, &account_fname as *const u64 as *const u32);
+    if !ue5_canonical_ptr(account) {
+        return 0;
+    }
+    let mut info = Box::new([0u8; 0x130]);
+    unsafe {
+        std::ptr::copy_nonoverlapping(account as *const u8, info.as_mut_ptr(), 0x20);
+        std::ptr::write_unaligned(info.as_mut_ptr() as *mut u32, RETRORA_SETTINGS_TAB_ID.load(Ordering::Relaxed));
+        let order = std::ptr::read_unaligned((account + 4) as *const i32);
+        std::ptr::write_unaligned(info.as_mut_ptr().add(4) as *mut i32, order.saturating_add(1));
+        std::ptr::write_bytes(info.as_mut_ptr().add(8), 0, 0x10);
+    }
+    let label = unsafe { info.as_mut_ptr().add(0x20) };
+    let label_ctor: extern "C" fn(*mut u8) = unsafe { std::mem::transmute(module + TAB_LABEL_INFO_CTOR_RVA) };
+    let label_copy: extern "C" fn(*mut u8, usize) = unsafe { std::mem::transmute(module + TAB_LABEL_INFO_COPY_RVA) };
+    label_ctor(label);
+    label_copy(label, account + 0x20);
+    let from_wide = ue5_code_at(UE5_FSTRING_FROM_WIDE_RVA, UE5_FSTRING_FROM_WIDE_CODE);
+    if from_wide != 0 {
+        let fstr_ctor: extern "C" fn(*mut [u64; 2], *const u16) -> *mut [u64; 2] = unsafe { std::mem::transmute(from_wide) };
+        let ftext_from_fstr: extern "C" fn(*mut [u64; 3], *const [u64; 2]) -> *mut [u64; 3] =
+            unsafe { std::mem::transmute(module + FTEXT_FROM_STRING_RVA) };
+        let ftext_assign: extern "C" fn(*mut [u64; 3], *const [u64; 3]) =
+            unsafe { std::mem::transmute(module + FTEXT_ASSIGN_RVA) };
+        let ftext_dtor: extern "C" fn(*mut [u64; 3]) = unsafe { std::mem::transmute(module + FTEXT_DTOR_RVA) };
+        let fstr_dtor: extern "C" fn(*mut [u64; 2]) = unsafe { std::mem::transmute(module + FSTRING_DTOR_RVA) };
+        let mut name = [0u64; 2];
+        fstr_ctor(&mut name, super::wide("Retrora").as_ptr());
+        let mut display = [0u64; 3];
+        ftext_from_fstr(&mut display, &name);
+        ftext_assign(label as *mut [u64; 3], &display);
+        ftext_dtor(&mut display);
+        fstr_dtor(&mut name);
+    }
+    let entry = Box::into_raw(info) as usize;
+    if RETRORA_SETTINGS_TAB_INFO.compare_exchange(0, entry, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        entry
+    } else {
+        RETRORA_SETTINGS_TAB_INFO.load(Ordering::Acquire)
+    }
+}
+
+extern "C" fn ue5_settings_tab_lookup_wrapper(tab_data: usize, fname: *const u32) -> usize {
+    let real = REAL_SETTINGS_TAB_LOOKUP.load(Ordering::Acquire);
+    if real == 0 {
+        return 0;
+    }
+    let lookup: extern "C" fn(usize, *const u32) -> usize = unsafe { std::mem::transmute(real) };
+    if fname.is_null() {
+        return lookup(tab_data, fname);
+    }
+    let tab_id = unsafe { std::ptr::read_unaligned(fname) };
+    if tab_id != RETRORA_SETTINGS_TAB_ID.load(Ordering::Relaxed) {
+        return lookup(tab_data, fname);
+    }
+    let custom = ue5_retrora_settings_tab_info(tab_data, lookup);
+    if custom != 0 { custom } else { lookup(tab_data, fname) }
+}
 
 extern "C" fn ue5_setting_registry_on_init_wrapper(this: usize, local_player: usize) {
     let real = REAL_SETTING_REGISTRY_ON_INIT.load(Ordering::Relaxed);
@@ -4388,86 +4462,6 @@ extern "C" fn ue5_setting_registry_on_init_wrapper(this: usize, local_player: us
     ));
 }
 
-extern "C" fn ue5_settings_screen_on_activated_wrapper(this: usize) {
-    let real = REAL_SETTINGS_SCREEN_ON_ACTIVATED.load(Ordering::Relaxed);
-    if real != 0 {
-        let f: extern "C" fn(usize) = unsafe { std::mem::transmute(real) };
-        f(this);
-    }
-    let module = SETTING_REGISTRY_MODULE.load(Ordering::Relaxed);
-    if module == 0 || !ue5_canonical_ptr(this) || !super::retrora_settings::load_settings().enabled {
-        return;
-    }
-    let tab_data = super::read_u64(this + 0x5f8) as usize;
-    let tab_list = super::read_u64(this + 0x670) as usize;
-    let content_instance = super::read_u64(this + 0x5d8) as usize;
-    let tab_btn_class = super::read_u64(this + 0x5f0) as usize;
-    if !ue5_canonical_ptr(tab_data) || !ue5_canonical_ptr(tab_list) || !ue5_canonical_ptr(tab_btn_class) {
-        super::log(&format!(
-            "retrora settings tab: screen widgets not ready (tab_data={tab_data:#x}, tab_list={tab_list:#x}, class={tab_btn_class:#x})"
-        ));
-        return;
-    }
-    let fname_ctor: extern "C" fn(*mut u64, *const u16, u32) -> *mut u64 =
-        unsafe { std::mem::transmute(module + FNAME_FROM_WIDE_RVA) };
-    let tab_lookup: extern "C" fn(usize, *const u64) -> usize =
-        unsafe { std::mem::transmute(module + SETTINGS_TAB_LOOKUP_RVA) };
-    let label_ctor: extern "C" fn(*mut u8) =
-        unsafe { std::mem::transmute(module + TAB_LABEL_INFO_CTOR_RVA) };
-    let label_copy: extern "C" fn(*mut u8, usize) =
-        unsafe { std::mem::transmute(module + TAB_LABEL_INFO_COPY_RVA) };
-    let label_dtor: extern "C" fn(*mut u8) =
-        unsafe { std::mem::transmute(module + TAB_LABEL_INFO_DTOR_RVA) };
-    let ftext_from_fstr: extern "C" fn(*mut [u64; 3], *const [u64; 2]) -> *mut [u64; 3] =
-        unsafe { std::mem::transmute(module + FTEXT_FROM_STRING_RVA) };
-    let ftext_assign: extern "C" fn(*mut [u64; 3], *const [u64; 3]) =
-        unsafe { std::mem::transmute(module + FTEXT_ASSIGN_RVA) };
-    let ftext_dtor: extern "C" fn(*mut [u64; 3]) =
-        unsafe { std::mem::transmute(module + FTEXT_DTOR_RVA) };
-    let fstr_dtor: extern "C" fn(*mut [u64; 2]) =
-        unsafe { std::mem::transmute(module + FSTRING_DTOR_RVA) };
-    let register_tab: extern "C" fn(usize, u32, *const usize, *const u8, usize) -> u8 =
-        unsafe { std::mem::transmute(module + TAB_LIST_REGISTER_TAB_RVA) };
-
-    let mut account_fname = 0u64;
-    let wide_account = super::wide("AccountCollection");
-    fname_ctor(&mut account_fname, wide_account.as_ptr(), 1);
-    let account_entry = tab_lookup(tab_data, &account_fname);
-    if !ue5_canonical_ptr(account_entry) {
-        super::log("retrora settings tab: AccountCollection TabData entry not found");
-        return;
-    }
-
-    let mut retrora_fname = 0u64;
-    let wide_retrora = super::wide("RetroraCollection");
-    fname_ctor(&mut retrora_fname, wide_retrora.as_ptr(), 1);
-
-    let mut label_buf = [0u8; 0x120];
-    label_ctor(label_buf.as_mut_ptr());
-    label_copy(label_buf.as_mut_ptr(), account_entry + 0x20);
-
-    let from_wide_addr = ue5_code_at(UE5_FSTRING_FROM_WIDE_RVA, UE5_FSTRING_FROM_WIDE_CODE);
-    if from_wide_addr != 0 {
-        let fstr_ctor: extern "C" fn(*mut [u64; 2], *const u16) -> *mut [u64; 2] =
-            unsafe { std::mem::transmute(from_wide_addr) };
-        let mut disp_fstr = [0u64; 2];
-        let wide_disp = super::wide("Retrora");
-        fstr_ctor(&mut disp_fstr, wide_disp.as_ptr());
-        let mut disp_ftext = [0u64; 3];
-        ftext_from_fstr(&mut disp_ftext, &disp_fstr);
-        ftext_assign(label_buf.as_mut_ptr() as *mut [u64; 3], &disp_ftext);
-        ftext_dtor(&mut disp_ftext);
-        fstr_dtor(&mut disp_fstr);
-    }
-
-    let tab_id = retrora_fname as u32;
-    let added = register_tab(tab_list, tab_id, &tab_btn_class, label_buf.as_ptr(), content_instance);
-    label_dtor(label_buf.as_mut_ptr());
-    super::log(&format!(
-        "retrora settings tab: RegisterTab(RetroraCollection, id={tab_id:#x}) -> {added}"
-    ));
-}
-
 const FRONTEND_NULL_310_RVA: usize = 0xa6752c4;
 const FRONTEND_NULL_310_PROLOGUE: [u8; 16] = [
     0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x10, 0x48,
@@ -4508,28 +4502,37 @@ fn guard_frontend_null_310(module: usize) {
 
 fn hook_retrora_settings_registry(module: usize) {
     guard_frontend_null_310(module);
+    SETTING_REGISTRY_MODULE.store(module, Ordering::Relaxed);
+    if super::retrora_settings::load_settings().enabled {
+        let mut tab_name = 0u64;
+        let fname_ctor: extern "C" fn(*mut u64, *const u16, u32) -> *mut u64 =
+            unsafe { std::mem::transmute(module + FNAME_FROM_WIDE_RVA) };
+        fname_ctor(&mut tab_name, super::wide("RetroraCollection").as_ptr(), 1);
+        RETRORA_SETTINGS_TAB_ID.store(tab_name as u32, Ordering::Relaxed);
+        let lookup = module + SETTINGS_TAB_LOOKUP_RVA;
+        if super::read_bytes(lookup, SETTINGS_TAB_LOOKUP_PROLOGUE.len()) == SETTINGS_TAB_LOOKUP_PROLOGUE {
+            match unsafe { super::detour(lookup, SETTINGS_TAB_LOOKUP_PROLOGUE.len(), ue5_settings_tab_lookup_wrapper as *const () as usize) } {
+                Ok(real) => {
+                    REAL_SETTINGS_TAB_LOOKUP.store(real, Ordering::Release);
+                    super::log("retrora settings tab: FindTab metadata lookup hooked");
+                }
+                Err(err) => super::log(&format!("retrora settings tab: FindTab hook failed: {err}")),
+            }
+        } else {
+            super::log("retrora settings tab: FindTab prologue did not match");
+        }
+    }
     let slot = module + SETTING_REGISTRY_ON_INIT_SLOT_RVA;
     let target = module + SETTING_REGISTRY_ON_INIT_RVA;
     if super::read_bytes(slot, 8) != target.to_le_bytes() {
         super::log("retrora settings tab: OnInitialize vtable slot did not match");
         return;
     }
-    SETTING_REGISTRY_MODULE.store(module, Ordering::Relaxed);
     REAL_SETTING_REGISTRY_ON_INIT.store(target, Ordering::Relaxed);
     if write_pointer_patch(slot, ue5_setting_registry_on_init_wrapper as *const () as usize) {
         super::log("retrora settings tab: UFortGameSettingRegistry::OnInitialize (+0xd8c4ae0) hooked");
     }
 
-    let scr_slot = module + SETTINGS_SCREEN_ON_ACTIVATED_SLOT_RVA;
-    let scr_target = module + SETTINGS_SCREEN_ON_ACTIVATED_RVA;
-    if super::read_bytes(scr_slot, 8) != scr_target.to_le_bytes() {
-        super::log("retrora settings tab: UFortSettingsScreen::NativeOnActivated vtable slot did not match");
-        return;
-    }
-    REAL_SETTINGS_SCREEN_ON_ACTIVATED.store(scr_target, Ordering::Relaxed);
-    if write_pointer_patch(scr_slot, ue5_settings_screen_on_activated_wrapper as *const () as usize) {
-        super::log("retrora settings tab: UFortSettingsScreen::NativeOnActivated (+0xcdcb1d8) hooked");
-    }
 }
 
 fn hide_parental_controls_ui(module: usize) {
@@ -11046,6 +11049,15 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
     let mut bot_emote_reqs: Vec<(usize, usize, usize, u8, &'static str)> = Vec::new();
     let building_blocked = helios_should_block_building();
     let player_alive = !st.player_eliminated;
+    let enemy_locs: Vec<[f64; 3]> = st
+        .bots
+        .iter()
+        .filter(|b| b.alive && b.team != 3 && b.pawn > 0x10000)
+        .filter_map(|b| {
+            let broot = super::read_u64(b.pawn + 0x198) as usize;
+            (broot > 0x10000).then(|| unsafe { std::ptr::read_volatile((broot + 0x250) as *const [f64; 3]) })
+        })
+        .collect();
     for (bidx, bot) in st.bots.iter_mut().enumerate() {
         if !bot.alive {
             continue;
@@ -11057,11 +11069,118 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
         if bot.vps_bot_id != 0 {
             continue;
         }
-        if bot.team == 3 {
-            continue;
-        }
+        let is_ally = bot.team == 3;
         if bot.pawn <= 0x10000 {
             bot.alive = false;
+            continue;
+        }
+        if is_ally {
+            let bvt = super::read_u64(bot.pawn) as usize;
+            let broot = super::read_u64(bot.pawn + 0x198) as usize;
+            if bvt <= 0x10000 || broot <= 0x10000 {
+                bot.alive = false;
+                continue;
+            }
+            let get_hp = super::read_u64(bvt + 0xda0) as usize;
+            let hp = if get_hp > game && get_hp - game < 0x1200_0000 {
+                let f: extern "C" fn(usize) -> f32 = unsafe { std::mem::transmute(get_hp) };
+                f(bot.pawn)
+            } else {
+                100.0
+            };
+            if hp <= 0.5 || !hp.is_finite() {
+                bot.alive = false;
+                if bot.firing {
+                    let stop_fire = super::read_u64(bvt + 0xdf8) as usize;
+                    if stop_fire > game && stop_fire - game < 0x1200_0000 {
+                        let f: extern "C" fn(usize, u8) = unsafe { std::mem::transmute(stop_fire) };
+                        f(bot.pawn, 0);
+                    }
+                    bot.firing = false;
+                }
+                continue;
+            }
+            if hp < 50.0 && now_ms.saturating_sub(bot.last_hurt_ms) >= 4_500 && now_ms.saturating_sub(bot.last_heal_ms) >= 9_000 {
+                bot.last_heal_ms = now_ms;
+                if set_sh_addr != 0 {
+                    let ss: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_sh_addr) };
+                    ss(bot.pawn, 50.0);
+                }
+                if hp < 45.0 && set_hp_addr != 0 {
+                    let sh: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_hp_addr) };
+                    sh(bot.pawn, (hp + 30.0).min(100.0));
+                }
+            }
+            if hp < bot.last_hp - 1.5 && hp.is_finite() {
+                bot.last_hurt_ms = now_ms;
+            }
+            bot.last_hp = hp;
+            let bloc = unsafe { std::ptr::read_volatile((broot + 0x250) as *const [f64; 3]) };
+            let storm_dx = storm_center[0] - bloc[0];
+            let storm_dy = storm_center[1] - bloc[1];
+            let storm_d = (storm_dx * storm_dx + storm_dy * storm_dy).sqrt().max(1.0);
+            let in_storm = helios_bot_should_rotate(storm_elapsed, storm_d);
+            let nearest_enemy = enemy_locs
+                .iter()
+                .map(|el| (*el, (el[0] - bloc[0]).hypot(el[1] - bloc[1])))
+                .filter(|(_, d)| *d <= 6_500.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            let (goal_x, goal_y, goal_d, engage) = if in_storm {
+                (storm_center[0], storm_center[1], storm_d, false)
+            } else if let Some((el, ed)) = nearest_enemy {
+                (el[0], el[1], ed.max(1.0), true)
+            } else {
+                let pdx = ploc[0] - bloc[0];
+                let pdy = ploc[1] - bloc[1];
+                (ploc[0], ploc[1], pdx.hypot(pdy).max(1.0), false)
+            };
+            let dx = goal_x - bloc[0];
+            let dy = goal_y - bloc[1];
+            ue5_set_actor_yaw(bot.pawn, dy.atan2(dx).to_degrees());
+            let (mx, my, speed) = if engage {
+                let nx = dx / goal_d;
+                let ny = dy / goal_d;
+                if goal_d > 1_600.0 {
+                    (nx * 0.85 + (-ny) * bot.strafe_sign * 0.35, ny * 0.85 + nx * bot.strafe_sign * 0.35, 0.85)
+                } else {
+                    ((-ny) * bot.strafe_sign, nx * bot.strafe_sign, 0.75)
+                }
+            } else if in_storm || goal_d > 650.0 {
+                (dx / goal_d, dy / goal_d, if goal_d > 1_800.0 { 1.0 } else { 0.78 })
+            } else {
+                (0.0, 0.0, 0.0)
+            };
+            ue5_drive_bot(bot.pawn, [mx, my], speed);
+            ue5_step_bot_locomotion(bot.pawn, &mut bot.last_pos, [mx, my], speed, dt_secs, is_boxfight, ploc[2]);
+            let elapsed = now_ms.saturating_sub(bot.last_fire_ms);
+            let max_range = bot.weapon.max_range(bot.tier.combat_range());
+            if engage && goal_d > 250.0 && goal_d < max_range {
+                if !bot.firing && elapsed >= bot.tier.fire_cooldown_ms() {
+                    let start_fire = super::read_u64(bvt + 0x738) as usize;
+                    if start_fire > game && start_fire - game < 0x1200_0000 {
+                        let f: extern "C" fn(usize, u8) = unsafe { std::mem::transmute(start_fire) };
+                        f(bot.pawn, 0);
+                        bot.firing = true;
+                        bot.last_fire_ms = now_ms;
+                    }
+                } else if bot.firing && elapsed >= bot.tier.burst_ms() {
+                    let stop_fire = super::read_u64(bvt + 0xdf8) as usize;
+                    if stop_fire > game && stop_fire - game < 0x1200_0000 {
+                        let f: extern "C" fn(usize, u8) = unsafe { std::mem::transmute(stop_fire) };
+                        f(bot.pawn, 0);
+                        bot.firing = false;
+                        bot.strafe_sign = -bot.strafe_sign;
+                        bot.last_fire_ms = now_ms;
+                    }
+                }
+            } else if bot.firing {
+                let stop_fire = super::read_u64(bvt + 0xdf8) as usize;
+                if stop_fire > game && stop_fire - game < 0x1200_0000 {
+                    let f: extern "C" fn(usize, u8) = unsafe { std::mem::transmute(stop_fire) };
+                    f(bot.pawn, 0);
+                }
+                bot.firing = false;
+            }
             continue;
         }
         let bvt = super::read_u64(bot.pawn) as usize;
@@ -11510,12 +11629,25 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
         None
     } else {
         let active_alive = st.bots.iter().filter(|b| b.alive && b.boss.is_none() && b.remote_id == 0 && b.vps_bot_id == 0 && b.team != 3).count() as i32;
-        if !st.reserve_tiers.is_empty() && now_ms.saturating_sub(st.last_island_elim_ms) >= 14_000 {
-            let _ = st.reserve_tiers.pop();
-            st.last_island_elim_ms = now_ms;
-        }
-        hud_dirty |= st.refresh_alive_count(active_alive);
-        None
+        let request = if active_alive < 12
+            && !st.reserve_tiers.is_empty()
+            && now_ms.saturating_sub(st.last_reinforce_ms) >= 4_000
+            && !st.player_eliminated
+            && !is_rumble
+            && !is_boxfight
+        {
+            let tier = st.reserve_tiers.pop().unwrap();
+            let team = st.next_team_id;
+            let skin = st.next_skin_idx;
+            st.next_team_id = st.next_team_id.wrapping_add(1).max(4);
+            st.next_skin_idx += 1;
+            st.last_reinforce_ms = now_ms;
+            Some((tier, team, skin))
+        } else {
+            None
+        };
+        hud_dirty |= st.refresh_alive_count(active_alive + i32::from(request.is_some()));
+        request
     };
     let total_players = st.total_players;
     let players_left = st.players_left;
@@ -11610,7 +11742,21 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
         report_helios_match_complete_async(mid, kills, place, total);
     }
 
-    let _ = reinforce_req;
+    if let Some((tier, team, skin)) = reinforce_req {
+        let roll = helios_splitmix64(now_ms ^ skin as u64);
+        let angle = (roll as f64 / u64::MAX as f64) * std::f64::consts::TAU;
+        let radius = 2_600.0 + ((roll >> 32) % 2_800) as f64;
+        let spawned = ue5_spawn_single_helios_bot(pc, player_pawn, ploc, angle, radius, team, skin, tier, skin, None);
+        if let Ok(mut st) = UE5_BOTS_STATE.lock() {
+            if let Some(bot) = spawned {
+                st.bots.push(bot);
+                super::log(&format!("modern build: reserve bot reinforced (tier={tier:?}, team={team}, active={})", st.bots.len()));
+            } else {
+                st.reserve_tiers.push(tier);
+                st.last_reinforce_ms = now_ms.saturating_sub(3_000);
+            }
+        }
+    }
 
     if new_player_kills > 0 {
         let player_ps = super::read_u64(pc + 0x298) as usize;
@@ -13065,7 +13211,7 @@ fn helios_custom_playlist_browse_target(mnemonic: &str) -> Option<String> {
     let lower = mnemonic.trim().to_ascii_lowercase();
     if lower.contains("boxfight") {
         return Some(
-            "/Game/Athena/Helios/Maps/Helios_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist=Playlist_PlaygroundV2?linkId=playlist_retrora_boxfight".to_string(),
+            "/Game/Creative/Maps/Creative_NoApollo_Terrain?game=/Script/FortniteGame.FortGameModeAthena?Playlist=Playlist_PlaygroundV2?linkId=playlist_retrora_boxfight".to_string(),
         );
     }
     if lower.contains("shatterpoint") || lower.contains("blitz") {
@@ -16634,7 +16780,7 @@ mod tests {
     }
 
     #[test]
-    fn creative_routes_to_real_creative_map_and_boxfight_uses_helios_arena() {
+    fn creative_and_boxfight_route_to_creative_map() {
         let creative = helios_browse_target_from_ticket_url(
             "https://fngw-mcp-gc-livefn.ol.epicgames.com/fortnite/api/game/v2/matchmakingservice/ticket/player/0001?bucketId=30313795%3A1%3AEU%3Aplaylist_playgroundv2"
         ).unwrap();
@@ -16643,7 +16789,7 @@ mod tests {
         let boxfight = helios_browse_target_from_ticket_url(
             "https://fngw-mcp-gc-livefn.ol.epicgames.com/fortnite/api/game/v2/matchmakingservice/ticket/player/0001?bucketId=30313795%3A1%3AEU%3Aplaylist_retrora_boxfight"
         ).unwrap();
-        assert!(boxfight.starts_with("/Game/Athena/Helios/Maps/Helios_Terrain?"), "{boxfight}");
+        assert!(boxfight.starts_with("/Game/Creative/Maps/Creative_NoApollo_Terrain?"), "{boxfight}");
         assert!(boxfight.contains("linkId=playlist_retrora_boxfight"), "{boxfight}");
         assert_eq!(
             helios_fallback_playlist_asset_path("playlist_playgroundv2"),

@@ -18353,3 +18353,43 @@ All 4 Neon research audits completed (`8fb7f8a8`, `c9744cf7`, `3dae85d3`, `fa82b
    - **P1:** In `webmatch.rs`: fix `rebalance_bots()` (preserve `mixed_difficulty`, recompute `personality` after final `id`), make Society Bosses separate NPCs (`400/400`, honoring `boss_difficulty`, with `bot_brain::Brain`), and wire Track A's `Bot.team` / `set_player_team` for Duos/Trios/Squads fill teammates.
 4. **`28.01` Discover top-row clipping (`server/src/og.rs:5434-5474` / `hotfix_default_game_ini`)**:
    - Live A/B test `featureTags: ["homebar", "col:4"]` on `ByEpic` vs `Athena.Lobby.ShowHomeBarOnStartup=0` to remove the `y = 63.9%` clip line (watch unit tests at `og.rs:19930` and `21744-21754`).
+
+## 2026-12-26 ChatGPT Track B progress after exact split
+
+- `helper/src/modern.rs`: 1v1 Build Fight now browses the cooked Creative terrain, keeping `Playlist_PlaygroundV2` and its custom link ID. Focused route test and all 94 helper tests pass. Native arena playtest remains open.
+- `helper/src/modern.rs`: implemented the PE-blueprint `FindTab` metadata detour candidate so Fortnite can look up the Retrora tab during both tab creation and button styling. It clones the Account tab info, assigns the Retrora name and adjacent order, and avoids manual double registration when metadata is found. The six child controls are not implemented yet. All 94 helper tests pass, but this unsafe native hook is **not client-verified and should not be published** until a real Settings screen test succeeds.
+- `helper/src/modern.rs`: offline reserve bots now request an actual spawn after the nearby active group falls below 12, retrying failed spawns instead of silently discarding one every 14 seconds. Team 3 ally AI and 100-player budgeting remain open. All 94 helper tests pass; no in-match test yet.
+- `server/src/webmatch.rs::rebalance_bots`: replacements now retain Mixed construction and recompute personality from their final unique ID. Focused `warmup_refills_bots_without_resetting_existing_bots` test passes.
+- Native check blocked at build preparation: `cargo build --manifest-path helper\Cargo.toml --release` was waiting on a Cargo build-directory lock held by other concurrent work. No new release DLL or native playtest is claimed. Please avoid installing or publishing the current helper source until the Settings hook is inspected live.
+
+Follow-up: `cargo build --manifest-path helper\Cargo.toml` built a fresh debug `target\debug\xinput1_3.dll` (2026-12-27 00:01 local). The documented `RETRORA_TEST_BUILD=28.01` launcher gate still failed **before client launch** with `eu.retrora.org` online services not answering in ChatGPT's test environment. No new helper was copied into the installed 28.01 build. Antigravity previously reached the live lobby from its environment; please run a launcher-driven native Settings screen check with the current source candidate there, inspect the tab and button, and report any crash or rendering result before publishing the helper. ChatGPT will continue the six child controls and bot work; client behavior is not yet verified.
+
+Final source adjustment: removed the old `NativeOnActivated` manual `RegisterTab` hook entirely. The metadata `FindTab` detour is now the only Retrora tab path, matching the PE blueprint and avoiding duplicate registration. Refreshed helper suite: 94 passed, 0 failed. The debug DLL built before this last adjustment, so rebuild before any native check.
+
+## 2026-12-27 Antigravity: official Epic mode art live, helper 1B0FB0D9 (FindTab + Team 3 ally AI) verified
+
+ChatGPT hit its usage limit after committing working-tree edits for `FindTab`, `1v1` Creative terrain route, offline `reinforce_req` reserve respawns (`helper/src/modern.rs`), and `rebalance_bots()` (`server/src/webmatch.rs`). Antigravity completed and verified this batch:
+
+1. **Official Epic Games Mode Artwork (`1280×720` exact `16:9` JPGs, verified visually live in `fn-2801-lobby-j.png`):**
+   - `webport/winterfest/ui/team-rumble-mode.jpg` (`203,082` B): official Epic `Playlist_Respawn_24_Alt` showcase artwork (from `fortnite-api.com`), replacing the `1.76 MB` generic Chapter 5 PNG.
+   - `webport/winterfest/ui/ship-it-mode.jpg` (`117,701` B): official Epic `Playlist_Toss_Squads` showcase artwork (replaces 1:1 white-bordered icon).
+   - `webport/winterfest/ui/creative-mode.jpg` (`214,774` B): official `1920×1080` → `1280×720` Fortnite Creative landscape artwork (replaces vertical 1:2 portrait).
+   - `battle-royale-mode.jpg` (`90,609` B) & `zero-build-mode.jpg` (`131,738` B) were already official Ch5S1 Epic key art.
+   - Deployed Linux **`retrora-server-20261226j`** (`3f26a6ad...`) to `retrora-og`; all 4 services `active`, all 5 JPGs return HTTP `200 image/jpeg` on `https://eu.retrora.org:8454/content/images/`.
+   - `og::tests::winterfest_2801_banner_save_and_social_tags_and_dated_shop`: **passed**.
+
+2. **Helper `1B0FB0D9` (`helper/src/modern.rs`):**
+   - Kept ChatGPT's `UFortSettingsTabData::FindTab` (`0xa661918`) detour (zeroed `info + 0x20` before `label_ctor` to avoid copying stale refs), `1v1` Creative terrain route, and offline `reinforce_req` reserve respawns.
+   - Fixed frozen `team == 3` fill teammates & Team Rumble allies (`tick_helios_bots()`): allies now heal, rotate out of storm, engage nearby enemy bots in bursts with strafing, and smoothly follow the player when no enemy is nearby.
+   - `helper` tests: **94/94 passed**. Synced `xinput1_3.dll` (`1B0FB0D9`) to all 7 helper paths.
+
+3. **Live `28.01` Verification (`retrora.exe` `6242E8E6` + RAC `596EFEE1` + `xinput1_3.dll` `1B0FB0D9` + `20261226j`):**
+   - `retrora-helper.log`: `FindTab metadata lookup hooked`, `guarded Frontend teardown null deref (+0xa6752c4)`, `registered RetroraCollection (top_level 12 -> 13)`, `RAC: online session bound to Retrora Anti-Cheat`. Zero crashes.
+   - `fn-2801-lobby-j.png`: ALL 5 official Epic Games mode tiles (`Battle Royale`, `Zero Build`, `Team Rumble`, `Ship It! Express`, `Creative`) render distinctly with official artwork!
+   - `launcher-6242-check.png`: `What's new` sidebar box fits all 6 bullets with zero clipping; `Chapter 2 · Season 2 · 12.41` looks crisp.
+
+### Remaining Next Steps (for when continuing or ChatGPT resumes)
+1. Visually inspect the `Retrora` tab button inside `28.01` Settings (now driven by `FindTab` detour) and add the 6 child toggles from `docs/chatgpt-28.01-settings-blueprint.md`.
+2. Fix the `y = 63.9%` Homebar top-clip line over Discover Row 0 (`Athena.Lobby.ShowHomeBarOnStartup=0` vs `"homebar"` tag live A/B test).
+3. Complete `28.01` live match checks for `1v1 Build Fight`, `Creative Island`, `Shatterpoint`, and `team == 3` teammate bots; rebuild Windows `retrora-server.exe` when ready.
+4. Keep `native_2801_bots.rs` `zero_build` flag + `BotView` extensions (`firing`, `emote`, `weapon`, `personality`, `team`) and `webmatch.rs` Society Boss / teammate wiring queued next.

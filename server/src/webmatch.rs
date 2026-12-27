@@ -902,12 +902,14 @@ impl SharedMatch {
             return;
         }
         let count = target - self.bots.bots.len();
-        let mut added = bots::Bots::new(count as u32, self.bots.difficulty, self.rng.next_u64(), &self.bus, 1, self.ground.as_ref());
+        let difficulty = if self.bots.mixed_difficulty { crate::gameplay::Difficulty::Mixed } else { self.bots.difficulty };
+        let mut added = bots::Bots::new(count as u32, difficulty, self.rng.next_u64(), &self.bus, 1, self.ground.as_ref());
         added.configure_rules(self.build == "28.01", self.zero_build);
         for mut bot in added.bots.drain(..) {
             let Some(id) = (1..=crate::gameplay::MAX_BOTS).find(|id| !self.bots.bots.iter().any(|existing| existing.id == *id)) else { break };
             bot.id = id;
             bot.name = bots::bot_name(id);
+            bot.personality = bots::Personality::for_id(id);
             self.bots.bots.push(bot);
         }
     }
@@ -3881,6 +3883,7 @@ mod tests {
         assert!(m.bots.bots.iter().all(|bot| bot.id < WEB_ID_BASE));
         assert!(m.bots.mixed_difficulty);
         assert!(tiers.iter().all(|&(id, tier)| m.bots.difficulty_for(id) == tier));
+        assert!(m.bots.bots.iter().all(|bot| bot.personality == bots::Personality::for_id(bot.id)));
     }
 
     #[test]

@@ -4766,7 +4766,7 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
     } else if let Some((code, title)) = standalone {
         metadata["title"] = json!(title);
         let image = match *code {
-            "playlist_respawn_24" => "team-rumble-mode.png",
+            "playlist_respawn_24" => "team-rumble-mode.jpg",
             "playlist_playgroundv2" => "creative-mode.jpg",
             "playlist_retrora_boxfight" => "boxfight-mode.jpg",
             "playlist_retrora_shatterpoint" => "retrora-banner.jpg",
@@ -5091,7 +5091,7 @@ fn playlist_panels() -> (Value, Value) {
     }
     for (index, (playlist, display)) in STANDALONE_MODES.iter().enumerate() {
         let standalone_image = match *playlist {
-            "playlist_respawn_24" => "team-rumble-mode.png",
+            "playlist_respawn_24" => "team-rumble-mode.jpg",
             "playlist_playgroundv2" => "creative-mode.jpg",
             "playlist_retrora_boxfight" => "boxfight-mode.jpg",
             "playlist_retrora_shatterpoint" => "retrora-banner.jpg",
@@ -9324,6 +9324,7 @@ pub(crate) async fn content_image(Path(name): Path<String>) -> Response {
         "zero-build-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/zero-build-mode.jpg", "webport/winterfest/ui/zero-build-mode.jpg")),
         "ship-it-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/ship-it-mode.jpg", "webport/winterfest/ui/ship-it-mode.jpg")),
         "creative-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/creative-mode.jpg", "webport/winterfest/ui/creative-mode.jpg")),
+        "team-rumble-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/team-rumble-mode.jpg", "webport/winterfest/ui/team-rumble-mode.jpg")),
         "boxfight-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/boxfight-mode.jpg", "webport/winterfest/ui/boxfight-mode.jpg")),
         "retrora-badge.jpg" => Some(account_bin_asset!("../../assets/branding/retrora-badge.jpg", "assets/branding/retrora-badge.jpg")),
         "retrora-banner.jpg" => Some(account_bin_asset!("../../assets/branding/retrora-banner.jpg", "assets/branding/retrora-banner.jpg")),
@@ -9340,13 +9341,6 @@ pub(crate) async fn content_image(Path(name): Path<String>) -> Response {
         return (
             [(axum::http::header::CONTENT_TYPE, "image/png")],
             account_bin_asset!("../../webport/winterfest/ui/mode-thumbnail.png", "webport/winterfest/ui/mode-thumbnail.png"),
-        )
-            .into_response();
-    }
-    if name == "team-rumble-mode.png" {
-        return (
-            [(axum::http::header::CONTENT_TYPE, "image/png")],
-            account_bin_asset!("../../webport/winterfest/assets/startup-art-45872bd0d5c2.png", "webport/winterfest/assets/startup-art-45872bd0d5c2.png"),
         )
             .into_response();
     }
