@@ -32,6 +32,12 @@ export function shopCatalog(value) {
   });
 }
 
+export function shopArtEntry(art, offer) {
+  if (!art || typeof art !== "object" || Array.isArray(art)) throw new Error("The Item Shop artwork index is invalid.");
+  const key = Object.hasOwn(art, offer.id) ? offer.id : offer.template;
+  return { key, entry: Object.hasOwn(art, key) ? art[key] : null };
+}
+
 function createShopPurchaseId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return "wfs-" + Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
@@ -208,7 +214,7 @@ export class ItemShop {
         const res = await fetch(new URL("./ui/shop/art.json", import.meta.url), { cache: "no-store", signal });
         if (!res.ok) throw new Error("The original Item Shop artwork is unavailable.");
         const text = await res.text();
-        if (text.length > 16384) throw new Error("The Item Shop artwork index exceeds its size limit.");
+        if (text.length > 131072) throw new Error("The Item Shop artwork index exceeds its size limit.");
         return JSON.parse(text);
       }, controller.signal);
       if (!current()) return;
@@ -238,23 +244,33 @@ export class ItemShop {
             currency.setAttribute("aria-hidden", "true");
             price.append(currency, document.createTextNode(offer.price.toLocaleString()));
           }
-          const entry = art[offer.template];
+          const { key, entry } = shopArtEntry(art, offer);
           if (!entry) {
-            const unavailable = document.createElement("p");
-            unavailable.className = "item-shop-art-missing";
-            unavailable.textContent = "Artwork unavailable";
-            tile.append(unavailable);
+            const rawId = typeof offer.template === "string" && offer.template.includes(":") ? offer.template.split(":")[1] : "";
+            const fallbackEl = document.createElement("p");
+            fallbackEl.className = "item-shop-art-missing";
+            fallbackEl.textContent = "Artwork unavailable";
+            if (/^[A-Za-z0-9_-]{1,128}$/.test(rawId)) {
+              const img = document.createElement("img");
+              img.alt = offer.title;
+              img.loading = "lazy";
+              img.src = `../cosmetics/${encodeURIComponent(rawId)}.png`;
+              img.addEventListener("error", () => img.replaceWith(fallbackEl), { once: true });
+              tile.append(img);
+            } else {
+              tile.append(fallbackEl);
+            }
           } else {
             try {
               if (!/^[a-z0-9-]+\.png$/.test(entry.file) || !/^[a-f0-9]{64}$/.test(entry.sha256) || !Number.isSafeInteger(entry.bytes) || entry.bytes < 1 || entry.bytes > 4 * 1024 * 1024)
                 throw new Error("Original artwork unavailable");
-              let url = this.images.get(offer.template);
+              let url = this.images.get(key);
               if (!url) {
                 const bytes = await loadAsset({ ...entry, url: `./ui/shop/${entry.file}` }, new URL("./", import.meta.url), controller.signal);
                 if (!current()) return;
                 url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
                 this.urls.add(url);
-                this.images.set(offer.template, url);
+                this.images.set(key, url);
               }
               const image = document.createElement("img");
               image.alt = offer.title;

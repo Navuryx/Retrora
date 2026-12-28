@@ -422,8 +422,10 @@ fn bus_player_at(bus: &BusPath, time: f32) -> [f32; 3] {
     at
 }
 
-pub(crate) fn party_outfit(db: &crate::db::Db, account_id: i64) -> Option<String> {
-    actor_cosmetics(db, account_id, None).outfit
+pub(crate) fn party_outfit(db: &crate::db::Db, account_id: i64, build: Option<&str>) -> Option<String> {
+    actor_cosmetics(db, account_id, build)
+        .outfit
+        .or_else(|| if build.is_some() { actor_cosmetics(db, account_id, None).outfit } else { None })
 }
 
 fn actor_cosmetics(db: &crate::db::Db, account_id: i64, build: Option<&str>) -> ActorCosmetics {

@@ -19083,3 +19083,17 @@ Follow-up: the same focused server GiftBox test passed after the concurrent edit
 - **Ch2S2 `12.41` prep (`server/src/mcp.rs`, `docs/12.41-ch2s2-readiness.md`)**:
   - Added `CopyCosmeticLoadout`, `DeleteCosmeticLoadout`, and `SetRandomCosmeticLoadoutFlag` MCP commands + unit test `ch2s2_cosmetic_loadout_copy_delete_and_random_flag` (`passed`; `a_28_01_gift_goes_through_without_two_factor` also `passed`).
   - Documented Ch2S2 readiness, live backend contracts, and TLS/Apollo blockers in `docs/12.41-ch2s2-readiness.md` (no bad `0x13204e0`/`0x2b31fa0` references).
+
+### 2026-12-28 (Claude — `28.01` `spawnpads=2/2` live, `/play/28.01/` `c0eb24b2cea9`, `/play/` `1.8.1` error surfacing, `party_outfit` per-build fix)
+- **`28.01` `1v1 Build Fight` `spawnpads=2/2` live-verified**: `retrora-helper.log` line 17544 confirmed `1v1 Creative props spawned (rifts=2/2, buttons=2/2, vaults=1/1, launchpads=2/2, lights=6/6, spawnpads=2/2)`; login gate passed (`aborted login: false`, `signed in: true`, `lobby map loaded: true`).
+- **`28.01` webport (`/play/28.01/`) deployed live at `c0eb24b2cea9`** (`ORG_2801=200`, `LOL_2801=200`, `65` pass / `0` fail / `9` skipped across `winterfest-*.test.mjs` + `asset-cache.test.mjs`):
+  - `webport/winterfest/shop.js`: added `../cosmetics/<id>.png` fallback when an offer has no `art.json` entry (reverts cleanly to `"Artwork unavailable"` on `error` without bogus Retry loop).
+  - `webport/winterfest/locker.js`: raised `art.json` size cap `16384 -> 131072` to match `shop.js`.
+  - `webport/build.ps1`: added `winterfest-*.test.mjs` + `asset-cache.test.mjs` to the build test gate and fixed `playRelease` replacement string (`bootParams.get("release")`).
+  - `webport/tests/{asset-cache,winterfest-startup}.test.mjs`: updated the last 2 `/play/winterfest/` URLs to `/play/28.01/`.
+  - Confirmed all 9 `*-mode*.jpg` images are already present on VPS `/opt/retrora-server/site/play/28.01/ui/`.
+- **`1.8.1` webport (`/play/`) deployed live** (`ORG_181=200`, `LOL_181=200`, `frontend.test.mjs` `167` pass / `0` fail / `15` skipped):
+  - `webport/index.html` (+ `deploy/site/play/index.html`): `findOnlineMatch` now surfaces explicit `webmatch.rs` rejection reasons (up to 160 chars) instead of collapsing them to `"Could not reach the match server."`.
+- **Per-build party lobby outfits (`server/src/webmatch.rs`, `server/src/webparties.rs`)**:
+  - Updated `party_outfit(db, account_id, build: Option<&str>)` to read `build_loadout` for the party's build first (falling back to legacy `web_loadout`) and passed `Some(build.as_str())` from `webparties.rs` (`112/112` `webmatch` + `webparties` tests pass; will go live in next `retrora-server` deploy).
+- **Also queued next**: per-request `build_season` in `og.rs::season_store` (eliminates global `CLIENT_VERSION` race for `1.8.1` shop), rebuild/deploy `retrora-server-20261228n` (includes `Copy/Delete/SetRandom` Ch2S2 locker presets + per-build `party_outfit`), then Ch2S2 `12.41` TLS + Ch2S2 webport kickoff.

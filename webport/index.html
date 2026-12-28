@@ -4176,11 +4176,12 @@ async function findOnlineMatch(mm) {
       return true;
     }
     if (!s || s.state === "closed" || s.error) {
-      const reason = (s && (s.error || s.reason)) || "";
+      const reason = String((s && (s.error || s.reason)) || "").trim();
       state.view.leave_online();
       mm.why = /in progress/.test(reason) ? "A match is already under way."
         : /sign in/.test(reason) ? "Sign in again to play online."
         : /full/.test(reason) ? "The online match is full."
+        : reason && reason.length <= 160 ? reason
         : "Could not reach the match server.";
       return false;
     }

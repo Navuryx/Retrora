@@ -13,6 +13,8 @@ $repo = Split-Path -Parent $webport
 if (-not $EngineDirectory) { $EngineDirectory = $webport }
 node --test (Join-Path $webport "tests\frontend.test.mjs")
 if ($LASTEXITCODE -ne 0) { throw "Frontend validation failed; no browser package was produced." }
+node --test (Join-Path $webport "tests\winterfest-*.test.mjs") (Join-Path $webport "tests\asset-cache.test.mjs")
+if ($LASTEXITCODE -ne 0) { throw "Winterfest validation failed; no browser package was produced." }
 $worldFiles = @("world-1.8.1.bin", "world-1.8.1.json")
 foreach ($name in $worldFiles) {
     if (-not (Test-Path -LiteralPath (Join-Path $webport $name))) { throw "The original island startup assets are missing. Prepare them with the world_startup181 example before packaging." }
@@ -162,7 +164,7 @@ if ([System.IO.Path]::GetFullPath($Out).TrimEnd('\', '/') -eq $publicPlay.TrimEn
 
 $singleFile = [System.IO.File]::ReadAllText((Join-Path $Out "index.html"))
 $singleFile = $singleFile.Replace('const standalone = false;', 'const standalone = true;')
-$singleFile = $singleFile.Replace('const playRelease = (new URLSearchParams(location.search).get("release") || "").trim();', 'const playRelease = (new URLSearchParams(location.search).get("release") || "1.8.1").trim();')
+$singleFile = $singleFile.Replace('const playRelease = (bootParams.get("release") || "").trim();', 'const playRelease = (bootParams.get("release") || "1.8.1").trim();')
 $grassImage = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path $webport "textures\grasslands.png")))
 $singleFile = $singleFile.Replace('fetch(`./textures/grasslands.png?v=${BUILD}`)', "fetch('data:image/png;base64,$grassImage')")
 $bootImage = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path $webport "boot-1.8.1.png")))
