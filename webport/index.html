@@ -6,9 +6,8 @@
 <title>Retrora | Play</title>
 <script>
 function winterfestLobbyUrl(page) {
-  if (/^(?:www\.)?retrora\.lol$/i.test(page.hostname)) return new URL("/play/28.01/", page.href);
-  const mainSite = /^(?:www\.)?retrora\.org$/i.test(page.hostname);
-  return new URL(mainSite ? "./ch5s1/index.html" : "./winterfest/index.html", page.href);
+  if (/^(?:www\.)?retrora\.(?:lol|org)$/i.test(page.hostname)) return new URL("/play/28.01/", page.href);
+  return new URL("./28.01/", page.href);
 }
 function browserReleaseParams(page) {
   const query = new URLSearchParams(page.search);

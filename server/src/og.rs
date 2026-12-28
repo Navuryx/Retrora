@@ -3102,7 +3102,7 @@ async fn profile_command(
         pass_start_level,
         unlock: &unlock,
         family,
-        season: if build_major == Some(28) { 28 } else { calendar_season() },
+        season: if matches!(build_major, Some(12 | 28)) { build_major.unwrap() } else { calendar_season() },
         build_season,
         build_major,
         winterfest: winterfest_rule,
@@ -7459,7 +7459,7 @@ async fn calendar_timeline(State(state): State<OgState>, headers: axum::http::He
         .filter(|major| *major > 10)
         .or_else(|| active_version().and_then(|v| v.split('.').next()?.parse().ok()).filter(|major: &u32| *major > 10))
         .unwrap_or_else(calendar_season);
-    let calendar_season = if event_season == 28 { 28 } else { calendar_season() };
+    let calendar_season = if matches!(event_season, 12 | 28) { event_season } else { calendar_season() };
     let winterfest_start = (event_season == 28).then(|| winterfest_2023_calendar_start(&state, &headers, t));
     let events_from = winterfest_start.map(iso8601).unwrap_or_else(|| from.clone());
     let events_end = winterfest_start.map(|start| iso8601(start + 19 * 86_400)).unwrap_or_else(|| end.clone());
@@ -7478,7 +7478,13 @@ async fn calendar_timeline(State(state): State<OgState>, headers: axum::http::He
                     "validFrom": from,
                     "activeEvents": calendar_active_events(event_season, &events_from, &events_end),
                     "state": {
-                        "activeStorefronts": if calendar_season == 28 { json!(["BRSeason28", "BRSubscription"]) } else { json!([]) },
+                        "activeStorefronts": if calendar_season == 28 {
+                            json!(["BRSeason28", "BRSubscription"])
+                        } else if calendar_season == 12 {
+                            json!(["BRSeason12"])
+                        } else {
+                            json!([])
+                        },
                         "eventNamedWeights": {},
                         "seasonNumber": calendar_season,
                         "seasonTemplateId": format!("AthenaSeason:athenaseason{calendar_season}"),
@@ -7537,6 +7543,12 @@ pub fn season_label(version: Option<&str>) -> &'static str {
         Some(v) if v.starts_with("4.") => "Season 4",
         Some(v) if v.starts_with("5.") => "Season 5",
         Some(v) if v.starts_with("6.") => "Season 6",
+        Some(v) if v.starts_with("7.") => "Season 7",
+        Some(v) if v.starts_with("8.") => "Season 8",
+        Some(v) if v.starts_with("9.") => "Season 9",
+        Some(v) if v.starts_with("10.") => "Season X",
+        Some(v) if v.starts_with("11.") => "Chapter 2 Season 1",
+        Some(v) if v.starts_with("12.") => "Chapter 2 Season 2",
         _ => "Season 1",
     }
 }
@@ -9476,8 +9488,11 @@ fn plain_cms_document(state: &OgState, request: &str, path: &str, local: bool) -
         .is_some_and(winterfest_content_client);
     let path = path.split('?').next().unwrap_or_default();
     if matches!(path, "/content/api/pages/fortnite-game/dynamicbackgrounds" | "/content/api/pages/fortnite-gamefortnite-game/dynamicbackgrounds") {
+        let major = headers.get(axum::http::header::USER_AGENT).and_then(|value| value.to_str().ok()).and_then(release_major_from_agent);
         return if winterfest {
             (StatusCode::OK, winterfest_backgrounds().to_string())
+        } else if major == Some(12) {
+            (StatusCode::OK, ch2s2_backgrounds().to_string())
         } else {
             (StatusCode::NOT_FOUND, String::new())
         };
@@ -9521,10 +9536,29 @@ async fn content_page_document(
     ([(axum::http::header::CACHE_CONTROL, "private, no-store")], Json(document)).into_response()
 }
 
+fn ch2s2_backgrounds() -> Value {
+    json!({
+        "_title": "dynamicbackgrounds",
+        "_templateName": "FortniteGameDynamicBackgrounds",
+        "_activeDate": "2020-02-20T00:00:00Z",
+        "lastModified": "2020-02-20T00:00:00Z",
+        "_locale": "en-US",
+        "backgrounds": {
+            "_type": "DynamicBackgroundList",
+            "backgrounds": [
+                { "_type": "DynamicBackground", "key": "lobby", "stage": "season12" },
+                { "_type": "DynamicBackground", "key": "vault", "stage": "default" },
+            ],
+        },
+    })
+}
+
 async fn content_backgrounds(headers: axum::http::HeaderMap) -> Response {
     let agent = headers.get(axum::http::header::USER_AGENT).and_then(|value| value.to_str().ok()).unwrap_or_default();
     if winterfest_content_client(agent) {
         Json(winterfest_backgrounds()).into_response()
+    } else if release_major_from_agent(agent) == Some(12) {
+        Json(ch2s2_backgrounds()).into_response()
     } else {
         StatusCode::NOT_FOUND.into_response()
     }

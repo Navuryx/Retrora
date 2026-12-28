@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#05060a">
+<title>Retrora | Status</title>
+<meta name="description" content="Current Retrora feature status, stated plainly.">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+:root{color-scheme:dark;--bg:#05060a;--panel:#0b0d15;--line:#1c2030;--blue:#2347d9;--bluehi:#5a7bff;--purple:#6b2fd0;--text:#e9ebf5;--dim:#9aa0b8;--faint:#737991;--ok:#3ec28f;--partial:#f0a64b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Segoe UI",system-ui,sans-serif}a{color:var(--bluehi);text-decoration:none}a:hover{text-decoration:underline}.wrap{width:min(1000px,calc(100% - 32px));margin:auto}header{border-bottom:1px solid var(--line);background:#080a11}.bar{min-height:64px;display:flex;align-items:center;gap:20px}.brand{display:inline-flex;align-items:center;gap:10px;color:var(--text);font-weight:800;letter-spacing:.15em}.nav{display:flex;gap:18px;margin-left:auto}.nav a{color:var(--dim);font-size:14px}.hero{padding:52px 0 30px;border-bottom:1px solid var(--line)}.eyebrow{color:#a078f0;text-transform:uppercase;letter-spacing:.18em;font-size:12px;font-weight:700}h1{font-size:clamp(32px,5vw,46px);line-height:1.1;margin:8px 0}h2{font-size:22px;margin:0 0 8px}.lead,.detail{color:var(--dim)}.lead{max-width:68ch;margin:0}.section{padding:30px 0;border-bottom:1px solid var(--line)}.rows{display:grid;gap:8px;margin-top:16px}.row{display:grid;grid-template-columns:minmax(190px,.7fr) minmax(200px,1.5fr) auto;align-items:center;gap:14px;padding:13px 15px;background:var(--panel);border:1px solid var(--line)}.detail{font-size:14px}.tag{white-space:nowrap;font-size:12px;font-weight:700;padding:2px 9px;border:1px solid var(--line);color:var(--dim)}.tag.ok{color:var(--ok);border-color:#287c5c}.tag.partial{color:var(--partial);border-color:#755727}.callout{margin-top:18px;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--purple);color:var(--dim)}.callout strong{color:var(--text)}footer{padding:25px 0 40px;color:var(--faint);font-size:13px}
+@media(max-width:620px){.nav{gap:12px}.nav a:nth-child(3){display:none}.hero{padding:38px 0 24px}.section{padding:24px 0}.row{grid-template-columns:1fr auto;gap:3px 10px}.detail{grid-column:1/-1;grid-row:2}}
+.nav .nav-primary{display:inline-flex;align-items:center;min-height:38px;padding:6px 12px;border:1px solid var(--blue);background:var(--panel);color:var(--text);font-weight:700}
+.skip-link{position:absolute;left:12px;top:8px;padding:8px 12px;background:var(--panel);transform:translateY(-160%);z-index:5}
+.skip-link:focus{transform:none}
+a:focus-visible,summary:focus-visible{outline:2px solid #9cb0ff;outline-offset:3px}
+.bar{flex-wrap:wrap;gap:4px 14px}.nav{flex-wrap:wrap}.nav a[aria-current="page"]{color:var(--text);font-weight:700}
+.guide{margin:0 0 24px;padding:18px 20px;border:1px solid var(--line);border-left:3px solid var(--bluehi);background:var(--panel)}
+.guide h2{margin:0 0 6px;font-size:1.15rem}.guide p{margin:6px 0}.guide details{margin-top:10px}
+.guide summary{cursor:pointer;color:var(--text);font-weight:650}
+.guide ol{margin:8px 0;padding-left:24px}
+[id]{scroll-margin-top:110px}
+@media(max-width:620px){.bar{padding-block:7px}.nav a:nth-child(3){display:inline}.guide{padding:14px 16px}}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header><div class="wrap bar"><a class="brand" href="/"><img src="/logo.png" width="34" height="34" alt="">RETRORA</a><nav class="nav" aria-label="Main navigation"><a href="/downloads">Downloads</a><a href="/status" aria-current="page">Status</a></nav></div></header>
+<main class="wrap" id="main">
+<section class="hero"><div class="eyebrow">Retrora</div><h1>Status</h1><p class="lead">See what’s playable, what’s in testing, and what’s still in development.</p></section>
+<section class="guide" id="chapter-5" aria-labelledby="chapter-5-title">
+<h2 id="chapter-5-title">Chapter 5 Season 1 on Windows · 28.01</h2>
+<p><strong>Playable with bots:</strong> Windows testing has reached Starter Island and the Helios map in local matches. EU is the only hosted region for the launcher’s online services.</p>
+<p><strong>Shared EU matches:</strong> Two Windows players joining and playing the same 28.01 match has not yet been verified.</p>
+<p><strong>Public downloads:</strong> Temporarily on hold. See <a href="/downloads">Downloads</a> for availability.</p>
+</section>
+<section class="section" aria-labelledby="feature-status-title"><h2 id="feature-status-title">Feature details</h2><div class="rows">
+<div class="row"><strong>Sign in and lobby</strong><span class="detail">Name, party, mode select, tabs</span><span class="tag ok">Works</span></div>
+<div class="row"><strong>Locker, shop and banners</strong><span class="detail">Items rotate daily and weekly</span><span class="tag ok">Works</span></div>
+<div class="row"><strong>V-Bucks and purchases</strong><span class="detail">Buy a pack, see the confirmation in the game, the balance updates at once</span><span class="tag ok">Works</span></div>
+<div class="row"><strong>Chat, friends and parties</strong><span class="detail">Text only</span><span class="tag ok">Works</span></div>
+<div class="row"><strong>Settings that save</strong><span class="detail">Your in-game settings are kept between sessions</span><span class="tag ok">Works</span></div>
+<div class="row"><strong>Settings and Winterfest</strong><span class="detail">Cosmetics, shop, V-Bucks, battle pass, event gifts</span><span class="tag ok">Works</span></div>
+<div class="row"><strong>Launcher in the tray</strong><span class="detail">Hides while the game runs and comes back when you close it</span><span class="tag ok">Works</span></div>
+<div class="row"><strong>Matchmaking</strong><span class="detail">Europe or Auto only: another region shows an error, as there is no server there yet</span><span class="tag partial">Partly</span></div>
+<div class="row"><strong>Season 1 match (1.8.1)</strong><span class="detail">The island with its buildings, a new bus route every match, jump, glide and land, bots that fight back, the storm, the Season 1 HUD with minimap, shooting and reloading, floor loot and chests with every Season 1 weapon (pick up with E, into your quickbar, with its own magazine and reload), the elimination screen and Victory Royale. Building, chests and bots' weapons are not done yet</span><span class="tag partial">In progress</span></div>
+<div class="row"><strong>Season 1 browser building and editing</strong><span class="detail">The browser update fixes stepping onto player-built ramps, preserves an edit while you look away, and blocks edits that would erase the entire piece. Wall editing and ramp climbing were verified in local browser matches.</span><span class="tag partial">Updated</span></div>
+<div class="row"><strong>Save the World (1.8.1)</strong><span class="detail">Homebase loads: the Stonewood map, heroes, schematics and llamas. Missions do not play through yet</span><span class="tag partial">In progress</span></div>
+<div class="row"><strong>Winterfest 2023 browser preview (28.01)</strong><span class="detail"><a href="/play/28.01/">Open the Chapter 5 webport</a>. Choose Battle Royale, Zero Build, Ranked, or Creative Practice directly inside the lobby.</span><span class="tag ok">Webport</span></div>
+<div class="row"><strong>Gifting</strong><span class="detail">Send an item from the shop to another player: they get it in a gift box with your message. Up to 5 gifts a day</span><span class="tag partial">New</span></div>
+<div class="row"><strong>Windows launcher</strong><span class="detail">Public Windows downloads are on hold. December 20, 2026 is the target, pending testing of both 28.01 and 1.8.1.</span><span class="tag">Coming soon</span></div>
+<div class="row"><strong>Voice chat</strong><span class="detail">Retrora runs its own voice server in place of the one the game used: the game signs in and joins the match channel. Talking between two players is being tested</span><span class="tag partial">In progress</span></div>
+</div><div class="callout"><strong>About matches.</strong> These builds ship only the client; Epic never published the dedicated server. Retrora hosts the match itself and is rebuilding what a server does, one piece at a time. A Season 1 (1.8.1) match against bots can be played to an elimination screen or a Victory Royale, with building and edits; other players in the same match are still being added, so it is not listed as a full game yet.</div></section>
+</main><footer class="wrap">Retrora by Navuryx. Unofficial and not associated with Epic Games.</footer>
+</body>
+</html>

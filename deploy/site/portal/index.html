@@ -443,7 +443,7 @@ function saveHosted() {
 }
 
 function playLink(version) {
-  if (version === "28.01") return "/play/winterfest/index.html";
+  if (version === "28.01") return "/play/28.01/";
   return `/play/?release=${encodeURIComponent(version)}`;
 }
 
@@ -457,7 +457,7 @@ function isWebportBuild(version) {
 }
 
 function status(version) {
-  if (version === "28.01") return ["off", "Lobby preview"];
+  if (version === "28.01") return ["ok", "Webport"];
   if (version === FEATURED) return hosted[version] === true ? ["ok", "Playable"] : ["off", "Checking game files"];
   return ["off", "Coming Soon"];
 }

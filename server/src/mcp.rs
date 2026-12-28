@@ -756,6 +756,15 @@ pub(crate) fn run_checked_with_dev_styles(
             let core_banners = modern_core_banners(store, caller, profile_id);
             touched |= put_modular_loadout(&mut profile, core_banners.as_ref(), body, &mut violations)
         }
+        "SetCosmeticLockerSlot" if profile_id == "athena" => {
+            touched |= set_cosmetic_locker_slot(&mut profile, body, &mut changes)
+        }
+        "SetCosmeticLockerBanner" if profile_id == "athena" => {
+            touched |= set_cosmetic_locker_banner(&mut profile, body, &mut changes)
+        }
+        "SetCosmeticLockerName" if profile_id == "athena" => {
+            touched |= set_cosmetic_locker_name(&mut profile, body, &mut changes)
+        }
         "UpdateQuestClientObjectives" if profile_id == "athena" => touched |= advance_client_objectives(&mut profile, body, caller.now),
         "ClaimQuestReward" if profile_id == "athena" => touched |= claim_quest_reward(&mut profile, body, caller.now),
         "ExchangeGameCurrencyForBattlePassOffer" if profile_id == "athena" => {
@@ -4570,6 +4579,104 @@ fn owns(profile: &Value, id: &str) -> bool {
         key.eq_ignore_ascii_case(id)
             || item["templateId"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(id))
     })
+}
+
+fn set_cosmetic_locker_slot(profile: &mut Value, body: &Value, changes: &mut Vec<Value>) -> bool {
+    let locker_id = body["lockerItem"].as_str().unwrap_or("sandbox_loadout").to_string();
+    let category = body["category"].as_str().unwrap_or("").trim();
+    if category.is_empty() {
+        return false;
+    }
+    let item = body["itemToSlot"].as_str().unwrap_or("");
+    let slot_index = body["slotIndex"].as_i64().unwrap_or(0);
+    if !profile["items"].is_object() {
+        profile["items"] = json!({});
+    }
+    let entry = profile["items"]
+        .as_object_mut()
+        .unwrap()
+        .entry(locker_id.clone())
+        .or_insert_with(|| json!({
+            "templateId": "CosmeticLocker:cosmeticlocker_athena",
+            "attributes": {
+                "locker_slots_data": { "slots": {} },
+                "locker_name": "Loadout",
+                "banner_icon_template": "",
+                "banner_color_template": "",
+                "item_seen": true,
+                "favorite": false,
+            },
+            "quantity": 1,
+        }));
+    if !entry["attributes"]["locker_slots_data"]["slots"].is_object() {
+        entry["attributes"]["locker_slots_data"] = json!({ "slots": {} });
+    }
+    let slots_obj = entry["attributes"]["locker_slots_data"]["slots"].as_object_mut().unwrap();
+    let slot = slots_obj.entry(category.to_string()).or_insert_with(|| json!({ "items": [], "activeVariants": [] }));
+    let mut items: Vec<Value> = slot["items"].as_array().cloned().unwrap_or_default();
+    if slot_index >= 0 {
+        let idx = slot_index as usize;
+        while items.len() <= idx {
+            items.push(json!(""));
+        }
+        items[idx] = json!(item);
+    } else {
+        items = vec![json!(item)];
+    }
+    slot["items"] = Value::Array(items);
+    if let Some(variants) = body.get("variantUpdates").and_then(Value::as_array) {
+        let idx = slot_index.max(0) as usize;
+        let mut active: Vec<Value> = slot["activeVariants"].as_array().cloned().unwrap_or_default();
+        while active.len() <= idx {
+            active.push(Value::Null);
+        }
+        active[idx] = json!({ "variants": variants });
+        slot["activeVariants"] = Value::Array(active);
+    }
+    changes.push(json!({
+        "changeType": "itemAttrChanged",
+        "itemId": locker_id,
+        "attributeName": "locker_slots_data",
+        "attributeValue": entry["attributes"]["locker_slots_data"].clone(),
+    }));
+    true
+}
+
+fn set_cosmetic_locker_banner(profile: &mut Value, body: &Value, changes: &mut Vec<Value>) -> bool {
+    let locker_id = body["lockerItem"].as_str().unwrap_or("sandbox_loadout").to_string();
+    let icon = body["bannerIconTemplateName"].as_str().unwrap_or("").to_string();
+    let color = body["bannerColorTemplateName"].as_str().unwrap_or("").to_string();
+    if !profile["items"].is_object() {
+        profile["items"] = json!({});
+    }
+    let entry = profile["items"]
+        .as_object_mut()
+        .unwrap()
+        .entry(locker_id.clone())
+        .or_insert_with(|| json!({
+            "templateId": "CosmeticLocker:cosmeticlocker_athena",
+            "attributes": { "locker_slots_data": { "slots": {} }, "locker_name": "Loadout" },
+            "quantity": 1,
+        }));
+    entry["attributes"]["banner_icon_template"] = json!(icon);
+    entry["attributes"]["banner_color_template"] = json!(color);
+    changes.push(json!({ "changeType": "itemAttrChanged", "itemId": locker_id, "attributeName": "banner_icon_template", "attributeValue": icon }));
+    changes.push(json!({ "changeType": "itemAttrChanged", "itemId": locker_id, "attributeName": "banner_color_template", "attributeValue": color }));
+    true
+}
+
+fn set_cosmetic_locker_name(profile: &mut Value, body: &Value, changes: &mut Vec<Value>) -> bool {
+    let locker_id = body["lockerItem"].as_str().unwrap_or("sandbox_loadout").to_string();
+    let name = body["name"].as_str().unwrap_or("").trim().chars().take(32).collect::<String>();
+    if name.is_empty() {
+        return false;
+    }
+    if let Some(entry) = profile["items"].get_mut(&locker_id) {
+        entry["attributes"]["locker_name"] = json!(name);
+        changes.push(json!({ "changeType": "itemAttrChanged", "itemId": locker_id, "attributeName": "locker_name", "attributeValue": name }));
+        return true;
+    }
+    false
 }
 
 fn equip(profile: &mut Value, body: &Value, changes: &mut Vec<Value>, violations: &mut Vec<Violation>) -> bool {

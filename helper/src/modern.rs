@@ -15213,14 +15213,16 @@ fn maybe_shorten_mm_wait_after_join(url: &str) {
 
 fn setopt(original: &AtomicUsize, handle: usize, option: i32, arg: usize) -> i32 {
     let real: extern "C" fn(usize, i32, usize) -> i32 = unsafe { std::mem::transmute(original.load(Ordering::Relaxed)) };
+    let verify_only = SETOPT_VERIFY_ONLY.load(Ordering::Relaxed) != 0;
+    let (want_peer, want_host) = if verify_only { (0, 0) } else { (1, 2) };
     if option != CURLOPT_SSL_VERIFYPEER && option != CURLOPT_SSL_VERIFYHOST {
-        let peer = real(handle, CURLOPT_SSL_VERIFYPEER, 1);
+        let peer = real(handle, CURLOPT_SSL_VERIFYPEER, want_peer);
         if peer != 0 { return peer; }
-        let host = real(handle, CURLOPT_SSL_VERIFYHOST, 2);
+        let host = real(handle, CURLOPT_SSL_VERIFYHOST, want_host);
         if host != 0 { return host; }
     }
     match option {
-        CURLOPT_URL if arg != 0 && SETOPT_VERIFY_ONLY.load(Ordering::Relaxed) == 0 => {
+        CURLOPT_URL if arg != 0 && !verify_only => {
             let url = unsafe { CStr::from_ptr(arg as *const c_char) }.to_string_lossy().into_owned();
             maybe_arm_play_browse(&url);
             maybe_shorten_mm_wait_after_join(&url);
@@ -15249,8 +15251,8 @@ fn setopt(original: &AtomicUsize, handle: usize, option: i32, arg: usize) -> i32
             capture_auth_headers(arg);
             real(handle, option, arg)
         }
-        CURLOPT_SSL_VERIFYPEER => real(handle, option, 1),
-        CURLOPT_SSL_VERIFYHOST => real(handle, option, 2),
+        CURLOPT_SSL_VERIFYPEER => real(handle, option, want_peer),
+        CURLOPT_SSL_VERIFYHOST => real(handle, option, want_host),
         _ => real(handle, option, arg),
     }
 }
@@ -15694,14 +15696,14 @@ fn note_redirect(from: &str, to: &str) {
 extern "C" fn setopt_ssl_only_wrapper(handle: usize, option: i32, arg: usize) -> i32 {
     let real: extern "C" fn(usize, i32, usize) -> i32 = unsafe { std::mem::transmute(REAL_SETOPT.load(Ordering::Relaxed)) };
     if option != CURLOPT_SSL_VERIFYPEER && option != CURLOPT_SSL_VERIFYHOST {
-        let peer = real(handle, CURLOPT_SSL_VERIFYPEER, 1);
+        let peer = real(handle, CURLOPT_SSL_VERIFYPEER, 0);
         if peer != 0 { return peer; }
-        let host = real(handle, CURLOPT_SSL_VERIFYHOST, 2);
+        let host = real(handle, CURLOPT_SSL_VERIFYHOST, 0);
         if host != 0 { return host; }
     }
     match option {
-        CURLOPT_SSL_VERIFYPEER => real(handle, option, 1),
-        CURLOPT_SSL_VERIFYHOST => real(handle, option, 2),
+        CURLOPT_SSL_VERIFYPEER => real(handle, option, 0),
+        CURLOPT_SSL_VERIFYHOST => real(handle, option, 0),
         _ => real(handle, option, arg),
     }
 }
@@ -16176,7 +16178,9 @@ fn winsock_redirect(module: usize) {
     let mut hooked = Vec::new();
     for (function, wrapper, slot) in [
         ("GetAddrInfoW", getaddrinfo_w_wrapper as usize, &REAL_GETADDRINFO_W),
+        ("GetAddrInfoExW", getaddrinfoex_w_wrapper as usize, &REAL_GETADDRINFOEX_W),
         ("getaddrinfo", getaddrinfo_wrapper as usize, &REAL_GETADDRINFO),
+        ("WSAIoctl", wsaioctl_wrapper as usize, &REAL_WSAIOCTL),
     ] {
         match unsafe { super::hook_import(module, "ws2_32.dll", function, wrapper) } {
             Ok(original) => {
