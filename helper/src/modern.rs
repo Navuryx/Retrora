@@ -9689,7 +9689,7 @@ fn ue5_bot_play_emote(bot_pawn: usize, bot_ps: usize, emote_idx: usize) -> Optio
         "EID_TakeTheL",
         "EID_RideThePony_Athena",
         "EID_DanceMoves",
-        "EID_OrangeJustice",
+        "EID_BoogieDown",
     ];
     if bot_pawn <= 0x10000 || bot_ps <= 0x10000 {
         return None;
@@ -10738,7 +10738,7 @@ fn ue5_preload_bot_assets() {
         "EID_TakeTheL",
         "EID_RideThePony_Athena",
         "EID_DanceMoves",
-        "EID_OrangeJustice",
+        "EID_BoogieDown",
     ];
     if UE5_BOT_AI_CLASS.load(Ordering::Relaxed) <= 0x10000 {
         let ai = static_load_ue5_object("/Script/AIModule.AIController");
@@ -14575,7 +14575,7 @@ fn apply_helios_vps_bot(bot: &mut HeliosBot, vbot: &HeliosVpsBot) -> Option<f32>
     let emote = match vbot.emote.as_str() {
         "Floss" => Some((2, "EID_Floss")),
         "Take the L" => Some((3, "EID_TakeTheL")),
-        "Orange Justice" => Some((6, "EID_OrangeJustice")),
+        "Orange Justice" => Some((6, "EID_BoogieDown")),
         _ => None,
     };
     let now_ms = super::now_ms() as u64;

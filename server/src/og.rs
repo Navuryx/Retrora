@@ -4782,8 +4782,8 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
             "playlist_respawn_24" => "team-rumble-mode.jpg",
             "playlist_playgroundv2" => "creative-mode.jpg",
             "playlist_retrora_boxfight" => "boxfight-mode.jpg",
-            "playlist_retrora_shatterpoint" => "retrora-banner.jpg",
-            "playlist_retrora_shatterpoint_zb" => "shatterpoint-zb-mode.jpg",
+            "playlist_retrora_shatterpoint" => "shatterpoint-mode.jpg",
+            "playlist_retrora_shatterpoint_zb" => "shatterpoint-zb-mode-v2.jpg",
             _ => "battle-royale-mode.jpg",
         };
         set_mode_image(&mut metadata, image);
@@ -5121,8 +5121,8 @@ fn playlist_panels() -> (Value, Value) {
             "playlist_respawn_24" => "team-rumble-mode.jpg",
             "playlist_playgroundv2" => "creative-mode.jpg",
             "playlist_retrora_boxfight" => "boxfight-mode.jpg",
-            "playlist_retrora_shatterpoint" => "retrora-banner.jpg",
-            "playlist_retrora_shatterpoint_zb" => "shatterpoint-zb-mode.jpg",
+            "playlist_retrora_shatterpoint" => "shatterpoint-mode.jpg",
+            "playlist_retrora_shatterpoint_zb" => "shatterpoint-zb-mode-v2.jpg",
             _ => "battle-royale-mode.jpg",
         };
         let standalone_url = format!("{}/content/images/{standalone_image}", mode_image_origin());
@@ -9305,7 +9305,9 @@ pub(crate) async fn content_image(Path(name): Path<String>) -> Response {
         "creative-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/creative-mode.jpg", "webport/winterfest/ui/creative-mode.jpg")),
         "team-rumble-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/team-rumble-mode.jpg", "webport/winterfest/ui/team-rumble-mode.jpg")),
         "boxfight-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/boxfight-mode.jpg", "webport/winterfest/ui/boxfight-mode.jpg")),
+        "shatterpoint-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/shatterpoint-mode.jpg", "webport/winterfest/ui/shatterpoint-mode.jpg")),
         "shatterpoint-zb-mode.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/shatterpoint-zb-mode.jpg", "webport/winterfest/ui/shatterpoint-zb-mode.jpg")),
+        "shatterpoint-zb-mode-v2.jpg" => Some(account_bin_asset!("../../webport/winterfest/ui/shatterpoint-zb-mode-v2.jpg", "webport/winterfest/ui/shatterpoint-zb-mode-v2.jpg")),
         "retrora-badge.jpg" => Some(account_bin_asset!("../../assets/branding/retrora-badge.jpg", "assets/branding/retrora-badge.jpg")),
         "retrora-banner.jpg" => Some(account_bin_asset!("../../assets/branding/retrora-banner.jpg", "assets/branding/retrora-banner.jpg")),
         "winterfest-lobby.jpg" => Some(account_bin_asset!("../../webport/winterfest/assets/lobby-background-458502502aad.jpg", "webport/winterfest/assets/lobby-background-458502502aad.jpg")),
@@ -15751,6 +15753,8 @@ mod tests {
             ("set_br_playlists", "battle-royale-mode.jpg"),
             ("set_nobuild_playlists", "zero-build-mode.jpg"),
             ("set_toss_playlists", "ship-it-mode-v2.jpg"),
+            ("playlist_retrora_shatterpoint", "shatterpoint-mode.jpg"),
+            ("playlist_retrora_shatterpoint_zb", "shatterpoint-zb-mode-v2.jpg"),
         ] {
             let request = Request::builder()
                 .uri(format!("/links/api/fn/mnemonic/{mnemonic}"))
@@ -15772,27 +15776,29 @@ mod tests {
             let bytes = axum::body::to_bytes(image.into_body(), 1 << 20).await.unwrap();
             assert!(bytes.starts_with(&[0xff, 0xd8]), "the tile is a JPEG");
 
-            for child in link["metadata"]["sub_link_codes"].as_array().unwrap() {
-                let child = child.as_str().unwrap();
-                let ranked = ranked_counterpart(child);
-                let expected_related = link["metadata"]["sub_link_codes"].as_array().unwrap().len() + 1 + usize::from(ranked.is_some()) * 5;
-                let request = Request::builder()
-                    .uri(format!("/links/api/fn/mnemonic/{child}/related"))
-                    .body(Body::empty())
-                    .unwrap();
-                let response = links.clone().oneshot(request).await.unwrap();
-                let body = axum::body::to_bytes(response.into_body(), 256 * 1024).await.unwrap();
-                let related: Value = serde_json::from_slice(&body).unwrap();
-                assert!(related["parentLinks"].as_array().unwrap().contains(&link));
-                assert_eq!(related["links"].as_object().unwrap().len(), expected_related);
-                if let Some(ranked) = ranked {
-                    assert!(related["links"].get(ranked).is_some(), "{child} related is missing {ranked}");
-                    assert_eq!(related["links"][child]["metadata"]["alt_playlists"], json!({ "default": child, "habanero": ranked }), "{child}");
-                    assert_eq!(related["links"][ranked]["metadata"]["matchmakingV2"]["isRanked"], true, "{ranked}");
+            if let Some(children) = link["metadata"]["sub_link_codes"].as_array() {
+                for child in children {
+                    let child = child.as_str().unwrap();
+                    let ranked = ranked_counterpart(child);
+                    let expected_related = children.len() + 1 + usize::from(ranked.is_some()) * 5;
+                    let request = Request::builder()
+                        .uri(format!("/links/api/fn/mnemonic/{child}/related"))
+                        .body(Body::empty())
+                        .unwrap();
+                    let response = links.clone().oneshot(request).await.unwrap();
+                    let body = axum::body::to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+                    let related: Value = serde_json::from_slice(&body).unwrap();
+                    assert!(related["parentLinks"].as_array().unwrap().contains(&link));
+                    assert_eq!(related["links"].as_object().unwrap().len(), expected_related);
+                    if let Some(ranked) = ranked {
+                        assert!(related["links"].get(ranked).is_some(), "{child} related is missing {ranked}");
+                        assert_eq!(related["links"][child]["metadata"]["alt_playlists"], json!({ "default": child, "habanero": ranked }), "{child}");
+                        assert_eq!(related["links"][ranked]["metadata"]["matchmakingV2"]["isRanked"], true, "{ranked}");
+                    }
+                    let expected_playlist = if child == "playlist_defaulttrio" { "playlist_trios" } else { child };
+                    assert_eq!(related["links"][child]["metadata"]["matchmaking"]["override_playlist"], expected_playlist);
+                    assert_eq!(related["links"][mnemonic], link);
                 }
-                let expected_playlist = if child == "playlist_defaulttrio" { "playlist_trios" } else { child };
-                assert_eq!(related["links"][child]["metadata"]["matchmaking"]["override_playlist"], expected_playlist);
-                assert_eq!(related["links"][mnemonic], link);
             }
         }
     }

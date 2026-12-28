@@ -18635,3 +18635,24 @@ Follow-up correction: when other humans remain in the same room, the eliminated 
   - **Clarification**: `AthenaDance:EID_Hoppin` in `28.01` is Epic's cooked Rare **`SQUARE UP`** emote (`/BRCosmetics/Athena/Items/Cosmetics/Dances/EID_Hoppin.EID_Hoppin`), **not** the Creator Suite custom seated-bounce animation/audio (`assets/custom-emotes/hoppindih/emote.glb` + `audio.mp3`, `custom_cosmetic_payloads` on VPS has `0` rows).
   - Locker (`retrora-hoppin-emotes.png`): `EMOTE 1` / `RARE` / `SQUARE UP` renders and previews cleanly.
   - `1v1 Build Fight` (`retrora-hoppin-wheel-live.png`, `retrora-hoppin-dancing-live.png`): `fetched equipped loadout ... emotes=["EID_Hoppin", ...]`, `preloaded ... 6 bot emotes ["EID_Hoppin", ...]`, **zero** `SkipPackage`/`Failed to find object` warnings for `EID_Hoppin` in `FortniteGame.log`, `GetCosmeticLoadout(PC_vt+0x1cf8) injected 6 Locker Emotes into in-match Emote Wheel`, and `PlayEmoteItem(EID_Hoppin)(emote=0x2b436c640c0, weak=Some((246991, 37047)), gab=0x2b417720e80) -> handle=91`.
+
+## 2026-12-28 Antigravity: Matching Shatterpoint art + `native_2801_room.rs` deployed live (`retrora-server-20261228a`), `EID_BoogieDown` fixed, Zero Build & Battle Bus landing check
+
+- **Matching Shatterpoint art (`server/src/og.rs`, `webport/winterfest/ui/shatterpoint-mode.jpg` + `shatterpoint-zb-mode-v2.jpg`)**:
+  - Mapped `playlist_retrora_shatterpoint` -> `shatterpoint-mode.jpg` (`347,926` bytes) and `playlist_retrora_shatterpoint_zb` -> `shatterpoint-zb-mode-v2.jpg` (`356,879` bytes) in both link metadata and Discover entries; added both to `content_image()` (keeping `shatterpoint-zb-mode.jpg` for rollback).
+  - Updated `winterfest_discovery_links_point_to_served_mode_images` to guard `sub_link_codes` for standalone links and check both new assets.
+  - Tests: `native_2801_room::tests` **`8/8` passed**, `winterfest_discovery_links_point_to_served_mode_images` & `winterfest_2801_fixes_banner_discover_stars_vbucks_shop_and_admin` **`2/2` passed**.
+- **Live VPS deploy (`/opt/retrora-server/bin/retrora-server-20261228a`, SHA256 `f757c3698124a9286512193d327bd350bc3e6a0ff87b79151b7497cb5048d5a2`)**:
+  - Includes matching Shatterpoint art **and** ChatGPT's `server/src/native_2801_room.rs` eliminated Zero Build rejoin seat fix.
+  - Updated `/etc/systemd/system/retrora-og.service.d/*.conf` (`retrora-og` had drop-ins overriding the main unit's symlink) + main symlink; restarted `retrora-og`. All 4 services (`retrora-og`, `retrora-api`, `retrora-admin`, `retrora-bot`) `active`.
+  - Smoke-tested live HTTPS endpoints:
+    - `https://eu.retrora.org:8454/content/images/shatterpoint-mode.jpg` -> `200 image/jpeg 347926`
+    - `https://eu.retrora.org:8454/content/images/shatterpoint-zb-mode-v2.jpg` -> `200 image/jpeg 356879`
+- **Orange Justice cooked asset ID fixed (`helper/src/modern.rs`, `96/96` tests passed)**:
+  - `server/data/dev-locker-28.01.json:3391` confirms Orange Justice in `28.01` is `EID_BoogieDown`, not `EID_OrangeJustice`. Replaced all 3 occurrences in `helper/src/modern.rs`.
+  - Rebuilt `target\release\xinput1_3.dll` (`1F47A181CF1FE58C1B2BE6BB9EFC488BBB2707EE9720FEC4E49C6FFBE6F4E433`) and synced to all 7/7 paths + `target\debug\xinput1_3.dll`.
+- **Live `28.01` verification (`task-16871`, `aborted login: false`, `signed in: true`, `lobby map loaded: true`)**:
+  - **Discover tiles** (`retrora-sp-tiles-live.png`): both matching `Shatterpoint` and `Shatterpoint Zero Build` tiles render cleanly under `BY RETRORA`.
+  - **Bot emote preload**: **`7` bot emotes loaded**: `["EID_Hoppin", "EID_Worm", "EID_Floss", "EID_TakeTheL", "EID_RideThePony_Athena", "EID_DanceMoves", "EID_BoogieDown"]`.
+  - **Shatterpoint Zero Build** (`retrora-spzb-v2-island.png`, `retrora-spzb-v2-landed.png`): `playlist_retrora_shatterpoint_zb` on `Helios_Terrain`, `AS_TacOvershield` (`50` Overshield), crossed-out no-build icon, `WorldInventory` has `1` item (no build tools), `Z` + LMB placed nothing both on Starter Island and after landing; VPS match `helios-vps-18f54fdf497468af` active (`100` players, `HUD clock stage=2 step=7 native=119s expected=119s`).
+  - **Open bug caught on `retrora-spzb-v2-landed.png`**: `Battle Bus landing handoff mm=6 -> MOVE_FALLING at alt=176` fired and `Battle Bus drop complete ... movement_mode=1` logged, **but** the pawn stayed in skydiving pose with contrails and `"Space TO DEPLOY MAKO"` because `SetMovementMode(MOVE_FALLING)` clears `MovementMode=6` without calling Fortnite's `EndSkydiving` / clearing the pawn's `bIsSkydiving` state. Next pass needs to call `EndSkydiving` (or clear `bIsSkydiving` / `bIsParachuteOpen`) directly on landing, plus live-test elimination/rejoin in Zero Build and observe a bot playing `EID_BoogieDown` / switching to Paprika SMG.
