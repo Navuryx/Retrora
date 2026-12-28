@@ -30,6 +30,27 @@ pub fn eq_xor_ascii_lower(candidate_lower: &str, encoded: &[u8], key: u8) -> boo
         .all(|(i, b)| b == xor_byte(encoded[i], key, i))
 }
 
+/// Computes a case-insensitive ASCII FNV-1a 64-bit digest so signature lists can match exact
+/// executable/driver/macro names without storing plaintext names in `.rdata`.
+pub const fn fnv1a_64_lower_bytes(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let lower = if b >= b'A' && b <= b'Z' { b + 32 } else { b };
+        hash ^= lower as u64;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+        i += 1;
+    }
+    hash
+}
+
+/// Returns true if `needle` matches any precomputed case-insensitive FNV-1a hash in `hashes`.
+pub fn matches_fnv1a_lower(needle: &str, hashes: &[u64]) -> bool {
+    let h = fnv1a_64_lower_bytes(needle.as_bytes());
+    hashes.contains(&h)
+}
+
 /// Encodes a fixed ASCII literal at compile time with a per-string rolling XOR key.
 #[macro_export]
 macro_rules! obf_bytes {

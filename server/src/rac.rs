@@ -1,11 +1,23 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use retrora_rac::{now_secs, Ticket, TICKET_TTL_SECS};
+use retrora_rac::{now_secs, sha256_hex, Ticket, TicketV2, TICKET_TTL_SECS};
 
 use crate::db::{self, Db};
 
-const ADMIT_SECS: u64 = 8 * 60 * 60;
+const DEFAULT_ADMIT_SECS: u64 = 10 * 60;
+
+pub fn admit_secs() -> u64 {
+    std::env::var("RETRORA_RAC_ADMIT_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|s| s.clamp(60, 3600))
+        .unwrap_or(DEFAULT_ADMIT_SECS)
+}
+
+pub fn allow_legacy_rac1() -> bool {
+    std::env::var("RETRORA_RAC_ALLOW_LEGACY_RAC1").as_deref() == Ok("1")
+}
 
 /// Challenges the server handed out, keyed by nonce, holding the account they were issued to and
 /// when they stop being valid.
@@ -53,7 +65,41 @@ pub fn bind(
     let ticket = Ticket::parse(raw).ok_or("invalid")?;
     retrora_rac::verify_ticket(key, &ticket, now_secs())?;
     consume_challenge(challenges, account_id, &ticket.nonce)?;
-    let until = now_secs().saturating_add(ADMIT_SECS);
+    let until = now_secs().saturating_add(admit_secs());
+    sessions.lock().unwrap().insert(account_id.to_string(), until);
+    Ok(until)
+}
+
+/// Verifies an integrity-bound `RAC2` ticket together with the exact serialized `IntegrityReport`
+/// JSON covered by `ticket.report_sha256`. Rejects tampered tickets and hard tamper flags.
+pub fn bind_v2(
+    sessions: &Mutex<HashMap<String, u64>>,
+    challenges: &Challenges,
+    key: Option<&[u8]>,
+    db: Option<&Db>,
+    account_id: &str,
+    raw_ticket: &str,
+    report_json: &str,
+) -> Result<u64, &'static str> {
+    let key = key.ok_or("unconfigured")?;
+    let ticket = TicketV2::parse(raw_ticket).ok_or("invalid")?;
+    retrora_rac::verify_ticket_v2(key, &ticket, now_secs())?;
+    if sha256_hex(report_json.trim().as_bytes()) != ticket.report_sha256 {
+        return Err("integrity_mismatch");
+    }
+    consume_challenge(challenges, account_id, &ticket.nonce)?;
+    let parsed: IntegritySubmission =
+        serde_json::from_str(report_json.trim()).map_err(|_| "invalid")?;
+    if let (Some(db), Some(row)) = (db, row_from_account_id(account_id)) {
+        let (_, verdict) = record_integrity_report(db, row, &parsed);
+        if matches!(verdict, crate::moderation::Verdict::Banned | crate::moderation::Verdict::Restricted) {
+            return Err("restricted");
+        }
+    }
+    if ticket.has_hard_tamper() {
+        return Err("tamper");
+    }
+    let until = now_secs().saturating_add(admit_secs());
     sessions.lock().unwrap().insert(account_id.to_string(), until);
     Ok(until)
 }
@@ -184,8 +230,9 @@ pub const MOVEMENT_RESTRICT_MINUTES: i64 = 60;
 pub const SOFT_AIM_RESTRICT_MINUTES: i64 = 30;
 pub const MOVEMENT_BAN_DAYS: i64 = 3;
 
-/// Client-side user-mode integrity telemetry submitted to `POST /retrora/rac/integrity`.
-#[derive(Debug, Clone, serde::Deserialize)]
+/// Client-side user-mode integrity telemetry submitted to `POST /retrora/rac/integrity` or bound
+/// directly inside `RAC2` `/retrora/rac/session`.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct IntegritySubmission {
     #[serde(default)]
     pub version: String,
@@ -194,7 +241,17 @@ pub struct IntegritySubmission {
     #[serde(default)]
     pub debugger: bool,
     #[serde(default)]
+    pub hw_breakpoint: bool,
+    #[serde(default)]
+    pub api_hook: bool,
+    #[serde(default)]
+    pub text_tamper: bool,
+    #[serde(default)]
+    pub timing_anomaly: bool,
+    #[serde(default)]
     pub rac_sha256: Option<String>,
+    #[serde(default)]
+    pub self_text_sha256: Option<String>,
     #[serde(default)]
     pub helper_sha256: Option<String>,
     #[serde(default)]
@@ -207,6 +264,8 @@ pub struct IntegritySubmission {
     pub cheat_drivers: Vec<String>,
     #[serde(default)]
     pub macro_tools: Vec<String>,
+    #[serde(default)]
+    pub rwx_regions: u32,
 }
 
 fn env_hash_list(var: &str) -> Vec<String> {
@@ -227,6 +286,21 @@ pub fn evaluate_integrity(
     let pid_note = report.game_pid.map(|p| format!(" (game pid {p})")).unwrap_or_default();
     if report.debugger {
         findings.push(("rac_debugger", format!("debugger attached{pid_note}")));
+    }
+    if report.hw_breakpoint {
+        findings.push(("rac_hw_breakpoint", format!("hardware debug breakpoint detected{pid_note}")));
+    }
+    if report.api_hook {
+        findings.push(("rac_api_hook", format!("hooked system API prologue detected{pid_note}")));
+    }
+    if report.text_tamper {
+        findings.push(("rac_text_tamper", format!("in-memory .text self-integrity mismatch{pid_note}")));
+    }
+    if report.timing_anomaly {
+        findings.push(("soft_rac_timing_anomaly", format!("abnormal timing check{pid_note}")));
+    }
+    if report.rwx_regions >= 8 {
+        findings.push(("soft_rac_rwx_regions", format!("unbacked RWX memory regions: {}{pid_note}", report.rwx_regions)));
     }
     for proc_name in report.cheat_processes.iter().take(4) {
         let clean = proc_name.trim();
@@ -721,13 +795,19 @@ mod tests {
             version: "1.0.0".into(),
             game_pid: Some(4321),
             debugger: true,
+            hw_breakpoint: true,
+            api_hook: true,
+            text_tamper: false,
+            timing_anomaly: false,
             rac_sha256: Some("deadbeef".into()),
+            self_text_sha256: None,
             helper_sha256: Some("cafebabe".into()),
             cheat_processes: vec!["x64dbg.exe".into()],
             suspicious_modules: vec!["internal_esp.dll".into()],
             esp_overlays: vec!["mystery_overlay.exe".into()],
             cheat_drivers: vec!["iqvw64e.sys".into()],
             macro_tools: vec!["tinytask.exe".into()],
+            rwx_regions: 0,
         };
         let findings = evaluate_integrity(&report, &["expected_rac".into()], &["expected_helper".into()]);
         let kinds: Vec<&str> = findings.iter().map(|(k, _)| *k).collect();
@@ -735,6 +815,8 @@ mod tests {
             kinds,
             vec![
                 "rac_debugger",
+                "rac_hw_breakpoint",
+                "rac_api_hook",
                 "rac_cheat_process",
                 "rac_injected_module",
                 "soft_rac_esp_overlay",
@@ -750,13 +832,19 @@ mod tests {
             version: "1.0.0".into(),
             game_pid: Some(123),
             debugger: false,
+            hw_breakpoint: false,
+            api_hook: false,
+            text_tamper: false,
+            timing_anomaly: false,
             rac_sha256: None,
+            self_text_sha256: None,
             helper_sha256: None,
             cheat_processes: Vec::new(),
             suspicious_modules: Vec::new(),
             esp_overlays: vec!["unknown_overlay.exe".into()],
             cheat_drivers: Vec::new(),
             macro_tools: vec!["autohotkey.exe".into()],
+            rwx_regions: 0,
         };
         for _ in 0..30 {
             let (_, verdict) = record_integrity_report(&db, player, &overlay_only);

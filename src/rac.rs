@@ -20,29 +20,22 @@ pub fn prepare_public_online(creds: &Credentials) -> Result<(), String> {
         return Ok(());
     }
     ensure_running()?;
-    if let Ok(report) = request_integrity(None) {
-        if let Some(reason) = report.tamper_reason() {
-            return Err(reason);
-        }
-        let client = rac_client()?;
-        let access = sign_in(&client, creds)?;
-        let challenge = request_challenge(&client, &access)?;
-        let ticket = request_ticket(&challenge)?;
-        bind_ticket(&client, &access, &ticket.encode())?;
-        send_integrity(&client, &access, &report)?;
-    } else {
-        let client = rac_client()?;
-        let access = sign_in(&client, creds)?;
-        let challenge = request_challenge(&client, &access)?;
-        let ticket = request_ticket(&challenge)?;
-        bind_ticket(&client, &access, &ticket.encode())?;
+    // Fail closed: integrity inspection and integrity-bound `RAC2` attestation are mandatory.
+    let client = rac_client()?;
+    let access = sign_in(&client, creds)?;
+    let challenge = request_challenge(&client, &access)?;
+    let (ticket, report_json, report) = request_ticket_v2(&challenge, None)?;
+    if let Some(reason) = report.tamper_reason() {
+        return Err(reason);
     }
+    bind_ticket_v2(&client, &access, &ticket.encode(), &report_json)?;
+    send_integrity(&client, &access, &report)?;
     crate::notes::note("Retrora Anti-Cheat is running for this online launch");
     Ok(())
 }
 
-/// Runs a lightweight user-mode integrity monitor while a public online Fortnite match is open.
-/// Never runs in offline, friends, or private/local server modes.
+/// Runs a continuous user-mode integrity monitor + periodic `RAC2` re-attestation heartbeat while
+/// a public online Fortnite match is open. Never runs in offline, friends, or private/local modes.
 pub fn start_online_monitor(creds: &Credentials, game_pid: u32) {
     if !public_online_required() || game_pid == 0 {
         return;
@@ -59,20 +52,39 @@ pub fn start_online_monitor(creds: &Credentials, game_pid: u32) {
             std::thread::sleep(Duration::from_secs(15));
             let Ok(client) = rac_client() else { return };
             let mut access = sign_in_with(&client, &login, &password).ok();
+            let mut ticks = 0u32;
             while process_alive(game_pid) && public_online_required() {
-                if let Ok(report) = request_integrity(Some(game_pid)) {
-                    if let Some(reason) = report.tamper_reason() {
-                        crate::applog::error("rac", reason);
-                    }
-                    if access.is_none() {
-                        access = sign_in_with(&client, &login, &password).ok();
-                    }
-                    if let Some(token) = access.as_deref() {
+                if access.is_none() {
+                    access = sign_in_with(&client, &login, &password).ok();
+                }
+                if let Some(token) = access.as_deref() {
+                    // Every 60s (every other 30s cycle), refresh the integrity-bound `RAC2` session.
+                    if ticks % 2 == 0 {
+                        match request_challenge(&client, token)
+                            .and_then(|nonce| request_ticket_v2(&nonce, Some(game_pid)))
+                        {
+                            Ok((ticket, report_json, report)) => {
+                                if let Some(reason) = report.tamper_reason() {
+                                    crate::applog::error("rac", reason);
+                                }
+                                if bind_ticket_v2(&client, token, &ticket.encode(), &report_json).is_err() {
+                                    access = sign_in_with(&client, &login, &password).ok();
+                                }
+                            }
+                            Err(err) => {
+                                crate::applog::error("rac", err);
+                            }
+                        }
+                    } else if let Ok(report) = request_integrity(Some(game_pid)) {
+                        if let Some(reason) = report.tamper_reason() {
+                            crate::applog::error("rac", reason);
+                        }
                         if send_integrity(&client, token, &report).is_err() {
                             access = sign_in_with(&client, &login, &password).ok();
                         }
                     }
                 }
+                ticks = ticks.wrapping_add(1);
                 for _ in 0..30 {
                     if !process_alive(game_pid) {
                         return;
@@ -138,14 +150,17 @@ fn heartbeat() -> bool {
     }
 }
 
-fn request_ticket(challenge: &str) -> Result<retrora_rac::Ticket, String> {
+fn request_ticket_v2(
+    challenge: &str,
+    game_pid: Option<u32>,
+) -> Result<(retrora_rac::TicketV2, String, retrora_rac::integrity::IntegrityReport), String> {
     #[cfg(windows)]
     {
-        retrora_rac::pipe::request_ticket(challenge)
+        retrora_rac::pipe::request_ticket_v2(challenge, game_pid)
     }
     #[cfg(not(windows))]
     {
-        let _ = challenge;
+        let _ = (challenge, game_pid);
         Err("Retrora Anti-Cheat runs on Windows.".into())
     }
 }
@@ -301,32 +316,40 @@ fn request_challenge(client: &reqwest::blocking::Client, access: &str) -> Result
     Err("Public online play could not get a Retrora Anti-Cheat challenge from the server.".into())
 }
 
-fn bind_ticket(client: &reqwest::blocking::Client, access: &str, ticket: &str) -> Result<(), String> {
+fn bind_ticket_v2(
+    client: &reqwest::blocking::Client,
+    access: &str,
+    ticket: &str,
+    report_json: &str,
+) -> Result<(), String> {
     let endpoint = crate::host_patch::Endpoint::from_env();
-    let session = format!("https://{}/retrora/rac/session", endpoint.authority_for(8443));
-    let bound = client
-        .post(&session)
-        .header("authorization", format!("Bearer {access}"))
-        .header("content-type", "application/json")
-        .body(format!("{{\"ticket\":{}}}", serde_json::to_string(ticket).unwrap_or_else(|_| "\"\"".into())))
-        .send()
-        .map_err(|e| format!("Could not send the Retrora Anti-Cheat ticket: {e}"))?;
-    if bound.status().is_success() {
-        return Ok(());
+    let payload = serde_json::json!({
+        "ticket": ticket,
+        "report_json": report_json,
+    })
+    .to_string();
+    for port in [8443, 8444] {
+        let url = format!("https://{}/retrora/rac/session", endpoint.authority_for(port));
+        let Ok(response) = client
+            .post(&url)
+            .header("authorization", format!("Bearer {access}"))
+            .header("content-type", "application/json")
+            .body(payload.clone())
+            .send()
+        else {
+            continue;
+        };
+        if response.status().is_success() {
+            return Ok(());
+        }
+        if response.status() == reqwest::StatusCode::CONFLICT {
+            return Err("Update Retrora Anti-Cheat, then try online play again.".into());
+        }
+        if response.status() == reqwest::StatusCode::FORBIDDEN {
+            return Err("Public online play was refused by Retrora Anti-Cheat integrity verification.".into());
+        }
     }
-    let fallback = format!("https://{}/retrora/rac/session", endpoint.authority_for(8444));
-    let retry = client
-        .post(&fallback)
-        .header("authorization", format!("Bearer {access}"))
-        .header("content-type", "application/json")
-        .body(format!("{{\"ticket\":{}}}", serde_json::to_string(ticket).unwrap_or_else(|_| "\"\"".into())))
-        .send()
-        .map_err(|e| format!("Could not send the Retrora Anti-Cheat ticket: {e}"))?;
-    if retry.status().is_success() {
-        Ok(())
-    } else {
-        Err("Public online play was refused because Retrora Anti-Cheat is not verified for this account.".into())
-    }
+    Err("Public online play was refused because Retrora Anti-Cheat is not verified for this account.".into())
 }
 
 fn send_integrity(
@@ -347,14 +370,14 @@ fn send_integrity(
         else {
             continue;
         };
-        if response.status().is_success() || response.status() == reqwest::StatusCode::NOT_FOUND {
+        if response.status().is_success() {
             return Ok(());
         }
         if response.status() == reqwest::StatusCode::FORBIDDEN {
             return Err("Public online play was refused by Retrora Anti-Cheat.".into());
         }
     }
-    Ok(())
+    Err("Public online play could not deliver Retrora Anti-Cheat telemetry.".into())
 }
 
 fn urlencoding(value: &str) -> String {

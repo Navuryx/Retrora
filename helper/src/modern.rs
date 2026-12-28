@@ -194,19 +194,34 @@ fn bind_public_rac_once(token: &str) -> bool {
         super::log("RAC: could not get an online challenge from the Retrora server");
         return false;
     };
-    let Some(ticket) = super::rac_pipe_request(&format!("TICKET {challenge}")) else {
+    let my_pid = std::process::id();
+    let Some(reply) = super::rac_pipe_request(&format!("TICKET2 {challenge} {my_pid}")) else {
         super::log("RAC: could not read a Retrora Anti-Cheat ticket for the online session");
         return false;
     };
-    if !ticket.starts_with("RAC1 ") || ticket.split_whitespace().nth(5) != Some(challenge.as_str()) {
-        super::log("RAC: Retrora Anti-Cheat returned an invalid ticket");
+    if let Some(reason) = reply.strip_prefix("ERR tamper ") {
+        super::log(&format!("RAC: refused session due to tamper: {reason}"));
+        return false;
+    }
+    let Some((ticket_line, report_json)) = reply.split_once('\n') else {
+        super::log("RAC: Retrora Anti-Cheat returned an incomplete RAC2 ticket");
+        return false;
+    };
+    let ticket = ticket_line.trim();
+    let report_json = report_json.trim();
+    if !ticket.starts_with("RAC2 ") || ticket.split_whitespace().nth(7) != Some(challenge.as_str()) {
+        super::log("RAC: Retrora Anti-Cheat returned an invalid RAC2 ticket");
         return false;
     }
     let host = services_host();
-    let body = format!("{{\"ticket\":{}}}", json_string(&ticket));
+    let body = format!(
+        "{{\"ticket\":{},\"report_json\":{}}}",
+        json_string(ticket),
+        json_string(report_json)
+    );
     match winhttp_post_read(&host, 8444, "/retrora/rac/session", &account_token, &body) {
         Some((200, _)) => {
-            super::log("RAC: online session bound to Retrora Anti-Cheat");
+            super::log("RAC: online session bound to Retrora Anti-Cheat (RAC2)");
             true
         }
         Some((status, _)) => {
@@ -1704,7 +1719,7 @@ impl BossDifficulty {
         match self {
             Self::Easy => BotTier::Easy,
             Self::Hard => BotTier::NormalPro,
-            Self::Insane => BotTier::Hard,
+            Self::Insane => BotTier::FncPro,
         }
     }
 
@@ -1716,21 +1731,21 @@ impl BossDifficulty {
         }
     }
 
-    /// Extra virtual shield pool absorbed before a Society Boss's HP drops (OG Ch5S1 400 shield pool on Insane).
+    /// Extra virtual shield pool absorbed before a Society Boss's HP drops (pre-nerf Ch5S1 boss tankiness on Insane).
     fn armor_reserve(self) -> f32 {
         match self {
             Self::Easy => 0.0,
-            Self::Hard => 120.0,
-            Self::Insane => 300.0,
+            Self::Hard => 150.0,
+            Self::Insane => 500.0,
         }
     }
 
-    /// Shield regeneration per second once the boss has not taken damage for 4.0 seconds (Oscar / Society Medallion).
+    /// Shield regeneration per second once the boss has not taken damage for 3.5 seconds (Oscar / Society Medallion).
     fn shield_regen_per_sec(self) -> f32 {
         match self {
             Self::Easy => 3.0,
-            Self::Hard => 6.0,
-            Self::Insane => 12.0,
+            Self::Hard => 8.0,
+            Self::Insane => 18.0,
         }
     }
 }
@@ -1751,7 +1766,7 @@ const SOCIETY_BOSSES_CH5S1: [(&str, &str, BotWeapon); 5] = [
     ("Peter Griffin", "Snooty Steppes", BotWeapon::Shotgun),
     ("Montague", "Grand Glacier", BotWeapon::AssaultRifle),
     ("Nisha", "Fencing Fields", BotWeapon::AssaultRifle),
-    ("Valeria", "Reckless Railways", BotWeapon::AssaultRifle),
+    ("Valeria", "Reckless Railways", BotWeapon::Smg),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3236,6 +3251,7 @@ const HELIOS_BUILDFIGHT_CENTER: [f64; 3] = [17_408.0, 4_608.0, 18_432.0];
 const HELIOS_BUILDFIGHT_SPAWN: [f64; 3] = [17_408.0 - 1_024.0, 4_608.0, 18_432.0 + 130.0];
 const HELIOS_BUILDFIGHT_OPPONENT_SPAWN: [f64; 3] = [17_408.0 + 512.0, 4_608.0, 18_432.0 + 130.0];
 static UE5_CREATIVE_ISLAND_BUILT: AtomicU32 = AtomicU32::new(0);
+static UE5_CREATIVE_LOOT_SPAWNED: AtomicU32 = AtomicU32::new(0);
 static UE5_BUILDFIGHT_BUILT: AtomicU32 = AtomicU32::new(0);
 static UE5_BUILDFIGHT_LOOT_SPAWNED: AtomicU32 = AtomicU32::new(0);
 static UE5_BUILDFIGHT_ROUNDS_WON: AtomicU32 = AtomicU32::new(0);
@@ -3243,6 +3259,85 @@ static UE5_BUILDFIGHT_RESET_AT_MS: AtomicUsize = AtomicUsize::new(0);
 static UE5_CREATIVE_FLYING: AtomicU32 = AtomicU32::new(0);
 static UE5_CREATIVE_SPACE_LAST_MS: AtomicUsize = AtomicUsize::new(0);
 static UE5_CREATIVE_SPACE_HELD: AtomicU32 = AtomicU32::new(0);
+static UE5_CREATIVE_LAST_PAD_MS: AtomicUsize = AtomicUsize::new(0);
+static UE5_CREATIVE_LAST_RIFT_MS: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CreativeButtonAction {
+    ResetBuilds,
+    RestockWeapons,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CreativeRiftDest {
+    ToBuildFight,
+    ToCreativeHub,
+}
+
+static UE5_CREATIVE_TEMP_BUILDS: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+static UE5_CREATIVE_BUTTONS: std::sync::Mutex<Vec<(usize, CreativeButtonAction)>> = std::sync::Mutex::new(Vec::new());
+static UE5_CREATIVE_LAUNCHPADS: std::sync::Mutex<Vec<[f64; 3]>> = std::sync::Mutex::new(Vec::new());
+static UE5_CREATIVE_RIFTS: std::sync::Mutex<Vec<([f64; 3], CreativeRiftDest)>> = std::sync::Mutex::new(Vec::new());
+
+fn track_creative_temp_build(actor: usize) {
+    if actor <= 0x10000 || !helios_creative_active() {
+        return;
+    }
+    if let Ok(mut list) = UE5_CREATIVE_TEMP_BUILDS.lock() {
+        if list.len() < 1024 && !list.contains(&actor) {
+            list.push(actor);
+        }
+    }
+}
+
+fn replace_creative_temp_build(old_actor: usize, new_actor: usize) {
+    if !helios_creative_active() {
+        return;
+    }
+    if let Ok(mut list) = UE5_CREATIVE_TEMP_BUILDS.lock() {
+        list.retain(|&a| a != old_actor);
+        if new_actor > 0x10000 && list.len() < 1024 {
+            list.push(new_actor);
+        }
+    }
+}
+
+fn destroy_creative_temp_builds() -> usize {
+    let actors: Vec<usize> = UE5_CREATIVE_TEMP_BUILDS
+        .lock()
+        .ok()
+        .map(|mut list| std::mem::take(&mut *list))
+        .unwrap_or_default();
+    let mut removed = 0usize;
+    for actor in actors {
+        if !ue5_is_object_alive(actor) {
+            continue;
+        }
+        let vt = super::read_u64(actor) as usize;
+        let destroy_fn = if vt > 0x10000 { super::read_u64(vt + 0x360) as usize } else { 0 };
+        if destroy_fn > 0x10000 {
+            let f: extern "C" fn(usize) = unsafe { std::mem::transmute(destroy_fn) };
+            f(actor);
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        super::log(&format!("modern build: cleared {removed} player/bot Creative builds"));
+    }
+    removed
+}
+
+fn ue5_refill_creative_ammo(pc: usize, cap: i32) {
+    let mut changed = false;
+    for guid in [0x2801_0018u32, 0x2801_0019u32, 0x2801_001au32, 0x2801_001bu32] {
+        if ue5_add_item_count(pc, guid, cap, cap) >= 0 {
+            changed = true;
+        }
+    }
+    if changed {
+        ue5_refresh_inventory(pc, super::read_u64(pc + 0x1cc0), super::read_u64(pc + 0x19c0));
+    }
+}
 
 fn spawn_arena_building(pc: usize, cls: usize, loc: [f64; 3], yaw_deg: f64, player_placed: bool) -> usize {
     let begin_spawn = UE5_BEGIN_DEFERRED_SPAWN.load(Ordering::Relaxed);
@@ -3422,7 +3517,12 @@ fn spawn_buildfight_creative_props(pc: usize, cx: f64, cy: f64, cz: f64) {
     ]);
     if rift_cls != 0 {
         for loc in [[cx - 768.0, cy - 384.0, cz + 12.0], [cx + 256.0, cy + 384.0, cz + 12.0]] {
-            if spawn_creative_prop(pc, rift_cls, loc, 0.0) > 0x10000 { rifts += 1; }
+            if spawn_creative_prop(pc, rift_cls, loc, 0.0) > 0x10000 {
+                rifts += 1;
+                if let Ok(mut list) = UE5_CREATIVE_RIFTS.lock() {
+                    list.push((loc, CreativeRiftDest::ToCreativeHub));
+                }
+            }
         }
     }
     let mut buttons = 0usize;
@@ -3430,11 +3530,17 @@ fn spawn_buildfight_creative_props(pc: usize, cx: f64, cy: f64, cz: f64) {
         "/Game/Creative/Devices/Button/BP_Creative_Button.BP_Creative_Button_C",
     ]);
     if btn_cls != 0 {
-        for (loc, yaw) in [
-            ([cx - 512.0, cy + 320.0, cz + 12.0], 0.0),
-            ([cx, cy - 320.0, cz + 12.0], 180.0),
+        for (loc, yaw, action) in [
+            ([cx - 512.0, cy + 320.0, cz + 12.0], 0.0, CreativeButtonAction::ResetBuilds),
+            ([cx, cy - 320.0, cz + 12.0], 180.0, CreativeButtonAction::ResetBuilds),
         ] {
-            if spawn_creative_prop(pc, btn_cls, loc, yaw) > 0x10000 { buttons += 1; }
+            let actor = spawn_creative_prop(pc, btn_cls, loc, yaw);
+            if actor > 0x10000 {
+                buttons += 1;
+                if let Ok(mut list) = UE5_CREATIVE_BUTTONS.lock() {
+                    list.push((actor, action));
+                }
+            }
         }
     }
     let mut vaults = 0usize;
@@ -3451,7 +3557,12 @@ fn spawn_buildfight_creative_props(pc: usize, cx: f64, cy: f64, cz: f64) {
     ]);
     if pad_cls != 0 {
         for loc in [[cx, cy - 2.5 * 512.0, cz + 10.0], [cx, cy + 2.5 * 512.0, cz + 10.0]] {
-            if spawn_creative_prop(pc, pad_cls, loc, 0.0) > 0x10000 { pads += 1; }
+            if spawn_creative_prop(pc, pad_cls, loc, 0.0) > 0x10000 {
+                pads += 1;
+                if let Ok(mut list) = UE5_CREATIVE_LAUNCHPADS.lock() {
+                    list.push(loc);
+                }
+            }
         }
     }
     // Neon / spotlight accents around the arena (replacing the unconfigured Device_Skydome_V2 pedestal).
@@ -3484,8 +3595,8 @@ fn spawn_buildfight_creative_props(pc: usize, cx: f64, cy: f64, cz: f64) {
     ));
 }
 
-/// Builds the elevated 9x9 metal 1v1 Build Fight platform with two opposing center V-ramps and
-/// clear spawn-side backstop walls so player builds snap cleanly to Fortnite's 512-unit grid.
+/// Builds the elevated 11x11 dark metallic/glass `1v1 Build Fight` platform with two opposing center
+/// ramps and symmetrical spawn-side backstop walls aligned cleanly to Fortnite's 512-unit grid.
 fn ensure_buildfight_arena(gs: usize, pc: usize) {
     if UE5_BUILDFIGHT_BUILT.swap(1, Ordering::Relaxed) != 0 {
         return;
@@ -3508,11 +3619,11 @@ fn ensure_buildfight_arena(gs: usize, pc: usize) {
     }
     let mut ramps = 0usize;
     if stair_cls != 0 {
-        // Two head-to-head flush opposing ramps along the X spawn axis, meeting dead flush at x = cx - 256.
-        if spawn_arena_building(pc, stair_cls, [cx - 512.0, cy, cz], 90.0, false) > 0x10000 {
+        // `CP_Glass_Stair_W` ascends along X at 0/180 deg (90/270 placed both ramps sideways parallel to Y).
+        if spawn_arena_building(pc, stair_cls, [cx - 512.0, cy, cz], 0.0, false) > 0x10000 {
             ramps += 1;
         }
-        if spawn_arena_building(pc, stair_cls, [cx, cy, cz], 270.0, false) > 0x10000 {
+        if spawn_arena_building(pc, stair_cls, [cx, cy, cz], 180.0, false) > 0x10000 {
             ramps += 1;
         }
     }
@@ -3536,32 +3647,245 @@ fn ensure_buildfight_arena(gs: usize, pc: usize) {
     ));
 }
 
-/// Builds a solid 11x11 buildable Creative Sandbox Island platform at `(0, 0, 1024)` aligned to
-/// Fortnite's 512-unit build grid so Creative players land directly on a playable Creative Island
-/// instead of falling into water or being blocked by unlinked Hub portals.
+/// Builds a full playable Chapter 5 Creative Hub & Sandbox Island at `(0, 0, 1024)` aligned to
+/// Fortnite's 512-unit grid: 13x13 metallic/glass plaza, Vault backdrop + Mythic/Legendary weapon
+/// wall, Reset/Restock interactive buttons, Launch Pads, spotlights/neon, freebuild practice ramps,
+/// and a live Rift Portal straight into `1v1 Build Fight`.
 fn ensure_creative_island_platform(gs: usize, pc: usize) {
     if UE5_CREATIVE_ISLAND_BUILT.swap(1, Ordering::Relaxed) != 0 {
         return;
     }
-    let (floor_cls, _, _) = pick_buildfight_classes(gs);
+    let (floor_cls, stair_cls, wall_cls) = pick_buildfight_classes(gs);
     if floor_cls == 0 {
         UE5_CREATIVE_ISLAND_BUILT.store(0, Ordering::Relaxed);
         super::log("modern build: Creative Island platform waiting for BuildingActorClasses");
         return;
     }
+    let cz = HELIOS_CREATIVE_ISLAND_Z;
     let mut floors = 0usize;
-    for dx in -5..=5 {
-        for dy in -5..=5 {
-            let loc = [dx as f64 * 512.0, dy as f64 * 512.0, HELIOS_CREATIVE_ISLAND_Z];
+    for dx in -6..=6 {
+        for dy in -6..=6 {
+            let loc = [dx as f64 * 512.0, dy as f64 * 512.0, cz];
             if spawn_arena_building(pc, floor_cls, loc, 0.0, false) > 0x10000 {
                 floors += 1;
             }
         }
     }
+    let mut walls = 0usize;
+    if wall_cls != 0 {
+        for dx in -3..=3 {
+            if spawn_arena_building(pc, wall_cls, [dx as f64 * 512.0, 5.0 * 512.0, cz], 0.0, false) > 0x10000 {
+                walls += 1;
+            }
+        }
+    }
+    let mut ramps = 0usize;
+    if stair_cls != 0 {
+        if spawn_arena_building(pc, stair_cls, [-2.0 * 512.0, -3.0 * 512.0, cz], 0.0, false) > 0x10000 { ramps += 1; }
+        if spawn_arena_building(pc, stair_cls, [-1.0 * 512.0, -3.0 * 512.0, cz], 180.0, false) > 0x10000 { ramps += 1; }
+    }
+    let vault_cls = load_first_ue5_class(&[
+        "/Game/Building/ActorBlueprints/Prop/CP_Prop_ArtDeco_Vault_1.CP_Prop_ArtDeco_Vault_1_C",
+        "/Game/Creative/BuildingActors/Props/CP_Prop_Fortilla_Vault_Door.CP_Prop_Fortilla_Vault_Door_C",
+    ]);
+    if vault_cls != 0 {
+        let _ = spawn_creative_prop(pc, vault_cls, [0.0, 4.7 * 512.0, cz + 12.0], 180.0);
+    }
+    let light_cls = load_first_ue5_class(&[
+        "/Game/Creative/Devices/Lights/Concert/BP_CustomizableLight_Concert_Spotlight_x4.BP_CustomizableLight_Concert_Spotlight_x4_C",
+        "/Game/Creative/Sets/MilitaryBase/Props/MilitaryBase_LightStand.MilitaryBase_LightStand_C",
+    ]);
+    if light_cls != 0 {
+        for (loc, yaw) in [
+            ([-5.0 * 512.0, -5.0 * 512.0, cz + 12.0], 45.0),
+            ([-5.0 * 512.0, 5.0 * 512.0, cz + 12.0], -45.0),
+            ([5.0 * 512.0, -5.0 * 512.0, cz + 12.0], 135.0),
+            ([5.0 * 512.0, 5.0 * 512.0, cz + 12.0], -135.0),
+        ] {
+            let _ = spawn_creative_prop(pc, light_cls, loc, yaw);
+        }
+    }
+    let neon_cls = load_first_ue5_class(&[
+        "/PapayaGameplay/Blueprints/Gadgets/BP_Papaya_GlowStrips.BP_Papaya_GlowStrips_C",
+        "/CRP_NeonCity/SetupAssets/Blueprints/NeonCity_Signs/CP_NeonSign_Arow_Purple_1.CP_NeonSign_Arow_Purple_1_C",
+    ]);
+    if neon_cls != 0 {
+        for loc in [[-512.0, 2.5 * 512.0, cz + 10.0], [512.0, 2.5 * 512.0, cz + 10.0], [3.5 * 512.0, 0.0, cz + 10.0]] {
+            let _ = spawn_creative_prop(pc, neon_cls, loc, 0.0);
+        }
+    }
+    let mut rifts = 0usize;
+    let rift_cls = load_first_ue5_class(&[
+        "/BRCosmetics/Playgrounds/Items/BGA_PartyRiftPortal.BGA_PartyRiftPortal_C",
+        "/Game/Creative/BuildingActors/Props/CP_Prop_Island_Portal.CP_Prop_Island_Portal_C",
+    ]);
+    if rift_cls != 0 {
+        // East Rift jumps straight into the `1v1 Build Fight` arena with zero loading screen.
+        let bf_rift = [4.0 * 512.0, 0.0, cz + 12.0];
+        if spawn_creative_prop(pc, rift_cls, bf_rift, 90.0) > 0x10000 {
+            rifts += 1;
+            if let Ok(mut list) = UE5_CREATIVE_RIFTS.lock() {
+                list.push((bf_rift, CreativeRiftDest::ToBuildFight));
+            }
+        }
+    }
+    let mut buttons = 0usize;
+    let btn_cls = load_first_ue5_class(&[
+        "/Game/Creative/Devices/Button/BP_Creative_Button.BP_Creative_Button_C",
+    ]);
+    if btn_cls != 0 {
+        for (loc, yaw, action) in [
+            ([-3.0 * 512.0, -2.0 * 512.0, cz + 12.0], 0.0, CreativeButtonAction::ResetBuilds),
+            ([-1.5 * 512.0, 3.2 * 512.0, cz + 12.0], 180.0, CreativeButtonAction::RestockWeapons),
+        ] {
+            let actor = spawn_creative_prop(pc, btn_cls, loc, yaw);
+            if actor > 0x10000 {
+                buttons += 1;
+                if let Ok(mut list) = UE5_CREATIVE_BUTTONS.lock() {
+                    list.push((actor, action));
+                }
+            }
+        }
+    }
+    let mut pads = 0usize;
+    let pad_cls = load_first_ue5_class(&[
+        "/Game/Athena/Items/Traps/LaunchPad/Blueprint/Trap_Floor_Player_Launch_Pad.Trap_Floor_Player_Launch_Pad_C",
+    ]);
+    if pad_cls != 0 {
+        for loc in [
+            [0.0, -4.5 * 512.0, cz + 10.0],
+            [-4.5 * 512.0, 0.0, cz + 10.0],
+            [4.5 * 512.0, -3.0 * 512.0, cz + 10.0],
+            [4.5 * 512.0, 3.0 * 512.0, cz + 10.0],
+        ] {
+            if spawn_creative_prop(pc, pad_cls, loc, 0.0) > 0x10000 {
+                pads += 1;
+                if let Ok(mut list) = UE5_CREATIVE_LAUNCHPADS.lock() {
+                    list.push(loc);
+                }
+            }
+        }
+    }
     super::log(&format!(
-        "modern build: Creative Island sandbox platform built (floors={floors}/121 at z={HELIOS_CREATIVE_ISLAND_Z:.0}, cls={})",
+        "modern build: Creative Hub island built (floors={floors}/169, walls={walls}/7, ramps={ramps}/2, rifts={rifts}/1, buttons={buttons}/2, pads={pads}/4 at z={cz:.0}, cls={})",
         super::object_name(floor_cls)
     ));
+}
+
+fn creative_weapon_wall_arsenal() -> Vec<LootDrop> {
+    let mut drops = buildfight_weapon_arsenal();
+    for path in [
+        "/PaprikaCoreWeapons/Items/Weapons/PaprikaShotgun_DPS/WID_Shotgun_Auto_Paprika_Athena_UR_Boss",
+        "/PaprikaCoreWeapons/Items/Weapons/PaprikaShotgun_Pump/WID_Shotgun_Pump_Paprika_Athena_UR_Boss",
+        "/PaprikaCoreWeapons/Items/Weapons/PaprikaAR_Heavy/WID_Assault_Paprika_Heavy_Athena_UR_Boss",
+        "/PaprikaCoreWeapons/Items/Weapons/PaprikaAR_DPS/WID_Assault_Paprika_DPS_Athena_UR_Boss",
+        "/PaprikaCoreWeapons/Items/Weapons/PaprikaSMG_DPS/WID_SMG_Paprika_DPS_Athena_UR_Boss",
+    ] {
+        drops.push(LootDrop { path: path.to_string(), count: 1 });
+    }
+    drops
+}
+
+fn ensure_creative_weapon_wall() {
+    if UE5_CREATIVE_LOOT_SPAWNED.load(Ordering::Relaxed) != 0 || !ue5_pickups_ready() {
+        return;
+    }
+    if UE5_CREATIVE_LOOT_SPAWNED.swap(1, Ordering::Relaxed) != 0 {
+        return;
+    }
+    let cz = HELIOS_CREATIVE_ISLAND_Z;
+    let drops = creative_weapon_wall_arsenal();
+    for drop in &drops {
+        let _ = ue5_load_loot_asset(&drop.path);
+    }
+    let spacing = 180.0;
+    let mut spawned = 0usize;
+    let mut missed = 0usize;
+    for (idx, drop) in drops.iter().enumerate() {
+        let row = idx / 10;
+        let col = idx % 10;
+        let x = (col as f64 - 4.5) * spacing;
+        let y = 3.8 * 512.0 - row as f64 * 175.0;
+        let rest = [x, y, cz + 72.0];
+        if ue5_spawn_pickup(drop, [x, y, cz + 110.0], rest, false) {
+            spawned += 1;
+        } else {
+            missed += 1;
+        }
+    }
+    if spawned == 0 {
+        UE5_CREATIVE_LOOT_SPAWNED.store(0, Ordering::Relaxed);
+    }
+    super::log(&format!(
+        "modern build: Creative Vault weapon wall spawned {spawned}/{} Mythic & Legendary pickups (missed={missed})",
+        drops.len()
+    ));
+}
+
+fn tick_creative_devices(gs: usize, pc: usize, pawn: usize, now_ms: usize) {
+    let Some(ploc) = ue5_actor_location(pawn) else {
+        return;
+    };
+    // Live Launch Pad proximity boost (works cleanly without an active Creative Minigame).
+    if now_ms.saturating_sub(UE5_CREATIVE_LAST_PAD_MS.load(Ordering::Relaxed)) >= 1_200 {
+        let hit_pad = UE5_CREATIVE_LAUNCHPADS.lock().ok().is_some_and(|pads| {
+            pads.iter().any(|p| {
+                let dxy = (ploc[0] - p[0]).hypot(ploc[1] - p[1]);
+                let dz = (ploc[2] - p[2]).abs();
+                dxy < 145.0 && dz < 110.0
+            })
+        });
+        if hit_pad {
+            UE5_CREATIVE_LAST_PAD_MS.store(now_ms, Ordering::Relaxed);
+            UE5_CREATIVE_FLYING.store(0, Ordering::Relaxed);
+            ue5_set_movement_mode(pawn, MOVE_FALLING);
+            let mov = ue5_character_movement(pawn);
+            if mov > 0x10000 {
+                unsafe { std::ptr::write_volatile((mov + 0xc8) as *mut f64, 1_550.0); }
+            }
+            super::log("modern build: Creative Launch Pad fired (vz=+1550)");
+        }
+    }
+    // Live Rift Portal teleport between Creative Hub and `1v1 Build Fight` with zero loading screen.
+    if now_ms.saturating_sub(UE5_CREATIVE_LAST_RIFT_MS.load(Ordering::Relaxed)) >= 2_500 {
+        let hit_rift = UE5_CREATIVE_RIFTS.lock().ok().and_then(|rifts| {
+            rifts.iter().find_map(|(r, dest)| {
+                let dxy = (ploc[0] - r[0]).hypot(ploc[1] - r[1]);
+                let dz = (ploc[2] - r[2]).abs();
+                (dxy < 150.0 && dz < 150.0).then_some(*dest)
+            })
+        });
+        if let Some(dest) = hit_rift {
+            UE5_CREATIVE_LAST_RIFT_MS.store(now_ms, Ordering::Relaxed);
+            UE5_CREATIVE_FLYING.store(0, Ordering::Relaxed);
+            match dest {
+                CreativeRiftDest::ToBuildFight => {
+                    if let Ok(mut slot) = UE5_HELIOS_PLAYLIST.lock() {
+                        *slot = "playlist_retrora_boxfight".to_string();
+                    }
+                    ensure_buildfight_arena(gs, pc);
+                    ensure_buildfight_weapon_racks();
+                    ue5_set_actor_pose(pawn, HELIOS_BUILDFIGHT_SPAWN, 0.0);
+                    ue5_set_player_vitals(pawn);
+                    ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
+                    ue5_refill_creative_ammo(pc, 999);
+                    super::log("modern build: Creative Rift -> warped directly to 1v1 Build Fight arena");
+                }
+                CreativeRiftDest::ToCreativeHub => {
+                    if let Ok(mut slot) = UE5_HELIOS_PLAYLIST.lock() {
+                        *slot = "playlist_playgroundv2".to_string();
+                    }
+                    ensure_creative_island_platform(gs, pc);
+                    ensure_creative_weapon_wall();
+                    ue5_set_actor_pose(pawn, HELIOS_CREATIVE_ISLAND_SPAWN, 0.0);
+                    ue5_set_player_vitals(pawn);
+                    ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
+                    ue5_refill_creative_ammo(pc, 999);
+                    super::log("modern build: 1v1 Rift -> warped back to Creative Hub island");
+                }
+            }
+        }
+    }
 }
 
 fn ue5_refill_creative_materials(pc: usize, cap: i32) {
@@ -3598,12 +3922,14 @@ fn tick_creative_flight(pawn: usize, now_ms: usize) {
         }
         let movement = ue5_character_movement(pawn);
         if movement > 0x10000 {
+            let shift_down = unsafe { GetAsyncKeyState(0x10) as u16 & 0x8000 != 0 };
+            let speed = if shift_down { 1_360.0f64 } else { 680.0f64 };
             let ctrl_down = unsafe { GetAsyncKeyState(0x11) as u16 & 0x8000 != 0 }
                 || unsafe { GetAsyncKeyState(0x43) as u16 & 0x8000 != 0 };
             let vz = if space_down {
-                680.0f64
+                speed
             } else if ctrl_down {
-                -680.0f64
+                -speed
             } else {
                 0.0f64
             };
@@ -3683,6 +4009,7 @@ fn tick_buildfight_1v1(gs: usize, pc: usize, pawn: usize, now_ms: u64) {
     if (now_ms as usize).saturating_sub(LAST_MAT_REFILL_MS.load(Ordering::Relaxed)) >= 4_000 {
         LAST_MAT_REFILL_MS.store(now_ms as usize, Ordering::Relaxed);
         ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
+        ue5_refill_creative_ammo(pc, 999);
     }
     let has_remote_human = UE5_ONLINE_OTHERS.lock().ok().is_some_and(|list| !list.is_empty());
     let reset_at = UE5_BUILDFIGHT_RESET_AT_MS.load(Ordering::Relaxed) as u64;
@@ -3702,9 +4029,11 @@ fn tick_buildfight_1v1(gs: usize, pc: usize, pawn: usize, now_ms: u64) {
         if movement > 0x10000 {
             unsafe { std::ptr::write_volatile((movement + 0xb8) as *mut [f64; 3], [0.0, 0.0, 0.0]); }
         }
+        destroy_creative_temp_builds();
         ue5_set_actor_pose(pawn, HELIOS_BUILDFIGHT_SPAWN, 0.0);
         ue5_set_player_vitals(pawn);
         ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
+        ue5_refill_creative_ammo(pc, 999);
         UE5_BUILDFIGHT_RESET_AT_MS.store((now_ms + 1_200) as usize, Ordering::Relaxed);
     }
     // Manage a live 1v1 Builder opponent bot when no remote human opponent is connected.
@@ -3768,9 +4097,11 @@ fn tick_buildfight_1v1(gs: usize, pc: usize, pawn: usize, now_ms: u64) {
     if opponent_won_round {
         let rounds = UE5_BUILDFIGHT_ROUNDS_WON.fetch_add(1, Ordering::Relaxed) + 1;
         super::log(&format!("modern build: 1v1 Build Fight round #{rounds} won -> resetting fighters & vitals"));
+        destroy_creative_temp_builds();
         ue5_set_actor_pose(pawn, HELIOS_BUILDFIGHT_SPAWN, 0.0);
         ue5_set_player_vitals(pawn);
         ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
+        ue5_refill_creative_ammo(pc, 999);
         UE5_BUILDFIGHT_RESET_AT_MS.store((now_ms + 1_500) as usize, Ordering::Relaxed);
         return;
     }
@@ -4095,8 +4426,10 @@ fn helios_creative_keep_playing(gm: usize, gs: usize, pc: usize, pawn: usize) {
     let now = super::now_ms();
     if is_boxfight {
         tick_buildfight_1v1(gs, pc, pawn, now as u64);
+        tick_creative_devices(gs, pc, pawn, now);
     } else {
         ensure_creative_island_platform(gs, pc);
+        ensure_creative_weapon_wall();
         // Only assert Authority/controller state once per pawn and keep HP topped up only when hurt
         // (avoids per-frame camera/health resets that caused Creative camera shake).
         static CREATIVE_CAM_RESTORED_FOR: AtomicUsize = AtomicUsize::new(0);
@@ -4105,16 +4438,37 @@ fn helios_creative_keep_playing(gm: usize, gs: usize, pc: usize, pawn: usize) {
             ue5_restore_player_camera(pc, pawn);
         }
         tick_creative_flight(pawn, now);
+        tick_creative_devices(gs, pc, pawn, now);
         static LAST_CREATIVE_MAT_MS: AtomicUsize = AtomicUsize::new(0);
         if now.saturating_sub(LAST_CREATIVE_MAT_MS.load(Ordering::Relaxed)) >= 4_000 {
             LAST_CREATIVE_MAT_MS.store(now, Ordering::Relaxed);
             ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
+            ue5_refill_creative_ammo(pc, 999);
         }
-        if ue5_actor_location(pawn).is_some_and(|at| at[2] < HELIOS_RESCUE_HEIGHT) {
-            super::log("modern build: Creative player fell below the island -> returned to Creative Island spawn");
+        // Prevent lethal one-shot fall damage when exiting high-altitude Creative flight.
+        if ue5_movement_mode(pawn) == MOVE_FALLING {
+            let mov = ue5_character_movement(pawn);
+            if mov > 0x10000 {
+                let vz = unsafe { std::ptr::read_volatile((mov + 0xc8) as *const f64) };
+                if vz < -850.0 {
+                    unsafe { std::ptr::write_volatile((mov + 0xc8) as *mut f64, -850.0); }
+                }
+            }
+        }
+        let fell_off_island = ue5_actor_location(pawn).is_some_and(|at| {
+            (UE5_CREATIVE_FLYING.load(Ordering::Relaxed) == 0 && at[2] < HELIOS_CREATIVE_ISLAND_Z - 450.0)
+                || at[2] < 200.0
+        });
+        if fell_off_island {
+            super::log("modern build: Creative player fell below the island -> returned to Creative Hub spawn");
+            let mov = ue5_character_movement(pawn);
+            if mov > 0x10000 {
+                unsafe { std::ptr::write_volatile((mov + 0xb8) as *mut [f64; 3], [0.0, 0.0, 0.0]); }
+            }
+            UE5_CREATIVE_FLYING.store(0, Ordering::Relaxed);
             ue5_set_actor_location_only(pawn, helios_creative_spawn(1));
         }
-        // Keep Creative sandbox player immune to fall damage.
+        // Keep Creative sandbox player immune to fall/accidental damage.
         if ue5_player_health(pawn) < 100.0 {
             let set_hp = UE5_SET_HEALTH.load(Ordering::Relaxed);
             if set_hp != 0 {
@@ -6037,9 +6391,16 @@ fn reset_helios_match_state() {
     UE5_BOXFIGHT_ONLINE_SKIPPED_LOGGED.store(0, Ordering::Relaxed);
     UE5_CREATIVE_HAS_SPAWNED.store(0, Ordering::Relaxed);
     UE5_CREATIVE_ISLAND_BUILT.store(0, Ordering::Relaxed);
+    UE5_CREATIVE_LOOT_SPAWNED.store(0, Ordering::Relaxed);
     UE5_CREATIVE_FLYING.store(0, Ordering::Relaxed);
     UE5_CREATIVE_SPACE_LAST_MS.store(0, Ordering::Relaxed);
     UE5_CREATIVE_SPACE_HELD.store(0, Ordering::Relaxed);
+    UE5_CREATIVE_LAST_PAD_MS.store(0, Ordering::Relaxed);
+    UE5_CREATIVE_LAST_RIFT_MS.store(0, Ordering::Relaxed);
+    if let Ok(mut list) = UE5_CREATIVE_TEMP_BUILDS.lock() { list.clear(); }
+    if let Ok(mut list) = UE5_CREATIVE_BUTTONS.lock() { list.clear(); }
+    if let Ok(mut list) = UE5_CREATIVE_LAUNCHPADS.lock() { list.clear(); }
+    if let Ok(mut list) = UE5_CREATIVE_RIFTS.lock() { list.clear(); }
     UE5_WHEEL_INJECTED_COUNT.store(0, Ordering::Relaxed);
     UE5_MAP_DIAG_LOGGED.store(0, Ordering::Relaxed);
     UE5_MAP_ZOOMER_REBUILD_TRIES.store(0, Ordering::Relaxed);
@@ -9851,6 +10212,7 @@ fn ue5_bot_spawn_defensive_wall(gs: usize, pc: usize, bloc: [f64; 3], target_loc
             let f: extern "C" fn(usize, usize, usize, u8, usize, u8) = unsafe { std::mem::transmute(init_fn) };
             f(actor, 0, pc, 1, 0, 0);
         }
+        track_creative_temp_build(actor);
     }
     actor
 }
@@ -10196,6 +10558,7 @@ extern "C" fn ue5_server_create_building_actor_wrapper(pc: usize, data_ptr: usiz
                                         unsafe { std::mem::transmute(init_fn) };
                                     f(actor, 0, pc, 1, 0, 0);
                                 }
+                                track_creative_temp_build(actor);
                             }
                         }
                     }
@@ -10313,6 +10676,7 @@ extern "C" fn ue5_server_edit_building_wrapper(
                             unsafe { std::mem::transmute(init_fn) };
                         f(new_actor, 0, pc, 1, 0, 0);
                     }
+                    replace_creative_temp_build(building_actor, new_actor);
                 }
             }
             let pawn = super::read_u64(pc + 0x2d0) as usize;
@@ -11181,10 +11545,12 @@ fn ue5_spawn_single_helios_bot(
     let _ = ue5_apply_bot_hero_skin(bot_pawn, bot_ps, skin_idx, tier, boss_spec.map(|b| b.0));
     let weapon = boss_spec.map(|(_, _, _, w)| w).unwrap_or_else(|| BotWeapon::for_slot(skin_idx));
     let mythic = boss_spec.and_then(|spec| ue5_boss_weapon(spec.0));
+    let smg_def = UE5_BOT_SMG_DEF.load(Ordering::Relaxed);
     let wdef = match weapon {
         _ if mythic.is_some() => mythic.unwrap_or(0),
         _ if UE5_WARMUP_STAGE.load(Ordering::Relaxed) == HELIOS_STAGE_STARTER => ue5_warmup_weapon(),
         BotWeapon::Shotgun if sg_def > 0x10000 => sg_def,
+        BotWeapon::Smg if smg_def > 0x10000 => smg_def,
         _ if ar_def > 0x10000 => ar_def,
         _ => sg_def,
     };
@@ -12056,8 +12422,10 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
         {
             bot.last_heal_ms = now_ms;
             if set_sh_addr != 0 {
+                let cur_sh = ue5_pawn_shield(bot.pawn).unwrap_or(0.0);
+                let target_sh = cur_sh.max(if matches!(bot.tier, BotTier::NormalPro | BotTier::Hard | BotTier::FncPro | BotTier::Phantom) { 75.0 } else { 50.0 });
                 let ss: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_sh_addr) };
-                ss(bot.pawn, 50.0);
+                ss(bot.pawn, target_sh);
             }
             if hp < 45.0 && set_hp_addr != 0 {
                 let sh: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_hp_addr) };
@@ -12088,10 +12456,11 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
             } else if hp < boss.last_hp - 0.5 && hp.is_finite() {
                 let dmg = (boss.last_hp - hp).max(0.0);
                 boss.last_hurt_ms = now_ms;
-                if boss.armor_reserve > 0.0 && hp > 0.0 {
+                // Absorb damage through Society armor reserve even on lethal 100+ headshots (prevents one-shot bypass).
+                if boss.armor_reserve > 0.0 {
                     let absorbed = dmg.min(boss.armor_reserve);
                     boss.armor_reserve -= absorbed;
-                    hp = (hp + absorbed).min(100.0);
+                    hp = (hp + absorbed).clamp(25.0, 100.0);
                     if set_hp_addr != 0 {
                         let sfn: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_hp_addr) };
                         sfn(bot.pawn, hp);
@@ -12109,7 +12478,7 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
                 }
             } else if hp > 0.5
                 && boss.regen_per_sec > 0.0
-                && now_ms.saturating_sub(boss.last_hurt_ms) >= 4_000
+                && now_ms.saturating_sub(boss.last_hurt_ms) >= 3_500
                 && now_ms.saturating_sub(boss.last_regen_ms) >= 1_000
                 && (boss.armor_reserve < boss.max_armor_reserve || boss.visual_shield < boss.max_shield)
             {
@@ -12282,8 +12651,12 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
             continue;
         }
         // If outside the safe zone, steer inward toward storm center; otherwise engage player at weapon/personality range.
-        // Society Bosses patrol their home POI until the player enters aggro range (< 26m) or Storm pushes them inward.
-        let boss_patrol = bot.boss.as_ref().filter(|_| !in_storm && dist > 2_600.0).map(|b| {
+        // Society Bosses patrol their home POI until the player enters 45m aggro range OR pokes them at any range.
+        let boss_patrol = bot
+            .boss
+            .as_ref()
+            .filter(|b| !in_storm && dist > 4_500.0 && now_ms.saturating_sub(b.last_hurt_ms) > 10_000)
+            .map(|b| {
             let pdx = b.poi_home[0] - bloc[0];
             let pdy = b.poi_home[1] - bloc[1];
             let pdist = (pdx * pdx + pdy * pdy).sqrt().max(1.0);
@@ -12393,7 +12766,7 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
             let speed = if boss_patrol.is_some() {
                 0.55
             } else {
-                (bot.tier.move_scale() * bot.personality.speed_scale()).clamp(0.45, 1.0)
+                (bot.tier.move_scale() * bot.personality.speed_scale()).clamp(0.45, 1.25)
             };
             ue5_drive_bot(bot.pawn, [mx, my], speed);
             ue5_step_bot_locomotion(bot.pawn, &mut bot.last_pos, [mx, my], speed, dt_secs, is_boxfight, ploc[2]);
@@ -12401,13 +12774,20 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
         // Tier- and weapon-scaled combat range, fire cooldown, and burst duration.
         let elapsed = now_ms.saturating_sub(bot.last_fire_ms);
         let max_range = bot.weapon.max_range(bot.tier.combat_range());
-        let min_range = if bot.weapon == BotWeapon::Shotgun { 250.0 } else { 650.0 };
-        let fire_cd = if bot.personality == BotPersonality::Aggressive {
+        let min_range = 80.0;
+        let fire_cd = if bot.boss.is_some() {
+            (bot.tier.fire_cooldown_ms() * 6 / 10).max(280)
+        } else if bot.personality == BotPersonality::Aggressive {
             bot.tier.fire_cooldown_ms() * 8 / 10
         } else {
             bot.tier.fire_cooldown_ms()
         };
-        if !in_storm && dist > min_range && dist < max_range {
+        let burst_dur = if bot.boss.is_some() {
+            bot.tier.burst_ms().max(1_200)
+        } else {
+            bot.tier.burst_ms()
+        };
+        if !in_storm && boss_patrol.is_none() && dist > min_range && dist < max_range {
             if !bot.firing && elapsed >= fire_cd {
                 let start_fire = super::read_u64(bvt + 0x738) as usize;
                 if start_fire > game && start_fire - game < 0x1200_0000 {
@@ -12416,7 +12796,7 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
                     bot.firing = true;
                     bot.last_fire_ms = now_ms;
                 }
-            } else if bot.firing && elapsed >= bot.tier.burst_ms() {
+            } else if bot.firing && elapsed >= burst_dur {
                 let stop_fire = super::read_u64(bvt + 0xdf8) as usize;
                 if stop_fire > game && stop_fire - game < 0x1200_0000 {
                     let f: extern "C" fn(usize, u8) = unsafe { std::mem::transmute(stop_fire) };
@@ -12766,6 +13146,39 @@ extern "C" fn ue5_server_attempt_interact_wrapper(
     interaction_being_attempted: u8,
     request_id: i32,
 ) {
+    if comp > 0x10000 && receiving_actor > 0x10000 && UE5_BROWSE_FIRED.load(Ordering::Relaxed) != 0 && helios_creative_active() {
+        let btn_action = UE5_CREATIVE_BUTTONS
+            .lock()
+            .ok()
+            .and_then(|list| list.iter().find(|(actor, _)| *actor == receiving_actor).map(|(_, a)| *a));
+        if let Some(action) = btn_action {
+            let pc = UE5_PLAYER_CONTROLLER.load(Ordering::Relaxed);
+            let pawn = UE5_LOCAL_PAWN.load(Ordering::Relaxed);
+            match action {
+                CreativeButtonAction::ResetBuilds => {
+                    let cleared = destroy_creative_temp_builds();
+                    if pc > 0x10000 {
+                        ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
+                        ue5_refill_creative_ammo(pc, 999);
+                    }
+                    if pawn > 0x10000 {
+                        ue5_set_player_vitals(pawn);
+                    }
+                    super::log(&format!("modern build: Creative Reset Button pressed (cleared={cleared} builds, refilled mats/ammo/HP)"));
+                }
+                CreativeButtonAction::RestockWeapons => {
+                    UE5_CREATIVE_LOOT_SPAWNED.store(0, Ordering::Relaxed);
+                    UE5_BUILDFIGHT_LOOT_SPAWNED.store(0, Ordering::Relaxed);
+                    if pc > 0x10000 {
+                        ue5_refill_creative_ammo(pc, 999);
+                    }
+                    ensure_creative_weapon_wall();
+                    super::log("modern build: Creative Restock Button pressed -> weapon wall refreshed");
+                }
+            }
+            return;
+        }
+    }
     if comp > 0x10000 && receiving_actor > 0x10000 && UE5_BROWSE_FIRED.load(Ordering::Relaxed) != 0 && !helios_real_creative_active() {
         let container_cls = UE5_BUILDING_CONTAINER_CLS.load(Ordering::Relaxed);
         if ue5_is_a(receiving_actor, container_cls) {
@@ -13570,10 +13983,18 @@ fn seed_helios_inventory(pc: usize, pawn: usize, cosmetic_pickaxe: usize) {
                     continue;
                 }
                 let is_building_kit = path.contains("BuildingTools") || path.contains("ResourcePickups");
+                let is_ammo = path.contains("/Ammo/");
                 if loadout_kind == 3 && is_building_kit {
                     continue;
                 }
-                if (loot_on_island || is_real_creative) && !is_building_kit {
+                if is_real_creative && !is_building_kit && !is_ammo {
+                    continue;
+                }
+                if is_boxfight && !is_building_kit && !is_ammo {
+                    // Leave hotbar slots 1..=5 open for Chapter 5 Paprika weapons from the 1v1 racks.
+                    continue;
+                }
+                if loot_on_island && !is_building_kit {
                     continue;
                 }
                 let def = static_load_ue5_object(path);
@@ -14572,7 +14993,9 @@ fn apply_helios_vps_bot(bot: &mut HeliosBot, vbot: &HeliosVpsBot) -> Option<f32>
             local_hit = vps_damage_dealt(bot.last_hp, cur_hp, bot.last_shield, cur_shield);
         }
     }
-    let target_hp = vbot.health.clamp(1.0, 100.0);
+    // Keep local pawn HP at 100 while an authoritative VPS Society Boss still has >100 HP remaining
+    // so a single local shotgun headshot can never kill/ragdoll the client pawn prematurely.
+    let target_hp = if vbot.health > 100.0 { 100.0 } else { vbot.health.clamp(1.0, 100.0) };
     let set_hp_addr = UE5_SET_HEALTH.load(Ordering::Relaxed);
     if set_hp_addr != 0 {
         let sh: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_hp_addr) };
@@ -17377,15 +17800,15 @@ mod tests {
             true,
         );
         assert_eq!(online_plan.boss_difficulty, BossDifficulty::Insane);
-        assert_eq!(online_plan.boss_difficulty.combat_tier(), BotTier::Hard);
-        assert_eq!(online_plan.boss_difficulty.armor_reserve(), 300.0);
-        assert_eq!(online_plan.boss_difficulty.shield_regen_per_sec(), 12.0);
+        assert_eq!(online_plan.boss_difficulty.combat_tier(), BotTier::FncPro);
+        assert_eq!(online_plan.boss_difficulty.armor_reserve(), 500.0);
+        assert_eq!(online_plan.boss_difficulty.shield_regen_per_sec(), 18.0);
 
-        // Offline offers ONLY 3 boss difficulties: Easy (dumbed down), Hard (bit harder, still dumbed down), Insane (OG boss AI).
+        // Offline offers ONLY 3 boss difficulties: Easy (dumbed down), Hard (bit harder, still dumbed down), Insane (pre-nerf OG boss AI).
         for (word, expected, tier, reserve) in [
             ("easy", BossDifficulty::Easy, BotTier::Easy, 0.0),
-            ("hard", BossDifficulty::Hard, BotTier::NormalPro, 120.0),
-            ("insane", BossDifficulty::Insane, BotTier::Hard, 300.0),
+            ("hard", BossDifficulty::Hard, BotTier::NormalPro, 150.0),
+            ("insane", BossDifficulty::Insane, BotTier::FncPro, 500.0),
         ] {
             let json = format!(r#"{{"enabled":true,"count":99,"difficulty":"mixed","boss_difficulty":"{word}"}}"#);
             let plan = resolve_helios_bot_plan("127.0.0.1", Some(&json), None, false);

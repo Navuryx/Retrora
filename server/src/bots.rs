@@ -86,6 +86,13 @@ pub const FRENZY_AUTO_SHOTGUN: Weapon = Weapon { name: "frenzy auto shotgun", da
 pub const SMG: Weapon = Weapon { name: "SMG", damage: 17.0, interval: 0.1, range: 3_000.0, preferred: 1_000.0 };
 pub const BOT_WEAPONS: [Weapon; 3] = [ASSAULT_RIFLE, PUMP_SHOTGUN, SMG];
 
+/// Authentic pre-nerf Chapter 5 Season 1 (`28.01`) Society Boss Mythic weapon profiles.
+pub const MYTHIC_OSCAR_FRENZY: Weapon = Weapon { name: "Oscar's Frenzy Auto Shotgun", damage: 68.0, interval: 0.40, range: 1_800.0, preferred: 550.0 };
+pub const MYTHIC_PETER_PUMP: Weapon = Weapon { name: "Peter Griffin's Hammer Pump", damage: 103.0, interval: 1.15, range: 1_800.0, preferred: 600.0 };
+pub const MYTHIC_MONTAGUE_AR: Weapon = Weapon { name: "Montague's Enforcer AR", damage: 37.0, interval: 0.20, range: 7_500.0, preferred: 2_200.0 };
+pub const MYTHIC_NISHA_STRIKER: Weapon = Weapon { name: "Nisha's Striker AR", damage: 29.0, interval: 0.13, range: 7_000.0, preferred: 1_800.0 };
+pub const MYTHIC_VALERIA_SMG: Weapon = Weapon { name: "Valeria's Hyper SMG", damage: 17.0, interval: 0.09, range: 3_500.0, preferred: 950.0 };
+
 /// Applies damage shield first, then health. Returns the new (health, shield).
 pub fn apply_damage(health: f32, shield: f32, amount: f32) -> (f32, f32) {
     let to_shield = amount.min(shield).max(0.0);
@@ -476,6 +483,8 @@ pub enum Event {
     Landed(u32),
     /// A bot shot at player `player`; `damage` is 0 for a miss.
     ShotPlayer { bot: u32, player: u32, damage: f32 },
+    /// A bot fired at another bot (used to replicate muzzle flash / firing animation).
+    ShotBot { bot: u32 },
     Eliminated { victim: u32, by: Killer },
 }
 
@@ -597,14 +606,16 @@ impl Bot {
             self.materials[0] = (self.materials[0] + 30).min(300);
         }
         if now - self.last_hurt >= HEAL_AFTER && now >= self.next_heal {
-            if self.shield < 50.0 && self.tier > 0 {
-                // Minis: 25 at a time, up to 50.
-                self.shield = (self.shield + 25.0).min(50.0);
-                self.next_heal = now + 2.0;
-            } else if self.health < 75.0 {
-                // Bandages: 15 at a time, up to 75.
-                self.health = (self.health + 15.0).min(75.0);
-                self.next_heal = now + 3.5;
+            let max_shield = if self.tier >= 2 { 100.0 } else { 50.0 };
+            let max_hp = if self.tier >= 2 { 100.0 } else { 75.0 };
+            if self.shield < max_shield && self.tier > 0 {
+                let gain = if self.tier >= 2 && self.shield >= 50.0 { 50.0 } else { 25.0 };
+                self.shield = (self.shield + gain).min(max_shield);
+                self.next_heal = now + if gain >= 50.0 { 4.5 } else { 2.0 };
+            } else if self.health < max_hp {
+                let gain = if self.tier >= 2 && self.health >= 75.0 { 100.0 } else { 15.0 };
+                self.health = (self.health + gain).min(max_hp);
+                self.next_heal = now + if gain >= 100.0 { 6.0 } else { 3.5 };
             }
         }
     }
@@ -731,45 +742,45 @@ pub const SOCIETY_BOSSES_2801: [SocietyBossSpec; 5] = [
         poi: "Lavish Lair",
         mythic_weapon: "Oscar's Frenzy Auto Shotgun",
         medallion: "Oscar's Society Medallion",
-        base_health: 400.0,
+        base_health: 600.0,
         base_shield: 400.0,
-        shield_regen_per_sec: 12.0,
+        shield_regen_per_sec: 18.0,
     },
     SocietyBossSpec {
         name: "Peter Griffin",
         poi: "Snooty Steppes",
         mythic_weapon: "Peter Griffin's Hammer Pump Shotgun",
         medallion: "Peter Griffin's Society Medallion",
-        base_health: 400.0,
+        base_health: 600.0,
         base_shield: 400.0,
-        shield_regen_per_sec: 12.0,
+        shield_regen_per_sec: 18.0,
     },
     SocietyBossSpec {
         name: "Montague",
         poi: "Grand Glacier",
         mythic_weapon: "Montague's Enforcer AR",
         medallion: "Montague's Society Medallion",
-        base_health: 400.0,
+        base_health: 600.0,
         base_shield: 400.0,
-        shield_regen_per_sec: 12.0,
+        shield_regen_per_sec: 18.0,
     },
     SocietyBossSpec {
         name: "Nisha",
         poi: "Fencing Fields",
         mythic_weapon: "Nisha's Striker AR",
         medallion: "Nisha's Society Medallion",
-        base_health: 400.0,
+        base_health: 600.0,
         base_shield: 400.0,
-        shield_regen_per_sec: 12.0,
+        shield_regen_per_sec: 18.0,
     },
     SocietyBossSpec {
         name: "Valeria",
         poi: "Reckless Railways",
         mythic_weapon: "Valeria's Hyper SMG",
         medallion: "Valeria's Society Medallion",
-        base_health: 400.0,
+        base_health: 600.0,
         base_shield: 400.0,
-        shield_regen_per_sec: 12.0,
+        shield_regen_per_sec: 18.0,
     },
 ];
 
@@ -1126,7 +1137,7 @@ impl Bots {
                     match (bot.state, sees) {
                         (State::Roaming, Some(_)) => {
                             bot.state = State::Fighting { since: now };
-                            bot.next_shot = now + reaction(difficulty);
+                            bot.next_shot = now + if bot.boss { 0.18 } else { reaction(difficulty) };
                         }
                         (State::Fighting { .. }, None) => {
                             bot.state = State::Roaming;
@@ -1236,9 +1247,24 @@ impl Bots {
                             bot.next_shot = now + next_shot_delay(bot, difficulty, rng);
                             let target_velocity = self.motion.get(&p.id).map_or((0.0, 0.0), |m| m.2);
                             let across = policy::across_speed([bot.pos.0, bot.pos.1], [p.pos.0, p.pos.1], [target_velocity.0, target_velocity.1]);
-                            let steady = policy::steadiness(bot.vel.0.hypot(bot.vel.1), across);
-                            let settle = if difficulty == Difficulty::Phantom { 1.0 } else { aim_settle(now - since) };
-                            let hit = rng.chance(hit_chance(difficulty, d, &bot.weapon) * settle * steady);
+                            let steady = if bot.boss {
+                                policy::steadiness(bot.vel.0.hypot(bot.vel.1), across).max(0.75)
+                            } else {
+                                policy::steadiness(bot.vel.0.hypot(bot.vel.1), across)
+                            };
+                            let settle = if difficulty == Difficulty::Phantom {
+                                1.0
+                            } else if bot.boss {
+                                0.75 + 0.25 * ((now - since) / 1.0).clamp(0.0, 1.0)
+                            } else {
+                                aim_settle(now - since)
+                            };
+                            let effective_diff = if bot.boss && self.boss_difficulty == crate::gameplay::BossDifficulty::Insane {
+                                Difficulty::FncPro
+                            } else {
+                                difficulty
+                            };
+                            let hit = rng.chance(hit_chance(effective_diff, d, &bot.weapon) * settle * steady);
                             events.push(Event::ShotPlayer { bot: bot.id, player: p.id, damage: if hit { bot.shot_damage(d) } else { 0.0 } });
                         }
                     }
@@ -1331,6 +1357,7 @@ impl Bots {
             };
             self.bots[i].next_shot = now + burst_delay;
             self.bots[i].yaw = yaw_towards(self.bots[i].pos, self.bots[j].pos);
+            events.push(Event::ShotBot { bot: attacker_id });
             if self.rng.chance(chance) {
                 if let Some(event) = self.damage(victim_id, damage, Killer::Bot(attacker_id)) {
                     self.bots[i].kills += 1;
@@ -1387,7 +1414,7 @@ fn ordered_step(bot: &Bot, orders: &Orders, facing: (f32, f32), distance: f32, p
         Stance::Evade => orders.move_to,
         Stance::Press if distance > preferred * 0.5 => toward(1.0, bot.strafe * 0.25),
         Stance::Press => toward(0.0, bot.strafe),
-        Stance::Flank => toward(if distance > preferred { 0.6 } else { 0.0 }, if bot.id % 2 == 0 { 1.0 } else { -1.0 }),
+        Stance::Flank => toward(if distance > preferred { 0.6 } else { 0.0 }, bot.strafe.signum()),
     }
 }
 
@@ -1410,11 +1437,13 @@ fn pick_patrol(rng: &mut Rng, ground: &dyn Ground, center: (f32, f32), radius: f
 /// Seconds until a bot fires its next shot against a player, with short burst pauses on automatic guns
 /// for bots without a real magazine (Windows 1.8.1).
 fn next_shot_delay(bot: &mut Bot, difficulty: Difficulty, rng: &mut Rng) -> f32 {
-    let base = bot.weapon.interval * rng.range(1.0, 1.6);
+    let base = bot.weapon.interval * if bot.boss { rng.range(1.0, 1.18) } else { rng.range(1.0, 1.6) };
     if bot.inventory.is_some() || difficulty == Difficulty::Phantom {
         return base;
     }
-    let (burst_min, burst_max, pause_min, pause_max) = if bot.weapon.name == ASSAULT_RIFLE.name {
+    let (burst_min, burst_max, pause_min, pause_max) = if bot.boss {
+        (6usize, 12usize, 0.25f32, 0.50f32)
+    } else if bot.weapon.name == ASSAULT_RIFLE.name {
         (4usize, 7usize, 0.65f32, 1.15f32)
     } else if bot.weapon.name == SMG.name {
         (6, 11, 0.75, 1.25)
@@ -1738,7 +1767,7 @@ pub mod tests {
             t += 0.5;
         }
         assert!(bot.tier >= 1 && bot.tier <= loot_cap(Difficulty::Normal).0, "tier {}", bot.tier);
-        assert_eq!(bot.health, 75.0, "bandages stop at 75");
+        assert!(bot.health == 75.0 || (bot.tier >= 2 && bot.health == 100.0), "unexpected healed health {} at tier {}", bot.health, bot.tier);
         assert!(bot.shield >= 50.0, "shield {}", bot.shield);
         assert!(bot.hit_damage() > bot.weapon.damage);
         // An easy bot never gets past uncommon.
@@ -2166,7 +2195,7 @@ pub mod tests {
         }
         assert!(bots.brawl(&ground, 100.0).is_empty());
         assert!(bots.bots.iter().all(|bot| bot.health == 100.0));
-        assert!(bots.brawl(&ground, 101.0).is_empty());
+        assert!(!bots.brawl(&ground, 101.0).iter().any(|e| matches!(e, Event::Eliminated { .. })));
         assert!(bots.bots.iter().all(|bot| bot.alive() && bot.health >= 100.0 - ASSAULT_RIFLE.damage));
         let health: Vec<f32> = bots.bots.iter().map(|bot| bot.health).collect();
         bots.brawl(&ground, 101.0);

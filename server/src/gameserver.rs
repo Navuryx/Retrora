@@ -7465,6 +7465,7 @@ impl Conn {
                         }
                     }
                 }
+                Event::ShotBot { .. } => {}
             }
         }
         // Bots place protective walls on the 512-unit grid when fighting or under fire, spending real wood.

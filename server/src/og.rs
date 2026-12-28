@@ -1728,6 +1728,8 @@ fn require_public_rac(state: &OgState, request: &Request) -> Result<(), Response
 #[derive(serde::Deserialize)]
 struct RacSessionBody {
     ticket: String,
+    #[serde(default)]
+    report_json: Option<String>,
 }
 
 async fn rac_session(State(state): State<OgState>, request: Request) -> Response {
@@ -1735,7 +1737,7 @@ async fn rac_session(State(state): State<OgState>, request: Request) -> Response
         Ok(session) => session,
         Err(response) => return response,
     };
-    let body = match axum::body::to_bytes(request.into_body(), 4096).await {
+    let body = match axum::body::to_bytes(request.into_body(), 16 * 1024).await {
         Ok(body) => body,
         Err(_) => return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.common.invalid_payload", "The RAC ticket is missing."),
     };
@@ -1750,15 +1752,38 @@ async fn rac_session(State(state): State<OgState>, request: Request) -> Response
             "RAC has restricted public online play for this account.",
         );
     }
-    match crate::rac::bind(
-        &state.inner.rac_sessions,
-        &state.inner.rac_challenges,
-        state.inner.rac_key.as_deref(),
-        &session.account_id,
-        &parsed.ticket,
-    ) {
+    let result = if parsed.ticket.trim_start().starts_with("RAC2 ") {
+        match parsed.report_json.as_deref() {
+            Some(report_json) => crate::rac::bind_v2(
+                &state.inner.rac_sessions,
+                &state.inner.rac_challenges,
+                state.inner.rac_key.as_deref(),
+                state.inner.db.as_ref(),
+                &session.account_id,
+                &parsed.ticket,
+                report_json,
+            ),
+            None => Err("invalid"),
+        }
+    } else if crate::rac::allow_legacy_rac1() {
+        crate::rac::bind(
+            &state.inner.rac_sessions,
+            &state.inner.rac_challenges,
+            state.inner.rac_key.as_deref(),
+            &session.account_id,
+            &parsed.ticket,
+        )
+    } else {
+        Err("outdated")
+    };
+    match result {
         Ok(expiry) => Json(json!({ "ready": true, "expiresAt": expiry })).into_response(),
         Err("outdated") => problem(StatusCode::CONFLICT, "errors.com.retrora.rac.update_required", "Update Retrora Anti-Cheat, then try online play again."),
+        Err("tamper") | Err("integrity_mismatch") | Err("restricted") => problem(
+            StatusCode::FORBIDDEN,
+            "errors.com.retrora.rac.restricted",
+            "Retrora Anti-Cheat refused this session due to an integrity check failure.",
+        ),
         Err("unconfigured") => rac_not_configured_response(),
         Err(_) => rac_required_response(),
     }
@@ -14632,8 +14657,25 @@ mod region_tests {
         assert_eq!(challenge.status(), StatusCode::OK);
         let challenge_body = axum::body::to_bytes(challenge.into_body(), 4 << 20).await.unwrap();
         let nonce = serde_json::from_slice::<serde_json::Value>(&challenge_body).unwrap()["nonce"].as_str().unwrap().to_string();
-        let rac = retrora_rac::issue_ticket(crate::rac::TEST_TICKET_KEY, 11, retrora_rac::now_secs(), &nonce);
-        let bound = game.clone().oneshot(Request::builder().method("POST").uri("/retrora/rac/session").header("authorization", "Bearer rac-fixture").header("content-type", "application/json").body(Body::from(format!("{{\"ticket\":\"{}\"}}", rac.encode()))).unwrap()).await.unwrap();
+        let report_json = format!(
+            "{{\"version\":\"{}\",\"rac_pid\":11,\"game_pid\":null,\"debugger\":false,\"hw_breakpoint\":false,\"api_hook\":false,\"text_tamper\":false,\"timing_anomaly\":false,\"rac_sha256\":null,\"self_text_sha256\":null,\"helper_sha256\":null,\"cheat_processes\":[],\"suspicious_modules\":[],\"esp_overlays\":[],\"cheat_drivers\":[],\"macro_tools\":[],\"rwx_regions\":0}}",
+            retrora_rac::VERSION
+        );
+        let report_hash = retrora_rac::sha256_hex(report_json.as_bytes());
+        let rac = retrora_rac::issue_ticket_v2(
+            crate::rac::TEST_TICKET_KEY,
+            11,
+            0,
+            1,
+            retrora_rac::now_secs(),
+            &nonce,
+            0,
+            None,
+            None,
+            &report_hash,
+        );
+        let payload = serde_json::json!({ "ticket": rac.encode(), "report_json": report_json }).to_string();
+        let bound = game.clone().oneshot(Request::builder().method("POST").uri("/retrora/rac/session").header("authorization", "Bearer rac-fixture").header("content-type", "application/json").body(Body::from(payload)).unwrap()).await.unwrap();
         assert_eq!(bound.status(), StatusCode::OK);
         let allowed = game.oneshot(Request::builder().uri(&ticket_uri).header("authorization", "Bearer rac-fixture").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(allowed.status(), StatusCode::OK);

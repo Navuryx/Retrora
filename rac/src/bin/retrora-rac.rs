@@ -1,7 +1,11 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
-fn ticket_key() -> &'static [u8] {
-    include_str!("../../signing/ticket.key").trim().as_bytes()
+mod key_shares {
+    include!(concat!(env!("OUT_DIR"), "/key_shares.rs"));
+}
+
+fn with_ticket_key(f: &mut dyn FnMut(&[u8]) -> String) -> String {
+    key_shares::with_ticket_key(|key| f(key))
 }
 
 fn main() {
@@ -16,9 +20,13 @@ fn main() {
 
 #[cfg(windows)]
 fn windows_main() {
+    // Harden process DACL and launch the continuous anti-tamper watchdog before serving IPC.
+    retrora_rac::integrity::harden_process_dacl();
+    retrora_rac::integrity::start_watchdog();
+
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg == "--console") {
-        retrora_rac::pipe::serve_forever(ticket_key());
+        retrora_rac::pipe::serve_forever_with(with_ticket_key);
         return;
     }
     if let Err(error) = service::run() {
@@ -65,7 +73,7 @@ mod service {
         STATUS.store(handle.0 as isize, Ordering::SeqCst);
         set_state(handle, SERVICE_START_PENDING, 0);
         set_state(handle, SERVICE_RUNNING, SERVICE_ACCEPT_STOP);
-        retrora_rac::pipe::serve_forever(super::ticket_key());
+        retrora_rac::pipe::serve_forever_with(super::with_ticket_key);
         set_state(handle, SERVICE_STOPPED, 0);
     }
 

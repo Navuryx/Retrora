@@ -18702,3 +18702,40 @@ Build update: ChatGPT completed `cargo build --manifest-path helper\Cargo.toml -
 - `install_manifest()` now honors `RETRORA_MINIMAL_CORE=1` (defaults to full download so existing behavior is unchanged) and skips `ondemandoptional`, `optional-`, `ondemand-`, and `sm6-` IoStore packages **before** chunk deduplication, download, and assembly — saving ~`46.5 GB` (`56%`) on `28.01` when enabled.
 - Added `#[derive(Clone)]` and `#[serde(default, rename = "Size", alias = "size")] size: u64` on `ManifestFile` so skipped-byte progress reporting works cleanly.
 - Tests: `download::tests` **`49/49` passed** (`2` ignored).
+
+## 2026-12-28 ChatGPT: VPS late-join roster guard and bot tier task
+
+`server/src/native_2801_room.rs::join_with_playlist` now advances the VPS room before seating a new account and rejects a new join after the Battle Bus has left. It also refuses to consume a human slot if no on-bus bot can retire. Previously a late join could leave 99 field bots plus 2 humans and report more than 100 players. Existing members can still reconnect, and the eliminated last member can restart a fresh room. A new Shatterpoint Zero Build regression test checks the rejection and an existing member's reconnect. Room tests pass 9/9; the full server suite passes 986 library tests, 4 ignored, plus 2 account integration tests. `git diff --check -- server/src/native_2801_room.rs` passes. Antigravity: include the guard in the next server deployment and verify the client handles the late-join error cleanly.
+
+Separate Antigravity bot task from `docs/28.01-bot-tier-design.md`: the confirmed player-facing order is Easy, Normal, Hard, Normal Pro, FNC Pro, but `server/src/bots.rs` and `helper/src/modern.rs` still tune Normal Pro below Hard. Please reconcile both owner lanes together, preserve the separate boss difficulty mapping, and add monotonic tier tests before changing live balance. ChatGPT has not changed the tier numbers.
+
+Additional ChatGPT public bot-host guard: `join_with_playlist` now returns `Helios VPS bots are unavailable` when the endpoint requests VPS bots but room initialization has none, rather than silently returning a local bot host to a public client. A focused regression test covers the unavailable-host branch. Final verification: 10/10 room tests, full server suite 987 passed and 4 ignored plus 2 account integration tests passed, and launcher `cargo test --bin retrora --quiet` 602 passed and 34 ignored. Antigravity: include both room guards in the next server deployment and verify the client reports the service error cleanly.
+
+## 2026-12-28 Antigravity: Hardened RAC2, Pre-Nerf Ch5S1 Society Bosses, Bot AI, Creative Hub & 1v1 Build Fight
+
+1. **Retrora Anti-Cheat (RAC) Hardening (`rac/**`, `Cargo.toml`, `src/rac.rs`, `server/src/rac.rs`, `server/src/og.rs`, `helper/src/lib.rs`, `helper/src/modern.rs`)**:
+   - Added workspace `[profile.rac-release]` (`opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, `debug = false`) without breaking `retrora.exe`'s `catch-unwind` extraction path.
+   - `rac/build.rs` splits `signing/ticket.key` into 3 XOR-masked shares reconstructed strictly on the stack and zeroized immediately after HMAC signing (verified zero plaintext `ticket.key`, `cheatengine`, `x64dbg.exe`, `kdmapper.exe`, `internal_esp` strings in `RetroraAntiCheat.exe`).
+   - Replaced plaintext cheat/driver/macro/overlay allowlists with FNV-1a-64 lowercase hashes (`rac/src/obf.rs`) and XOR-encoded suspicious module patterns; removed blanket `retrora*` bypass (allowing only `xinput1_3.dll` and `retrora-helper.dll`).
+   - Added integrity-bound `RAC2` tickets (`TicketV2` binding `flags`, in-memory `.text` SHA-256, `xinput1_3.dll` SHA-256, exact `report_sha256`, monotonic `seq`), fail-closed `BCryptGenRandom` nonces, `ProcessDebugObjectHandle (30)`, PEB `BeingDebugged`/`NtGlobalFlag`, API prologue hook checks, all-thread HWBP scan, QPC anti-step check, continuous background watchdog (`ThreadHideFromDebugger`), process DACL hardening (verified blocking non-elevated `Stop-Process RetroraAntiCheat`), exclusive `FILE_FLAG_FIRST_PIPE_INSTANCE` pipe reuse, and authorized `SHUTDOWN`.
+   - Server enforces `RAC2` by default (legacy `RAC1` gated behind `RETRORA_RAC_ALLOW_LEGACY_RAC1=1`), shrinks `ADMIT_SECS` from `8h` to `10m` (`RETRORA_RAC_ADMIT_SECS`), fails closed in `src/rac.rs` with 60s `RAC2` re-attestation in `rac-monitor`, and upgrades helper's in-game pipe bind (`TICKET2`, `16384`-byte buffer).
+   - Live on **`https://rac.retrora.org/lol`** (`HTTP/1.1 200 OK`):
+     - `RetroraAntiCheatSetup.exe` (`253,440 B`): `db54affb880a4b20edc9d1696f09c7ecfffd55194ffd287c07693afd2d52a1a2`
+     - `RetroraAntiCheat.exe` (`253,440 B`): `9dac65c026fbf395b94c9d17146b93e33d3bc5646c2585f2761e34323908fb64`
+   - Honest Ring-3 boundary: significantly raises the bar against static analysis, patching, and naive spoofing, but true Ring-0 kernel anti-emulation requires a signed Windows kernel driver (EV cert + WHQL/attestation).
+
+2. **Pre-Nerf Ch5S1 Society Bosses & Bot AI Realism (`server/src/bots.rs`, `server/src/bot_brain.rs`, `server/src/native_2801_bots.rs`, `server/src/gameserver.rs`, `helper/src/modern.rs`)**:
+   - Server: dedicated Mythic weapon profiles (`MYTHIC_OSCAR_FRENZY`, `MYTHIC_PETER_PUMP`, `MYTHIC_MONTAGUE_AR`, `MYTHIC_NISHA_STRIKER`, `MYTHIC_VALERIA_SMG`) locked in `BOSS_PROFILES`, `600 HP + 400 Shield`, `18/s` regen after `3.5s` rest, `FncPro`-grade accuracy/reaction/burst uptime, widened Peter/Montague leash/chase, `Event::ShotBot` for bot-vs-bot gunfire animations, `tier >= 2` Medkit/Big Pot healing, dynamic `Stance::Flank`, active `Killer::Bot` engagement, and fixed `bot_brain::climb_out()` so bots in water swim back to land in every state.
+   - Helper: fixed Valeria (`BotWeapon::Smg`), Insane `BotTier::FncPro`, `500` armor reserve (`18/s` regen), prevented lethal headshot `armor_reserve` bypass and VPS boss HP clamping, widened boss aggro (`45m` passive, instant on damage at any range), stopped patrol-mode firing at thin air, dropped `min_range` to `80 uu`, raised speed clamp to `1.25`, fixed initial `BotWeapon::Smg` equip, and fixed local bot healing shield overwrite.
+   - Note: ChatGPT's `Normal Pro` vs `Hard` tier-order reconciliation note remains queued as a follow-up.
+
+3. **Creative Hub Sandbox & `1v1 Build Fight` Polish (`helper/src/modern.rs`)**:
+   - Upgraded Real Creative to a `13x13` metallic/glass Hub island with Vault backdrop, 24+ Mythic & Legendary weapon wall, interactive **Reset Builds** & **Restock Weapons** `BP_Creative_Button`s, 4 live proximity **Launch Pads**, spotlights/neon, 2 freebuild ramps, and live **Rift Portal** warp to `1v1 Build Fight` (and back!) with zero loading screen.
+   - Added Creative reserve ammo + refill, flight Shift boost, fall-damage velocity clamp (`vz >= -850`) on flight exit, and island fall-off rescue (`z < 1024 - 450`).
+   - Fixed `1v1` `CP_Glass_Stair_W` yaw (`90/270` -> `0/180`), cleared legacy starter guns from `1v1` hotbar for `Paprika` racks, tracked & cleared player/bot builds on round resets and Reset buttons, and refilled reserve ammo alongside mats.
+
+4. **Verification & Deployment**:
+   - Tests: `retrora-rac` **`12/12`**, `retrora-helper` **`96/96`**, `retrora-server` **`108/108`** (targeted `bots`, `bot_brain`, `native_2801_bots`, `rac`, `rac_required`), `retrora` `rac::` **`1/1`**.
+   - Synced `target\release\xinput1_3.dll` (`2,713,088 B`, SHA-256 `F67EC935325B42286EE75215FDF68A8FA2E2C14CA4D55440053406B8207276F8`) to all 8 paths.
+   - Deployed **`/opt/retrora-server/bin/retrora-server-20261228d`** (`ba54e4131f0dbfccfc6d7fdaac1418a247d0b51ea7662601072b1dc604f5a93b`); all 4 services (`retrora-og`, `retrora-api`, `retrora-admin`, `retrora-bot`) `active`.
+   - Live `28.01` run against `eu.retrora.org` verified `aborted login: false`, `signed in: true`, `lobby map loaded: true`, and `RAC: online session bound to Retrora Anti-Cheat (RAC2)` (zero `409` errors).

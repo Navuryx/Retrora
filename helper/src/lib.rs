@@ -68,7 +68,7 @@ fn rac_pipe_request_on(pipe: &str, command: &str) -> Option<String> {
             CloseHandle(handle);
             return None;
         }
-        let mut buf = [0u8; 512];
+        let mut buf = vec![0u8; 16384];
         let mut read = 0u32;
         let ok = ReadFile(handle, buf.as_mut_ptr(), buf.len() as u32, &mut read, std::ptr::null());
         CloseHandle(handle);
