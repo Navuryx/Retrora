@@ -16870,23 +16870,28 @@ fn start_vbucks_purchase_watch() {
             .join("Saved")
             .join("Logs")
             .join("FortniteGame.log");
-        let mut seen = 0usize;
+        let mut seen = 0u64;
         loop {
-            if let Ok(text) = std::fs::read_to_string(&log_path) {
-                if text.len() < seen {
+            if let Ok(mut file) = std::fs::File::open(&log_path) {
+                use std::io::{Read, Seek, SeekFrom};
+                let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+                if len < seen {
                     seen = 0;
                 }
-                if text.len() > seen {
-                    let fresh = &text[seen..];
-                    seen = text.len();
-                    if fresh.lines().any(matchmaking_cancel_log_line) {
-                        if let Ok(mut pending) = UE5_PENDING_CUSTOM_PLAYLIST.lock() {
-                            *pending = None;
+                if len > seen && file.seek(SeekFrom::Start(seen)).is_ok() {
+                    let mut buf = Vec::with_capacity((len - seen).min(1 << 20) as usize);
+                    if file.read_to_end(&mut buf).is_ok() {
+                        seen = seen.saturating_add(buf.len() as u64);
+                        let fresh = String::from_utf8_lossy(&buf);
+                        if fresh.lines().any(matchmaking_cancel_log_line) {
+                            if let Ok(mut pending) = UE5_PENDING_CUSTOM_PLAYLIST.lock() {
+                                *pending = None;
+                            }
+                            disarm_play_browse();
                         }
-                        disarm_play_browse();
-                    }
-                    if let Some(pack) = fresh.lines().rev().find_map(vbucks_pack_from_log_line) {
-                        note_vbucks_pack(pack);
+                        if let Some(pack) = fresh.lines().rev().find_map(vbucks_pack_from_log_line) {
+                            note_vbucks_pack(pack);
+                        }
                     }
                 }
             }

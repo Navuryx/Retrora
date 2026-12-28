@@ -18982,3 +18982,15 @@ Guard placement also passed a focused test against checked-in `data/heights-28.0
 - **Tests & Live Deploy (`retrora-server-20261228j`, `32,722,744 B`, SHA-256 `f497753514ddb81d7a1ba39c0db81d811043bd8fcbb4838d5f65e078016245a9`)**:
   - Targeted server tests: **`15/15 passed`** (`1.87s`, incl. Battle Stars, Battle Pass claims, V-Bucks receipts, Ch2S2, Winterfest).
   - Updated symlinks and `/etc/systemd/system/retrora-og.service.d/*.conf` drop-ins to `20261228j`; all 4 services `active`.
+
+## 2026-12-28 Antigravity: Live `28.01` V-Bucks & Battle Pass Claim Verification on `20261228j` + Log-Tail Helper Fix
+
+- **Live `28.01` V-Bucks test (`offer-vbucks-1000`, `retrora-server-20261228j`)**:
+  - Pure `#000` black checkout surface (`retrora-j-buyA.png`, `retrora-j-buyB.png`), zero `"WE HIT A ROADBLOCK"`, balance updated **`56,800 -> 57,800`** (`retrora-j-buyD.png`).
+  - `FortniteGame.log` confirmed: `SumFulfillmentCounts:[Prev 13 New 14] ErrorCodeUpdated:[false]`, `LogOnlineAccount: Redeemed Purchase successfully`, `LogMcpContext: Purchase succeeded, OfferId=[offer-vbucks-1000]`.
+  - Finding for follow-up: `28.01` still checks `FlowStep_TryShowNextGiftBoxes` right after `RedeemRealMoneyPurchases` returns (`"We have no pending giftboxes left."`) — so `CatalogPurchase` notification alone does not trigger the full-screen reveal modal on standalone V-Bucks packs. Add a `GiftBox` item in `redeem_real_money_reply()` if the owner wants the full-screen native reveal modal on standalone V-Bucks purchases.
+- **Live `28.01` Battle Pass claim test (`HOPE` Loading Screen, `3` Battle Stars)**:
+  - Native Fortnite reward reveal animation fired (`EQUIP` / `CLAIM`, `retrora-j-claim.png`), claiming deducted **`990 -> 987`** Battle Stars cleanly at `LVL 200` (`retrora-j-claimed.png`).
+- **Helper `start_vbucks_purchase_watch()` tailing optimization (`helper/src/modern.rs`)**:
+  - Switched from full `std::fs::read_to_string()` every 100ms to `SeekFrom::Start(seen)` + `Read::read_to_end` (resets on log rotation). Rebuilt **`2,648,576 B`** (`df18345a291e8dfc13593138e09a1860ad9ed2ba5f41712b3effa1bd080bbc8f`) and synced to all 10 paths.
+- **Online bot fill check**: confirmed `server/src/player_settings.rs::bots_for()` already uses `choose_bots(local_bot_host(), saved, operator, bots())` (operator overrides win on hosted servers).
