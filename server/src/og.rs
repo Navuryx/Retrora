@@ -5428,7 +5428,7 @@ async fn discovery_surface(Path(surface): Path<String>) -> Response {
                 "panelName": "ByEpic",
                 "panelDisplayName": "By Epic",
                 "panelSubtitle": "Battle Royale, Zero Build, Team Rumble, Ship It! Express, and Creative",
-                "featureTags": ["col:4"],
+                "featureTags": ["col:5"],
                 "firstPage": { "results": by_epic, "hasMore": false, "panelTargetName": "", "suggested": [] },
                 "panelType": "AnalyticsList",
                 "playHistoryType": "",
@@ -11221,6 +11221,7 @@ fn hotfix_default_game_ini() -> String {
         out.push_str("bEnableContentControls=false\r\nbEnableSqueegee=false\r\n");
     }
     out.push_str("\r\n[/Script/FortniteGame.FortChatManager]\r\nbShouldJoinGlobalChat=true\r\nbIsAthenaGlobalChatEnabled=true\r\nbShouldRequestGeneralChatRooms=true\r\nbShouldJoinFounderChat=true\r\n");
+    out.push_str("\r\n[ConsoleVariables]\r\nAthena.Lobby.ShowHomeBarOnStartup=0\r\n");
     out
 }
 

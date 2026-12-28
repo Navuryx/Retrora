@@ -3234,7 +3234,7 @@ fn helios_creative_spawn(attempt: usize) -> [f64; 3] {
 
 const HELIOS_BUILDFIGHT_CENTER: [f64; 3] = [17_408.0, 4_608.0, 18_432.0];
 const HELIOS_BUILDFIGHT_SPAWN: [f64; 3] = [17_408.0 - 1_024.0, 4_608.0, 18_432.0 + 130.0];
-const HELIOS_BUILDFIGHT_OPPONENT_SPAWN: [f64; 3] = [17_408.0 + 1_024.0, 4_608.0, 18_432.0 + 130.0];
+const HELIOS_BUILDFIGHT_OPPONENT_SPAWN: [f64; 3] = [17_408.0 + 512.0, 4_608.0, 18_432.0 + 130.0];
 static UE5_CREATIVE_ISLAND_BUILT: AtomicU32 = AtomicU32::new(0);
 static UE5_BUILDFIGHT_BUILT: AtomicU32 = AtomicU32::new(0);
 static UE5_BUILDFIGHT_LOOT_SPAWNED: AtomicU32 = AtomicU32::new(0);
@@ -3342,20 +3342,22 @@ fn load_first_ue5_class(paths: &[&str]) -> usize {
 }
 
 fn pick_buildfight_classes(gs: usize) -> (usize, usize, usize) {
-    // Prefer verified 28.01 cooked Creative arena building pieces (GrayBox / Obstacle Course / Glass)
-    // before falling back to Battle Royale metal pieces (`PBWA_M1_*`).
+    // Prefer verified 28.01 cooked Creative dark metallic / glass arena pieces (Obstacle Course / Glass / MilitaryBase)
+    // over matte tan GrayBox blockout pieces, before falling back to Battle Royale metal (`PBWA_M1_*`).
     let mut floor = load_first_ue5_class(&[
-        "/Game/Creative/Sets/GrayBox/Blueprints/Floors/GrayBox_Floor.GrayBox_Floor_C",
         "/Game/Building/ActorBlueprints/ObstacleCourse/Floors/Obstacle_Course_Floor_01.Obstacle_Course_Floor_01_C",
         "/Game/Creative/Sets/Glass/BuildingPieces/CP_Glass_Floor.CP_Glass_Floor_C",
+        "/Game/Creative/Sets/MilitaryBase/BuildingPieces/MilitaryBase_Floor_Base.MilitaryBase_Floor_Base_C",
     ]);
     let mut stair = load_first_ue5_class(&[
-        "/Game/Building/ActorBlueprints/ObstacleCourse/Stair/Obstacle_Course_StairF.Obstacle_Course_StairF_C",
+        "/Game/Creative/Sets/Glass/BuildingPieces/CP_Glass_Stair_W.CP_Glass_Stair_W_C",
         "/Game/Building/ActorBlueprints/ObstacleCourse/Stair/Obstacle_Course_Stairs_01.Obstacle_Course_Stairs_01_C",
+        "/Game/Building/ActorBlueprints/ObstacleCourse/Roof/Obstacle_Course_RoofS.Obstacle_Course_RoofS_C",
     ]);
     let mut wall = load_first_ue5_class(&[
-        "/Game/Creative/Sets/GrayBox/Blueprints/Walls/GrayBox_Solid_Wall.GrayBox_Solid_Wall_C",
+        "/Game/Creative/Sets/Glass/BuildingPieces/CP_Glass_Solid_Wall.CP_Glass_Solid_Wall_C",
         "/Game/Building/ActorBlueprints/ObstacleCourse/Walls/Obstacle_Course_Solid.Obstacle_Course_Solid_C",
+        "/Game/Creative/Sets/MilitaryBase/BuildingPieces/MilitaryBase_SolidWall_01a.MilitaryBase_SolidWall_01a_C",
     ]);
     let classes_ptr = super::read_u64(gs + 0xe20) as usize;
     let classes_num = (super::read_u64(gs + 0xe28) & 0xffff_ffff) as usize;
@@ -3411,11 +3413,15 @@ fn pick_buildfight_classes(gs: usize) -> (usize, usize, usize) {
 
 fn spawn_buildfight_creative_props(pc: usize, cx: f64, cy: f64, cz: f64) {
     let mut rifts = 0usize;
+    // Use clean portal/rift actors instead of BP_Creative_Device_Teleporter (which draws a huge
+    // white edit-mode wireframe range cylinder outside an active Creative Minigame).
     let rift_cls = load_first_ue5_class(&[
-        "/Game/Creative/Devices/Teleporter/BP_Creative_Device_Teleporter.BP_Creative_Device_Teleporter_C",
+        "/BRCosmetics/Playgrounds/Items/BGA_PartyRiftPortal.BGA_PartyRiftPortal_C",
+        "/Game/Creative/BuildingActors/Props/CP_Prop_Island_Portal.CP_Prop_Island_Portal_C",
+        "/Game/Creative/BuildingActors/GameplayActors/CP_Kevin_RuneVent.CP_Kevin_RuneVent_C",
     ]);
     if rift_cls != 0 {
-        for loc in [[cx - 128.0, cy - 260.0, cz + 12.0], [cx + 128.0, cy + 260.0, cz + 12.0]] {
+        for loc in [[cx - 768.0, cy - 384.0, cz + 12.0], [cx + 256.0, cy + 384.0, cz + 12.0]] {
             if spawn_creative_prop(pc, rift_cls, loc, 0.0) > 0x10000 { rifts += 1; }
         }
     }
@@ -3425,8 +3431,8 @@ fn spawn_buildfight_creative_props(pc: usize, cx: f64, cy: f64, cz: f64) {
     ]);
     if btn_cls != 0 {
         for (loc, yaw) in [
-            ([cx - 340.0, cy + 220.0, cz + 12.0], 0.0),
-            ([cx + 340.0, cy - 220.0, cz + 12.0], 180.0),
+            ([cx - 512.0, cy + 320.0, cz + 12.0], 0.0),
+            ([cx, cy - 320.0, cz + 12.0], 180.0),
         ] {
             if spawn_creative_prop(pc, btn_cls, loc, yaw) > 0x10000 { buttons += 1; }
         }
@@ -3448,16 +3454,33 @@ fn spawn_buildfight_creative_props(pc: usize, cx: f64, cy: f64, cz: f64) {
             if spawn_creative_prop(pc, pad_cls, loc, 0.0) > 0x10000 { pads += 1; }
         }
     }
-    let mut skydome = 0usize;
-    let sky_cls = load_first_ue5_class(&[
-        "/CRD_SkydomeDevice/Device_Skydome_V2.Device_Skydome_V2_C",
-        "/CRD_SkydomeDevice/BP_Skydome_Device.BP_Skydome_Device_C",
+    // Neon / spotlight accents around the arena (replacing the unconfigured Device_Skydome_V2 pedestal).
+    let mut lights = 0usize;
+    let light_cls = load_first_ue5_class(&[
+        "/Game/Creative/Devices/Lights/Concert/BP_CustomizableLight_Concert_Spotlight_x4.BP_CustomizableLight_Concert_Spotlight_x4_C",
+        "/Game/Creative/Sets/MilitaryBase/Props/MilitaryBase_LightStand.MilitaryBase_LightStand_C",
     ]);
-    if sky_cls != 0 && spawn_creative_prop(pc, sky_cls, [cx - 4.0 * 512.0, cy - 4.0 * 512.0, cz + 12.0], 0.0) > 0x10000 {
-        skydome = 1;
+    if light_cls != 0 {
+        for (loc, yaw) in [
+            ([cx - 4.0 * 512.0, cy - 4.0 * 512.0, cz + 12.0], 45.0),
+            ([cx - 4.0 * 512.0, cy + 4.0 * 512.0, cz + 12.0], -45.0),
+            ([cx + 4.0 * 512.0, cy - 4.0 * 512.0, cz + 12.0], 135.0),
+            ([cx + 4.0 * 512.0, cy + 4.0 * 512.0, cz + 12.0], -135.0),
+        ] {
+            if spawn_creative_prop(pc, light_cls, loc, yaw) > 0x10000 { lights += 1; }
+        }
+    }
+    let neon_cls = load_first_ue5_class(&[
+        "/PapayaGameplay/Blueprints/Gadgets/BP_Papaya_GlowStrips.BP_Papaya_GlowStrips_C",
+        "/CRP_NeonCity/SetupAssets/Blueprints/NeonCity_Signs/CP_NeonSign_Arow_Purple_1.CP_NeonSign_Arow_Purple_1_C",
+    ]);
+    if neon_cls != 0 {
+        for loc in [[cx - 256.0, cy - 512.0, cz + 10.0], [cx - 256.0, cy + 512.0, cz + 10.0]] {
+            if spawn_creative_prop(pc, neon_cls, loc, 0.0) > 0x10000 { lights += 1; }
+        }
     }
     super::log(&format!(
-        "modern build: 1v1 Creative props spawned (rifts={rifts}/2, buttons={buttons}/2, vaults={vaults}/1, launchpads={pads}/2, skydome={skydome}/1)"
+        "modern build: 1v1 Creative props spawned (rifts={rifts}/2, buttons={buttons}/2, vaults={vaults}/1, launchpads={pads}/2, lights={lights}/6)"
     ));
 }
 
@@ -3485,22 +3508,22 @@ fn ensure_buildfight_arena(gs: usize, pc: usize) {
     }
     let mut ramps = 0usize;
     if stair_cls != 0 {
-        // Two opposing V-ramps meeting at the center line, aligned to Fortnite's 512-unit build grid.
-        if spawn_arena_building(pc, stair_cls, [cx - 512.0, cy, cz], 180.0, false) > 0x10000 {
+        // Two head-to-head flush opposing ramps along the X spawn axis, meeting dead flush at x = cx - 256.
+        if spawn_arena_building(pc, stair_cls, [cx - 512.0, cy, cz], 90.0, false) > 0x10000 {
             ramps += 1;
         }
-        if spawn_arena_building(pc, stair_cls, [cx + 512.0, cy, cz], 0.0, false) > 0x10000 {
+        if spawn_arena_building(pc, stair_cls, [cx, cy, cz], 270.0, false) > 0x10000 {
             ramps += 1;
         }
     }
     let mut barriers = 0usize;
     if wall_cls != 0 {
-        // Symmetrical backstop + weapon-deck perimeter walls for a cleaner Creative 1v1 arena layout.
+        // Continuous symmetrical backstop walls behind both weapon racks (yaw 90/270 spans Y cleanly).
         for dy in -3..=3 {
-            if spawn_arena_building(pc, wall_cls, [cx - 5.0 * 512.0, cy + dy as f64 * 512.0, cz], 0.0, false) > 0x10000 {
+            if spawn_arena_building(pc, wall_cls, [cx - 5.0 * 512.0, cy + dy as f64 * 512.0, cz], 90.0, false) > 0x10000 {
                 barriers += 1;
             }
-            if spawn_arena_building(pc, wall_cls, [cx + 5.0 * 512.0, cy + dy as f64 * 512.0, cz], 180.0, false) > 0x10000 {
+            if spawn_arena_building(pc, wall_cls, [cx + 5.0 * 512.0, cy + dy as f64 * 512.0, cz], 270.0, false) > 0x10000 {
                 barriers += 1;
             }
         }
@@ -6056,12 +6079,23 @@ fn finish_helios_bus_drop(pc: usize, now: usize) {
     if pawn > 0x10000 {
         let cur_mm = ue5_movement_mode(pawn);
         if cur_mm == 6 {
-            // Leave skydiving via MOVE_FALLING so UE5 runs ProcessLanded/OnLanded naturally
-            // (clearing contrails and "Space TO DEPLOY ..." instead of freezing in skydive pose).
+            // Hand off out of skydiving (MOVE_Custom 6) through MOVE_FALLING (3) and never slam
+            // straight to MOVE_WALKING, so UE5 runs ProcessLanded() -> OnLanded() -> ClearFallingState().
+            if let Some(at) = ue5_actor_location(pawn) {
+                let ground = helios_ground(at[0], at[1]).unwrap_or(HELIOS_UNKNOWN_GROUND);
+                if at[2] - ground < 120.0 {
+                    ue5_set_actor_location_only(pawn, [at[0], at[1], ground + 220.0]);
+                }
+            }
             ue5_set_movement_mode(pawn, MOVE_FALLING);
-        } else if cur_mm != MOVE_WALKING && cur_mm != MOVE_SWIMMING {
+            let movement = ue5_character_movement(pawn);
+            if movement > 0x10000 {
+                unsafe { std::ptr::write_volatile((movement + 0xc8) as *mut f64, -550.0); }
+            }
+        } else if cur_mm == MOVE_NONE || cur_mm == MOVE_FLYING {
             ue5_set_movement_mode(pawn, MOVE_WALKING);
         }
+        // Leave MOVE_FALLING untouched so PhysFalling hits real terrain and clears skydiving natively!
         ue5_set_player_vitals(pawn);
         ue5_restore_display_name(pc);
         ue5_keep_local_player_playing(pc, pawn);
@@ -8647,10 +8681,10 @@ fn tick_helios_bus(pc: usize, player_pawn: usize, now: usize) {
                     let ground = helios_ground(at[0], at[1]).unwrap_or(HELIOS_UNKNOWN_GROUND);
                     let alt = at[2] - ground;
                     let mm = ue5_movement_mode(player_pawn);
-                    if alt <= 185.0 && elapsed >= HELIOS_DROP_MIN_MS {
+                    if alt <= 260.0 && elapsed >= HELIOS_DROP_MIN_MS {
                         if mm == 6 {
-                            // Transition out of skydiving (MOVE_Custom 6) through MOVE_FALLING (3)
-                            // so UE5's ProcessLanded() clears contrails, glider prompt, and skydive pose.
+                            // Transition out of MOVE_Custom (6 = skydiving) into MOVE_FALLING (3) high enough
+                            // that PhysFalling hits real ground collision and fires ProcessLanded() -> ClearFallingState().
                             ue5_set_movement_mode(player_pawn, MOVE_FALLING);
                             let movement = ue5_character_movement(player_pawn);
                             if movement > 0x10000 {
@@ -8661,14 +8695,18 @@ fn tick_helios_bus(pc: usize, player_pawn: usize, now: usize) {
                                 &HANDOFF_LOGGED,
                                 &format!("modern build: Battle Bus landing handoff mm=6 -> MOVE_FALLING at alt={alt:.0}"),
                             );
-                        } else if alt <= 115.0 || mm == MOVE_WALKING || mm == MOVE_SWIMMING {
+                        } else if mm == MOVE_WALKING || mm == MOVE_SWIMMING {
                             touched_ground = true;
-                            if at[2] < ground + 86.0 {
-                                ue5_set_actor_location_only(player_pawn, [at[0], at[1], ground + 94.0]);
-                            }
                             let movement = ue5_character_movement(player_pawn);
                             if movement > 0x10000 && mm == MOVE_WALKING {
                                 unsafe { std::ptr::write_volatile((movement + 0xc8) as *mut f64, 0.0); }
+                            }
+                        } else if mm == MOVE_FALLING && alt <= -250.0 {
+                            // Deep terrain-miss failsafe: lift cleanly above ground while staying in MOVE_FALLING.
+                            ue5_set_actor_location_only(player_pawn, [at[0], at[1], ground + 220.0]);
+                            let movement = ue5_character_movement(player_pawn);
+                            if movement > 0x10000 {
+                                unsafe { std::ptr::write_volatile((movement + 0xc8) as *mut f64, -550.0); }
                             }
                         }
                     } else if mm == 6 || mm == MOVE_FALLING {
