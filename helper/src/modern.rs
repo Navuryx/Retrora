@@ -2038,6 +2038,19 @@ enum BotWeapon {
 }
 
 impl BotWeapon {
+    fn from_server_word(word: &str) -> Option<Self> {
+        let lower = word.to_ascii_lowercase();
+        if lower.contains("shotgun") {
+            Some(Self::Shotgun)
+        } else if lower.contains("smg") {
+            Some(Self::Smg)
+        } else if lower.contains("rifle") {
+            Some(Self::AssaultRifle)
+        } else {
+            None
+        }
+    }
+
     fn for_slot(slot_idx: usize) -> Self {
         match slot_idx % 3 {
             0 => Self::AssaultRifle,
@@ -9676,6 +9689,7 @@ fn ue5_bot_play_emote(bot_pawn: usize, bot_ps: usize, emote_idx: usize) -> Optio
         "EID_TakeTheL",
         "EID_RideThePony_Athena",
         "EID_DanceMoves",
+        "EID_OrangeJustice",
     ];
     if bot_pawn <= 0x10000 || bot_ps <= 0x10000 {
         return None;
@@ -10724,6 +10738,7 @@ fn ue5_preload_bot_assets() {
         "EID_TakeTheL",
         "EID_RideThePony_Athena",
         "EID_DanceMoves",
+        "EID_OrangeJustice",
     ];
     if UE5_BOT_AI_CLASS.load(Ordering::Relaxed) <= 0x10000 {
         let ai = static_load_ue5_object("/Script/AIModule.AIController");
@@ -10797,16 +10812,22 @@ fn ue5_preload_bot_assets() {
         bosses_loaded = bvec.len();
     }
     let mut emotes_loaded = 0usize;
+    let mut loaded_names: Vec<&'static str> = Vec::new();
     if let Ok(mut evec) = UE5_PRELOADED_BOT_EMOTES.lock() {
         if evec.is_empty() {
             for &eid in BOT_EMOTES {
-                let def = load_ue5_cosmetic_def(
-                    eid,
+                let prefixes: &[&str] = if eid.eq_ignore_ascii_case("EID_DanceMoves") {
                     &[
                         "/Game/Athena/Items/Cosmetics/Dances",
                         "/BRCosmetics/Athena/Items/Cosmetics/Dances",
-                    ],
-                );
+                    ]
+                } else {
+                    &[
+                        "/BRCosmetics/Athena/Items/Cosmetics/Dances",
+                        "/Game/Athena/Items/Cosmetics/Dances",
+                    ]
+                };
+                let def = load_ue5_cosmetic_def(eid, prefixes);
                 if def > 0x10000 {
                     ue5_add_to_root(def);
                     evec.push((eid, def));
@@ -10814,9 +10835,10 @@ fn ue5_preload_bot_assets() {
             }
         }
         emotes_loaded = evec.len();
+        loaded_names = evec.iter().map(|(id, _)| *id).collect();
     }
     super::log(&format!(
-        "modern build: preloaded {skins_loaded} bot skins, {bosses_loaded} boss skins, {emotes_loaded} bot emotes (zero PeekMessageW StaticLoadObject)"
+        "modern build: preloaded {skins_loaded} bot skins, {bosses_loaded} boss skins, {emotes_loaded} bot emotes {loaded_names:?} (zero PeekMessageW StaticLoadObject)"
     ));
 }
 
@@ -14529,6 +14551,18 @@ fn apply_helios_vps_bot(bot: &mut HeliosBot, vbot: &HeliosVpsBot) -> Option<f32>
         static BOSS_HIT_LOGGED: AtomicU32 = AtomicU32::new(0);
         log_once(&BOSS_HIT_LOGGED, &format!("modern build: first boss hit reported to the server: {:.0}", local_hit.unwrap_or(0.0)));
     }
+    if bot.boss.is_none() && !bot.firing {
+        if let Some(weapon) = BotWeapon::from_server_word(&vbot.weapon).filter(|weapon| *weapon != bot.weapon) {
+            let definition = match weapon {
+                BotWeapon::AssaultRifle => UE5_BOT_AR_DEF.load(Ordering::Relaxed),
+                BotWeapon::Shotgun => UE5_BOT_SG_DEF.load(Ordering::Relaxed),
+                BotWeapon::Smg => UE5_BOT_SMG_DEF.load(Ordering::Relaxed),
+            };
+            if definition > 0x10000 && ue5_equip_weapon(bot.pawn, definition, Ue5Guid([0x2801_d000 + vbot.id, 1, 1, 1])) > 0x10000 {
+                bot.weapon = weapon;
+            }
+        }
+    }
     if vbot.firing != bot.firing && bvt > 0x10000 {
         let offset = if vbot.firing { 0x738 } else { 0xdf8 };
         let fire = super::read_u64(bvt + offset) as usize;
@@ -14536,6 +14570,20 @@ fn apply_helios_vps_bot(bot: &mut HeliosBot, vbot: &HeliosVpsBot) -> Option<f32>
             let call: extern "C" fn(usize, u8) = unsafe { std::mem::transmute(fire) };
             call(bot.pawn, 0);
             bot.firing = vbot.firing;
+        }
+    }
+    let emote = match vbot.emote.as_str() {
+        "Floss" => Some((2, "EID_Floss")),
+        "Take the L" => Some((3, "EID_TakeTheL")),
+        "Orange Justice" => Some((6, "EID_OrangeJustice")),
+        _ => None,
+    };
+    let now_ms = super::now_ms() as u64;
+    if let Some((index, id)) = emote.filter(|_| !bot.firing && now_ms >= bot.emoting_until_ms && now_ms.saturating_sub(bot.last_emote_ms) >= 7_000) {
+        let loaded = UE5_PRELOADED_BOT_EMOTES.lock().is_ok_and(|emotes| emotes.iter().any(|(name, _)| *name == id));
+        if loaded && ue5_bot_play_emote(bot.pawn, bot.ps, index).is_some() {
+            bot.last_emote_ms = now_ms;
+            bot.emoting_until_ms = now_ms + 6_000;
         }
     }
     ue5_glide_actor(bot.pawn, vbot.pos, vbot.yaw);
@@ -17388,6 +17436,9 @@ mod tests {
         assert_eq!(bot.weapon, "SMG");
         assert_eq!(bot.personality, "sweaty");
         assert_eq!(bot.team, Some(3));
+        assert_eq!(BotWeapon::from_server_word(&bot.weapon), Some(BotWeapon::Smg));
+        assert_eq!(BotWeapon::from_server_word("frenzy auto shotgun"), Some(BotWeapon::Shotgun));
+        assert_eq!(BotWeapon::from_server_word("unknown"), None);
     }
 
     #[test]

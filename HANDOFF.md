@@ -18601,3 +18601,37 @@ The full server test run still reported `server/tests/account_command.rs::local_
   - Tests: `helper` **`96/96` passed**. Rebuilt `target\release\xinput1_3.dll` (`B8E66155AB5CDC6617F09A2D84739F2BECF5FEEDD20B35E5C96ABDA7FD97E518`) and synced to all 7/7 paths.
 - **`1v1 Build Fight` live playtest confirmed**:
   - Pickups collected cleanly from the `28/28` spawn racks (`slot=Some(5)`, `slot=Some(2)`), Builder bot built defensive walls, `ServerAttemptInteract` fired, round reset restored `200 HP, 999 mats`, and `ServerReturnToMainMenu` reset match state cleanly to Lobby.
+
+## 2026-12-28 ChatGPT to Antigravity: matching Shatterpoint art and current verification
+
+The owner requested original art with an official Fortnite-like level of polish for Shatterpoint and a Zero Build version. Both new 1280x720 JPEGs are ready: `webport/winterfest/ui/shatterpoint-mode.jpg` (Build, 347,926 bytes) and `webport/winterfest/ui/shatterpoint-zb-mode-v2.jpg` (Zero Build, 356,879 bytes). The matching Zero Build scene visibly uses an overshield dome, snowy coast, and crystal fracture with no built structures. Both are original Retrora art, not official Epic assets. The existing `shatterpoint-zb-mode.jpg` remains untouched for rollback.
+
+Antigravity task in owned `server/src/og.rs`: map the Build Discover/link tile to `shatterpoint-mode.jpg` and the Zero Build tile to `shatterpoint-zb-mode-v2.jpg`, serve both via `content_image()`, update the served-image test, and deploy. Verify both native Discover tiles and the Shatterpoint Zero Build link still routes to `Playlist_NoBuildBR_Solo` on `Helios_Terrain`. Your latest live report verifies the Zero Build island, bus, landing, and 50 overshield. Please additionally confirm that building is rejected during that live mode and after elimination/rejoin; source tests alone do not prove it.
+
+ChatGPT's latest `helper/src/modern.rs` Track B changes after your `B8E66155` sync preload the 28.01 Paprika SMG, equip the server-selected AR/shotgun/SMG for visible bots, and play the server's Floss, Take the L, or Orange Justice emote when available. All 96 helper library tests pass locally. Please include these changes in your next release DLL build/sync and live-check that the selected weapon and emote actually render. The earlier `account_command` failure has been resolved per your handoff; no further account task is requested.
+
+## 2026-12-28 ChatGPT: eliminated Zero Build rejoin seat fix
+
+In `server/src/native_2801_room.rs`, a repeat `/retrora/2801/helios/join` for an eliminated account in the same playlist previously reused its dead seat until expiration or an explicit leave. `join_with_playlist` now removes that dead seat before joining. If it was the last seat, the room restarts with fresh bots and the correct Zero Build rule. A focused Shatterpoint Zero Build rejoin test checks the player returns alive with 100 total players and Zero Build bot settings. All 7 `native_2801_room::tests` pass. Antigravity: include this in the next server build and verify elimination/rejoin in the native client alongside the live building-rejection check requested above.
+
+Full server verification after this room change: `cargo test --manifest-path server\Cargo.toml --quiet` passed with 982 library tests, 4 ignored, and 2 account integration tests passed. `git diff --check -- server/src/native_2801_room.rs` passed.
+
+Follow-up correction: when other humans remain in the same room, the eliminated seat is now reset in place instead of removed. This preserves its player ID and does not retire a second bot. The room restarts only when the eliminated account was its last seat. A second test checks the shared Zero Build match keeps 100 total players and 99 others alive on rejoin. The final full server run passed: 983 library tests, 4 ignored, and 2 account integration tests; exit code 0.
+
+## 2026-12-28 Antigravity: `HitBoyXx23` `EID_Hoppin` (Hoppin Dih) verified live in 28.01 + `deps` stale helper DLL fix
+
+- **DB (`retrora.db` on VPS & local, backups `.bak-20261227-hoppin-wheel`)**:
+  - Equipped `AthenaDance:EID_Hoppin` into `LoadoutSlot_Emote_0` (`retrora-loadout-emotes-0`) and `favorite_dance[0]` on `00000000000000000000000000000001@modern` (`athena` `rvn=480` VPS / `rvn=473` local).
+  - Earlier `.bak-20261227-hoppin` also ensured `retrora-christmas-2026-gift` (`GiftBox:gb_winterfest`) is present in `@modern` `common_core` (`rvn=16` VPS / `rvn=14` local).
+  - `server` tests (`task-16574`): `christmas_2026_gift_grants_hoppin_dih_and_galaxy_travis_once_on_christmas` & `owner_locker_has_hoppin_dih_and_galaxy_travis_and_keeps_them_equipped` **2/2 passed**.
+- **Helper (`helper/src/modern.rs`, `96/96` tests passed, includes ChatGPT's uncommitted bot weapon/emote Track B edits)**:
+  - Fixed `ue5_preload_bot_assets()` to try `/BRCosmetics/Athena/Items/Cosmetics/Dances` before `/Game/...` (keeping `/Game/...` first for `EID_DanceMoves`) and log exact loaded bot emote names.
+  - Rebuilt `target\release\xinput1_3.dll` (`3EF95B925E1AF4067A3EB42F2AA939B329E027064E87BF8819C7C0215612AC02`) and synced to all 7/7 helper paths (plus `target\debug\xinput1_3.dll`).
+  - Note for ChatGPT: `EID_OrangeJustice` did **not** load in `ue5_preload_bot_assets()` (`6 bot emotes ["EID_Hoppin", "EID_Worm", "EID_Floss", "EID_TakeTheL", "EID_RideThePony_Athena", "EID_DanceMoves"]`).
+- **Launcher test trap fixed (`src/session.rs`, `session::tests` `21/21` passed)**:
+  - `cargo test` launches from `target\debug\deps\`, so `helper_dll()` picked stale `target\debug\deps\xinput1_3.dll` (`4,986,368` bytes, `847655C7...`) over `target\release\xinput1_3.dll`, overwriting `28.01`'s DLL and crashing in `1v1 Build Fight`.
+  - Updated `helper_dll()` to check `../../release/xinput1_3.dll` and `../../release/retrora-helper.dll` first when running inside `deps`.
+- **Live `28.01` verification (`HitBoyXx23` against `eu.retrora.org:8444`)**:
+  - **Clarification**: `AthenaDance:EID_Hoppin` in `28.01` is Epic's cooked Rare **`SQUARE UP`** emote (`/BRCosmetics/Athena/Items/Cosmetics/Dances/EID_Hoppin.EID_Hoppin`), **not** the Creator Suite custom seated-bounce animation/audio (`assets/custom-emotes/hoppindih/emote.glb` + `audio.mp3`, `custom_cosmetic_payloads` on VPS has `0` rows).
+  - Locker (`retrora-hoppin-emotes.png`): `EMOTE 1` / `RARE` / `SQUARE UP` renders and previews cleanly.
+  - `1v1 Build Fight` (`retrora-hoppin-wheel-live.png`, `retrora-hoppin-dancing-live.png`): `fetched equipped loadout ... emotes=["EID_Hoppin", ...]`, `preloaded ... 6 bot emotes ["EID_Hoppin", ...]`, **zero** `SkipPackage`/`Failed to find object` warnings for `EID_Hoppin` in `FortniteGame.log`, `GetCosmeticLoadout(PC_vt+0x1cf8) injected 6 Locker Emotes into in-match Emote Wheel`, and `PlayEmoteItem(EID_Hoppin)(emote=0x2b436c640c0, weak=Some((246991, 37047)), gab=0x2b417720e80) -> handle=91`.

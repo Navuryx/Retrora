@@ -420,6 +420,11 @@ fn helper_dll() -> Option<PathBuf> {
     let mut places: Vec<PathBuf> = Vec::new();
     if let Ok(me) = std::env::current_exe() {
         if let Some(dir) = me.parent() {
+            let in_deps = dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("deps"));
+            if in_deps {
+                places.push(dir.join("../../release/xinput1_3.dll"));
+                places.push(dir.join("../../release/retrora-helper.dll"));
+            }
             for name in ["retrora-helper.dll", "xinput1_3.dll", "../release/xinput1_3.dll", "../debug/xinput1_3.dll"] {
                 places.push(dir.join(name));
             }
