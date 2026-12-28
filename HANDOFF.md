@@ -18682,3 +18682,16 @@ Build update: ChatGPT completed `cargo build --manifest-path helper\Cargo.toml -
   - `dist/videos/28.01-1v1-buildfight.mp4` (`1,344,928` B, 10s)
   - `dist/videos/28.01-shatterpoint-zb.mp4` (`7,000,066` B, 12s Battle Bus flyover)
   - `dist/videos/28.01-shatterpoint-zb-landed.mp4` (`4,126,175` B, 10s clean post-landing gameplay)
+
+## 2026-12-28 Antigravity: Real build compression measurements + smart `chunker.rs` upgrade
+
+- **Multi-offset compressibility sample (5%, 25%, 50%, 75% x 4 MB, zlib-6) on local installs**:
+  - `1.8.1` (`18.60 GB` total): `pakchunk0-WindowsClient.pak` -> **70.0%**
+  - `12.41` (`83.69 GB` total): `pakchunk10_s2-WindowsClient.pak` -> **24.8%** (~4x smaller!)
+  - `28.01` (`83.99 GB` total): `FortniteClient-Win64-Shipping.exe` -> **42.0%**, `pakchunk10.ucas` -> **78.4%**, `pakchunk10_s4.ucas` -> **93.8%**, `pakchunk10optional.ucas` -> **96.4%** (already Oodle-compressed inside IoStore).
+- **`28.01` optional-chunk breakdown (`46.52 GB` / 56% of `83.99 GB`)**:
+  - `ondemandoptional` (`20.30 GB`), `optional` (`14.66 GB`), `ondemand` (`6.01 GB`), `sm6` DX12 SM6 shaders (`5.55 GB`). Core playable `pakchunk0` + `early` + `pakchunk10` + `pakchunk20` = **`36.39 GB`** raw.
+- **`server/src/chunker.rs` upgraded (zero new deps, 100% backward-compatible with `src/download.rs:2623`)**:
+  - Added `compress_chunk()`: stores chunks raw when gzip does not save at least 5% (avoids wasting server/client CPU and header bloat on `28.01`'s Oodle-compressed `.ucas` blocks while still shrinking `12.41` / `.exe` / uncompressed `.pak` chunks heavily).
+  - Added `is_optional_chunk_file()` classifying `ondemandoptional`, `optional-`, `ondemand-`, and `sm6-` IoStore packages without dropping core files.
+  - Tests: `chunker::tests` **`8/8` passed**; `download::tests::decompresses_gzipped_chunks_and_passes_plain_ones_through` **`1/1` passed**.
