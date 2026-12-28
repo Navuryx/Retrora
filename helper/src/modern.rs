@@ -1414,6 +1414,7 @@ static UE5_MATCH_PAWN_SEEN: AtomicU32 = AtomicU32::new(0);
 static UE5_MATCH_BOTS_SPAWNED: AtomicU32 = AtomicU32::new(0);
 static UE5_BUS_ACTOR: AtomicUsize = AtomicUsize::new(0);
 static UE5_PHASE_LOGIC: AtomicUsize = AtomicUsize::new(0);
+static UE5_STREAMING_SOURCE_PAWN: AtomicUsize = AtomicUsize::new(0);
 static UE5_PHASE_LOGIC_RETRY_MS: AtomicUsize = AtomicUsize::new(0);
 static UE5_STORM_CIRCLE: AtomicUsize = AtomicUsize::new(0);
 static UE5_CLOCK_STAGE: AtomicU32 = AtomicU32::new(0);
@@ -2334,6 +2335,7 @@ static REAL_UE5_SERVER_REPAIR_BUILD: AtomicUsize = AtomicUsize::new(0);
 static REAL_UE5_SERVER_ATTEMPT_INTERACT: AtomicUsize = AtomicUsize::new(0);
 static UE5_HOOKED_PC_VT: AtomicUsize = AtomicUsize::new(0);
 static UE5_HOOKED_INTERACT_VT: AtomicUsize = AtomicUsize::new(0);
+static UE5_MARKER_DIAG_FOR_PC: AtomicUsize = AtomicUsize::new(0);
 
 const UE5_LOAD_ASSET_BLOCKING_SIG: &[Option<u8>] = &[
     Some(0x48), Some(0x89), Some(0x5c), Some(0x24), Some(0x10),
@@ -6464,6 +6466,7 @@ fn reset_helios_match_state() {
     UE5_WARMUP_STAGE.store(0, Ordering::Relaxed);
     UE5_WARMUP_START_MS.store(0, Ordering::Relaxed);
     UE5_LOCAL_PAWN.store(0, Ordering::Relaxed);
+    UE5_STREAMING_SOURCE_PAWN.store(0, Ordering::Relaxed);
     UE5_MATCH_PAWN_SEEN.store(0, Ordering::Relaxed);
     UE5_MATCH_BOTS_SPAWNED.store(0, Ordering::Relaxed);
     UE5_MATCH_MUSIC_STARTED.store(0, Ordering::Relaxed);
@@ -6487,6 +6490,7 @@ fn reset_helios_match_state() {
     if let Ok(mut list) = UE5_CREATIVE_RIFTS.lock() { list.clear(); }
     UE5_WHEEL_INJECTED_COUNT.store(0, Ordering::Relaxed);
     UE5_MAP_DIAG_LOGGED.store(0, Ordering::Relaxed);
+    UE5_MARKER_DIAG_FOR_PC.store(0, Ordering::Relaxed);
     UE5_MAP_ZOOMER_REBUILD_TRIES.store(0, Ordering::Relaxed);
     UE5_EQUIPPED_CHAR_DEF.store(0, Ordering::Relaxed);
     UE5_EQUIPPED_PICKAXE_DEF.store(0, Ordering::Relaxed);
@@ -6562,6 +6566,7 @@ fn finish_helios_bus_drop(pc: usize, now: usize) {
     if ue5_is_object_alive(pc) && ue5_is_object_alive(landed) {
         seed_helios_inventory(pc, landed, super::read_u64(pc + 0x1e40 + 0x40));
         ue5_restore_player_camera(pc, landed);
+        ue5_ensure_pawn_streaming_source(pc, landed);
     }
     super::log(&format!(
         "modern build: Battle Bus drop complete -> player is at {:.0?} movement_mode={}",
@@ -6646,6 +6651,57 @@ fn ue5_create_phase_logic(gs: usize) -> usize {
     unsafe { std::ptr::write_volatile(tick_flags, std::ptr::read_volatile(tick_flags) & !TICK_CAN_EVER_TICK) };
     finish(gs, component, 0, &transform);
     component
+}
+
+fn ue5_ensure_pawn_streaming_source(pc: usize, pawn: usize) {
+    if !ue5_is_object_alive(pawn) || UE5_STREAMING_SOURCE_PAWN.load(Ordering::Relaxed) == pawn {
+        return;
+    }
+    UE5_STREAMING_SOURCE_PAWN.store(pawn, Ordering::Relaxed);
+
+    let pc_loc = ue5_actor_location(pc);
+    let pawn_loc = ue5_actor_location(pawn);
+    let existing = ue5_find_component(pawn, "WorldPartitionStreamingSource");
+    if existing != 0 {
+        super::log(&format!(
+            "modern build: pawn streaming source already present component={existing:#x} pawn={pawn:#x} pc_loc={pc_loc:.0?} pawn_loc={pawn_loc:.0?}"
+        ));
+        return;
+    }
+
+    let class = static_load_ue5_object("/Script/Engine.WorldPartitionStreamingSourceComponent");
+    let add = ue5_code_at(ADD_COMPONENT_RVA, ADD_COMPONENT_CODE);
+    let finish = ue5_code_at(FINISH_COMPONENT_RVA, FINISH_COMPONENT_CODE);
+    if class == 0 || add == 0 || finish == 0 {
+        super::log(&format!(
+            "modern build: pawn streaming source unavailable class={class:#x} add={add:#x} finish={finish:#x} pc_loc={pc_loc:.0?} pawn_loc={pawn_loc:.0?}"
+        ));
+        return;
+    }
+
+    let transform = FTransformBuild {
+        rot: [0.0, 0.0, 0.0, 1.0],
+        trans: [0.0; 4],
+        scale: [1.0, 1.0, 1.0, 0.0],
+    };
+    let add: extern "C" fn(usize, *const usize, u8, *const FTransformBuild, u8) -> usize =
+        unsafe { std::mem::transmute(add) };
+    let finish: extern "C" fn(usize, usize, u8, *const FTransformBuild) =
+        unsafe { std::mem::transmute(finish) };
+
+    let component = add(pawn, &class, 0, &transform, 1);
+    if !ue5_canonical_ptr(component) {
+        super::log(&format!(
+            "modern build: pawn streaming source add failed component={component:#x} pawn={pawn:#x} pc_loc={pc_loc:.0?} pawn_loc={pawn_loc:.0?}"
+        ));
+        return;
+    }
+    // Leave COMPONENT_TICK_FLAGS untouched so World Partition streaming source updates stay intact.
+    finish(pawn, component, 0, &transform);
+    super::log(&format!(
+        "modern build: pawn streaming source attached={} component={component:#x} class={class:#x} pawn={pawn:#x} pc_loc={pc_loc:.0?} pawn_loc={pawn_loc:.0?}",
+        ue5_is_object_alive(component)
+    ));
 }
 
 fn ue5_copy_combat_stats(from: usize, to: usize) {
@@ -9369,6 +9425,7 @@ fn maybe_spawn_helios_pawn() {
             tick_helios_bots(gs, pc, pawn_before, now as u64);
         }
         if stage == HELIOS_STAGE_MATCH {
+            ue5_ensure_pawn_streaming_source(pc, pawn_before);
             poll_admin_troll_events(pc, pawn_before);
             ue5_spawn_nearby_bosses(pc, pawn_before, now);
             tick_floor_loot(gs, pawn_before, now);
@@ -10007,6 +10064,7 @@ fn helios_match_objects_alive() -> bool {
         UE5_HELIOS_GM.store(0, Ordering::Relaxed);
         UE5_HELIOS_GS.store(0, Ordering::Relaxed);
         UE5_LOCAL_PAWN.store(0, Ordering::Relaxed);
+    UE5_STREAMING_SOURCE_PAWN.store(0, Ordering::Relaxed);
         UE5_BUS_ACTOR.store(0, Ordering::Relaxed);
         reset_match_clock();
         super::log(&format!("modern build: player controller {pc:#x} was destroyed; match tick stopped"));
@@ -10926,6 +10984,70 @@ fn ue5_ensure_helios_hud_synced(gs: usize, total_players: i32, players_left: i32
     if cur_humans + cur_bots != players_left {
         ue5_sync_helios_match_hud(gs, total_players, players_left, (players_left - 1).max(0));
     }
+}
+
+#[derive(Clone, Copy)]
+enum HeliosElimCause {
+    PlayerKill,
+    Boss(&'static str),
+    Storm,
+    Eliminated,
+}
+
+impl HeliosElimCause {
+    fn label(self) -> &'static str {
+        match self {
+            Self::PlayerKill => "player_kill",
+            Self::Boss(_) => "boss_kill",
+            Self::Storm => "storm",
+            Self::Eliminated => "eliminated",
+        }
+    }
+}
+
+struct HeliosElimEvent {
+    killer_ps: usize,
+    victim_ps: usize,
+    cause: HeliosElimCause,
+    weapon: usize,
+}
+
+fn ue5_ps_display_name(ps: usize) -> Option<String> {
+    if !ue5_is_object_alive(ps) {
+        return None;
+    }
+    let off = UE5_PS_NAME_OFFSET.load(Ordering::Relaxed);
+    if off == 0 {
+        return None;
+    }
+    let (_, _, chars) = ue5_read_fstring_utf16(ps + off)?;
+    let name: String = chars
+        .into_iter()
+        .filter(|&c| c != 0)
+        .map(|c| char::from_u32(c as u32).unwrap_or('?'))
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// Diagnostic kill-feed hook point (called outside `UE5_BOTS_STATE` lock).
+fn ue5_log_or_emit_elim(gs: usize, event: &HeliosElimEvent) {
+    let killer_name = ue5_ps_display_name(event.killer_ps).unwrap_or_else(|| "none".to_string());
+    let victim_name = match event.cause {
+        HeliosElimCause::Boss(name) => name.to_string(),
+        _ => ue5_ps_display_name(event.victim_ps).unwrap_or_else(|| "unknown".to_string()),
+    };
+    let weapon_name = if ue5_is_object_alive(event.weapon) {
+        super::object_name(event.weapon)
+    } else {
+        "none".to_string()
+    };
+    super::log(&format!(
+        "modern build: killfeed hook gs={gs:#x} cause={} killer={killer_name}({:#x}) victim={victim_name}({:#x}) weapon={weapon_name}({:#x})",
+        event.cause.label(),
+        event.killer_ps,
+        event.victim_ps,
+        event.weapon
+    ));
 }
 
 fn sanitize_helios_map_zoom(zoom: f32) -> f32 {
@@ -12198,6 +12320,9 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
     let storm_elapsed = now_ms.saturating_sub(st.match_start_ms);
     let storm_tick = storm_dps > 0.0 && now_ms / 1_000 != prev / 1_000;
     let mut storm_downed: Vec<usize> = Vec::new();
+    let player_ps = super::read_u64(pc + 0x298) as usize;
+    let _ = ue5_detect_ps_name_offset(player_ps);
+    let mut elim_events: Vec<HeliosElimEvent> = Vec::new();
     let player_storm_dist = ((ploc[0] - storm_center[0]).powi(2) + (ploc[1] - storm_center[1]).powi(2)).sqrt();
     let mut apply_storm_damage = 0.0f32;
     if !st.player_eliminated
@@ -12281,6 +12406,16 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
         } else if helios_should_mark_eliminated(stage, match_elapsed_ms, player_hp) {
             st.player_eliminated = true;
             eliminated_now = true;
+            let in_storm = !is_boxfight
+                && storm_dps > 0.0
+                && ue5_is_object_alive(UE5_STORM_CIRCLE.load(Ordering::Relaxed))
+                && player_storm_dist > storm_radius;
+            elim_events.push(HeliosElimEvent {
+                killer_ps: 0,
+                victim_ps: player_ps,
+                cause: if in_storm { HeliosElimCause::Storm } else { HeliosElimCause::Eliminated },
+                weapon: 0,
+            });
             let place = helios_elimination_placement(st.total_players, st.players_left);
             super::log(&format!(
                 "modern build: player eliminated on Helios_Terrain -> placement #{place} / {} (kills={})",
@@ -12609,15 +12744,28 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
                 }
                 bot.firing = false;
             }
+            let player_weapon = super::read_u64(player_pawn + 0xa20) as usize;
             if let Some(boss) = bot.boss.as_ref() {
                 boss_drops.push((boss.name, ue5_actor_location(bot.pawn).unwrap_or(ploc)));
                 st.player_kills += 1;
                 new_player_kills += 1;
                 new_boss_kills += 1;
+                elim_events.push(HeliosElimEvent {
+                    killer_ps: player_ps,
+                    victim_ps: bot.ps,
+                    cause: HeliosElimCause::Boss(boss.name),
+                    weapon: player_weapon,
+                });
                 super::log(&format!("modern build: SOCIETY BOSS ELIMINATED: {} ({})", boss.name, boss.poi));
             } else {
                 st.player_kills += 1;
                 new_player_kills += 1;
+                elim_events.push(HeliosElimEvent {
+                    killer_ps: player_ps,
+                    victim_ps: bot.ps,
+                    cause: HeliosElimCause::PlayerKill,
+                    weapon: player_weapon,
+                });
                 super::log(&format!(
                     "modern build: bot eliminated (team={}, tier={}, personality={}, pawn={:#x})",
                     bot.team, bot.tier.label(), bot.personality.label(), bot.pawn
@@ -12702,6 +12850,12 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
             if remaining <= 0.5 {
                 bot.alive = false;
                 storm_downed.push(bot.pawn);
+                elim_events.push(HeliosElimEvent {
+                    killer_ps: 0,
+                    victim_ps: bot.ps,
+                    cause: HeliosElimCause::Storm,
+                    weapon: 0,
+                });
                 continue;
             }
             if set_hp_addr != 0 {
@@ -13035,6 +13189,9 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
     for pawn in storm_downed {
         ue5_force_kill(pawn);
         super::log(&format!("modern build: storm eliminated bot pawn={pawn:#x}"));
+    }
+    for event in &elim_events {
+        ue5_log_or_emit_elim(gs, event);
     }
     if eliminated_now {
         UE5_PLAYER_ELIMINATED.store(1, Ordering::Relaxed);
@@ -13377,6 +13534,99 @@ fn hook_interact_component_vtable_once() {
             "modern build: hooked InteractionComponent vtable {vt:#x} (ServerAttemptInteract={orig:#x}, container_cls={container_cls:#x})"
         ));
     }
+}
+
+fn ue5_find_marker_component_on_pc(pc: usize, marker_cls: usize) -> (usize, Option<usize>) {
+    if !ue5_canonical_ptr(pc) || !ue5_canonical_ptr(marker_cls) {
+        return (0, None);
+    }
+    for off in (0x28usize..0x4000).step_by(8) {
+        let cand = super::read_u64(pc + off);
+        if ue5_canonical_ptr(cand) && ue5_is_object_alive(cand) && ue5_is_a(cand, marker_cls) {
+            let outer = super::read_u64(cand + 0x20);
+            let owner = super::read_u64(cand + 0x90);
+            if outer == pc || owner == pc {
+                return (cand, Some(off));
+            }
+        }
+    }
+    let objects = UE5_GUOBJECT_ARRAY_OBJECTS.load(Ordering::Relaxed);
+    let count = if ue5_canonical_ptr(objects) {
+        super::read_u64(objects + 0x14) as u32 as usize
+    } else {
+        0
+    };
+    let chunks = if count > 0 { super::read_u64(objects) } else { 0 };
+    if !ue5_canonical_ptr(chunks) {
+        return (0, None);
+    }
+    let mut cursor = 0usize;
+    while cursor < count {
+        let (range, _) = next_scan_range(cursor, count, ZIPLINE_SCAN_STEP);
+        cursor = range.end;
+        let chunk = super::read_u64(chunks + (range.start >> 16) * 8);
+        if !ue5_canonical_ptr(chunk) {
+            continue;
+        }
+        let items = super::read_bytes(chunk + (range.start & 0xffff) * 24, range.len() * 24);
+        for item in items.chunks_exact(24) {
+            let obj = usize::from_le_bytes(item[..8].try_into().unwrap_or_default());
+            let flags = u32::from_le_bytes(item[8..12].try_into().unwrap_or_default());
+            if !ue5_canonical_ptr(obj) || flags & (UE5_FLAG_GARBAGE | UE5_FLAGS_UNREACHABLE) != 0 {
+                continue;
+            }
+            let obj_flags = super::read_u64(obj + 0x08) as u32;
+            if obj_flags & UE5_TEMPLATE_FLAGS != 0 || !ue5_is_a(obj, marker_cls) {
+                continue;
+            }
+            let outer = super::read_u64(obj + 0x20);
+            let owner = super::read_u64(obj + 0x90);
+            if outer == pc || owner == pc {
+                return (obj, None);
+            }
+        }
+    }
+    (0, None)
+}
+
+fn ue5_probe_marker_component_once(pc: usize) {
+    if !ue5_canonical_ptr(pc) || UE5_MARKER_DIAG_FOR_PC.swap(pc, Ordering::Relaxed) == pc {
+        return;
+    }
+    let cls = static_load_ue5_object_once("/Script/FortniteGame.AthenaMarkerComponent");
+    let mut cdo = 0usize;
+    if ue5_canonical_ptr(cls) {
+        for off in (0x100usize..=0x150usize).step_by(8) {
+            let cand = super::read_u64(cls + off);
+            if ue5_canonical_ptr(cand) && super::read_u64(cand + 0x10) == cls {
+                cdo = cand;
+                break;
+            }
+        }
+    }
+    let game = GAME.load(Ordering::Relaxed);
+    let cdo_vt = if ue5_canonical_ptr(cdo) { super::read_u64(cdo) } else { 0 };
+    let cdo_vt_rva = cdo_vt.checked_sub(game).filter(|&r| r < 0x1200_0000).unwrap_or(0);
+    let (comp, pc_off) = ue5_find_marker_component_on_pc(pc, cls);
+    let inst_vt = if ue5_canonical_ptr(comp) { super::read_u64(comp) } else { 0 };
+    let outer = if ue5_canonical_ptr(comp) { super::read_u64(comp + 0x20) } else { 0 };
+    let owner = if ue5_canonical_ptr(comp) { super::read_u64(comp + 0x90) } else { 0 };
+    let pc_role = super::read_bytes(pc + 0x14c, 1).first().copied().unwrap_or(0xff);
+    let owner_role = if ue5_canonical_ptr(owner) {
+        super::read_bytes(owner + 0x14c, 1).first().copied().unwrap_or(0xff)
+    } else {
+        0xff
+    };
+    let comp_cls_name = if ue5_canonical_ptr(comp) {
+        super::object_name(ue5_object_class(comp))
+    } else {
+        "none".to_string()
+    };
+    let pc_off_str = pc_off.map_or_else(|| "none".to_string(), |o| format!("+{o:#x}"));
+    super::log(&format!(
+        "modern build: AthenaMarkerComponent probe pc={pc:#x} pc_role={pc_role} cls={cls:#x} cdo={cdo:#x} cdo_vt={cdo_vt:#x} (rva={cdo_vt_rva:#x}) exists={} comp={comp:#x} class={comp_cls_name} pc_off={pc_off_str} inst_vt={inst_vt:#x} outer={outer:#x} owner={owner:#x} owner_role={owner_role}",
+        comp != 0
+    ));
 }
 
 fn hook_pc_vtable_once(pc: usize) {
@@ -13828,6 +14078,7 @@ fn apply_helios_player_setup(gm: usize, gs: usize, pc: usize, pawn: usize) {
     hook_pickup_handler_once(pawn);
     seed_helios_inventory(pc, pawn, cosmetic_pickaxe);
     hook_pc_vtable_once(pc);
+    ue5_probe_marker_component_once(pc);
     ue5_set_player_vitals(pawn);
     ue5_restore_display_name(pc);
     ue5_preload_bot_assets();

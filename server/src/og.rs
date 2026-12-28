@@ -22162,10 +22162,11 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|c| c["changeType"] == "itemAdded" && c["item"]["templateId"] == "GiftBox:gb_default")
-            .expect("28.01 RedeemRealMoneyPurchases must emit GiftBox:gb_default reveal");
+            .find(|c| c["changeType"] == "itemAdded" && c["item"]["templateId"] == "GiftBox:gb_rmtoffer")
+            .expect("28.01 RedeemRealMoneyPurchases must emit GiftBox:gb_rmtoffer system reveal");
         let gift_id = gift_added["itemId"].as_str().unwrap().to_string();
         assert_eq!(gift_added["item"]["attributes"]["fromAccountId"], "", "system store reveal must not set sender attribution");
+        assert_eq!(gift_added["item"]["attributes"]["params"], json!({}), "system store reveal must not include friend gift message params");
         assert_eq!(gift_added["item"]["attributes"]["lootList"][0]["quantity"], 1000, "GiftBox must show pack size, not full wallet balance");
         assert_eq!(redeem1["notifications"][0]["lootResult"]["items"][0]["quantity"], 1000, "CatalogPurchase notification must show pack size");
         let balance_after = redeem1["profileChanges"][0]["quantity"].as_i64().unwrap();

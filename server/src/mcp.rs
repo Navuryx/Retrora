@@ -1678,13 +1678,13 @@ pub(crate) fn redeem_real_money_reply(
         0
     };
 
-    // On 28.01/modern, add a pending `GiftBox:gb_default` with empty `fromAccountId` (system/store
-    // reward, no broken sender lookup) so `FlowStep_TryShowNextGiftBoxes` plays Fortnite's native
-    // full-screen V-Bucks reveal screen right after checkout closes.
+    // On 28.01/modern, add a pending `GiftBox:gb_rmtoffer` (`EFortGiftWrapType::System`, no
+    // pre-message widget) so `FlowStep_TryShowNextGiftBoxes` opens `UFortItemPresentationScreen`
+    // directly (`ITEMS ACQUIRED` / `1,000 V-BUCKS`) with no 3D gift box or "YOU RECEIVED A GIFT!".
     let added_giftbox = if newly_credited && !was_crew && pack_qty > 0 && (caller.build_major == Some(28) || caller.family == "modern") {
         let gift_id = format!("vbucks-gift-{next_rvn}-{pack_qty}");
         let gift_item = json!({
-            "templateId": "GiftBox:gb_default",
+            "templateId": "GiftBox:gb_rmtoffer",
             "attributes": {
                 "fromAccountId": "",
                 "lootList": [{
@@ -1693,9 +1693,7 @@ pub(crate) fn redeem_real_money_reply(
                     "itemProfile": "common_core",
                     "quantity": pack_qty,
                 }],
-                "params": {
-                    "userMessage": format!("You received {} V-Bucks!", pack_qty),
-                },
+                "params": {},
                 "level": 1,
                 "giftedOn": caller.now,
             },
