@@ -20,10 +20,6 @@ fn main() {
 
 #[cfg(windows)]
 fn windows_main() {
-    // Harden process DACL and launch the continuous anti-tamper watchdog before serving IPC.
-    retrora_rac::integrity::harden_process_dacl();
-    retrora_rac::integrity::start_watchdog();
-
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg == "--console") {
         retrora_rac::pipe::serve_forever_with(with_ticket_key);

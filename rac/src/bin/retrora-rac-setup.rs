@@ -20,83 +20,31 @@ fn main() {
 }
 
 #[cfg(windows)]
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(windows)]
 fn run(action: &str) -> Result<(), String> {
     match action {
         "install" | "repair" => {
-            ensure_elevated()?;
-            let _ = stop_service();
+            // Elevation is enforced cleanly by the embedded `requireAdministrator` manifest.
+            let _ = stop_service(retrora_rac::LEGACY_SERVICE_NAME);
+            let _ = delete_service(retrora_rac::LEGACY_SERVICE_NAME);
+            let _ = stop_service(retrora_rac::SERVICE_NAME);
             install_service()?;
-            start_service()
+            start_service(retrora_rac::SERVICE_NAME)
         }
-        "start" => start_service(),
-        "stop" => stop_service(),
+        "start" => start_service(retrora_rac::SERVICE_NAME),
+        "stop" => stop_service(retrora_rac::SERVICE_NAME),
         "uninstall" => {
-            ensure_elevated()?;
-            let _ = stop_service();
-            delete_service()
+            let _ = stop_service(retrora_rac::LEGACY_SERVICE_NAME);
+            let _ = delete_service(retrora_rac::LEGACY_SERVICE_NAME);
+            let _ = stop_service(retrora_rac::SERVICE_NAME);
+            delete_service(retrora_rac::SERVICE_NAME)
         }
         other => Err(format!("Unknown Retrora Anti-Cheat setup action {other}. Use install, repair, start, stop, or uninstall.")),
     }
-}
-
-#[cfg(windows)]
-fn ensure_elevated() -> Result<(), String> {
-    if is_elevated() {
-        return Ok(());
-    }
-    relaunch_elevated()
-}
-
-#[cfg(windows)]
-fn is_elevated() -> bool {
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-    unsafe {
-        let mut token = HANDLE::default();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
-            return false;
-        }
-        let mut elevation = TOKEN_ELEVATION::default();
-        let mut returned = 0u32;
-        let ok = GetTokenInformation(
-            token,
-            TokenElevation,
-            Some((&mut elevation as *mut TOKEN_ELEVATION).cast()),
-            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
-            &mut returned,
-        )
-        .is_ok();
-        let _ = CloseHandle(token);
-        ok && elevation.TokenIsElevated != 0
-    }
-}
-
-#[cfg(windows)]
-fn relaunch_elevated() -> Result<(), String> {
-    use windows::core::PCWSTR;
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let exe = std::env::current_exe().map_err(|e| format!("Could not find Retrora Anti-Cheat setup: {e}"))?;
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let params = if args.is_empty() { "install".to_string() } else { args.join(" ") };
-    let exe_w: Vec<u16> = exe.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
-    let params_w: Vec<u16> = params.encode_utf16().chain(std::iter::once(0)).collect();
-    let verb: Vec<u16> = "runas".encode_utf16().chain(std::iter::once(0)).collect();
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            PCWSTR(verb.as_ptr()),
-            PCWSTR(exe_w.as_ptr()),
-            PCWSTR(params_w.as_ptr()),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    if result.0 as usize <= 32 {
-        return Err("Retrora Anti-Cheat needs administrator permission to install its Windows service.".into());
-    }
-    std::process::exit(0);
 }
 
 #[cfg(windows)]
@@ -113,72 +61,153 @@ fn service_exe() -> Result<std::path::PathBuf, String> {
 
 #[cfg(windows)]
 fn install_service() -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Services::{
+        ChangeServiceConfigW, CloseServiceHandle, CreateServiceW, OpenSCManagerW, OpenServiceW,
+        SC_MANAGER_CREATE_SERVICE, SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG,
+        SERVICE_ERROR_NORMAL, SERVICE_WIN32_OWN_PROCESS,
+    };
+
     let exe = service_exe()?;
-    let bin = format!("\"{}\"", exe.display());
-    let _ = sc(&["stop", retrora_rac::LEGACY_SERVICE_NAME]);
-    let _ = sc(&["delete", retrora_rac::LEGACY_SERVICE_NAME]);
-    let created = sc(&[
-        "create",
-        retrora_rac::SERVICE_NAME,
-        "binPath=",
-        &bin,
-        "start=",
-        "auto",
-        "DisplayName=",
-        retrora_rac::DISPLAY_NAME,
-    ]);
-    if created.is_err() {
-        sc(&["config", retrora_rac::SERVICE_NAME, "binPath=", &bin, "start=", "auto", "DisplayName=", retrora_rac::DISPLAY_NAME])?;
-    }
-    Ok(())
-}
+    let bin_path = wide(&format!("\"{}\"", exe.display()));
+    let svc_name = wide(retrora_rac::SERVICE_NAME);
+    let display_name = wide(retrora_rac::DISPLAY_NAME);
 
-#[cfg(windows)]
-fn start_service() -> Result<(), String> {
-    match sc(&["start", retrora_rac::SERVICE_NAME]) {
-        Ok(()) => Ok(()),
-        Err(error) if error.contains("1056") || error.to_ascii_lowercase().contains("already") => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-#[cfg(windows)]
-fn stop_service() -> Result<(), String> {
-    match sc(&["stop", retrora_rac::SERVICE_NAME]) {
-        Ok(()) => Ok(()),
-        Err(error) if error.contains("1062") || error.to_ascii_lowercase().contains("not started") => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-#[cfg(windows)]
-fn delete_service() -> Result<(), String> {
-    let _ = sc(&["stop", retrora_rac::LEGACY_SERVICE_NAME]);
-    let _ = sc(&["delete", retrora_rac::LEGACY_SERVICE_NAME]);
-    match sc(&["delete", retrora_rac::SERVICE_NAME]) {
-        Ok(()) => Ok(()),
-        Err(error) if error.contains("1060") || error.to_ascii_lowercase().contains("does not exist") => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-#[cfg(windows)]
-fn sc(args: &[&str]) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let output = std::process::Command::new("sc.exe")
-        .args(args)
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("Could not run sc.exe: {e}"))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+    unsafe {
+        let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CREATE_SERVICE)
+            .map_err(|e| format!("Could not open Windows Service Control Manager (run as administrator): {e}"))?;
+        let created = CreateServiceW(
+            scm,
+            PCWSTR(svc_name.as_ptr()),
+            PCWSTR(display_name.as_ptr()),
+            SERVICE_CHANGE_CONFIG,
+            SERVICE_WIN32_OWN_PROCESS,
+            SERVICE_AUTO_START,
+            SERVICE_ERROR_NORMAL,
+            PCWSTR(bin_path.as_ptr()),
+            PCWSTR::null(),
+            None,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            PCWSTR::null(),
         );
-        Err(text.trim().to_string())
+        match created {
+            Ok(svc) => {
+                let _ = CloseServiceHandle(svc);
+                let _ = CloseServiceHandle(scm);
+                Ok(())
+            }
+            Err(_) => {
+                let svc = OpenServiceW(scm, PCWSTR(svc_name.as_ptr()), SERVICE_CHANGE_CONFIG)
+                    .map_err(|e| {
+                        let _ = CloseServiceHandle(scm);
+                        format!("Could not update the Retrora Anti-Cheat service: {e}")
+                    })?;
+                let res = ChangeServiceConfigW(
+                    svc,
+                    SERVICE_WIN32_OWN_PROCESS,
+                    SERVICE_AUTO_START,
+                    SERVICE_ERROR_NORMAL,
+                    PCWSTR(bin_path.as_ptr()),
+                    PCWSTR::null(),
+                    None,
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    PCWSTR(display_name.as_ptr()),
+                );
+                let _ = CloseServiceHandle(svc);
+                let _ = CloseServiceHandle(scm);
+                res.map_err(|e| format!("Could not update the Retrora Anti-Cheat service configuration: {e}"))
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn start_service(name: &str) -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, StartServiceW,
+        SC_MANAGER_CONNECT, SERVICE_START,
+    };
+
+    let svc_name = wide(name);
+    unsafe {
+        let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT)
+            .map_err(|e| format!("Could not open Windows Service Control Manager: {e}"))?;
+        let svc = OpenServiceW(scm, PCWSTR(svc_name.as_ptr()), SERVICE_START)
+            .map_err(|e| {
+                let _ = CloseServiceHandle(scm);
+                format!("Could not open service {name}: {e}")
+            })?;
+        let res = StartServiceW(svc, None);
+        let _ = CloseServiceHandle(svc);
+        let _ = CloseServiceHandle(scm);
+        match res {
+            Ok(()) => Ok(()),
+            // ERROR_SERVICE_ALREADY_RUNNING (1056)
+            Err(e) if e.code().0 as u32 == 0x8007_0420 => Ok(()),
+            Err(e) => Err(format!("Could not start service {name}: {e}")),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn stop_service(name: &str) -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Services::{
+        CloseServiceHandle, ControlService, OpenSCManagerW, OpenServiceW,
+        SC_MANAGER_CONNECT, SERVICE_CONTROL_STOP, SERVICE_STATUS, SERVICE_STOP,
+    };
+
+    let svc_name = wide(name);
+    unsafe {
+        let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT)
+            .map_err(|e| format!("Could not open Windows Service Control Manager: {e}"))?;
+        let svc = match OpenServiceW(scm, PCWSTR(svc_name.as_ptr()), SERVICE_STOP) {
+            Ok(s) => s,
+            Err(_) => {
+                let _ = CloseServiceHandle(scm);
+                return Ok(());
+            }
+        };
+        let mut status = SERVICE_STATUS::default();
+        let res = ControlService(svc, SERVICE_CONTROL_STOP, &mut status);
+        let _ = CloseServiceHandle(svc);
+        let _ = CloseServiceHandle(scm);
+        match res {
+            Ok(()) => Ok(()),
+            // ERROR_SERVICE_NOT_ACTIVE (1062)
+            Err(e) if e.code().0 as u32 == 0x8007_0426 => Ok(()),
+            Err(e) => Err(format!("Could not stop service {name}: {e}")),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn delete_service(name: &str) -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::GENERIC_WRITE;
+    use windows::Win32::System::Services::{
+        CloseServiceHandle, DeleteService, OpenSCManagerW, OpenServiceW, SC_MANAGER_CONNECT,
+    };
+
+    const DELETE_RIGHT: u32 = 0x0001_0000;
+    let svc_name = wide(name);
+    unsafe {
+        let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT)
+            .map_err(|e| format!("Could not open Windows Service Control Manager: {e}"))?;
+        let svc = match OpenServiceW(scm, PCWSTR(svc_name.as_ptr()), DELETE_RIGHT | GENERIC_WRITE.0) {
+            Ok(s) => s,
+            Err(_) => {
+                let _ = CloseServiceHandle(scm);
+                return Ok(());
+            }
+        };
+        let res = DeleteService(svc);
+        let _ = CloseServiceHandle(svc);
+        let _ = CloseServiceHandle(scm);
+        res.map_err(|e| format!("Could not remove service {name}: {e}"))
     }
 }

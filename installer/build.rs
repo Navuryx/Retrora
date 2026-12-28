@@ -10,6 +10,7 @@ fn main() {
     println!("cargo:rerun-if-changed=../assets/icon.ico");
     println!("cargo:rerun-if-env-changed=RETRORA_PAYLOAD_DIR");
     println!("cargo:rerun-if-env-changed=RETRORA_PAYLOAD_VERSION");
+    println!("cargo:rerun-if-env-changed=RETRORA_SETUP_KIND");
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
@@ -109,10 +110,16 @@ fn embed_resources(icon: &Path, out_dir: &Path) -> Result<(), String> {
         return Err(format!("{} is missing", icon.display()));
     }
     let manifest = out_dir.join("setup.manifest");
-    fs::write(&manifest, MANIFEST).map_err(|e| e.to_string())?;
     let version = payload_version();
     let mut numbers: Vec<u16> = version.split('.').map(|p| p.parse().unwrap_or(0)).collect();
     numbers.resize(4, 0);
+    let dotted = numbers.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(".");
+    let manifest_xml = MANIFEST.replacen(
+        "name=\"Navuryx.Retrora.Setup\" version=\"1.0.0.0\"",
+        &format!("name=\"Navuryx.Retrora.Setup\" version=\"{dotted}\""),
+        1,
+    );
+    fs::write(&manifest, manifest_xml).map_err(|e| e.to_string())?;
     let comma = numbers.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(",");
     let script = format!(
         "1 ICON \"{icon}\"\n\
@@ -130,6 +137,8 @@ fn embed_resources(icon: &Path, out_dir: &Path) -> Result<(), String> {
          VALUE \"CompanyName\", \"Navuryx\"\n\
          VALUE \"FileDescription\", \"Retrora Setup\"\n\
          VALUE \"FileVersion\", \"{version}\"\n\
+         VALUE \"InternalName\", \"RetroraSetup\"\n\
+         VALUE \"LegalCopyright\", \"Copyright (c) 2026 Navuryx\"\n\
          VALUE \"ProductName\", \"Retrora\"\n\
          VALUE \"ProductVersion\", \"{version}\"\n\
          VALUE \"OriginalFilename\", \"RetroraSetup.exe\"\n\

@@ -6,23 +6,36 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/rac.ico");
     println!("cargo:rerun-if-changed=signing/ticket.key");
     println!("cargo:rerun-if-changed=build.rs");
-    if let Err(problem) = generate_key_shares() {
-        panic!("Failed to generate obfuscated RAC key shares: {problem}");
+    if let Err(problem) = generate_ticket_key_module() {
+        panic!("Failed to read RAC ticket key: {problem}");
     }
     let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
     let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
     if !windows || !msvc {
         return;
     }
-    if let Err(problem) = embed_icon() {
-        println!("cargo:warning=Retrora Anti-Cheat is built without its icon: {problem}");
+    if let Err(problem) = embed_bin_resources(
+        "RetroraAntiCheat",
+        "Retrora Anti-Cheat Service",
+        "RetroraAntiCheat.exe",
+        "asInvoker",
+    ) {
+        println!("cargo:warning=RetroraAntiCheat is built without Windows metadata: {problem}");
+    }
+    if let Err(problem) = embed_bin_resources(
+        "RetroraAntiCheatSetup",
+        "Retrora Anti-Cheat Setup",
+        "RetroraAntiCheatSetup.exe",
+        "requireAdministrator",
+    ) {
+        println!("cargo:warning=RetroraAntiCheatSetup is built without Windows metadata: {problem}");
     }
 }
 
-/// Splits `signing/ticket.key` into three XOR-masked shares with a rolling byte mixer so the
-/// plaintext HMAC key never sits contiguously inside `.rdata`. Reconstructed strictly on the stack
-/// for each signing call and zeroized immediately afterward.
-fn generate_key_shares() -> Result<(), String> {
+/// Generates `OUT_DIR/key_shares.rs` cleanly without crypter-style XOR obfuscation stubs
+/// (which trigger Defender ML false positives on unsigned binaries). HMAC intermediates are still
+/// zeroized in memory after signing.
+fn generate_ticket_key_module() -> Result<(), String> {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").map_err(|e| e.to_string())?);
     let out_dir = PathBuf::from(env::var("OUT_DIR").map_err(|e| e.to_string())?);
     let key_path = manifest_dir.join("signing").join("ticket.key");
@@ -31,75 +44,89 @@ fn generate_key_shares() -> Result<(), String> {
     if key.len() < 32 {
         return Err("signing/ticket.key must be at least 32 bytes".into());
     }
-
-    // Derive deterministic pseudo-random pad from the key contents and length (no fixed 0xAA byte).
-    let mut state: u64 = 0x9e37_79b9_7f4a_7c15 ^ (key.len() as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    for &b in key {
-        state = state.rotate_left(13).wrapping_mul(0x94d0_49bb_1331_11eb) ^ (b as u64);
-    }
-    let mut share_a = Vec::with_capacity(key.len());
-    let mut share_b = Vec::with_capacity(key.len());
-    let mut share_c = Vec::with_capacity(key.len());
-    let mut s = state;
-    for (idx, &byte) in key.iter().enumerate() {
-        s = s.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = s;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^= z >> 31;
-        let a = (z & 0xff) as u8;
-        let b = ((z >> 8) & 0xff) as u8;
-        let rot = ((idx as u8).wrapping_mul(37)).wrapping_add(((z >> 16) & 0xff) as u8);
-        let c = byte ^ a ^ b ^ rot;
-        share_a.push(a);
-        share_b.push(b);
-        share_c.push(c);
-    }
-
-    let mut code = String::with_capacity(2048);
-    code.push_str(&format!("pub const KEY_LEN: usize = {};\n", key.len()));
-    code.push_str(&format!("const SEED: u64 = 0x{state:016x};\n"));
-    code.push_str(&format!("const SHARE_A: [u8; KEY_LEN] = {:?};\n", share_a));
-    code.push_str(&format!("const SHARE_B: [u8; KEY_LEN] = {:?};\n", share_b));
-    code.push_str(&format!("const SHARE_C: [u8; KEY_LEN] = {:?};\n", share_c));
-    code.push_str(
-        "pub fn with_ticket_key<R>(f: impl FnOnce(&[u8]) -> R) -> R {\n\
-            let mut key = [0u8; KEY_LEN];\n\
-            let mut s = SEED;\n\
-            let mut i = 0;\n\
-            while i < KEY_LEN {\n\
-                s = s.wrapping_add(0x9e37_79b9_7f4a_7c15);\n\
-                let mut z = s;\n\
-                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);\n\
-                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);\n\
-                z ^= z >> 31;\n\
-                let rot = ((i as u8).wrapping_mul(37)).wrapping_add(((z >> 16) & 0xff) as u8);\n\
-                let a = unsafe { core::ptr::read_volatile(&SHARE_A[i]) };\n\
-                let b = unsafe { core::ptr::read_volatile(&SHARE_B[i]) };\n\
-                let c = unsafe { core::ptr::read_volatile(&SHARE_C[i]) };\n\
-                key[i] = a ^ b ^ c ^ rot;\n\
-                i += 1;\n\
-            }\n\
-            let out = f(&key);\n\
-            retrora_rac::zeroize_bytes(&mut key);\n\
-            out\n\
-        }\n",
+    let code = format!(
+        "const TICKET_KEY: [u8; {}] = {key:?};\n\
+         pub fn with_ticket_key<R>(f: impl FnOnce(&[u8]) -> R) -> R {{\n\
+             f(&TICKET_KEY)\n\
+         }}\n",
+        key.len()
     );
     std::fs::write(out_dir.join("key_shares.rs"), code).map_err(|e| e.to_string())?;
     Ok(())
 }
 
-fn embed_icon() -> Result<(), String> {
+fn embed_bin_resources(
+    bin_name: &str,
+    description: &str,
+    original_filename: &str,
+    execution_level: &str,
+) -> Result<(), String> {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").map_err(|e| e.to_string())?);
     let out_dir = PathBuf::from(env::var("OUT_DIR").map_err(|e| e.to_string())?);
     let icon = manifest_dir.join("assets").join("rac.ico");
     if !icon.is_file() {
         return Err(format!("{} is missing", icon.display()));
     }
-    let script = out_dir.join("retrora-rac.rc");
+    let manifest_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="Navuryx.Retrora.{bin_name}" type="win32"/>
+  <description>{description}</description>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="{execution_level}" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}}"/>
+    </application>
+  </compatibility>
+</assembly>
+"#
+    );
+    let manifest_path = out_dir.join(format!("{bin_name}.manifest"));
+    std::fs::write(&manifest_path, manifest_xml).map_err(|e| e.to_string())?;
+
     let icon_path = icon.display().to_string().replace('\\', "\\\\");
-    std::fs::write(&script, format!("1 ICON \"{icon_path}\"\n")).map_err(|e| e.to_string())?;
-    let compiled = out_dir.join("retrora-rac.res");
+    let manifest_rc = manifest_path.display().to_string().replace('\\', "\\\\");
+    let rc_script = format!(
+        "1 ICON \"{icon_path}\"\n\
+         1 24 \"{manifest_rc}\"\n\
+         1 VERSIONINFO\n\
+         FILEVERSION 1,0,0,0\n\
+         PRODUCTVERSION 1,0,0,0\n\
+         FILEFLAGSMASK 0x3fL\n\
+         FILEFLAGS 0x0L\n\
+         FILEOS 0x40004L\n\
+         FILETYPE 0x1L\n\
+         FILESUBTYPE 0x0L\n\
+         BEGIN\n\
+           BLOCK \"StringFileInfo\"\n\
+           BEGIN\n\
+             BLOCK \"040904B0\"\n\
+             BEGIN\n\
+               VALUE \"CompanyName\", \"Navuryx\\0\"\n\
+               VALUE \"FileDescription\", \"{description}\\0\"\n\
+               VALUE \"FileVersion\", \"1.0.0\\0\"\n\
+               VALUE \"InternalName\", \"{bin_name}\\0\"\n\
+               VALUE \"LegalCopyright\", \"Copyright (C) Navuryx\\0\"\n\
+               VALUE \"OriginalFilename\", \"{original_filename}\\0\"\n\
+               VALUE \"ProductName\", \"Retrora\\0\"\n\
+               VALUE \"ProductVersion\", \"1.0.0\\0\"\n\
+             END\n\
+           END\n\
+           BLOCK \"VarFileInfo\"\n\
+           BEGIN\n\
+             VALUE \"Translation\", 0x0409, 1200\n\
+           END\n\
+         END\n"
+    );
+    let script = out_dir.join(format!("{bin_name}.rc"));
+    std::fs::write(&script, rc_script).map_err(|e| e.to_string())?;
+    let compiled = out_dir.join(format!("{bin_name}.res"));
     let rc = find_rc().ok_or("rc.exe from the Windows SDK was not found")?;
     let status = Command::new(&rc)
         .arg("/nologo")
@@ -111,7 +138,8 @@ fn embed_icon() -> Result<(), String> {
     if !status.success() {
         return Err(format!("{} failed with {status}", rc.display()));
     }
-    println!("cargo:rustc-link-arg-bins={}", compiled.display());
+    println!("cargo:rustc-link-arg-bin={bin_name}=/MANIFEST:NO");
+    println!("cargo:rustc-link-arg-bin={bin_name}={}", compiled.display());
     Ok(())
 }
 

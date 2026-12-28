@@ -473,6 +473,16 @@ fn winhttp_post_read(host: &str, port: u16, path: &str, bearer_token: &str, body
         unsafe { f_cls(conn); f_cls(session); }
         return None;
     }
+    if host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost") || host == "::1" {
+        let p_opt = sym(b"WinHttpSetOption\0");
+        if p_opt != 0 {
+            type FnSetOpt = unsafe extern "system" fn(HInternet, u32, *const std::ffi::c_void, u32) -> i32;
+            let f_opt: FnSetOpt = unsafe { std::mem::transmute(p_opt) };
+            const WINHTTP_OPTION_SECURITY_FLAGS: u32 = 31;
+            let flags: u32 = 0x0000_0100 | 0x0000_1000 | 0x0000_2000 | 0x0000_0200;
+            unsafe { f_opt(req, WINHTTP_OPTION_SECURITY_FLAGS, &flags as *const u32 as *const std::ffi::c_void, 4) };
+        }
+    }
     let headers_w = super::wide(&format!("Content-Type: application/json\r\nAuthorization: bearer {bearer_token}\r\n"));
     let body_bytes = body.as_bytes();
     let ok = unsafe {
@@ -972,6 +982,16 @@ fn winhttp_get_json(host: &str, port: u16, path: &str, bearer_token: Option<&str
     if req.is_null() {
         unsafe { f_cls(conn); f_cls(session); }
         return None;
+    }
+    if host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost") || host == "::1" {
+        let p_opt = sym(b"WinHttpSetOption\0");
+        if p_opt != 0 {
+            type FnSetOpt = unsafe extern "system" fn(HInternet, u32, *const std::ffi::c_void, u32) -> i32;
+            let f_opt: FnSetOpt = unsafe { std::mem::transmute(p_opt) };
+            const WINHTTP_OPTION_SECURITY_FLAGS: u32 = 31;
+            let flags: u32 = 0x0000_0100 | 0x0000_1000 | 0x0000_2000 | 0x0000_0200;
+            unsafe { f_opt(req, WINHTTP_OPTION_SECURITY_FLAGS, &flags as *const u32 as *const std::ffi::c_void, 4) };
+        }
     }
     let headers_w = bearer_token.map(|tok| super::wide(&format!("Authorization: bearer {tok}\r\n")));
     let (h_ptr, h_len) = match &headers_w {
@@ -1755,8 +1775,6 @@ impl BossDifficulty {
 fn medallion_regen_cap_and_rate(medallions: u8) -> (f32, f32) {
     match medallions {
         0 => (0.0, 0.0),
-        1 => (50.0, 3.0),
-        2 => (75.0, 6.0),
         n => (100.0, (n.min(5) as f32) * 3.0),
     }
 }
@@ -3249,8 +3267,8 @@ fn helios_creative_spawn(attempt: usize) -> [f64; 3] {
 }
 
 const HELIOS_BUILDFIGHT_CENTER: [f64; 3] = [17_408.0, 4_608.0, 18_432.0];
-const HELIOS_BUILDFIGHT_SPAWN: [f64; 3] = [17_408.0 - 1_024.0, 4_608.0, 18_432.0 + 130.0];
-const HELIOS_BUILDFIGHT_OPPONENT_SPAWN: [f64; 3] = [17_408.0 + 512.0, 4_608.0, 18_432.0 + 130.0];
+const HELIOS_BUILDFIGHT_SPAWN: [f64; 3] = [17_408.0 + 256.0, 4_608.0 - 1_024.0, 18_432.0 + 130.0];
+const HELIOS_BUILDFIGHT_OPPONENT_SPAWN: [f64; 3] = [17_408.0 + 256.0, 4_608.0 + 1_024.0, 18_432.0 + 130.0];
 static UE5_CREATIVE_ISLAND_BUILT: AtomicU32 = AtomicU32::new(0);
 static UE5_CREATIVE_LOOT_SPAWNED: AtomicU32 = AtomicU32::new(0);
 static UE5_BUILDFIGHT_BUILT: AtomicU32 = AtomicU32::new(0);
@@ -3620,11 +3638,13 @@ fn ensure_buildfight_arena(gs: usize, pc: usize) {
     }
     let mut ramps = 0usize;
     if stair_cls != 0 {
-        // `CP_Glass_Stair_W` ascends along X at 0/180 deg (90/270 placed both ramps sideways parallel to Y).
-        if spawn_arena_building(pc, stair_cls, [cx - 512.0, cy, cz], 0.0, false) > 0x10000 {
+        // Classic `\/` 1v1 Build Fight ramps per owner confirmation ("1v1 platform is like \/ btw"):
+        // LOW edges meet dead-flush along y = cy in the exact same X strip [cx, cx + 512], rising outward
+        // toward both spawns (180° rises +Y, 0° rises -Y).
+        if spawn_arena_building(pc, stair_cls, [cx, cy - 512.0, cz], 0.0, false) > 0x10000 {
             ramps += 1;
         }
-        if spawn_arena_building(pc, stair_cls, [cx, cy, cz], 180.0, false) > 0x10000 {
+        if spawn_arena_building(pc, stair_cls, [cx + 512.0, cy + 512.0, cz], 180.0, false) > 0x10000 {
             ramps += 1;
         }
     }
@@ -3682,8 +3702,9 @@ fn ensure_creative_island_platform(gs: usize, pc: usize) {
     }
     let mut ramps = 0usize;
     if stair_cls != 0 {
-        if spawn_arena_building(pc, stair_cls, [-2.0 * 512.0, -3.0 * 512.0, cz], 0.0, false) > 0x10000 { ramps += 1; }
-        if spawn_arena_building(pc, stair_cls, [-1.0 * 512.0, -3.0 * 512.0, cz], 180.0, false) > 0x10000 { ramps += 1; }
+        // Classic `\/` opposing freebuild ramps (same verified pivot math as 1v1 Build Fight).
+        if spawn_arena_building(pc, stair_cls, [-2.0 * 512.0, -3.0 * 512.0 - 512.0, cz], 0.0, false) > 0x10000 { ramps += 1; }
+        if spawn_arena_building(pc, stair_cls, [-2.0 * 512.0 + 512.0, -3.0 * 512.0 + 512.0, cz], 180.0, false) > 0x10000 { ramps += 1; }
     }
     let vault_cls = load_first_ue5_class(&[
         "/Game/Building/ActorBlueprints/Prop/CP_Prop_ArtDeco_Vault_1.CP_Prop_ArtDeco_Vault_1_C",
@@ -3866,7 +3887,7 @@ fn tick_creative_devices(gs: usize, pc: usize, pawn: usize, now_ms: usize) {
                     }
                     ensure_buildfight_arena(gs, pc);
                     ensure_buildfight_weapon_racks();
-                    ue5_set_actor_pose(pawn, HELIOS_BUILDFIGHT_SPAWN, 0.0);
+                    ue5_set_actor_pose(pawn, HELIOS_BUILDFIGHT_SPAWN, 90.0);
                     ue5_set_player_vitals(pawn);
                     ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
                     ue5_refill_creative_ammo(pc, 999);
@@ -4031,7 +4052,7 @@ fn tick_buildfight_1v1(gs: usize, pc: usize, pawn: usize, now_ms: u64) {
             unsafe { std::ptr::write_volatile((movement + 0xb8) as *mut [f64; 3], [0.0, 0.0, 0.0]); }
         }
         destroy_creative_temp_builds();
-        ue5_set_actor_pose(pawn, HELIOS_BUILDFIGHT_SPAWN, 0.0);
+        ue5_set_actor_pose(pawn, HELIOS_BUILDFIGHT_SPAWN, 90.0);
         ue5_set_player_vitals(pawn);
         ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
         ue5_refill_creative_ammo(pc, 999);
@@ -4099,7 +4120,7 @@ fn tick_buildfight_1v1(gs: usize, pc: usize, pawn: usize, now_ms: u64) {
         let rounds = UE5_BUILDFIGHT_ROUNDS_WON.fetch_add(1, Ordering::Relaxed) + 1;
         super::log(&format!("modern build: 1v1 Build Fight round #{rounds} won -> resetting fighters & vitals"));
         destroy_creative_temp_builds();
-        ue5_set_actor_pose(pawn, HELIOS_BUILDFIGHT_SPAWN, 0.0);
+        ue5_set_actor_pose(pawn, HELIOS_BUILDFIGHT_SPAWN, 90.0);
         ue5_set_player_vitals(pawn);
         ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
         ue5_refill_creative_ammo(pc, 999);
@@ -4113,7 +4134,7 @@ fn tick_buildfight_1v1(gs: usize, pc: usize, pawn: usize, now_ms: u64) {
             pc,
             pawn,
             HELIOS_BUILDFIGHT_OPPONENT_SPAWN,
-            std::f64::consts::PI,
+            -std::f64::consts::FRAC_PI_2,
             0.0,
             4,
             rounds,
@@ -4122,7 +4143,7 @@ fn tick_buildfight_1v1(gs: usize, pc: usize, pawn: usize, now_ms: u64) {
             None,
         ) {
             bot.personality = BotPersonality::Builder;
-            ue5_set_actor_pose(bot.pawn, HELIOS_BUILDFIGHT_OPPONENT_SPAWN, 180.0);
+            ue5_set_actor_pose(bot.pawn, HELIOS_BUILDFIGHT_OPPONENT_SPAWN, 270.0);
             let set_sh = UE5_SET_SHIELD.load(Ordering::Relaxed);
             if set_sh != 0 {
                 let ss: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_sh) };
@@ -4146,7 +4167,7 @@ fn tick_buildfight_1v1(gs: usize, pc: usize, pawn: usize, now_ms: u64) {
             for b in &st.bots {
                 if b.alive && b.team == 4 && b.remote_id == 0 {
                     if ue5_actor_location(b.pawn).is_some_and(|at| at[2] < HELIOS_BUILDFIGHT_CENTER[2] - 450.0) {
-                        ue5_set_actor_pose(b.pawn, HELIOS_BUILDFIGHT_OPPONENT_SPAWN, 180.0);
+                        ue5_set_actor_pose(b.pawn, HELIOS_BUILDFIGHT_OPPONENT_SPAWN, 270.0);
                     }
                 }
             }
@@ -12148,14 +12169,16 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
     if !st.player_eliminated
         && !st.victory_triggered
         && st.player_medallions > 0
-        && now_ms.saturating_sub(st.last_player_hurt_ms) >= 3_500
         && now_ms.saturating_sub(st.last_medallion_regen_ms) >= 1_000
     {
         let (cap, rate) = medallion_regen_cap_and_rate(st.player_medallions);
-        if st.player_medallion_shield < cap {
-            st.player_medallion_shield = (st.player_medallion_shield + rate).min(cap);
-            st.last_medallion_regen_ms = now_ms;
-            apply_player_medallion_shield = Some(st.player_medallion_shield);
+        if let Some(current_shield) = ue5_pawn_shield(player_pawn) {
+            st.player_medallion_shield = current_shield.min(cap);
+            if st.player_medallion_shield < cap {
+                st.player_medallion_shield = (st.player_medallion_shield + rate).min(cap);
+                st.last_medallion_regen_ms = now_ms;
+                apply_player_medallion_shield = Some(st.player_medallion_shield);
+            }
         }
     }
     // Zero Build, Ship It Express & Retrora Blitz: rechargeable 50-HP Tactical Overshield (+15/s).
@@ -16744,7 +16767,9 @@ fn vbucks_page_response(request: &str) -> Vec<u8> {
                 if status == 200 && !text.trim().is_empty() {
                     return http_message(200, payment_content_type(&text), &text);
                 }
+                return http_message(status as u16, payment_content_type(&text), &text);
             }
+            return http_message(502, "text/html; charset=utf-8", "<!doctype html><html style='background:#000'><body style='background:#000;color:#fff;font-family:Arial,sans-serif;text-align:center;padding-top:20%'><h1>Retrora could not reach the store</h1><p>Please try again in a moment.</p></body></html>");
         }
         let page = vbucks_page_html(PENDING_VBUCKS_PACK.load(Ordering::Relaxed));
         return http_message(200, "text/html; charset=utf-8", &page);
@@ -16753,14 +16778,7 @@ fn vbucks_page_response(request: &str) -> Vec<u8> {
         let body = request.split("\r\n\r\n").nth(1).unwrap_or("");
         return match winhttp_post_read(&services_host(), 8444, target, token.unwrap_or(""), body) {
             Some((status, text)) => http_message(status as u16, payment_content_type(&text), &text),
-            None => {
-                if path == "/payment/v1/confirm" {
-                    let page = vbucks_page_html(PENDING_VBUCKS_PACK.load(Ordering::Relaxed));
-                    http_message(200, "text/html; charset=utf-8", &page)
-                } else {
-                    http_message(502, "text/plain; charset=utf-8", "Retrora did not answer")
-                }
-            }
+            None => http_message(502, "text/plain; charset=utf-8", "Retrora did not answer"),
         };
     }
     http_message(404, "text/plain; charset=utf-8", "not found")
@@ -16860,12 +16878,8 @@ fn vbucks_pack_from_log_line(line: &str) -> Option<i64> {
 
 fn note_vbucks_pack(pack: i64) {
     PENDING_VBUCKS_PACK.store(pack, Ordering::Relaxed);
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis())
-        .unwrap_or(0);
-    let purchase_id = format!("2801-{pack}-{stamp}");
-    let _ = super::http_get_local(&format!("/checkout/begin?pack={pack}&id={purchase_id}"));
+    // Do NOT also hit the legacy launcher `/checkout/begin` endpoint (port 8457) for 28.01:
+    // that created a second purchase_id, double-credited packs, and raced `common_core.rvn`.
     let host = services_host();
     let body = format!("{{\"pack\":{pack}}}");
     for _ in 0..30 {
@@ -17847,8 +17861,9 @@ mod tests {
             assert!(lo.combat_range() < hi.combat_range(), "{lo:?} vs {hi:?} combat_range");
             assert!(lo.starting_shield() <= hi.starting_shield(), "{lo:?} vs {hi:?} starting_shield");
         }
-        assert_eq!(medallion_regen_cap_and_rate(1), (50.0, 3.0));
-        assert_eq!(medallion_regen_cap_and_rate(2), (75.0, 6.0));
+        assert_eq!(medallion_regen_cap_and_rate(0), (0.0, 0.0));
+        assert_eq!(medallion_regen_cap_and_rate(1), (100.0, 3.0));
+        assert_eq!(medallion_regen_cap_and_rate(2), (100.0, 6.0));
         assert_eq!(medallion_regen_cap_and_rate(5), (100.0, 15.0));
     }
 

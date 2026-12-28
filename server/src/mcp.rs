@@ -720,6 +720,18 @@ pub(crate) fn run_checked_with_dev_styles(
             changes.push(json!({ "changeType": "statModified", "name": "allowed_to_receive_gifts", "value": on }));
             touched = true;
         }
+        "SetMtxPlatform" if matches!(profile_id, "common_core" | "campaign" | "profile0") => {
+            let requested = body["newPlatform"].as_str().unwrap_or("").trim();
+            let valid = matches!(
+                requested,
+                "Epic" | "EpicPC" | "EpicPCKorea" | "Live" | "PSN" | "Switch" | "IOSAppStore" | "GooglePlay" | "Shared"
+            );
+            if valid {
+                attributes_mut(&mut profile).insert("current_mtx_platform".into(), json!(requested));
+                changes.push(json!({ "changeType": "statModified", "name": "current_mtx_platform", "value": requested }));
+                touched = true;
+            }
+        }
         "SetAffiliateName" if profile_id == "common_core" => {
             let requested = body["affiliateName"].as_str().unwrap_or("").trim();
             let (slug, aff_id) = if requested.is_empty() {
@@ -880,7 +892,11 @@ pub(crate) fn run_checked_with_dev_styles(
     // (`EFortMtxPlatform`: Epic, Live, PSN, Shared), so the account names its platform.
     if matches!(profile_id, "common_core" | "campaign" | "profile0") {
         let attributes = attributes_mut(&mut profile);
-        if attributes.get("current_mtx_platform").and_then(Value::as_str) != Some("Epic") {
+        let has_valid = matches!(
+            attributes.get("current_mtx_platform").and_then(Value::as_str),
+            Some("Epic" | "EpicPC" | "EpicPCKorea" | "Live" | "PSN" | "Switch" | "IOSAppStore" | "GooglePlay" | "Shared")
+        );
+        if !has_valid {
             attributes.insert("current_mtx_platform".into(), json!("Epic"));
             touched = true;
         }
@@ -1586,15 +1602,17 @@ pub(crate) fn redeem_real_money_reply(
         fresh(caller, "common_core", attributes, items)
     });
     normalise_items(&mut core["items"]);
-    if let Some(entry) = core["items"].get_mut("Currency:MtxPurchased").and_then(Value::as_object_mut) {
+    let was_missing = if let Some(entry) = core["items"].get_mut("Currency:MtxPurchased").and_then(Value::as_object_mut) {
         entry.insert("quantity".into(), json!(balance));
+        false
     } else {
         core["items"]["Currency:MtxPurchased"] = json!({
             "templateId": "Currency:MtxPurchased",
             "attributes": { "platform": "Shared" },
             "quantity": balance,
         });
-    }
+        true
+    };
     let stored_rvn = core["rvn"].as_i64().unwrap_or(1);
     let stored_cmd = core["commandRevision"].as_i64().unwrap_or(stored_rvn);
 
@@ -1633,15 +1651,37 @@ pub(crate) fn redeem_real_money_reply(
         ((stored_rvn - 1).max(0), stored_rvn, stored_cmd)
     };
 
+    // Use `fullProfileUpdate` if the client's base revision drifted or the currency item was just created
+    // so `UMcpProfile::ProcessProfileUpdate` cannot reject the delta (`WE HIT A ROADBLOCK`).
+    // Otherwise ALWAYS include `statModified: "in_app_purchases"` alongside `itemQuantityChanged` so
+    // `28.01`'s `SumFulfillmentCounts` check (`Prev N -> New N+1`) succeeds instead of throwing
+    // `errors.com.epicgames.purchase.no_new_entitlements_found` ("WE HIT A ROADBLOCK").
+    let profile_changes = if was_missing || (client_rvn >= 0 && next_rvn != client_rvn + 1) {
+        vec![json!({
+            "changeType": "fullProfileUpdate",
+            "profile": core,
+        })]
+    } else {
+        let mut deltas = vec![json!({
+            "changeType": "itemQuantityChanged",
+            "itemId": "Currency:MtxPurchased",
+            "quantity": balance,
+        })];
+        if let Some(iap) = core["stats"]["attributes"].get("in_app_purchases") {
+            deltas.push(json!({
+                "changeType": "statModified",
+                "name": "in_app_purchases",
+                "value": iap,
+            }));
+        }
+        deltas
+    };
+
     let mut reply = json!({
         "profileRevision": next_rvn,
         "profileId": "common_core",
         "profileChangesBaseRevision": base_rvn,
-        "profileChanges": [{
-            "changeType": "itemQuantityChanged",
-            "itemId": "Currency:MtxPurchased",
-            "quantity": balance,
-        }],
+        "profileChanges": profile_changes,
         "profileCommandRevision": next_cmd,
         "notifications": [],
         "serverTime": caller.now,
@@ -3659,7 +3699,7 @@ fn claim_pass_offers(profile: &mut Value, offers: &[String], now: &str, changes:
         return false;
     }
     let mut granted_credit: i64 = 0;
-    for id in offers {
+    for id in &sorted_offers {
         let offer = crate::pass28_rewards::pass_offer(id).unwrap();
         for reward in offer.rewards {
             if reward.template_id == "Currency:MtxGiveaway" {

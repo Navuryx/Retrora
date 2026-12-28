@@ -404,6 +404,7 @@ fn routes() -> Router<OgState> {
         .route("/api/public/account/email/{email}", get(account_by_display_name))
         .route("/api/public/account/displayName/{name}", get(account_by_display_name))
         .route("/account/api/public/account/{id}/externalAuths", get(empty_array))
+        .route("/account/api/{*path}", get(|| async { problem(StatusCode::NOT_FOUND, "errors.com.epicgames.common.not_found", "Resource not found.") }))
         .route("/account/{*path}", get(account_portal_security))
         .route("/id/{*path}", get(account_portal_security))
         .route("/account/api/epicdomains/ssodomains", get(sso_domains))
@@ -2413,12 +2414,23 @@ async fn affiliate_by_slug(Path(slug): Path<String>) -> Response {
 async fn offer_prices(State(state): State<OgState>, headers: HeaderMap, body: Bytes) -> Response {
     let native_2801 = windows_2801_store_request(&headers);
     let ask: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let shop_allowed = state
+        .row_for_headers(&headers)
+        .map(|account| vbucks_shop_mode(&state, account))
+        .unwrap_or_else(|| crate::gameplay::current().vbucks == crate::gameplay::VBucks::Shop);
     let mut totals = std::collections::BTreeMap::<&str, i64>::new();
     let winterfest = release_major_from_headers(&headers) == Some(28);
     let mut lines = Vec::new();
     let mut offer_prices = Vec::new();
     for line in ask["lineOffers"].as_array().into_iter().flatten() {
         let id = line["offerId"].as_str().unwrap_or("");
+        if id.starts_with("offer-vbucks-") && !shop_allowed {
+            return problem(
+                StatusCode::FORBIDDEN,
+                "errors.com.retrora.store.pack_unavailable",
+                "V-Bucks packs are only available when V-Bucks shop (free) is selected.",
+            );
+        }
         if native_2801 && id.starts_with("offer-vbucks-") && !is_winterfest_currency_pack(id) {
             return problem(
                 StatusCode::NOT_FOUND,
@@ -2524,6 +2536,10 @@ async fn offer_prices(State(state): State<OgState>, headers: HeaderMap, body: By
 /// `GET /catalog/api/shared/bulk/offers?id=...&id=...` — offer documents keyed by id.
 async fn bulk_offers(State(state): State<OgState>, request: Request) -> Response {
     let winterfest = release_major_from_headers(request.headers()) == Some(28);
+    let shop_allowed = state
+        .row_for_headers(request.headers())
+        .map(|account| vbucks_shop_mode(&state, account))
+        .unwrap_or_else(|| crate::gameplay::current().vbucks == crate::gameplay::VBucks::Shop);
     let mut ids: Vec<String> = request.uri().query().unwrap_or("").split('&')
         .filter_map(|pair| pair.strip_prefix("id=")).take(100).map(urldecode).collect();
     if request.method() == axum::http::Method::POST {
@@ -2548,6 +2564,9 @@ async fn bulk_offers(State(state): State<OgState>, request: Request) -> Response
     }
     let mut out = serde_json::Map::new();
     for id in ids {
+        if id.starts_with("offer-vbucks-") && !shop_allowed {
+            continue;
+        }
         if let Some(doc) = offer_document(&id, state.inner.db.as_ref(), winterfest) {
             out.insert(id, doc);
         }
@@ -2662,7 +2681,12 @@ fn sole_pending_account() -> Option<i64> {
 }
 
 fn payment_account(state: &OgState, headers: &HeaderMap) -> Option<i64> {
-    state.row_for_headers(headers).or_else(sole_pending_account)
+    if let Some(account) = state.row_for_headers(headers) {
+        return Some(account);
+    }
+    let host = std::env::var("RETRORA_OG_HOST").unwrap_or_default();
+    let is_local = host.trim().is_empty() || host.trim() == "127.0.0.1" || host.trim().eq_ignore_ascii_case("localhost");
+    if is_local { sole_pending_account() } else { None }
 }
 
 fn purchase_query<'a>(query: &'a str, key: &str) -> Option<&'a str> {
@@ -2700,7 +2724,7 @@ fn account_from_payment_request(state: &OgState, request: &Request) -> Option<i6
 
 fn vbucks_shop_mode(state: &OgState, account: i64) -> bool {
     state.inner.db.as_ref()
-        .and_then(|db| crate::player_settings::load(db, account).ok())
+        .and_then(|db| crate::player_settings::load_saved(db, account).ok().flatten())
         .map(|settings| settings.vbucks == "shop")
         .unwrap_or_else(|| crate::gameplay::current().vbucks == crate::gameplay::VBucks::Shop)
 }
@@ -2816,7 +2840,7 @@ fn purchase_flow_deliver_script(receipt_json: &str) -> String {
 fn purchase_flow_deliver_script_delayed(receipt_json: &str, delay_ms: u32) -> String {
     let receipt = receipt_json.replace('<', "\\u003c");
     format!(
-        "<script>function deliver(){{var receipt={receipt};var payload;try{{payload=JSON.stringify(receipt);}}catch(e){{payload='';}}function hit(bridge){{if(!bridge||typeof bridge!=='object')return;for(var method in bridge){{if(typeof bridge[method]!=='function')continue;var name=String(method).toLowerCase();if(name==='receipt'||name==='purchaseflowreceipt'){{try{{bridge[method](payload);}}catch(e1){{}}try{{bridge[method](receipt);}}catch(e2){{}}}}if(name==='requestclose'){{try{{bridge[method]('{{}}');}}catch(e3){{}}}}}}}}try{{var root=window.ue||{{}};hit(root.purchaseflow);hit(root.payment);hit(root.paymentweb);for(var key in root)hit(root[key]);}}catch(e){{}}}}setTimeout(function(){{deliver();setTimeout(deliver,200);setTimeout(deliver,780);}},{delay_ms});</script>"
+        "<script>function sendReceipt(){{if(window.__rtrReceiptSent)return;var receipt={receipt};var payload;try{{payload=JSON.stringify(receipt);}}catch(e){{payload='';}}function callReceipt(bridge){{if(!bridge||typeof bridge!=='object')return false;for(var method in bridge){{if(typeof bridge[method]!=='function')continue;var name=String(method).toLowerCase();if(name==='receipt'||name==='purchaseflowreceipt'){{try{{bridge[method](payload);return true;}}catch(e1){{try{{bridge[method](receipt);return true;}}catch(e2){{}}}}}}}}return false;}}try{{var root=window.ue||{{}};if(callReceipt(root.purchaseflow)||callReceipt(root.payment)||callReceipt(root.paymentweb)){{window.__rtrReceiptSent=true;return;}}for(var key in root){{if(callReceipt(root[key])){{window.__rtrReceiptSent=true;return;}}}}}}catch(e){{}}}}function closeFlow(){{if(window.__rtrClosed)return;function callClose(bridge){{if(!bridge||typeof bridge!=='object')return false;for(var method in bridge){{if(typeof bridge[method]!=='function')continue;if(String(method).toLowerCase()==='requestclose'){{try{{bridge[method]('{{}}');return true;}}catch(e){{}}}}}}return false;}}try{{var root=window.ue||{{}};if(callClose(root.purchaseflow)||callClose(root.payment)||callClose(root.paymentweb)){{window.__rtrClosed=true;return;}}for(var key in root){{if(callClose(root[key])){{window.__rtrClosed=true;return;}}}}}}catch(e){{}}}}setTimeout(function(){{sendReceipt();setTimeout(function(){{if(!window.__rtrReceiptSent)sendReceipt();closeFlow();}},220);}},{delay_ms});</script>"
     )
 }
 
@@ -2840,31 +2864,33 @@ fn vbucks_payment_ready_receipt(state: &OgState, account: i64) -> Option<String>
     let (pack, crew, purchase_id) = pending;
     if crew {
         let Some(db) = state.inner.db.as_ref() else {
-            return Some(vbucks_receipt_html(false, 0, "The account wallet is unavailable."));
+            return Some(vbucks_receipt_html(false, 0, "", "The account wallet is unavailable."));
         };
         return Some(match redeem_pending_vbucks(db, account) {
             Ok(_) => crew_receipt_html(),
-            Err(error) => vbucks_receipt_html(false, 0, &error),
+            Err(error) => vbucks_receipt_html(false, 0, "", &error),
         });
     }
     if pack <= 0 || !pending_receipt_suffix_valid(&purchase_id) {
-        return Some(vbucks_receipt_html(false, 0, "Start the pack again from the V-Bucks store."));
+        return Some(vbucks_receipt_html(false, 0, "", "Start the pack again from the V-Bucks store."));
     }
     if !vbucks_shop_mode(state, account) {
-        return Some(vbucks_receipt_html(false, pack, "V-Bucks packs are only added when V-Bucks shop (free) is selected."));
+        return Some(vbucks_receipt_html(false, pack, "", "V-Bucks packs are only added when V-Bucks shop (free) is selected."));
     }
-    Some(vbucks_receipt_html(true, pack, ""))
+    Some(vbucks_receipt_html(true, pack, &purchase_id, ""))
 }
 
-fn vbucks_receipt_html(success: bool, pack: i64, message: &str) -> String {
+fn vbucks_receipt_html(success: bool, pack: i64, purchase_id: &str, message: &str) -> String {
     if !success {
         let detail = receipt_escape(message);
         let receipt = purchase_flow_failed_receipt_param();
         return payment_receipt_shell("Purchase not completed", &detail, "Returning to the V-Bucks store", &receipt);
     }
-    let reference = format!("RTR-{pack}");
+    let fallback_ref = format!("RTR-{pack}");
+    let reference = if purchase_id.is_empty() { fallback_ref.as_str() } else { purchase_id };
+    let reference_escaped = receipt_escape(reference);
     let formatted = thousands(pack);
-    let receipt = purchase_flow_receipt_param(&reference, &format!("offer-vbucks-{pack}"), &format!("vbucks-{pack}"));
+    let receipt = purchase_flow_receipt_param(reference, &format!("offer-vbucks-{pack}"), &format!("vbucks-{pack}"));
     let deliver = purchase_flow_deliver_script_delayed(&receipt, 220);
     format!(
         "<!doctype html><html style='background:#000'><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><meta name=viewport content='width=device-width,initial-scale=1'><title>Purchase confirmation</title>\
@@ -2886,7 +2912,7 @@ p{{font-size:15px;line-height:1.5;color:#bbb;margin:12px 0 0}}\
 <h1>You received {pack} V-Bucks</h1>\
 <strong>{formatted} V-Bucks</strong>\
 <p>No charge. Retrora receipt.</p>\
-<div class=details><p>Invoice ID <span>{reference}</span></p></div>\
+<div class=details><p>Invoice ID <span>{reference_escaped}</span></p></div>\
 <p class=returning>Returning to the V-Bucks store&hellip;</p>\
 </main>\
 {deliver}\
@@ -2933,12 +2959,12 @@ async fn vbucks_payment_page(State(state): State<OgState>, request: Request) -> 
 
 async fn vbucks_payment_confirm(State(state): State<OgState>, request: Request) -> Response {
     let Some(account) = account_from_payment_request(&state, &request) else {
-        return html_page(vbucks_receipt_html(false, 0, "Start the pack again from the V-Bucks store."));
+        return html_page(vbucks_receipt_html(false, 0, "", "Start the pack again from the V-Bucks store."));
     };
     if let Some(receipt) = vbucks_payment_ready_receipt(&state, account) {
         return html_page(receipt);
     }
-    html_page(vbucks_receipt_html(false, 0, "Start the pack again from the V-Bucks store."))
+    html_page(vbucks_receipt_html(false, 0, "", "Start the pack again from the V-Bucks store."))
 }
 
 /// `POST /fortnite/api/game/v2/profile/{id}/client/{command}?profileId=..&rvn=..`
@@ -7251,7 +7277,7 @@ fn pass_28_stars_catalog_entry() -> Value {
         "description": "Get 5 Battle Stars to unlock Battle Pass rewards.",
         "prices": [{
             "currencyType": "MtxCurrency",
-            "currencySubType": "",
+            "currencySubType": "Currency:MtxPurchased",
             "dynamicRegularPrice": BATTLE_STARS_28_REFERENCE_PRICE,
             "regularPrice": BATTLE_STARS_28_REFERENCE_PRICE,
             "finalPrice": BATTLE_STARS_28_PACK_PRICE,
@@ -7358,7 +7384,7 @@ fn currency_storefront(winterfest: bool) -> Value {
                 "requirements": [],
                 "metaInfo": [
                     { "key": "MtxQuantity", "value": amount.to_string() },
-                    { "key": "MtxBonus", "value": "0" },
+                    { "key": "MtxBonus", "value": match amount { 2800 => "300", 5000 => "1000", 13500 => "3500", _ => "0" } },
                     { "key": "IconSize", "value": icon_size },
                     { "key": "CurrencyAnalyticsName", "value": format!("MtxPack{amount}") },
                 ],
@@ -10047,7 +10073,7 @@ async fn wallet(State(state): State<OgState>, request: Request) -> Response {
                 .map(|v| v.to_string())
         })
         .unwrap_or_else(|| "Common_Currency".to_string());
-    let account_id = state.account_id();
+    let account_id = state.session_for(&parts.headers).account_id;
     let personal = parse_account_id(&account_id).and_then(|id| {
         state.inner.db.as_ref().and_then(|db| crate::player_settings::load_saved(db, id).ok().flatten())
     });
@@ -11629,6 +11655,9 @@ async fn vbucks_purchase_token(State(state): State<OgState>, request: Request) -
                         })
                 });
             if let Some(pack) = vbucks_id.and_then(vbucks_offer_amount) {
+                if !vbucks_shop_mode(&state, account) {
+                    return Json(json!({ "purchaseToken": "" }));
+                }
                 let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_millis()).unwrap_or(0);
                 let mut pending = pending_vbucks();
                 pending.retain(|item| fresh_pending(item) && item.account != account);
@@ -14244,7 +14273,8 @@ mod calendar_event_tests {
         assert!(loading.contains("You received 2800 V-Bucks"));
         assert!(loading.contains("No charge. Retrora receipt."));
         assert!(loading.contains("\"TransactionState\":\"Purchased\""));
-        assert!(loading.contains("deliver();setTimeout(deliver,200)"));
+        assert!(loading.contains("sendReceipt();"));
+        assert!(loading.contains("closeFlow();"));
         let confirm = app.clone().oneshot(Request::builder().method("POST").uri(format!("/payment/v1/confirm?purchaseToken={token}")).body(Body::empty()).unwrap()).await.unwrap();
         let receipt = String::from_utf8(axum::body::to_bytes(confirm.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
         assert!(receipt.contains("background:#000"));
@@ -21954,6 +21984,10 @@ mod tests {
         let next_rvn = redeem1["profileRevision"].as_i64().unwrap();
         assert!(next_rvn > client_rvn);
         assert_eq!(redeem1["profileChanges"][0]["changeType"], "itemQuantityChanged");
+        assert!(
+            redeem1["profileChanges"].as_array().unwrap().iter().any(|c| c["changeType"] == "statModified" && c["name"] == "in_app_purchases"),
+            "RedeemRealMoneyPurchases must send in_app_purchases so 28.01 SumFulfillmentCounts increments"
+        );
         assert!(redeem1["notifications"].is_array());
         // Repeat call at updated rvn must NOT send a mismatched `rvn - 1` base revision.
         let redeem2 = app.clone().oneshot(req("POST", &format!("/fortnite/api/game/v2/profile/{player_id}/client/RedeemRealMoneyPurchases?profileId=common_core&rvn={next_rvn}"), "player-tok", Body::from(r#"{"receiptIds":[]}"#))).await.unwrap();

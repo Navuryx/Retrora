@@ -63,22 +63,16 @@ windows = { version = "0.62.2", features = ["Win32_Security_Cryptography", "Win3
 # The launcher hides in the notification area while a game runs (`src/tray.rs`).
 tray-icon = "0.21"
 
-# Hardened release builds: strip symbols, remove debug info, single codegen unit, thin LTO.
-# Keeps stack unwinding enabled because `extract::extract_zip` relies on `catch_unwind`.
+# Release builds: thin LTO, single codegen unit, line-table PDBs preserved externally (not shipped)
+# so MSVC binaries keep a normal CodeView RSDS directory and avoid stripped-binary AV heuristics.
+# Stack unwinding stays enabled because `extract::extract_zip` relies on `catch_unwind`.
 [profile.release]
 lto = "thin"
 codegen-units = 1
-strip = "symbols"
-debug = false
+strip = "none"
+debug = "line-tables-only"
 
-# Maximum hardening profile for standalone Retrora Anti-Cheat binaries (`RetroraAntiCheat.exe`,
-# `RetroraAntiCheatSetup.exe`). Kept separate from `[profile.release]` because `retrora.exe`
-# requires stack unwinding for `extract::extract_zip`'s `catch_unwind`.
+# Keep `rac-release` aligned with clean MSVC metadata (no `panic = "abort"`, `lto = "fat"`, or
+# `strip = true`, which stacked with unsigned binaries to trigger AV ML heuristics).
 [profile.rac-release]
 inherits = "release"
-opt-level = 3
-lto = "fat"
-codegen-units = 1
-panic = "abort"
-strip = true
-debug = false

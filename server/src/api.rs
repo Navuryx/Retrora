@@ -470,8 +470,9 @@ async fn purchase_vbucks(
         Ok(account) => account,
         Err(response) => return response,
     };
-    match crate::player_settings::load(&state.db, account.id) {
-        Ok(settings) if settings.vbucks == "shop" => {}
+    match crate::player_settings::load_saved(&state.db, account.id) {
+        Ok(Some(settings)) if settings.vbucks == "shop" => {}
+        Ok(None) if crate::gameplay::current().vbucks == crate::gameplay::VBucks::Shop => {}
         Ok(_) => return problem(StatusCode::CONFLICT, "vbucks_mode", "Choose V-Bucks shop under Settings > V-Bucks before purchasing a pack."),
         Err(error) => return problem(StatusCode::INTERNAL_SERVER_ERROR, "database", error),
     }
@@ -596,7 +597,11 @@ pub fn credit_vbucks(database: &db::Db, account: &Account, amount: i64, purchase
     } else if !vbucks_purchase_id_valid(purchase_id) {
         return Err("The purchase confirmation is invalid.".into());
     }
-    if crate::player_settings::load(database, account.id)?.vbucks != "shop" {
+    let shop_on = match crate::player_settings::load_saved(database, account.id)? {
+        Some(settings) => settings.vbucks == "shop",
+        None => crate::gameplay::current().vbucks == crate::gameplay::VBucks::Shop,
+    };
+    if !shop_on {
         return Err("Choose V-Bucks shop under Settings > V-Bucks before purchasing a pack.".into());
     }
     let account_key = format!("{:032x}", account.id);

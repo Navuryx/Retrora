@@ -261,9 +261,13 @@ impl HeliosBots {
             let field_events = self.field.tick(self.now, STEP, &self.bus, self.ground.as_ref(), humans, zone);
             let boss_events = self.bosses.tick(self.now, STEP, &self.bus, self.ground.as_ref(), humans, zone);
             let guard_events = self.guards.tick(self.now, STEP, &self.bus, self.ground.as_ref(), humans, zone);
-            let (field_storm, boss_storm) = match storm {
-                Some(s) if s.damage > 0.0 => (self.field.storm_damage(s.zone, s.damage, STEP), self.bosses.storm_damage(s.zone, s.damage, STEP)),
-                _ => (Vec::new(), Vec::new()),
+            let (field_storm, boss_storm, guard_storm) = match storm {
+                Some(s) if s.damage > 0.0 => (
+                    self.field.storm_damage(s.zone, s.damage, STEP),
+                    self.bosses.storm_damage(s.zone, s.damage, STEP),
+                    self.guards.storm_damage(s.zone, s.damage, STEP),
+                ),
+                _ => (Vec::new(), Vec::new(), Vec::new()),
             };
             self.rest_bosses();
             self.note_human_damage(field_events.iter().chain(&boss_events).chain(&guard_events));
@@ -279,7 +283,7 @@ impl HeliosBots {
             }
             outcomes.extend(field_events.into_iter().chain(field_storm).filter_map(|event| outcome(event, 0)));
             outcomes.extend(boss_events.into_iter().chain(boss_storm).filter_map(|event| outcome(event, BOSS_ID_BASE)));
-            outcomes.extend(guard_events.into_iter().filter_map(|event| outcome(event, GUARD_ID_BASE)));
+            outcomes.extend(guard_events.into_iter().chain(guard_storm).filter_map(|event| outcome(event, GUARD_ID_BASE)));
         }
         outcomes
     }
@@ -329,6 +333,28 @@ impl HeliosBots {
             let world = World { now, storm, ground: self.ground.as_ref(), humans, human_hurt: &self.human_hurt, fighters: &fighters, routes, few_left };
             for (bot, brain) in set.bots.iter_mut().zip(brains.iter_mut()) {
                 brain.think(bot, &world);
+            }
+        }
+        if let Some(storm) = storm {
+            for guard in &mut self.guards.bots {
+                if !matches!(guard.state, State::Roaming | State::Fighting { .. }) {
+                    continue;
+                }
+                let dx = guard.pos.0 - storm.zone.center.0;
+                let dy = guard.pos.1 - storm.zone.center.1;
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dist > storm.zone.radius * 0.9 {
+                    guard.orders = Some(crate::bots::Orders {
+                        move_to: storm.zone.center,
+                        stance: crate::bots::Stance::Evade,
+                        sprint: true,
+                        hold_fire: false,
+                        forage: false,
+                        climb: true,
+                    });
+                } else {
+                    guard.orders = None;
+                }
             }
         }
         if self.planner.as_ref().is_some_and(|planner| planner.due(now)) {
@@ -553,7 +579,7 @@ fn idx_team(list: &[crate::bots::SocietyBossSpec], name: &str) -> u32 {
 /// team as their Society Boss so Vaults feel authentically guarded like pre-nerf Ch5S1.
 fn society_guards(seed: u64, bus: &BusPath, ground: &dyn Ground) -> Bots {
     let total = (SOCIETY_BOSSES_2801.len() * GUARDS_PER_BOSS) as u32;
-    let mut guards = Bots::new(total, Difficulty::Normal, seed ^ 0x60A2_D001, bus, 1, ground);
+    let mut guards = Bots::new(total, Difficulty::Hard, seed ^ 0x60A2_D001, bus, 1, ground);
     guards.configure_rules(true, false);
     guards.peaceful = true;
     let mut rng = Rng::new(seed ^ 0x60A2_D002);
@@ -643,6 +669,9 @@ mod tests {
             for guard in guards {
                 assert_eq!(guard.poi_home, Some((x, y)), "guard home matches {}", spec.name);
                 assert!(guard.health == 100.0 && guard.shield == 75.0);
+                assert_eq!(hosted.guards.difficulty_for(guard.id), Difficulty::Hard);
+                let view = hosted.near([guard.pos.0, guard.pos.1, guard.pos.2], 200).into_iter().find(|view| view.id == GUARD_ID_BASE + guard.id).unwrap();
+                assert_eq!(view.tier, Difficulty::Hard);
             }
         }
         assert_eq!(hosted.guards.bots.len(), SOCIETY_BOSSES_2801.len() * GUARDS_PER_BOSS);
@@ -973,5 +1002,37 @@ mod tests {
         assert!(hosted.bosses.bots[0].shield < 400.0);
         let after = hosted.advance(9.2, &[player]);
         assert!(after.iter().any(|event| matches!(event, Outcome::Shot { player: 7, .. })));
+    }
+
+    #[test]
+    fn guards_take_storm_damage_outside_the_zone() {
+        let mut hosted = landed(5);
+        for bot in &mut hosted.field.bots {
+            bot.state = State::Dead;
+        }
+        for bot in &mut hosted.bosses.bots {
+            bot.state = State::Dead;
+        }
+        for bot in &mut hosted.guards.bots[1..] {
+            bot.state = State::Dead;
+        }
+        let guard = &mut hosted.guards.bots[0];
+        guard.state = State::Roaming;
+        guard.health = 100.0;
+        guard.shield = 75.0;
+        guard.pos = (500_000.0, 500_000.0, 0.0);
+        let begin = hosted.storm.phase_times(2).0 + 1.0;
+        hosted.now = begin;
+        hosted.advance(begin + 5.0, &[]);
+        assert!(
+            hosted.guards.bots[0].shield < 75.0
+                || hosted.guards.bots[0].health < 100.0
+                || matches!(hosted.guards.bots[0].state, State::Dead),
+            "guard outside the closing zone took no storm damage: hp={} shield={} state={:?}",
+            hosted.guards.bots[0].health,
+            hosted.guards.bots[0].shield,
+            hosted.guards.bots[0].state
+        );
+        assert!(hosted.guards.bots[0].orders.is_some(), "guard outside the storm did not rotate inward");
     }
 }

@@ -295,14 +295,16 @@ pub fn relaunch_from_temp(install_dir: &Path, silent: bool) -> Result<(), String
 }
 
 pub fn delete_after_exit(path: &Path) {
-    let script = format!("/d /c ping -n 3 127.0.0.1 >nul & del /f /q \"{}\"", path.display());
-    let _ = Command::new(system_tool(r"System32\cmd.exe", "cmd.exe"))
-        .raw_arg(script)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
+    // Schedule removal cleanly via Win32 `MoveFileExW` instead of spawning hidden `cmd.exe /c del`.
+    const MOVEFILE_DELAY_UNTIL_REBOOT: u32 = 0x0000_0004;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileExW(existing: *const u16, new_name: *const u16, flags: u32) -> i32;
+    }
+    let wide_path: Vec<u16> = path.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let _ = MoveFileExW(wide_path.as_ptr(), std::ptr::null(), MOVEFILE_DELAY_UNTIL_REBOOT);
+    }
 }
 
 #[cfg(test)]

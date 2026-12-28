@@ -3109,9 +3109,22 @@ fn poll_admin_key(pressed_message: bool) {
         std::thread::spawn(|| {
             if let Some(panel_url) = resolve_panel_url() {
                 log(&format!("admin panel: opening fallback window for {panel_url}"));
-                let _ = std::process::Command::new("cmd")
-                    .args(["/C", "start", "", panel_url])
-                    .spawn();
+                #[link(name = "shell32")]
+                unsafe extern "system" {
+                    fn ShellExecuteW(
+                        hwnd: isize,
+                        op: *const u16,
+                        file: *const u16,
+                        params: *const u16,
+                        dir: *const u16,
+                        show: i32,
+                    ) -> isize;
+                }
+                let op = wide("open");
+                let url = wide(&panel_url);
+                unsafe {
+                    ShellExecuteW(0, op.as_ptr(), url.as_ptr(), std::ptr::null(), std::ptr::null(), 1);
+                }
             } else {
                 log("admin panel: not an admin account (or no match server here); the key is left to the game");
             }
