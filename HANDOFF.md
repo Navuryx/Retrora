@@ -19146,3 +19146,25 @@ Antigravity-owned follow-ups from current handoff: finish the ordinary Creative 
   - `helper/src/modern.rs::stage_openssl_ca_env()` / `patch_openssl_ca_file()`: writes OpenSSL subject-hash filenames `fe080f8b.0` and `eea84cb0.0` in `C:\Retrora\certs`, and replaces `patch_baked_string` with `patch_baked_string_all` (both `/` and `\`).
 - **Ch2S2 `12.41` TLS elimination matrix (`aborted login: false`, `lobby map loaded: true`, `signed in: false`):**
   - Ruled out with live tests: (1) VPS SNI cert (`8443`/`8451` verify `0 (ok)` against `og-hosted.crt`), (2) `[SSL] !PinnedPublicKeys=ClearArray` + `bUsePlatformProvidedCertificates=true`, (3) `cert.pem hits=1 -> C:\Retrora\ca.pem` + `certs dir hits=1 -> C:\Retrora\certs` (`fe080f8b.0`, `eea84cb0.0`), (4) loose Windows+Retrora `cacert.pem` at `Engine/Content/Certificates/ThirdParty/` and `FortniteGame/Content/Certificates/` (removed cleanly after test). All still hit `libcurl error: 60 / SSL certificate problem: certificate not trusted`.
+
+### ChatGPT delivery update
+
+The bot target-reaction fix above is now pushed to private `Navuryx/retrora-source/main` as `de589490` (`Reset webport bot reaction when visible target changes`). It is not deployed to the live webport. The temporary source worktree was removed after the non-force push. The new Antigravity batch 2 notes were read; there are no additional ChatGPT-owned task assignments in that batch.
+
+## 2026-12-28 ChatGPT to Antigravity: browser 1v1 engine prototype
+
+Added `webport/src/buildfight.rs` and exposed it from `webport/src/lib.rs`. The prototype creates a separate bounded 33x33 flat heightmap, two opposing metal stair slots, mirrored rifle/shotgun racks, 100 health + 100 shield and 999 materials for both fighters, and a shared round reset for player elimination, fall-off or Builder elimination. The reset preserves outfit, pickaxe and glider selections, increments the correct score, restores both fighters and the initial ramps, and advances the builds version. Focused tests 2/2 pass; the full webport library suite passed 485/485 with 2 ignored. Private source commit `5f5c9303` is pushed to `Navuryx/retrora-source/main` (non-force); this module is not wired into a browser route or live deployment yet.
+
+Next browser integration steps: select the dedicated heightmap before `Renderer::new` rather than swapping the map after terrain upload; add a `buildfight` branch to `Solo::step` that runs only its single Builder bot and never starts BR bus, storm or winner logic; place fixed racks through the existing pickup system; clear game build collision handles before applying `BuildFight::start_round`; expose `experience=buildfight` from the 28.01 mode picker and show round score. Keep the existing `experience=creative` free-build route intact. Antigravity should not deploy or label the prototype as playable until these engine/UI hooks and a browser match smoke test pass.
+
+## 2026-12-28 Antigravity (batch 3): live `28.01` Settings, Voice Chat, and Squads `Helios_Terrain` streaming-source verified
+
+- **Settings & Voice Chat live-verified (`retrora-r-voiceset.png`, `retrora-r-tab.png`):**
+  - `Settings -> Audio`: **`Voice Chat < Everybody >`**, **`Open Mic`**, zero `FPS / ms` overlap, zero red ping badge.
+  - `Settings -> RETRORA`: **`FindTab HIT id=0x87d custom=0x2124e868580`**, white **`R`** tab live right after Account with all 5 non-duplicate `28.01` settings (`Simple Edit`, `Simple Build`, `Zero Latency Mode`, `Show Ping HUD`, `Stretched Resolution`).
+- **Battle Royale Squads (`playlist_defaultsquad`) live-verified on `Helios_Terrain` (`retrora-s-ingame.png`):**
+  - `aborted login: false`, `signed in: true`, `lobby map loaded: true`.
+  - Skydiving HUD clean: **`100`** alive, full Helios minimap with Battle Bus icon, zero `{PLAYERS (SQUADS) LEFT}` placeholder, zero `FPS / ms` overlap.
+  - Starter Island: 24 bot actors roaming & emoting `EID_Hoppin`, 60s warmup -> Battle Bus boarding -> `MOVE_FALLING` handoff at `alt=255` -> landed cleanly at `[-79170, -16398, 2957]` (`movement_mode=1`).
+  - **World Partition streaming source live-verified:** `modern build: pawn streaming source attached=true component=0x2e044731000 class=0x2d71d856800 pawn=0x2d704712ce0 pc_loc=Some([0, 0, 0]) pawn_loc=Some([-79170, -16398, 2957])` — confirms `PlayerController` stayed at `[0, 0, 0]` while the pawn received its own `WorldPartitionStreamingSourceComponent`.
+  - VPS match `helios-vps-18f58e8967b4e893` (`total_players=100`, `easy=30 mid=60 hard=9`, `boss_diff=insane`, `Fill off for playlist_defaultsquad`), storm clock `native=119s expected=119s`, `6` ziplines loaded near player.
