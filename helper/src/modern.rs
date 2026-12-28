@@ -6041,7 +6041,12 @@ fn finish_helios_bus_drop(pc: usize, now: usize) {
     UE5_PLAYLIST_LOADED_AT_MS.store(now.saturating_sub(2_000), Ordering::Relaxed);
     let pawn = super::read_u64(pc + 0x2d0) as usize;
     if pawn > 0x10000 {
-        if ue5_movement_mode(pawn) != MOVE_WALKING && ue5_movement_mode(pawn) != MOVE_SWIMMING {
+        let cur_mm = ue5_movement_mode(pawn);
+        if cur_mm == 6 {
+            // Leave skydiving via MOVE_FALLING so UE5 runs ProcessLanded/OnLanded naturally
+            // (clearing contrails and "Space TO DEPLOY ..." instead of freezing in skydive pose).
+            ue5_set_movement_mode(pawn, MOVE_FALLING);
+        } else if cur_mm != MOVE_WALKING && cur_mm != MOVE_SWIMMING {
             ue5_set_movement_mode(pawn, MOVE_WALKING);
         }
         ue5_set_player_vitals(pawn);
@@ -8629,17 +8634,29 @@ fn tick_helios_bus(pc: usize, player_pawn: usize, now: usize) {
                     let ground = helios_ground(at[0], at[1]).unwrap_or(HELIOS_UNKNOWN_GROUND);
                     let alt = at[2] - ground;
                     let mm = ue5_movement_mode(player_pawn);
-                    if alt <= 165.0 && elapsed >= HELIOS_DROP_MIN_MS {
-                        touched_ground = true;
-                        if at[2] < ground + 96.0 {
-                            ue5_set_actor_location_only(player_pawn, [at[0], at[1], ground + 100.0]);
-                        }
-                        if mm != MOVE_WALKING && mm != MOVE_SWIMMING {
-                            ue5_set_movement_mode(player_pawn, MOVE_WALKING);
-                        }
-                        let movement = ue5_character_movement(player_pawn);
-                        if movement > 0x10000 {
-                            unsafe { std::ptr::write_volatile((movement + 0xc8) as *mut f64, 0.0); }
+                    if alt <= 185.0 && elapsed >= HELIOS_DROP_MIN_MS {
+                        if mm == 6 {
+                            // Transition out of skydiving (MOVE_Custom 6) through MOVE_FALLING (3)
+                            // so UE5's ProcessLanded() clears contrails, glider prompt, and skydive pose.
+                            ue5_set_movement_mode(player_pawn, MOVE_FALLING);
+                            let movement = ue5_character_movement(player_pawn);
+                            if movement > 0x10000 {
+                                unsafe { std::ptr::write_volatile((movement + 0xc8) as *mut f64, -550.0); }
+                            }
+                            static HANDOFF_LOGGED: AtomicU32 = AtomicU32::new(0);
+                            log_once(
+                                &HANDOFF_LOGGED,
+                                &format!("modern build: Battle Bus landing handoff mm=6 -> MOVE_FALLING at alt={alt:.0}"),
+                            );
+                        } else if alt <= 115.0 || mm == MOVE_WALKING || mm == MOVE_SWIMMING {
+                            touched_ground = true;
+                            if at[2] < ground + 86.0 {
+                                ue5_set_actor_location_only(player_pawn, [at[0], at[1], ground + 94.0]);
+                            }
+                            let movement = ue5_character_movement(player_pawn);
+                            if movement > 0x10000 && mm == MOVE_WALKING {
+                                unsafe { std::ptr::write_volatile((movement + 0xc8) as *mut f64, 0.0); }
+                            }
                         }
                     } else if mm == 6 || mm == MOVE_FALLING {
                         let movement = ue5_character_movement(player_pawn);
@@ -10719,6 +10736,14 @@ fn ue5_preload_bot_assets() {
     if UE5_BOT_SG_DEF.load(Ordering::Relaxed) <= 0x10000 {
         let sg = static_load_ue5_object("/Game/Athena/Items/Weapons/WID_Shotgun_Standard_Athena_UC_Ore_T03.WID_Shotgun_Standard_Athena_UC_Ore_T03");
         if sg > 0x10000 { ue5_add_to_root(sg); UE5_BOT_SG_DEF.store(sg, Ordering::Relaxed); }
+    }
+    if UE5_BOT_SMG_DEF.load(Ordering::Relaxed) <= 0x10000 {
+        let path = loot_weapon_path("PaprikaSMG_DPS/WID_SMG_Paprika_DPS_Athena", "R");
+        if ue5_load_loot_asset(&path) {
+            if let Some(asset) = loot_asset(&path) {
+                UE5_BOT_SMG_DEF.store(asset.def, Ordering::Relaxed);
+            }
+        }
     }
     // Preload and root the weapon Blueprint actor classes and Battle Bus class too so `EquipWeaponDefinition`
     // and bus boarding never trigger `FlushAsyncLoading` inside `PeekMessageW` and GC never evicts them!

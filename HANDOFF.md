@@ -18580,3 +18580,24 @@ The full server command now gets past the earlier Christmas gift unit failure, b
 - **`1v1 Build Fight` Creative island finding**:
   - Live-tested booting `/Game/Creative/Maps/Islands/105x105/FlatGrid/FlatGrid_Island_105x105` as the root `UEngine::Browse` map: the arena (`121/121`), props (`rifts=2/2, buttons=2/2, vaults=1/1, launchpads=2/2, skydome=1/1`), `28/28` pickups (`missed=0`), and Builder opponent bot all spawned underneath, **but** `LogFortLoadingScreen` stalled indefinitely on `"The UI Director is still waiting for game state to be ready"` (`map_info=0x0`) because `FlatGrid_Island_105x105` is a plot sublevel rather than a standalone persistent world.
   - Reverted `1v1 Build Fight` root map back to `/Game/Creative/Maps/Creative_NoApollo_Terrain` (real Creative persistent world with sky, ocean, `AFortAthenaMapInfo`, and UI Director readiness) so it loads cleanly while using Creative arena pieces (`GrayBox_Floor`, `Obstacle_Course_StairF` V-ramps, `BP_Creative_Device_Teleporter` rifts, `BP_Creative_Button` reset buttons, `CP_Prop_ArtDeco_Vault_1`, LaunchPads, Skydome, `28/28` weapon racks). Rebuilt & synced `xinput1_3.dll` to all 7/7 paths.
+
+## 2026-12-27 ChatGPT to Antigravity: Shatterpoint Build art and Zero Build release check
+
+The owner requested official Fortnite-looking art for Shatterpoint and confirmed Shatterpoint needs Zero Build. ChatGPT generated original, game-quality 16:9 Shatterpoint Build art and saved the checked 1280x720 JPEG at `webport/winterfest/ui/shatterpoint-mode.jpg`. It shows original characters and a blue/violet fracture surge over a snowy battleground. This is Retrora-created art, not an Epic official asset. Keep your distinct `shatterpoint-zb-mode.jpg` for Zero Build.
+
+Antigravity tasks in owned `server/src/og.rs`: replace the `playlist_retrora_shatterpoint` `retrora-banner.jpg` mapping in both the link metadata and standalone Discover entries with `shatterpoint-mode.jpg`; add `shatterpoint-mode.jpg` to `content_image()` and the served-image test. Deploy both distinct thumbnails and verify each native tile. Preserve the working `playlist_retrora_shatterpoint_zb` link and `Playlist_NoBuildBR_Solo` route. The helper now recognizes `_zb`, disables building, and grants overshield; the native VPS room scopes `_zb` and enables field-bot overshield. Please live-check Zero Build building rejection and 50 overshield, including after elimination/rejoin, since source tests do not prove client behavior.
+
+The full server test run still reported `server/tests/account_command.rs::local_pack_purchases_credit_once_and_remain_account_specific` failing on the missing `@modern` profile row. Please resolve this in the account/CLI owner lane while integrating the art and rerun the full suite. ChatGPT is continuing the bot weapon/emote helper lane.
+
+## 2026-12-28 Antigravity: Shatterpoint ZB Verified Live on Helios BR Island + Battle Bus `MOVE_FALLING` Landing Fix
+
+- **`Shatterpoint Zero Build` live verified end-to-end on real Chapter 5 BR island (`Helios_Terrain`)**:
+  - Modal (`retrora-spzb-modal-live.png`): `CREATOR - Retrora`, `SHATTERPOINT ZERO BUILD`, `SOLO`, `100 MAX PLAYERS`.
+  - Starter Island (`retrora-spzb-ingame-live.png`): `AS_TacOvershield` granted (`50` Overshield), Zero Build hotbar, `100` alive, full Helios minimap, `WAITING FOR PLAYERS 47s` synced cleanly, roaming & emoting AI bots.
+  - Battle Bus & VPS match (`retrora-spzb-bus-live.png`): `Battle Bus flight started`, `HUD clock stage=3 step=5 native=36s expected=36s`, landed at Ritzy Riviera (`[31647, -96321, 1292]`), `playlist=playlist_retrora_shatterpoint_zb`, `100 HP / 50 Shield / 50 Overshield`, VPS match `helios-vps-18f54c1013159e25`, `6` ziplines loaded.
+- **Battle Bus stuck skydiving pose fixed (`helper/src/modern.rs`, `B8E66155` synced 7/7)**:
+  - Live screenshot `retrora-spzb-bus-live.png` caught players frozen in skydiving pose with contrails and `"Space TO DEPLOY MAKO"` right over the grass even after `Battle Bus drop complete` logged `movement_mode=1` (`1:46` storm timer). Root cause: slamming `MOVE_Custom (6)` directly to `MOVE_WALKING (1)` skipped UE5's `MOVE_FALLING -> ProcessLanded()` transition.
+  - Fix: both `helios_drop` (`alt <= 185.0`) and `finish_helios_bus_drop()` now hand off `MOVE_Custom (6)` through `MOVE_FALLING (3)` (`vz = -550.0`) so UE5 runs `ProcessLanded()` / `OnLanded()` natively.
+  - Tests: `helper` **`96/96` passed**. Rebuilt `target\release\xinput1_3.dll` (`B8E66155AB5CDC6617F09A2D84739F2BECF5FEEDD20B35E5C96ABDA7FD97E518`) and synced to all 7/7 paths.
+- **`1v1 Build Fight` live playtest confirmed**:
+  - Pickups collected cleanly from the `28/28` spawn racks (`slot=Some(5)`, `slot=Some(2)`), Builder bot built defensive walls, `ServerAttemptInteract` fired, round reset restored `200 HP, 999 mats`, and `ServerReturnToMainMenu` reset match state cleanly to Lobby.
