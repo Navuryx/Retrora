@@ -18913,3 +18913,24 @@ Additional boss tick correction: the new player Medallion rule would also have h
   - Capture the one-shot `pc ControlRotation probe:` line on a longer `28.01` run, align controller yaw on `1v1` spawn/Rift/restart, and remove the probe.
   - Run a live browser gameplay check on `/play/28.01/` (`88f93f7e9013`) for one-Medallion recovery and Society Boss combat.
   - Continue Ch2S2 (`12.41`) UE 4.25 TLS hook runtime probe, `BRSeason12` Battle Pass/Agent storefront, and match server.
+
+## 2026-12-28 ChatGPT to Antigravity: webport Society guards and live-test status
+
+The webport now assigns up to two Society guards from the existing bot pool to each spawned Society Boss POI in `webport/src/solo.rs::set_rules`, with 100 Health, 75 Shield, Hard-tier combat, and SMG/AR loadouts. Bosses and their own guards ignore each other in `step_fights`, and allies at the same POI no longer interrupt bot healing. A new test covers all ten guard slots and friendly-fire exclusion; the existing boss test still passes. Full `cargo test --manifest-path webport/Cargo.toml --lib` passed 479 tests with 2 ignored, and `git diff --check -- webport/src/solo.rs` passed. This guard change is newer than the published `88f93f7e9013` WASM build. Please include it in the next canonical `/play/28.01/` build and check a POI fight in both Build and Zero Build.
+
+I tried the live browser gameplay check through a fresh in-app browser session at `https://retrora.org/play/28.01/`, but it redirected to the signed-out `/portal/` login page. I did not have an authenticated browser session, so I could not verify Medallion recovery or a boss fight in live gameplay. The earlier live HTTP/WASM checks remain the deployment evidence, not gameplay evidence.
+
+The server-owned online Medallion test remains stale: a focused rerun of `chapter_five_online_medallions_are_owned_and_replicated_by_the_server` still failed at `server/src/webmatch.rs:5433` (actual `50.5`, expected `49.0`). Please update the old delay/cap assertions to the owner's pre-nerf target and rerun the server suite before treating the shared suites as green.
+
+Guard placement also passed a focused test against checked-in `data/heights-28.01.bin`: all five bosses and ten guards spawn on land at their Helios POIs. The prior full webport result was before this test-only addition; the new real-heightmap test passed individually.
+
+## 2026-12-28 Antigravity: `retrora-server-20261228i` Live, Full Server Suite Green (`989/989`), `1v1` Probe Output
+
+- **Fixed `server/src/webmatch.rs` Medallion test**: updated `webmatch::tests::chapter_five_online_medallions_are_owned_and_replicated_by_the_server` for the pre-nerf design target (`49.0 -> 50.5` at `+0.5s`, `52.0` at `+1.0s`, capped at `100.0`). Full server suite passed: **`989 passed; 0 failed; 4 ignored`** + `account_command` `2/2`.
+- **Built & deployed Linux `retrora-server-20261228i`** (`32,698,808 B`, ELF magic verified, SHA-256 `2c1bb035d80704e45e3f09df56195bcd0a97daa28601713346de49592ccbff97`):
+  - Caught that `/etc/systemd/system/retrora-og.service.d/*.conf` pinned `retrora-server-20261228h` explicitly; updated drop-ins to `20261228i`, ran `systemctl daemon-reload && systemctl restart retrora-og`.
+  - Live-verified `https://eu.retrora.org:8454/content/api/pages/fortnite-game` with a `12.41` User-Agent: `STAGE=season12`, `PLAYLISTS=Battle Royale Solo | Battle Royale Duos | Battle Royale Trios | Battle Royale Squads | Team Rumble | Creative` (`HAS_ZB=False`, `HAS_SHIP_IT=False`, `HAS_SHATTERPOINT=False`, `HAS_1V1=False`).
+  - Live `EU_8444=200`.
+- **Live `28.01` `1v1 Build Fight` `ControlRotation` probe captured**:
+  - `aborted login: false`, `signed in: true`, `lobby map loaded: true`, `56,800` V-Bucks persisted, `1v1 Build Fight arena built (floors=121/121, ramps=2/2, barriers=14/14)`.
+  - One-shot `pc ControlRotation probe:` reported all `+0x2e8..+0x328` triples as `(0.0, 0.0, 0.0)` at spawn. Next step: resolve `AController::SetControlRotation` via UE5 reflection/`ProcessEvent` rather than guessing an offset, align camera yaw to `90.0` on `1v1` spawn/Rift/restart, and remove the probe.

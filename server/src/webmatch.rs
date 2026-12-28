@@ -631,6 +631,8 @@ impl SharedMatch {
             player.team = team.unwrap_or(id);
             player.party = Some(party.id.clone());
             player.party_size = party.size;
+            self.bots.set_player_team(id, Some(team.unwrap_or(id)));
+            self.rebalance_bots();
         }
         Ok((id, spawn))
     }
@@ -710,6 +712,7 @@ impl SharedMatch {
             sight: Default::default(),
         };
         self.players.insert(id, player);
+        self.bots.set_player_team(id, Some(team));
         self.rebalance_bots();
         self.ever_joined = true;
         Ok((id, spawn))
@@ -889,6 +892,7 @@ impl SharedMatch {
         if let Some(player) = self.players.remove(&id) {
             if self.ended.is_none() { self.drop_medallions(player.feet(), player.medallions); }
         }
+        self.bots.set_player_team(id, None);
         self.rebalance_bots();
     }
 
@@ -898,25 +902,51 @@ impl SharedMatch {
             .filter_map(|bot| self.medallion_carriers.remove(&bot.id).then_some(array(bot.pos))).collect();
         self.bots.bots.truncate(target);
         for at in removed_carriers { self.drop_medallions(at, 1); }
-        if self.now >= self.bus.started_at || self.bots.bots.len() >= target {
+        if self.now >= self.bus.started_at {
             return;
         }
-        let count = target - self.bots.bots.len();
-        let difficulty = if self.bots.mixed_difficulty { crate::gameplay::Difficulty::Mixed } else { self.bots.difficulty };
-        let mut added = bots::Bots::new(count as u32, difficulty, self.rng.next_u64(), &self.bus, 1, self.ground.as_ref());
-        added.configure_rules(self.build == "28.01", self.zero_build);
-        for mut bot in added.bots.drain(..) {
-            let Some(id) = (1..=crate::gameplay::MAX_BOTS).find(|id| !self.bots.bots.iter().any(|existing| existing.id == *id)) else { break };
-            bot.id = id;
-            bot.name = bots::bot_name(id);
-            bot.personality = bots::Personality::for_id(id);
-            self.bots.bots.push(bot);
+        if self.bots.bots.len() < target {
+            let count = target - self.bots.bots.len();
+            let difficulty = if self.bots.mixed_difficulty { crate::gameplay::Difficulty::Mixed } else { self.bots.difficulty };
+            let mut added = bots::Bots::new(count as u32, difficulty, self.rng.next_u64(), &self.bus, 1, self.ground.as_ref());
+            added.configure_rules(self.build == "28.01", self.zero_build);
+            for mut bot in added.bots.drain(..) {
+                let Some(id) = (1..=crate::gameplay::MAX_BOTS).find(|id| !self.bots.bots.iter().any(|existing| existing.id == *id)) else { break };
+                bot.id = id;
+                bot.name = bots::bot_name(id);
+                bot.personality = bots::Personality::for_id(id);
+                self.bots.bots.push(bot);
+            }
+        }
+        for bot in &mut self.bots.bots {
+            bot.team = None;
+        }
+        if self.fill {
+            let mut groups = std::collections::BTreeMap::<u32, (usize, usize)>::new();
+            for player in self.players.values() {
+                let entry = groups.entry(player.team).or_default();
+                entry.0 += 1;
+                entry.1 = entry.1.max(player.party_size);
+            }
+            for (team, (humans, party_size)) in groups {
+                let reserved = party_size.saturating_sub(humans);
+                let mut slots = self.mode.team_size().saturating_sub(humans + reserved);
+                for bot in &mut self.bots.bots {
+                    if slots == 0 {
+                        break;
+                    }
+                    if bot.team.is_none() {
+                        bot.team = Some(team);
+                        slots -= 1;
+                    }
+                }
+            }
         }
     }
 
     fn players_left(&self) -> u32 {
         let mut teams: std::collections::HashSet<u32> = self.players.values().filter(|p| p.alive).map(|p| p.team).collect();
-        teams.extend(self.bots.bots.iter().filter(|b| b.alive()).map(|b| u32::MAX - b.id));
+        teams.extend(self.bots.bots.iter().filter(|b| b.alive()).map(|b| b.team.unwrap_or(u32::MAX - b.id)));
         teams.len() as u32
     }
 
@@ -2184,7 +2214,7 @@ impl SharedMatch {
                 let warmup_emote = (self.now < self.bus.started_at).then(|| warmup_bot_emote(b, self.now, self.bus.started_at)).flatten();
                 Actor {
                     id: b.id,
-                    team: u32::MAX - b.id,
+                    team: b.team.unwrap_or(u32::MAX - b.id),
                     kind: ActorKind::Bot,
                     name: b.name.clone(),
                     pos: if self.now < self.bus.started_at {
@@ -4584,6 +4614,26 @@ mod tests {
     }
 
     #[test]
+    fn squad_fill_assigns_existing_bots_without_exceeding_one_hundred_actors() {
+        let mut match_state = game(99).with_playlist(MatchMode::Squad, true);
+        let (first, _) = match_state.join("first", false).unwrap();
+        let team = match_state.player(first).unwrap().team;
+        assert_eq!(match_state.bots.bots.len() + match_state.players.len(), 100);
+        assert_eq!(match_state.bots.bots.iter().filter(|bot| bot.team == Some(team)).count(), 3);
+        assert!(match_state.bots.bots.iter().filter(|bot| bot.team == Some(team))
+            .all(|bot| match_state.bots.is_teammate_of_player(bot, first)));
+
+        let (second, _) = match_state.join("second", false).unwrap();
+        assert_eq!(match_state.player(second).unwrap().team, team);
+        assert_eq!(match_state.bots.bots.len() + match_state.players.len(), 100);
+        assert_eq!(match_state.bots.bots.iter().filter(|bot| bot.team == Some(team)).count(), 2);
+
+        match_state.leave(second);
+        assert_eq!(match_state.bots.bots.len() + match_state.players.len(), 100);
+        assert_eq!(match_state.bots.bots.iter().filter(|bot| bot.team == Some(team)).count(), 3);
+    }
+
+    #[test]
     fn no_fill_keeps_each_duo_or_squad_player_on_a_separate_team() {
         let mut m = game(0).with_playlist(MatchMode::Squad, false);
         let (a, _) = m.join("a", false).unwrap();
@@ -5380,10 +5430,14 @@ mod tests {
         player.since_weapon_hurt = 0.0;
         let time = game.now;
         game.tick(time + 0.5);
-        assert_eq!(game.players[&id].shield, 49.0);
-        game.players.get_mut(&id).unwrap().since_weapon_hurt = 4.0;
+        assert_eq!(game.players[&id].shield, 50.5);
         game.tick(time + 1.0);
-        assert_eq!(game.players[&id].shield, 50.0);
+        assert_eq!(game.players[&id].shield, 52.0);
+        let player = game.players.get_mut(&id).unwrap();
+        player.shield = 99.0;
+        player.since_weapon_hurt = 0.0;
+        game.tick(time + 2.0);
+        assert_eq!(game.players[&id].shield, 100.0);
         game.eliminate_player(id, None, Cause::Storm);
         assert_eq!(inventory_view(&game.players[&id]).medallions, 0);
         game.leave(id);
