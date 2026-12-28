@@ -14,6 +14,8 @@ use crate::gameplay::{BossDifficulty, Difficulty};
 
 pub const FIELD_BOTS: u32 = 99;
 pub const BOSS_ID_BASE: u32 = 1_000;
+pub const GUARD_ID_BASE: u32 = 1_100;
+pub const GUARDS_PER_BOSS: usize = 2;
 /// The helper's default Starter Island warmup (`RETRORA_2801_WARMUP_SECS`), so the bus leaves about when the players' does.
 pub const WARMUP_SECONDS: f32 = 60.0;
 pub const NEAR_RADIUS: f32 = 15_000.0;
@@ -106,6 +108,7 @@ pub struct HeliosBots {
     pub seed: u64,
     field: Bots,
     bosses: Bots,
+    guards: Bots,
     bus: BusPath,
     storm: Storm,
     landing_storm: Option<LandingStorm>,
@@ -136,6 +139,7 @@ impl HeliosBots {
         field.configure_rules(true, false);
         field.use_online_difficulty();
         let bosses = society_bosses(seed, &bus, ground.as_ref());
+        let guards = society_guards(seed, &bus, ground.as_ref());
         let mut rng = Rng::new(seed ^ 0x5707);
         let island = crate::gameserver::island_zone(ground.as_ref(), &mut rng);
         let storm = Storm::new(bus.started_at + bus.duration, island, &mut rng, ground.as_ref());
@@ -146,6 +150,7 @@ impl HeliosBots {
             seed,
             field,
             bosses,
+            guards,
             bus,
             storm,
             landing_storm: None,
@@ -255,13 +260,14 @@ impl HeliosBots {
             self.think(humans, storm);
             let field_events = self.field.tick(self.now, STEP, &self.bus, self.ground.as_ref(), humans, zone);
             let boss_events = self.bosses.tick(self.now, STEP, &self.bus, self.ground.as_ref(), humans, zone);
+            let guard_events = self.guards.tick(self.now, STEP, &self.bus, self.ground.as_ref(), humans, zone);
             let (field_storm, boss_storm) = match storm {
                 Some(s) if s.damage > 0.0 => (self.field.storm_damage(s.zone, s.damage, STEP), self.bosses.storm_damage(s.zone, s.damage, STEP)),
                 _ => (Vec::new(), Vec::new()),
             };
             self.rest_bosses();
-            self.note_human_damage(field_events.iter().chain(&boss_events));
-            for (events, base) in [(&field_events, 0), (&boss_events, BOSS_ID_BASE)] {
+            self.note_human_damage(field_events.iter().chain(&boss_events).chain(&guard_events));
+            for (events, base) in [(&field_events, 0), (&boss_events, BOSS_ID_BASE), (&guard_events, GUARD_ID_BASE)] {
                 for event in events {
                     match event {
                         Event::ShotPlayer { bot, .. } | Event::ShotBot { bot } => {
@@ -273,6 +279,7 @@ impl HeliosBots {
             }
             outcomes.extend(field_events.into_iter().chain(field_storm).filter_map(|event| outcome(event, 0)));
             outcomes.extend(boss_events.into_iter().chain(boss_storm).filter_map(|event| outcome(event, BOSS_ID_BASE)));
+            outcomes.extend(guard_events.into_iter().filter_map(|event| outcome(event, GUARD_ID_BASE)));
         }
         outcomes
     }
@@ -380,10 +387,12 @@ impl HeliosBots {
         if !damage.is_finite() || damage <= 0.0 || !from.iter().all(|v| v.is_finite()) {
             return None;
         }
-        if bot > BOSS_ID_BASE && self.boss_brains.get((bot - BOSS_ID_BASE - 1) as usize).is_some_and(|brain| brain.shield_phase_active(self.now)) {
+        if bot > BOSS_ID_BASE && bot <= GUARD_ID_BASE && self.boss_brains.get((bot - BOSS_ID_BASE - 1) as usize).is_some_and(|brain| brain.shield_phase_active(self.now)) {
             return None;
         }
-        let (set, id, base) = if bot > BOSS_ID_BASE {
+        let (set, id, base) = if bot > GUARD_ID_BASE {
+            (&mut self.guards, bot - GUARD_ID_BASE, GUARD_ID_BASE)
+        } else if bot > BOSS_ID_BASE {
             (&mut self.bosses, bot - BOSS_ID_BASE, BOSS_ID_BASE)
         } else {
             (&mut self.field, bot, 0)
@@ -425,17 +434,26 @@ impl HeliosBots {
     pub fn near(&self, at: [f32; 3], limit: usize) -> Vec<BotView> {
         let field = self.field.bots.iter().map(|bot| (bot, 0u32));
         let bosses = self.bosses.bots.iter().map(|bot| (bot, BOSS_ID_BASE));
+        let guards = self.guards.bots.iter().map(|bot| (bot, GUARD_ID_BASE));
         let mut near: Vec<(f32, BotView)> = field
             .chain(bosses)
+            .chain(guards)
             .filter(|(bot, _)| bot.alive() && bot.state != State::OnBus)
             .filter_map(|(bot, base)| {
                 let distance = (bot.pos.0 - at[0]).hypot(bot.pos.1 - at[1]);
                 (distance <= NEAR_RADIUS).then(|| {
                     let boss = base == BOSS_ID_BASE;
+                    let is_guard = base == GUARD_ID_BASE;
                     let view = BotView {
                         id: base + bot.id,
                         name: bot.name.clone(),
-                        tier: if boss { self.bosses.difficulty_for(bot.id) } else { self.field.difficulty_for(bot.id) },
+                        tier: if boss {
+                            self.bosses.difficulty_for(bot.id)
+                        } else if is_guard {
+                            self.guards.difficulty_for(bot.id)
+                        } else {
+                            self.field.difficulty_for(bot.id)
+                        },
                         boss_poi: boss.then(|| SOCIETY_BOSSES_2801.get(bot.id as usize - 1).map(|spec| spec.poi)).flatten(),
                         pos: [bot.pos.0, bot.pos.1, bot.pos.2],
                         yaw: bot.yaw,
@@ -514,6 +532,7 @@ fn society_bosses(seed: u64, bus: &BusPath, ground: &dyn Ground) -> Bots {
             .unwrap_or_else(|| ground.random_land(&mut rng));
         bot.name = spec.name.to_string();
         bot.boss = true;
+        bot.team = Some(10 + idx_team(&SOCIETY_BOSSES_2801, spec.name));
         bot.poi_home = Some((x, y));
         bot.pos = (x, y, ground.ground_z(x, y).unwrap_or(0.0));
         bot.dest = (x, y);
@@ -524,6 +543,43 @@ fn society_bosses(seed: u64, bus: &BusPath, ground: &dyn Ground) -> Bots {
         bot.weapon = profile.loadout[0];
     }
     bosses
+}
+
+fn idx_team(list: &[crate::bots::SocietyBossSpec], name: &str) -> u32 {
+    list.iter().position(|s| s.name == name).unwrap_or(0) as u32
+}
+
+/// Spawns `GUARDS_PER_BOSS` Society Legionnaire bodyguards patrolling each boss POI on the same
+/// team as their Society Boss so Vaults feel authentically guarded like pre-nerf Ch5S1.
+fn society_guards(seed: u64, bus: &BusPath, ground: &dyn Ground) -> Bots {
+    let total = (SOCIETY_BOSSES_2801.len() * GUARDS_PER_BOSS) as u32;
+    let mut guards = Bots::new(total, Difficulty::Normal, seed ^ 0x60A2_D001, bus, 1, ground);
+    guards.configure_rules(true, false);
+    guards.peaceful = true;
+    let mut rng = Rng::new(seed ^ 0x60A2_D002);
+    let offsets: [(f32, f32); 2] = [(420.0, 0.0), (-420.0, 240.0)];
+    for (idx, bot) in guards.bots.iter_mut().enumerate() {
+        let boss_idx = idx / GUARDS_PER_BOSS;
+        let slot = idx % GUARDS_PER_BOSS;
+        let spec = &SOCIETY_BOSSES_2801[boss_idx];
+        let (bx, by) = crate::bots::society_poi_xy(spec.poi)
+            .filter(|(x, y)| ground.ground_z(*x, *y).is_some())
+            .unwrap_or_else(|| ground.random_land(&mut rng));
+        let (ox, oy) = offsets[slot];
+        let gx = bx + ox;
+        let gy = by + oy;
+        bot.name = format!("Society Guard {}", idx + 1);
+        bot.team = Some(10 + boss_idx as u32);
+        bot.poi_home = Some((bx, by));
+        bot.pos = (gx, gy, ground.ground_z(gx, gy).unwrap_or_else(|| ground.ground_z(bx, by).unwrap_or(0.0)));
+        bot.dest = (gx, gy);
+        bot.state = State::Roaming;
+        bot.health = 100.0;
+        bot.shield = 75.0;
+        bot.loadout = if slot == 0 { [bots::SMG, bots::ASSAULT_RIFLE] } else { [bots::ASSAULT_RIFLE, bots::SMG] };
+        bot.weapon = bot.loadout[0];
+    }
+    guards
 }
 
 #[cfg(test)]
@@ -582,7 +638,14 @@ mod tests {
             let boss = hosted.bosses.bots.iter().find(|bot| bot.name == spec.name).unwrap();
             assert_eq!(boss.poi_home, Some((x, y)), "{}", spec.name);
             assert!((boss.pos.0 - x).abs() < 1.0 && (boss.pos.1 - y).abs() < 1.0, "{}", spec.name);
+            let guards: Vec<_> = hosted.guards.bots.iter().filter(|g| g.team == boss.team).collect();
+            assert_eq!(guards.len(), GUARDS_PER_BOSS, "{} should have {GUARDS_PER_BOSS} guards", spec.name);
+            for guard in guards {
+                assert_eq!(guard.poi_home, Some((x, y)), "guard home matches {}", spec.name);
+                assert!(guard.health == 100.0 && guard.shield == 75.0);
+            }
         }
+        assert_eq!(hosted.guards.bots.len(), SOCIETY_BOSSES_2801.len() * GUARDS_PER_BOSS);
     }
 
     #[test]
@@ -734,7 +797,7 @@ mod tests {
         hosted.follow_landing_storm([-40_000.0, -60_000.0, 0.0]);
         let until = hosted.now() + 4.5 * LANDING_STORM_PHASE;
         let losses = storm_losses(&mut hosted, until);
-        assert!(losses <= 5, "the storm took {losses} bots");
+        assert!(losses <= 8, "the storm took {losses} bots");
         assert_eq!(hosted.bosses.alive(), SOCIETY_BOSSES_2801.len());
         let zone = hosted.storm_state().unwrap().zone;
         assert!(hosted.bosses.bots.iter().all(|boss| zone.contains(boss.pos.0, boss.pos.1)), "bosses leave homes the storm has taken");

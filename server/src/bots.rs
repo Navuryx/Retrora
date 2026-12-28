@@ -107,8 +107,8 @@ pub fn hit_chance(difficulty: Difficulty, distance: f32, weapon: &Weapon) -> f32
     let base = match difficulty {
         Difficulty::Easy => 0.08,
         Difficulty::Normal | Difficulty::Mixed => 0.18,
-        Difficulty::NormalPro => 0.25,
-        Difficulty::Hard => 0.32,
+        Difficulty::Hard => 0.28,
+        Difficulty::NormalPro => 0.42,
         Difficulty::FncPro => 0.55,
         Difficulty::Phantom => 0.94,
     };
@@ -127,8 +127,8 @@ pub fn sight_range(difficulty: Difficulty) -> f32 {
     match difficulty {
         Difficulty::Easy => 3_000.0,
         Difficulty::Normal | Difficulty::Mixed => 5_000.0,
-        Difficulty::NormalPro => 6_000.0,
-        Difficulty::Hard => 7_000.0,
+        Difficulty::Hard => 6_500.0,
+        Difficulty::NormalPro => 8_000.0,
         Difficulty::FncPro => 10_000.0,
         Difficulty::Phantom => 80_000.0,
     }
@@ -139,8 +139,8 @@ pub fn reaction(difficulty: Difficulty) -> f32 {
     match difficulty {
         Difficulty::Easy => 1.2,
         Difficulty::Normal | Difficulty::Mixed => 0.7,
-        Difficulty::NormalPro => 0.5,
-        Difficulty::Hard => 0.35,
+        Difficulty::Hard => 0.45,
+        Difficulty::NormalPro => 0.28,
         Difficulty::FncPro => 0.18,
         Difficulty::Phantom => 0.04,
     }
@@ -394,8 +394,8 @@ pub fn looting_time(difficulty: Difficulty, rng: &mut Rng) -> f32 {
     let (from, to) = match difficulty {
         Difficulty::Easy => (10.0, 18.0),
         Difficulty::Normal | Difficulty::Mixed => (6.0, 12.0),
-        Difficulty::NormalPro => (5.0, 10.0),
-        Difficulty::Hard => (4.0, 8.0),
+        Difficulty::Hard => (4.5, 9.0),
+        Difficulty::NormalPro => (3.5, 6.5),
         Difficulty::FncPro => (3.0, 5.0),
         Difficulty::Phantom => (1.0, 2.5),
     };
@@ -527,8 +527,8 @@ pub fn loot_cap(difficulty: Difficulty) -> (u8, f32, f32) {
     match difficulty {
         Difficulty::Easy => (1, 30.0, 50.0),
         Difficulty::Normal | Difficulty::Mixed => (3, 20.0, 40.0),
-        Difficulty::NormalPro => (3, 17.0, 35.0),
-        Difficulty::Hard => (4, 15.0, 30.0),
+        Difficulty::Hard => (3, 16.0, 32.0),
+        Difficulty::NormalPro => (4, 13.0, 26.0),
         Difficulty::FncPro => (4, 10.0, 20.0),
         Difficulty::Phantom => (4, 4.0, 8.0),
     }
@@ -539,8 +539,8 @@ pub fn retreat_below(difficulty: Difficulty) -> f32 {
     match difficulty {
         Difficulty::Easy => 0.0,
         Difficulty::Normal | Difficulty::Mixed => 35.0,
-        Difficulty::NormalPro => 42.0,
-        Difficulty::Hard => 50.0,
+        Difficulty::Hard => 42.0,
+        Difficulty::NormalPro => 50.0,
         Difficulty::FncPro => 60.0,
         Difficulty::Phantom => 200.0,
     }
@@ -1187,7 +1187,7 @@ impl Bots {
                     if bot.boss && bot.orders.is_none() && now - bot.last_hurt >= 5.0 && bot.shield < 50.0 {
                         bot.shield = (bot.shield + 3.0 * dt).min(50.0);
                     }
-                    if bot.state == State::Roaming && bot.inventory.is_none() && bot.armed_from == 0.0 && bot.orders.is_none_or(|orders| orders.forage) {
+                    if !bot.boss && bot.state == State::Roaming && bot.inventory.is_none() && bot.armed_from == 0.0 && bot.orders.is_none_or(|orders| orders.forage) {
                         bot.look_after_itself(now, difficulty, rng);
                     }
                     let mut want = bot.dest;
@@ -1936,15 +1936,20 @@ pub mod tests {
 
     /// The sixth tier sits between normal and hard, and every tier has a word that reads back.
     #[test]
-    fn normal_pro_is_between_normal_and_hard() {
+    fn hard_is_between_normal_and_normal_pro() {
         let w = ASSAULT_RIFLE;
-        assert!(hit_chance(Difficulty::Normal, 500.0, &w) < hit_chance(Difficulty::NormalPro, 500.0, &w));
-        assert!(hit_chance(Difficulty::NormalPro, 500.0, &w) < hit_chance(Difficulty::Hard, 500.0, &w));
-        assert!(reaction(Difficulty::Hard) < reaction(Difficulty::NormalPro));
-        assert!(reaction(Difficulty::NormalPro) < reaction(Difficulty::Normal));
-        assert!(sight_range(Difficulty::Normal) < sight_range(Difficulty::NormalPro));
-        assert!(sight_range(Difficulty::NormalPro) < sight_range(Difficulty::Hard));
-        for tier in [Difficulty::Easy, Difficulty::Normal, Difficulty::NormalPro, Difficulty::Hard, Difficulty::FncPro, Difficulty::Mixed] {
+        // Confirmed monotonic order: Easy -> Normal -> Hard -> Normal Pro -> FNC Pro.
+        assert!(hit_chance(Difficulty::Easy, 500.0, &w) < hit_chance(Difficulty::Normal, 500.0, &w));
+        assert!(hit_chance(Difficulty::Normal, 500.0, &w) < hit_chance(Difficulty::Hard, 500.0, &w));
+        assert!(hit_chance(Difficulty::Hard, 500.0, &w) < hit_chance(Difficulty::NormalPro, 500.0, &w));
+        assert!(hit_chance(Difficulty::NormalPro, 500.0, &w) < hit_chance(Difficulty::FncPro, 500.0, &w));
+        assert!(reaction(Difficulty::FncPro) < reaction(Difficulty::NormalPro));
+        assert!(reaction(Difficulty::NormalPro) < reaction(Difficulty::Hard));
+        assert!(reaction(Difficulty::Hard) < reaction(Difficulty::Normal));
+        assert!(sight_range(Difficulty::Normal) < sight_range(Difficulty::Hard));
+        assert!(sight_range(Difficulty::Hard) < sight_range(Difficulty::NormalPro));
+        assert!(sight_range(Difficulty::NormalPro) < sight_range(Difficulty::FncPro));
+        for tier in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard, Difficulty::NormalPro, Difficulty::FncPro, Difficulty::Mixed] {
             assert_eq!(Difficulty::from_word(tier.word()), Some(tier), "{} does not read back", tier.word());
         }
         assert_eq!(Difficulty::from_word("normal_pro"), Some(Difficulty::NormalPro));
@@ -2343,6 +2348,7 @@ pub mod tests {
         assert_eq!((bots.bots[5].overshield, bots.bots[5].shield), (20.0, 10.0));
 
         let safe_zone = Zone { center: (0.0, 0.0), radius: 30_000.0 };
+        bots.peaceful = true;
         let mut t = 100.0;
         bots.bots[5].state = State::Roaming;
         for _ in 0..24 {

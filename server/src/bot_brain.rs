@@ -263,8 +263,8 @@ pub fn think_interval(tier: Difficulty) -> f32 {
     match tier {
         Difficulty::Easy => 1.2,
         Difficulty::Normal | Difficulty::Mixed => 0.8,
-        Difficulty::NormalPro => 0.6,
-        Difficulty::Hard => 0.4,
+        Difficulty::Hard => 0.45,
+        Difficulty::NormalPro => 0.36,
         Difficulty::FncPro => 0.3,
         Difficulty::Phantom => 0.2,
     }
@@ -274,7 +274,8 @@ fn enemy_memory(tier: Difficulty) -> f32 {
     match tier {
         Difficulty::Easy => 4.0,
         Difficulty::Normal | Difficulty::Mixed => 8.0,
-        Difficulty::NormalPro => 11.0,
+        Difficulty::Hard => 11.0,
+        Difficulty::NormalPro => 13.0,
         _ => 15.0,
     }
 }

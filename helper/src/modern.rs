@@ -1476,8 +1476,8 @@ impl BotTier {
         match self {
             BotTier::Easy => 0.62,
             BotTier::Mid => 0.80,
-            BotTier::NormalPro => 0.90,
-            BotTier::Hard => 0.98,
+            BotTier::Hard => 0.90,
+            BotTier::NormalPro => 0.96,
             BotTier::FncPro => 1.00,
             BotTier::Phantom => 1.08,
         }
@@ -1487,8 +1487,8 @@ impl BotTier {
         match self {
             BotTier::Easy => 3_200,
             BotTier::Mid => 2_300,
-            BotTier::NormalPro => 1_850,
-            BotTier::Hard => 1_350,
+            BotTier::Hard => 1_700,
+            BotTier::NormalPro => 1_200,
             BotTier::FncPro => 850,
             BotTier::Phantom => 320,
         }
@@ -1498,8 +1498,8 @@ impl BotTier {
         match self {
             BotTier::Easy => 380,
             BotTier::Mid => 550,
-            BotTier::NormalPro => 680,
-            BotTier::Hard => 820,
+            BotTier::Hard => 700,
+            BotTier::NormalPro => 900,
             BotTier::FncPro => 1_050,
             BotTier::Phantom => 1_400,
         }
@@ -1509,8 +1509,8 @@ impl BotTier {
         match self {
             BotTier::Easy => 11.0,
             BotTier::Mid => 6.5,
-            BotTier::NormalPro => 4.0,
-            BotTier::Hard => 2.0,
+            BotTier::Hard => 3.5,
+            BotTier::NormalPro => 1.8,
             BotTier::FncPro => 0.6,
             BotTier::Phantom => 0.0,
         }
@@ -1520,8 +1520,8 @@ impl BotTier {
         match self {
             BotTier::Easy => 2_600.0,
             BotTier::Mid => 3_400.0,
-            BotTier::NormalPro => 4_000.0,
-            BotTier::Hard => 4_800.0,
+            BotTier::Hard => 4_200.0,
+            BotTier::NormalPro => 5_100.0,
             BotTier::FncPro => 6_000.0,
             BotTier::Phantom => 12_500.0,
         }
@@ -1529,8 +1529,9 @@ impl BotTier {
 
     fn starting_shield(self) -> f32 {
         match self {
-            BotTier::Easy | BotTier::Mid | BotTier::NormalPro => 0.0,
+            BotTier::Easy | BotTier::Mid => 0.0,
             BotTier::Hard => 25.0,
+            BotTier::NormalPro => 40.0,
             BotTier::FncPro => 50.0,
             BotTier::Phantom => 100.0,
         }
@@ -1718,7 +1719,7 @@ impl BossDifficulty {
     fn combat_tier(self) -> BotTier {
         match self {
             Self::Easy => BotTier::Easy,
-            Self::Hard => BotTier::NormalPro,
+            Self::Hard => BotTier::Hard,
             Self::Insane => BotTier::FncPro,
         }
     }
@@ -6656,8 +6657,25 @@ fn ue5_spawn_nearby_bosses(pc: usize, player_pawn: usize, now: usize) {
     let spec = Some((name, poi, difficulty, weapon));
     let spawned = ue5_spawn_single_helios_bot(pc, player_pawn, at, 0.0, 0.0, team, skin, difficulty.combat_tier(), boss, spec);
     super::log(&format!("modern build: Society Boss {name} at {poi} {home:.0?} spawned={}", spawned.is_some()));
-    if let (Some(bot), Ok(mut st)) = (spawned, UE5_BOTS_STATE.lock()) {
-        st.bots.push(bot);
+    let mut guards_spawned = 0usize;
+    let mut new_bots = Vec::new();
+    if let Some(bot) = spawned {
+        new_bots.push(bot);
+        // Spawn 2 Society Legionnaire bodyguards on the boss's team to protect the POI vault.
+        for (gidx, (ox, oy)) in [(420.0, 0.0), (-420.0, 240.0)].iter().enumerate() {
+            let gat = [home[0] + ox, home[1] + oy, player[2]];
+            let gskin = skin + 1 + gidx;
+            if let Some(guard) = ue5_spawn_single_helios_bot(pc, player_pawn, gat, 0.0, 0.0, team, gskin, BotTier::Hard, boss + 10 + gidx, None) {
+                new_bots.push(guard);
+                guards_spawned += 1;
+            }
+        }
+    }
+    if !new_bots.is_empty() {
+        super::log(&format!("modern build: Society Boss {name} deployed with {guards_spawned}/2 Legionnaire bodyguards"));
+        if let Ok(mut st) = UE5_BOTS_STATE.lock() {
+            st.bots.extend(new_bots);
+        }
     }
 }
 
@@ -17807,7 +17825,7 @@ mod tests {
         // Offline offers ONLY 3 boss difficulties: Easy (dumbed down), Hard (bit harder, still dumbed down), Insane (pre-nerf OG boss AI).
         for (word, expected, tier, reserve) in [
             ("easy", BossDifficulty::Easy, BotTier::Easy, 0.0),
-            ("hard", BossDifficulty::Hard, BotTier::NormalPro, 150.0),
+            ("hard", BossDifficulty::Hard, BotTier::Hard, 150.0),
             ("insane", BossDifficulty::Insane, BotTier::FncPro, 500.0),
         ] {
             let json = format!(r#"{{"enabled":true,"count":99,"difficulty":"mixed","boss_difficulty":"{word}"}}"#);
@@ -17818,6 +17836,17 @@ mod tests {
         }
         assert_eq!(SOCIETY_BOSSES_CH5S1.len(), 5);
         assert_eq!(SOCIETY_BOSSES_CH5S1[0].0, "Oscar");
+        // Confirmed monotonic order: Easy -> Mid (Normal) -> Hard -> Normal Pro -> FNC Pro.
+        let order = [BotTier::Easy, BotTier::Mid, BotTier::Hard, BotTier::NormalPro, BotTier::FncPro];
+        for pair in order.windows(2) {
+            let (lo, hi) = (pair[0], pair[1]);
+            assert!(lo.move_scale() < hi.move_scale(), "{lo:?} vs {hi:?} move_scale");
+            assert!(lo.fire_cooldown_ms() > hi.fire_cooldown_ms(), "{lo:?} vs {hi:?} fire_cooldown_ms");
+            assert!(lo.burst_ms() < hi.burst_ms(), "{lo:?} vs {hi:?} burst_ms");
+            assert!(lo.aim_jitter_deg() > hi.aim_jitter_deg(), "{lo:?} vs {hi:?} aim_jitter_deg");
+            assert!(lo.combat_range() < hi.combat_range(), "{lo:?} vs {hi:?} combat_range");
+            assert!(lo.starting_shield() <= hi.starting_shield(), "{lo:?} vs {hi:?} starting_shield");
+        }
         assert_eq!(medallion_regen_cap_and_rate(1), (50.0, 3.0));
         assert_eq!(medallion_regen_cap_and_rate(2), (75.0, 6.0));
         assert_eq!(medallion_regen_cap_and_rate(5), (100.0, 15.0));

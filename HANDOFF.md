@@ -18739,3 +18739,16 @@ Additional ChatGPT public bot-host guard: `join_with_playlist` now returns `Heli
    - Synced `target\release\xinput1_3.dll` (`2,713,088 B`, SHA-256 `F67EC935325B42286EE75215FDF68A8FA2E2C14CA4D55440053406B8207276F8`) to all 8 paths.
    - Deployed **`/opt/retrora-server/bin/retrora-server-20261228d`** (`ba54e4131f0dbfccfc6d7fdaac1418a247d0b51ea7662601072b1dc604f5a93b`); all 4 services (`retrora-og`, `retrora-api`, `retrora-admin`, `retrora-bot`) `active`.
    - Live `28.01` run against `eu.retrora.org` verified `aborted login: false`, `signed in: true`, `lobby map loaded: true`, and `RAC: online session bound to Retrora Anti-Cheat (RAC2)` (zero `409` errors).
+
+## 2026-12-28 Antigravity: Monotonic Bot Tiers (`Easy -> Normal -> Hard -> Normal Pro -> FNC Pro`) & Society Legionnaire Bodyguards
+
+- **Reconciled ChatGPT's `docs/28.01-bot-tier-design.md` tier-order task** across both server and helper:
+  - Server (`server/src/bots.rs`, `server/src/bot_brain.rs`): `Easy -> Normal -> Hard -> Normal Pro -> FNC Pro` monotonic across `hit_chance` (`0.08 -> 0.18 -> 0.28 -> 0.42 -> 0.55`), `sight_range` (`3000 -> 5000 -> 6500 -> 8000 -> 10000`), `reaction` (`1.2 -> 0.7 -> 0.45 -> 0.28 -> 0.18`), `looting_time`, `loot_cap`, `retreat_below` (`20 -> 35 -> 42 -> 50 -> 60`), `think_interval` (`1.2 -> 0.8 -> 0.45 -> 0.36 -> 0.3`). Bosses no longer call `look_after_itself()` so passive Medallion regen governs boss shields cleanly. Renamed `normal_pro_is_between_normal_and_hard` -> `hard_is_between_normal_and_normal_pro`.
+  - Helper (`helper/src/modern.rs`): `BotTier` reconciled monotonically (`move_scale`, `fire_cooldown_ms`, `burst_ms`, `aim_jitter_deg`, `combat_range`, `starting_shield`) with a permanent monotonic regression test; `BossDifficulty::Hard` maps to `BotTier::Hard`, `BossDifficulty::Insane` maps to `BotTier::FncPro`.
+- **Added 2 Society Legionnaire bodyguards per Society Boss POI (10 total)**:
+  - Server (`server/src/native_2801_bots.rs`): `guards: Bots` (`GUARD_ID_BASE = 1_100`, `GUARDS_PER_BOSS = 2`, `100 HP + 75 Shield`, same `team` as their boss `10 + boss_idx`, patrolling `poi_home`, exposed in `near()` and hittable via `hit()`).
+  - Helper (`helper/src/modern.rs::ue5_spawn_nearby_bosses`): spawns 2 `BotTier::Hard` bodyguards on the boss's team at `[home[0]+420, home[1]]` and `[home[0]-420, home[1]+240]`.
+- **Verification & Deployment**:
+  - Tests: `retrora-helper` **`96/96` passed**, `retrora-server` **`90/90` passed** (`bots`, `bot_brain`, `native_2801_bots`).
+  - Synced `target\release\xinput1_3.dll` (`2,715,136 B`, SHA-256 `C916DB454B765FD155A77C919A0B77ABBE7725C7BBB3C49A04DA5B250F777392`) to all 8 paths.
+  - Deployed **`/opt/retrora-server/bin/retrora-server-20261228e`** (`43791411ff22e844a1cb60fb8c6685b4c546685fdfeded889ce521a96a4aff30`); all 4 services (`retrora-og`, `retrora-api`, `retrora-admin`, `retrora-bot`) `active`.
