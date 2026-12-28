@@ -2440,10 +2440,11 @@ async fn offer_prices(State(state): State<OgState>, headers: HeaderMap, body: By
                 "This V-Bucks pack is not available in the Windows 28.01 catalog.",
             );
         }
+        let max_quote_qty = if battle_stars_28_offer(id) { 200 } else { 100 };
         let quantity = if native_2801 {
             match line.get("quantity") {
                 None => 1,
-                Some(value) => match value.as_i64().filter(|quantity| (1..=100).contains(quantity)) {
+                Some(value) => match value.as_i64().filter(|quantity| (1..=max_quote_qty).contains(quantity)) {
                     Some(quantity) => quantity,
                     None => return problem(StatusCode::BAD_REQUEST, "errors.com.epicgames.priceengine.invalid_quantity", "Enter a valid quote quantity."),
                 },
@@ -2665,10 +2666,14 @@ async fn begin_vbucks_pack(State(state): State<OgState>, request: Request) -> Re
     if !vbucks_shop_mode(&state, account) {
         return problem(StatusCode::FORBIDDEN, "errors.com.retrora.store.pack_unavailable", "V-Bucks packs are only added when V-Bucks shop (free) is selected.");
     }
-    let purchase_id = format!("vbucks-{account}-{pack}-{}", now());
     let mut pending = pending_vbucks(&state);
-    pending.retain(|item| fresh_pending(item) && item.account != account);
-    pending.push(PendingVbucks { account, pack, purchase_id, credited: false, balance: 0, started: std::time::Instant::now(), crew: false });
+    pending.retain(fresh_pending);
+    if !pending.iter().any(|item| item.account == account && item.pack == pack && !item.crew) {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_millis()).unwrap_or(0);
+        let purchase_id = format!("vbucks-{account}-{pack}-{stamp}");
+        pending.retain(|item| item.account != account);
+        pending.push(PendingVbucks { account, pack, purchase_id, credited: false, balance: 0, started: std::time::Instant::now(), crew: false });
+    }
     Json(json!({ "pack": pack })).into_response()
 }
 
@@ -2846,7 +2851,7 @@ fn purchase_flow_deliver_script_delayed(receipt_json: &str, delay_ms: u32) -> St
 fn payment_receipt_shell(title: &str, detail: &str, footer: &str, receipt_json: &str) -> String {
     let script = purchase_flow_deliver_script_delayed(receipt_json, 220);
     format!(
-        "<!doctype html><html style='background:#000'><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><title>Retrora</title>\
+        "<!doctype html><html style='background:#000'><head><meta charset=utf-8><meta name='color-scheme' content='dark'><meta http-equiv='X-UA-Compatible' content='IE=edge'><title>Retrora</title>\
 <style>html,body{{margin:0;height:100%;background:#000;color:#fff;font:400 20px Arial,sans-serif}}main{{position:absolute;left:50%;top:50%;width:560px;max-width:88%;transform:translate(-50%,-50%);text-align:center}}\
 .brand{{font-size:11px;font-weight:600;letter-spacing:4px;margin:0 0 36px;color:#fff}}h1{{font-weight:400;font-size:28px;color:#fff}}p{{color:#bbb}}</style></head><body style='background:#000;color:#fff'><main>\
 <p class=brand>RETRORA</p><h1>{title}</h1><p>{detail}</p><p>{footer}</p></main>\
@@ -2892,7 +2897,7 @@ fn vbucks_receipt_html(success: bool, pack: i64, purchase_id: &str, message: &st
     let receipt = purchase_flow_receipt_param(reference, &format!("offer-vbucks-{pack}"), &format!("vbucks-{pack}"));
     let deliver = purchase_flow_deliver_script_delayed(&receipt, 220);
     format!(
-        "<!doctype html><html style='background:#000'><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><meta name=viewport content='width=device-width,initial-scale=1'><title>Purchase confirmation</title>\
+        "<!doctype html><html style='background:#000'><head><meta charset=utf-8><meta name='color-scheme' content='dark'><meta http-equiv='X-UA-Compatible' content='IE=edge'><meta name=viewport content='width=device-width,initial-scale=1'><title>Purchase confirmation</title>\
 <style>html,body{{margin:0;min-height:100%;background:#000;color:#fff;font:400 20px Arial,sans-serif;overflow:hidden}}\
 main{{position:absolute;left:50%;top:50%;width:560px;max-width:88%;padding:24px 0;transform:translate(-50%,-50%);text-align:center}}\
 .brand{{font-size:11px;font-weight:600;line-height:1.5;letter-spacing:4px;margin:0 0 40px;color:#fff}}\
@@ -2946,12 +2951,12 @@ async fn vbucks_payment_page(State(state): State<OgState>, request: Request) -> 
         _ => "V-Bucks".to_string(),
     };
     html_page(format!(
-        "<!doctype html><html style='background:#000'><head><meta charset=utf-8><meta http-equiv='X-UA-Compatible' content='IE=edge'><title>Retrora</title>\
+        "<!doctype html><html style='background:#000'><head><meta charset=utf-8><meta name='color-scheme' content='dark'><meta http-equiv='X-UA-Compatible' content='IE=edge'><title>Retrora</title>\
 <style>html,body{{margin:0;height:100%;background:#000;color:#fff;font:400 20px Arial,sans-serif}}main{{position:absolute;left:50%;top:50%;width:560px;max-width:88%;transform:translate(-50%,-50%);text-align:center}}\
 .brand{{font-size:11px;font-weight:600;letter-spacing:4px;margin:0 0 36px;color:#fff}}h1{{font-weight:400;font-size:26px;color:#fff}}p{{color:#bbb}}\
 .bar{{height:4px;background:#222;margin-top:28px;overflow:hidden}}.bar i{{display:block;height:100%;width:30%;background:#fff;animation:s 1s linear infinite}}\
 @keyframes s{{from{{margin-left:-30%}}to{{margin-left:100%}}}}</style></head><body style='background:#000;color:#fff'><main><p class=brand>RETRORA</p><h1>Processing your purchase</h1><p>{amount}</p><div class=bar><i></i></div></main>\
-<script>function confirmPack(left){{var request=new XMLHttpRequest();request.open('POST','{confirm}',true);try{{request.timeout=8000;}}catch(e){{}}request.onerror=function(){{if(left>0)setTimeout(function(){{confirmPack(left-1);}},350);}};request.ontimeout=function(){{if(left>0)setTimeout(function(){{confirmPack(left-1);}},350);}};request.onreadystatechange=function(){{if(request.readyState!==4)return;var text=request.responseText||'';if((request.status===0||request.status>=500)&&left>0){{setTimeout(function(){{confirmPack(left-1);}},350);return;}}if(left>0&&(!text||text.indexOf('Start the pack again')>=0)){{setTimeout(function(){{confirmPack(left-1);}},250);return;}}document.open();document.write(text);document.close();}};request.send();}}setTimeout(function(){{confirmPack(25);}},300);</script>\
+<script>function swapInPlace(html){{try{{var doc=new DOMParser().parseFromString(html,'text/html');var ns=doc.querySelector('style');var os=document.querySelector('style');if(ns&&os)os.textContent=ns.textContent;var nm=doc.querySelector('main');var om=document.querySelector('main');if(nm&&om){{om.replaceWith(document.importNode(nm,true));var sc=doc.querySelectorAll('script');for(var i=0;i<sc.length;i++){{var el=document.createElement('script');el.textContent=sc[i].textContent;document.body.appendChild(el);}}return;}}}}catch(e){{}}document.open();document.write(html);document.close();}}function confirmPack(left){{var request=new XMLHttpRequest();request.open('POST','{confirm}',true);try{{request.timeout=8000;}}catch(e){{}}request.onerror=function(){{if(left>0)setTimeout(function(){{confirmPack(left-1);}},350);}};request.ontimeout=function(){{if(left>0)setTimeout(function(){{confirmPack(left-1);}},350);}};request.onreadystatechange=function(){{if(request.readyState!==4)return;var text=request.responseText||'';if((request.status===0||request.status>=500)&&left>0){{setTimeout(function(){{confirmPack(left-1);}},350);return;}}if(left>0&&(!text||text.indexOf('Start the pack again')>=0)){{setTimeout(function(){{confirmPack(left-1);}},250);return;}}swapInPlace(text);}};request.send();}}setTimeout(function(){{confirmPack(25);}},300);</script>\
 </body></html>"
     ))
 }
@@ -5644,7 +5649,7 @@ async fn gift_eligibility(
     let fronts = account_storefronts_for(&state, gameplay.as_ref(), release_major_from_headers(headers));
     let entry = fronts.as_array().into_iter().flatten()
         .flat_map(|front| front["catalogEntries"].as_array().into_iter().flatten())
-        .find(|entry| entry["offerId"].as_str() == Some(offer_id.as_str()));
+        .find(|entry| entry["offerId"].as_str().is_some_and(|id| id.eq_ignore_ascii_case(offer_id.as_str())));
     let Some(entry) = entry else {
         return problem(StatusCode::NOT_FOUND, "errors.com.epicgames.modules.catalog.offer_not_found", "That offer is not in the shop.");
     };
@@ -7300,7 +7305,7 @@ fn pass_28_stars_catalog_entry() -> Value {
         "description": "Get 5 Battle Stars to unlock Battle Pass rewards.",
         "prices": [{
             "currencyType": "MtxCurrency",
-            "currencySubType": "Currency:MtxPurchased",
+            "currencySubType": "",
             "dynamicRegularPrice": BATTLE_STARS_28_REFERENCE_PRICE,
             "regularPrice": BATTLE_STARS_28_REFERENCE_PRICE,
             "finalPrice": BATTLE_STARS_28_PACK_PRICE,

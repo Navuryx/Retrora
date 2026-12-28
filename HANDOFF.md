@@ -18964,3 +18964,21 @@ Guard placement also passed a focused test against checked-in `data/heights-28.0
   - Test Ch2S2 `12.41` login live with the fixed `DR7_EXEC_DR0 = 0x3` + `RETRORA_CH2_HWBP=1`.
   - Add `UObject::ProcessEvent` + `SetControlRotation` / `StopAllCameraShakes` wrapper in `modern.rs` for `1v1` spawn/Rift/reset camera yaw alignment.
   - Run authenticated browser gameplay check on `/play/28.01/` (`c638533f9604`) for Medallion recovery, Society Boss, and guards.
+
+## 2026-12-28 Antigravity (3× Neon audits): V-Bucks Count-Up/White-Flash Fix, Battle Stars Fix, Creative/`1v1` Isolation, Webport Quick Fixes (`20261228j`)
+
+- **Three parallel `Gemini Neon (High)` audits completed**:
+  1. **V-Bucks Count-Up & White Flash (`server/src/{mcp.rs,og.rs}`)**:
+     - `mcp::redeem_real_money_reply()` previously hardcoded `"notifications": []`, so `28.01` received `itemQuantityChanged` while `StoreMain_OfferDetails_C` was still active on top, re-activated `StoreMain_Root` 1ms later, logged `"We have no pending giftboxes left."`, and snapped straight to the new balance. Now emits `CatalogPurchase` notification with `lootResult.items` (`Currency:MtxPurchased`, `quantity: pack_qty`).
+     - `og::begin_vbucks_pack()` now uses millisecond timestamps and no longer clobbers an existing fresh `PendingVbucks` for the same `(account, pack)`.
+     - `og::vbucks_payment_page()` now replaces `document.open()/write()/close()` with an in-place `#000` DOM swap (`swapInPlace`) and adds `<meta name='color-scheme' content='dark'>` across all 3 payment/receipt HTML shells (keeps `<body style='background:#000;color:#fff'>`).
+  2. **28.01 Battle Stars (`server/src/{og.rs,mcp.rs}`)**:
+     - Fixed the `35e721ee` regression where `pass_28_stars_catalog_entry()` (`og.rs:7303`) sent `"currencySubType": "Currency:MtxPurchased"` instead of `""` (real `28.01` sends `currencySubType: ""`).
+     - Aligned `offer_prices()` max quote qty (`100` -> `200`) for `BATTLE_STARS_28_OFFER`, made `gift_eligibility`, `CREW_28_OFFER`, and `PASS_28_BUNDLE_OFFER` matching case-insensitive, clamped `accountLevel` gain to `200`, and updated mirrored `athena["items"]["Currency:MtxPurchased"]` before `fullProfileUpdate`.
+  3. **ChatGPT Backlog, Creative/`1v1`, & Webport (`helper/src/modern.rs`, `webport/**`)**:
+     - `modern.rs`: isolated Creative Hub <-> `1v1` Rift warps (clear temp builds, reset `UE5_BUILDFIGHT_RESET_AT_MS`, destroy `1v1` opponent bot when returning to Hub), made player fall-off/death reset **symmetric** (resets live opponent bot to its ramp with full HP/Shield and zeroed velocity), and made `RestockWeapons` playlist-aware (`1v1` racks vs Creative weapon wall). Rebuilt **`2,644,992 B`** (`513aa306b736abbb0d4f6bfe4008025005bc56bfaf487e501964d5002d66ae57`) and synced to all 10 paths.
+     - `webport/winterfest/` (`55/55` Winterfest JS tests green, deployed to VPS `c638533f9604`): stamped `social.css?v=__BUILD__`, added `social.css` + `ui/creative-mode.jpg` to `build.ps1` `$parts`, guarded hidden-menu focus restore in `match-settings.js`, distinguished unmapped `art.json` entries from network failures in `shop.js` (no bogus Retry loop), and closed `winterfest-gifts`/`battlepass`/`chat`/`chatSocket` in `app.js::failed()`.
+
+- **Tests & Live Deploy (`retrora-server-20261228j`, `32,722,744 B`, SHA-256 `f497753514ddb81d7a1ba39c0db81d811043bd8fcbb4838d5f65e078016245a9`)**:
+  - Targeted server tests: **`15/15 passed`** (`1.87s`, incl. Battle Stars, Battle Pass claims, V-Bucks receipts, Ch2S2, Winterfest).
+  - Updated symlinks and `/etc/systemd/system/retrora-og.service.d/*.conf` drop-ins to `20261228j`; all 4 services `active`.

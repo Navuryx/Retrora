@@ -2,7 +2,7 @@ import { defaultGraphicsQuality, webportSettingsKey } from "../frontend.js?v=__B
 
 const key = webportSettingsKey("28.01");
 const qualities = ["low", "medium", "high"];
-const difficulties = ["easy", "normal", "normal_pro", "hard", "fnc_pro", "mixed"];
+const difficulties = ["easy", "normal", "hard", "normal_pro", "fnc_pro", "mixed"];
 
 export function readMatchSettings(storage) {
   try {
@@ -59,5 +59,5 @@ export function bindMatchSettings(canOpen, onSave) {
       status.textContent = "Browser storage is unavailable. Your settings could not be saved.";
     }
   });
-  dialog.addEventListener("close", () => { if (canOpen()) opener.focus(); });
+  dialog.addEventListener("close", () => { if (canOpen() && opener.offsetParent !== null) opener.focus(); });
 }

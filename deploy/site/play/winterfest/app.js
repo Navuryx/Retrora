@@ -127,6 +127,11 @@ function failed(error, generation) {
   element("lobby-emotes").close();
   element("winterfest-compete").close();
   element("winterfest-settings").close();
+  element("winterfest-gifts")?.close();
+  element("winterfest-battlepass")?.close();
+  element("winterfest-chat")?.close();
+  chatSocket?.close();
+  chatSocket = null;
   element("vbucks-store").hidden = true;
   element("purchase-receipt").hidden = true;
   element("vbucks-store").inert = false;

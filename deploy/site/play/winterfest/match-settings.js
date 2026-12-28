@@ -59,5 +59,5 @@ export function bindMatchSettings(canOpen, onSave) {
       status.textContent = "Browser storage is unavailable. Your settings could not be saved.";
     }
   });
-  dialog.addEventListener("close", () => { if (canOpen()) opener.focus(); });
+  dialog.addEventListener("close", () => { if (canOpen() && opener.offsetParent !== null) opener.focus(); });
 }

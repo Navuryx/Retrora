@@ -1218,7 +1218,7 @@ pub fn purchase(
             format!("There is no offer {offer_id}."),
         ));
     };
-    let crew = offer_id == CREW_28_OFFER;
+    let crew = offer_id.eq_ignore_ascii_case(CREW_28_OFFER);
     if crew && (caller.family != "modern" || caller.build_major != Some(28)
         || body.get("purchaseQuantity").is_some_and(|count| count.as_i64() != Some(1))
         || body.get("currency").is_some_and(|currency| currency != "MtxCurrency" && currency != "RealMoney"))
@@ -1370,11 +1370,12 @@ pub fn purchase(
         let added = 5 * quantity;
         let prev_level = athena["stats"]["attributes"]["level"].as_i64().unwrap_or(1);
         let prev_book_level = athena["stats"]["attributes"]["book_level"].as_i64().unwrap_or(prev_level);
+        let level_gain = (200 - prev_book_level).max(0).min(quantity);
+        let level = prev_book_level.saturating_add(level_gain);
+        let shown_level = prev_level.max(level);
+        let account_level = athena["stats"]["attributes"]["accountLevel"].as_i64().unwrap_or(prev_level).saturating_add(level_gain).max(shown_level);
         let stars = athena["stats"]["attributes"]["battlestars"].as_i64().unwrap_or(0).saturating_add(added);
         let season_total = athena["stats"]["attributes"]["battlestars_season_total"].as_i64().unwrap_or(0).saturating_add(added).max(stars);
-        let level = prev_book_level.saturating_add(quantity).min(200);
-        let shown_level = prev_level.max(level);
-        let account_level = athena["stats"]["attributes"]["accountLevel"].as_i64().unwrap_or(prev_level).saturating_add(quantity).max(shown_level);
         for (name, value) in [
             ("battlestars", stars),
             ("battlestars_season_total", season_total),
@@ -1401,7 +1402,7 @@ pub fn purchase(
         if let Some(graph) = athena["items"].get(SEASON_28_REWARD_GRAPH_ID).cloned() {
             athena_changes.push(json!({ "changeType": "itemAdded", "itemId": SEASON_28_REWARD_GRAPH_ID, "item": graph }));
         }
-        if offer_id == PASS_28_BUNDLE_OFFER {
+        if offer_id.eq_ignore_ascii_case(PASS_28_BUNDLE_OFFER) {
             let book_level = athena["stats"]["attributes"]["book_level"].as_i64().unwrap_or(1).saturating_add(25).min(200);
             let level = athena["stats"]["attributes"]["level"].as_i64().unwrap_or(1).max(book_level);
             for (name, value) in [("book_level", book_level), ("level", level)] {
@@ -1410,7 +1411,7 @@ pub fn purchase(
             }
         }
         {
-            let grant_stars = if offer_id == PASS_28_BUNDLE_OFFER { 125 } else { 5 };
+            let grant_stars = if offer_id.eq_ignore_ascii_case(PASS_28_BUNDLE_OFFER) { 125 } else { 5 };
             let stars_now = athena["stats"]["attributes"]["battlestars"].as_i64().unwrap_or(0).saturating_add(grant_stars);
             let total_now = athena["stats"]["attributes"]["battlestars_season_total"].as_i64().unwrap_or(0).saturating_add(grant_stars).max(stars_now);
             for (name, value) in [("battlestars", stars_now), ("battlestars_season_total", total_now)] {
@@ -1460,6 +1461,9 @@ pub fn purchase(
         }
     }
 
+    if let Some(mirrored) = athena["items"].get_mut("Currency:MtxPurchased").and_then(Value::as_object_mut) {
+        mirrored.insert("quantity".into(), json!(left));
+    }
     for p in [&mut core, &mut athena] {
         p["rvn"] = json!(p["rvn"].as_i64().unwrap_or(0) + 1);
         p["commandRevision"] = json!(p["commandRevision"].as_i64().unwrap_or(0) + 1);
@@ -1666,8 +1670,8 @@ pub(crate) fn redeem_real_money_reply(
         ((stored_rvn - 1).max(0), stored_rvn, stored_cmd)
     };
 
-    // Use `fullProfileUpdate` if the client's base revision drifted or the currency item was just created
-    // so `UMcpProfile::ProcessProfileUpdate` cannot reject the delta (`WE HIT A ROADBLOCK`).
+    // Use `fullProfileUpdate` if the client's base revision is missing/drifted or the currency item
+    // was just created so `UMcpProfile::ProcessProfileUpdate` cannot reject the delta (`WE HIT A ROADBLOCK`).
     // Otherwise ALWAYS include `statModified: "in_app_purchases"` alongside `itemQuantityChanged` so
     // `28.01`'s `SumFulfillmentCounts` check (`Prev N -> New N+1`) succeeds instead of throwing
     // `errors.com.epicgames.purchase.no_new_entitlements_found` ("WE HIT A ROADBLOCK").
@@ -1692,13 +1696,43 @@ pub(crate) fn redeem_real_money_reply(
         deltas
     };
 
+    let notifications = if newly_credited && !was_crew {
+        let granted = core["items"]["Currency:MtxPurchased"]["quantity"]
+            .as_i64()
+            .unwrap_or(balance);
+        // Prefer the exact newly credited pack quantity from the last IAP receipt if present,
+        // otherwise fall back to `granted`.
+        let pack_qty = core["stats"]["attributes"]["in_app_purchases"]["receipts"]
+            .as_array()
+            .and_then(|arr| arr.last())
+            .and_then(Value::as_str)
+            .and_then(|s| s.split('-').nth(2))
+            .and_then(|p| p.parse::<i64>().ok())
+            .filter(|&p| p > 0)
+            .unwrap_or(granted);
+        vec![json!({
+            "type": "CatalogPurchase",
+            "primary": true,
+            "lootResult": {
+                "items": [{
+                    "itemType": "Currency:MtxPurchased",
+                    "itemGuid": "Currency:MtxPurchased",
+                    "itemProfile": "common_core",
+                    "quantity": pack_qty,
+                }],
+            },
+        })]
+    } else {
+        Vec::new()
+    };
+
     let mut reply = json!({
         "profileRevision": next_rvn,
         "profileId": "common_core",
         "profileChangesBaseRevision": base_rvn,
         "profileChanges": profile_changes,
         "profileCommandRevision": next_cmd,
-        "notifications": [],
+        "notifications": notifications,
         "serverTime": caller.now,
         "responseVersion": 1,
     });

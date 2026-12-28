@@ -3885,6 +3885,8 @@ fn tick_creative_devices(gs: usize, pc: usize, pawn: usize, now_ms: usize) {
                     if let Ok(mut slot) = UE5_HELIOS_PLAYLIST.lock() {
                         *slot = "playlist_retrora_boxfight".to_string();
                     }
+                    destroy_creative_temp_builds();
+                    UE5_BUILDFIGHT_RESET_AT_MS.store(0, Ordering::Relaxed);
                     ensure_buildfight_arena(gs, pc);
                     ensure_buildfight_weapon_racks();
                     let movement = ue5_character_movement(pawn);
@@ -3901,6 +3903,21 @@ fn tick_creative_devices(gs: usize, pc: usize, pawn: usize, now_ms: usize) {
                 CreativeRiftDest::ToCreativeHub => {
                     if let Ok(mut slot) = UE5_HELIOS_PLAYLIST.lock() {
                         *slot = "playlist_playgroundv2".to_string();
+                    }
+                    destroy_creative_temp_builds();
+                    UE5_BUILDFIGHT_RESET_AT_MS.store(0, Ordering::Relaxed);
+                    UE5_MATCH_BOTS_SPAWNED.store(0, Ordering::Relaxed);
+                    let mut cleanup_bots = Vec::new();
+                    if let Ok(mut st) = UE5_BOTS_STATE.lock() {
+                        for b in st.bots.drain(..) {
+                            if b.remote_id == 0 {
+                                cleanup_bots.push(b.pawn);
+                            }
+                        }
+                        st.players_left = 1;
+                    }
+                    for p in cleanup_bots {
+                        destroy_helios_pawn(p);
                     }
                     ensure_creative_island_platform(gs, pc);
                     ensure_creative_weapon_wall();
@@ -4067,6 +4084,20 @@ fn tick_buildfight_1v1(gs: usize, pc: usize, pawn: usize, now_ms: u64) {
         ue5_set_player_vitals(pawn);
         ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
         ue5_refill_creative_ammo(pc, 999);
+        // Symmetric round reset: also return any live local 1v1 opponent bot to its opposing ramp with full HP/Shield.
+        if !has_remote_human {
+            let bot_pawn = UE5_BOTS_STATE.lock().ok().and_then(|st| {
+                st.bots.iter().find(|b| b.remote_id == 0 && b.alive).map(|b| b.pawn)
+            });
+            if let Some(bp) = bot_pawn {
+                let bm = ue5_character_movement(bp);
+                if bm > 0x10000 {
+                    unsafe { std::ptr::write_volatile((bm + 0xb8) as *mut [f64; 3], [0.0, 0.0, 0.0]); }
+                }
+                ue5_set_actor_pose(bp, HELIOS_BUILDFIGHT_OPPONENT_SPAWN, 270.0);
+                ue5_set_player_vitals(bp);
+            }
+        }
         UE5_BUILDFIGHT_RESET_AT_MS.store((now_ms + 1_200) as usize, Ordering::Relaxed);
     }
     // Manage a live 1v1 Builder opponent bot when no remote human opponent is connected.
@@ -13216,8 +13247,13 @@ extern "C" fn ue5_server_attempt_interact_wrapper(
                     if pc > 0x10000 {
                         ue5_refill_creative_ammo(pc, 999);
                     }
-                    ensure_creative_weapon_wall();
-                    super::log("modern build: Creative Restock Button pressed -> weapon wall refreshed");
+                    if helios_playlist_is_boxfight(&helios_current_playlist()) {
+                        ensure_buildfight_weapon_racks();
+                        super::log("modern build: 1v1 Restock Button pressed -> weapon racks refreshed");
+                    } else {
+                        ensure_creative_weapon_wall();
+                        super::log("modern build: Creative Restock Button pressed -> weapon wall refreshed");
+                    }
                 }
             }
             return;
