@@ -1080,6 +1080,10 @@ fn with_verify_peer_override(current: &str, on: bool) -> String {
     text = set_ini_key(&text, "[SystemSettings]", "n.verifypeer=", VERIFY_PEER_CVAR_LINE, false);
     text = set_ini_key(&text, CURL_VERIFY_SECTION, "bverifypeer=", CURL_VERIFY_LINE, on);
     text = set_ini_key(&text, "[HTTP]", "bverifypeer=", CURL_VERIFY_LINE, on);
+    // Clear Epic's baked [SSL] PinnedPublicKeys before boot so UE 4.25 domain-pinned builds (e.g. 12.41)
+    // can fetch the hotfix over our staged CA instead of dying with X509_V_ERR_CERT_UNTRUSTED.
+    text = set_ini_key(&text, "[SSL]", "!pinnedpublickeys=", "!PinnedPublicKeys=ClearArray", on);
+    text = set_ini_key(&text, "[SSL]", "buseplatformprovidedcertificates=", "bUsePlatformProvidedCertificates=true", on);
     text
 }
 

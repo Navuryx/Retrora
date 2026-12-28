@@ -13,8 +13,8 @@ $repo = Split-Path -Parent $webport
 if (-not $EngineDirectory) { $EngineDirectory = $webport }
 node --test (Join-Path $webport "tests\frontend.test.mjs")
 if ($LASTEXITCODE -ne 0) { throw "Frontend validation failed; no browser package was produced." }
-node --test (Join-Path $webport "tests\winterfest-*.test.mjs") (Join-Path $webport "tests\asset-cache.test.mjs")
-if ($LASTEXITCODE -ne 0) { throw "Winterfest validation failed; no browser package was produced." }
+node --test (Join-Path $webport "tests\winterfest-*.test.mjs") (Join-Path $webport "tests\asset-cache.test.mjs") (Join-Path $webport "tests\ch2s2-*.test.mjs")
+if ($LASTEXITCODE -ne 0) { throw "Winterfest/Ch2S2 validation failed; no browser package was produced." }
 $worldFiles = @("world-1.8.1.bin", "world-1.8.1.json")
 foreach ($name in $worldFiles) {
     if (-not (Test-Path -LiteralPath (Join-Path $webport $name))) { throw "The original island startup assets are missing. Prepare them with the world_startup181 example before packaging." }
@@ -123,6 +123,15 @@ $stamped = @(
 if (Test-Path -LiteralPath $winterfestSrc) {
     foreach ($wfFile in @("index.html", "app.js", "match-settings.js", "controls.js", "lobby.js", "world-view.js")) {
         $stamped += @{ Src = "winterfest/$wfFile"; Dst = "28.01/$wfFile" }
+    }
+}
+$ch2s2Src = Join-Path $webport "ch2s2"
+if (Test-Path -LiteralPath $ch2s2Src) {
+    $ch2s2Out = Join-Path $Out "12.41"
+    New-Item -ItemType Directory -Force -Path $ch2s2Out | Out-Null
+    Copy-Item -Force -Recurse (Join-Path $ch2s2Src "*") $ch2s2Out
+    foreach ($cFile in @("index.html", "app.js", "account.js", "locker.js")) {
+        $stamped += @{ Src = "ch2s2/$cFile"; Dst = "12.41/$cFile" }
     }
 }
 $parts = @((Join-Path $Out "pkg\retrora_web_bg.wasm"), (Join-Path $Out "pkg-gl\retrora_web_bg.wasm"), (Join-Path $Out "pkg\retrora_web.js"), (Join-Path $Out "pkg-gl\retrora_web.js"), (Join-Path $repo "data\map-actors-1.8.1.json"), (Join-Path $repo "data\map-actors-28.01.json"), (Join-Path $webport "boot-1.8.1.png")) + ($stamped | ForEach-Object { Join-Path $webport $_.Src }) + (Get-ChildItem (Join-Path $webport "audio") -File | Sort-Object Name | ForEach-Object { $_.FullName }) + (Get-ChildItem (Join-Path $webport "cosmetics") -File | Sort-Object Name | ForEach-Object { $_.FullName })

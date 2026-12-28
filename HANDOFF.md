@@ -19097,3 +19097,15 @@ Follow-up: the same focused server GiftBox test passed after the concurrent edit
 - **Per-build party lobby outfits (`server/src/webmatch.rs`, `server/src/webparties.rs`)**:
   - Updated `party_outfit(db, account_id, build: Option<&str>)` to read `build_loadout` for the party's build first (falling back to legacy `web_loadout`) and passed `Some(build.as_str())` from `webparties.rs` (`112/112` `webmatch` + `webparties` tests pass; will go live in next `retrora-server` deploy).
 - **Also queued next**: per-request `build_season` in `og.rs::season_store` (eliminates global `CLIENT_VERSION` race for `1.8.1` shop), rebuild/deploy `retrora-server-20261228n` (includes `Copy/Delete/SetRandom` Ch2S2 locker presets + per-build `party_outfit`), then Ch2S2 `12.41` TLS + Ch2S2 webport kickoff.
+
+### 2026-12-28 (Claude — `20261228n` live, `/play/12.41/` Milestone 1 live, Ch2S2 `12.41` TLS root cause solved)
+- **Deployed `retrora-server-20261228n` live on VPS** (`113,497,960 B`, SHA-256 `20b8aa1da172320cf7d27e64a9d5645198c18cb6a24d0a3496d29ef0c6f761a0`): `/proc/<pid>/exe -> retrora-server-20261228n`, all 4 services `active`, `EU_8444=200`. Ships:
+  - Per-request `build_season_from_headers()` in `server/src/og.rs::season_store` -> `storefront_for_season` -> `account_storefronts_for_season` -> `storefronts_for_season` (eliminates multi-build global `CLIENT_VERSION` race so `1.8.1` always gets Season 1 items).
+  - Per-build `party_outfit` (`server/src/webmatch.rs`, `server/src/webparties.rs`).
+  - Ch2S2 `12.41` locker presets (`CopyCosmeticLoadout`, `DeleteCosmeticLoadout`, `SetRandomCosmeticLoadoutFlag`).
+- **Ch2S2 `12.41` webport Milestone 1 live at `/play/12.41/` (`70d290d812b1`)**:
+  - Created `webport/ch2s2/{index.html,ch2s2.css,account.js,modes.js,shop.js,locker.js,app.js}` + `webport/tests/ch2s2-lobby.test.mjs` (`3/3` pass).
+  - Updated `webport/build.ps1`, `deploy/nginx-retrora.conf`, `deploy/nginx-webports-routes.conf`, and live VPS `/etc/nginx/snippets/retrora-site-routes.conf` (`nginx -t` OK, reloaded): **`ORG_1241=200`, `LOL_1241=200`, `ORG_CH2S2=301`, `LOL_CH2S2=301`**.
+- **Ch2S2 `12.41` TLS root cause solved (`Chapter-2-Season-2---12-41-1798472362.log`, no `.exe` hooks)**:
+  1. Hosted `eu.retrora.org` ports `8443–8452` & `8454` serve Let's Encrypt `CN=eu.retrora.org` (no `*.ol.epicgames.com` SAN) while `12.41` Winsock redirect keeps SNI = `*.ol.epicgames.com` and stages `og-eu-ca.crt`. (Next: SNI-based `ResolvesServerCert` in `server/src/main.rs`.)
+  2. `[SSL] !PinnedPublicKeys=ClearArray` & `bUsePlatformProvidedCertificates=true` were only in the hotfix (catch-22). Added both to `src/launch.rs::with_verify_peer_override()` (`lines 1081-1088`), ready for clean local `12.41` TLS probe next.

@@ -6991,12 +6991,18 @@ fn storefront(state: &OgState, account_id: Option<i64>, winterfest: bool) -> Res
 }
 
 fn storefront_for(state: &OgState, account_id: Option<i64>, major: Option<u32>) -> Response {
+    storefront_for_season(state, account_id, major, None)
+}
+
+fn storefront_for_season(state: &OgState, account_id: Option<i64>, major: Option<u32>, season: Option<u32>) -> Response {
     let winterfest = major == Some(28);
+    let shop_season = season.unwrap_or_else(current_season).clamp(1, 10);
+    let (weekly_pool, daily_pool) = items_for_season(shop_season);
     let now = now();
     let day = 86_400;
     let ongoing = iso8601(now + 365 * day);
 
-    let catalog_entries: Vec<Value> = season_items()
+    let catalog_entries: Vec<Value> = weekly_pool
         .iter()
         .map(|(id, kind, name, price, grant, rarity, series)| {
             json!({
@@ -7029,7 +7035,7 @@ fn storefront_for(state: &OgState, account_id: Option<i64>, major: Option<u32>) 
     // The client reads `GetDailyPurchaseHrs` off the catalogue for its reset timer, so the
     // shape the client asked for by name is present rather than invented.
     let mut daily = Vec::new();
-    for (id, kind, name, price, grant, _, _) in daily_items() {
+    for (id, kind, name, price, grant, _, _) in daily_pool {
         daily.push(json!({
             "offerId": format!("offer-{id}"),
             "purchaseDate": iso8601(now),
@@ -7061,7 +7067,7 @@ fn storefront_for(state: &OgState, account_id: Option<i64>, major: Option<u32>) 
         .as_ref()
         .map(crate::player_settings::PlayerSettings::gameplay)
         .unwrap_or_else(crate::gameplay::current);
-    let fronts = account_storefronts_for(state, Some(&gameplay), major);
+    let fronts = account_storefronts_for_season(state, Some(&gameplay), major, season);
     let read_balance = |custom_amount| account_id.filter(|_| winterfest).and_then(|id| {
         state.inner.mcp.wallet_balance(&format!("{}@modern", render_account_id(id)), custom_amount)
     });
@@ -8443,8 +8449,14 @@ fn account_storefronts(state: &OgState, gameplay: Option<&crate::gameplay::Gamep
 }
 
 fn account_storefronts_for(state: &OgState, gameplay: Option<&crate::gameplay::Gameplay>, major: Option<u32>) -> Value {
+    account_storefronts_for_season(state, gameplay, major, None)
+}
+
+fn account_storefronts_for_season(state: &OgState, gameplay: Option<&crate::gameplay::Gameplay>, major: Option<u32>, season: Option<u32>) -> Value {
     let winterfest = major == Some(28);
-    let mut fronts = gameplay.map(|settings| storefronts_for(settings, now() / 86_400)).unwrap_or_else(storefronts);
+    let mut fronts = gameplay
+        .map(|settings| storefronts_for_season(settings, now() / 86_400, season.unwrap_or_else(current_season).clamp(1, 10)))
+        .unwrap_or_else(storefronts);
     if winterfest {
         for front in fronts.as_array_mut().into_iter().flatten() {
             match front["name"].as_str() {
@@ -8662,14 +8674,20 @@ fn remote_shop_section(shop: &crate::remote_config::Shop, weekly: bool) -> Vec<V
 }
 
 fn storefronts_for(g: &crate::gameplay::Gameplay, day: i64) -> Value {
+    storefronts_for_season(g, day, current_season())
+}
+
+fn storefronts_for_season(g: &crate::gameplay::Gameplay, day: i64, shop_season: u32) -> Value {
+    let shop_season = shop_season.clamp(1, 10);
+    let (weekly_pool, daily_pool) = items_for_season(shop_season);
     let entry = |(id, kind, name, price, _grant, _, _): &(&str, &str, &str, i64, &str, &str, &str)| catalog_entry(id, &template_for(kind, id), name, *price);
-    let all: Vec<&Item> = season_items().iter().chain(daily_items().iter()).collect();
+    let all: Vec<&Item> = weekly_pool.iter().chain(daily_pool.iter()).collect();
     let (daily, weekly): (Vec<&Item>, Vec<&Item>) = match g.shop {
-        crate::gameplay::Shop::All => (sort_everything_shelf(daily_items().iter().collect()), sort_everything_shelf(season_items().iter().collect())),
+        crate::gameplay::Shop::All => (sort_everything_shelf(daily_pool.iter().collect()), sort_everything_shelf(weekly_pool.iter().collect())),
         crate::gameplay::Shop::EverySeasonAlways => {
-            let mut daily: Vec<&Item> = daily_items().iter().collect();
-            let mut weekly: Vec<&Item> = season_items().iter().collect();
-            for season in 2..current_season() {
+            let mut daily: Vec<&Item> = daily_pool.iter().collect();
+            let mut weekly: Vec<&Item> = weekly_pool.iter().collect();
+            for season in 2..shop_season {
                 let (w, d) = items_for_season(season);
                 for item in w.iter() {
                     if !weekly.iter().chain(daily.iter()).any(|p| p.0 == item.0) {
@@ -8689,7 +8707,7 @@ fn storefronts_for(g: &crate::gameplay::Gameplay, day: i64) -> Value {
             // items), so a Season 4 shop can show a Season 2 skin; otherwise only this season's.
             let mut pool: Vec<&Item> = all.clone();
             if g.shop == crate::gameplay::Shop::AllSeasons {
-                for season in 2..current_season() {
+                for season in 2..shop_season {
                     let (w, d) = items_for_season(season);
                     for item in w.iter().chain(d.iter()) {
                         if !pool.iter().any(|p| p.0 == item.0) {
@@ -8709,7 +8727,7 @@ fn storefronts_for(g: &crate::gameplay::Gameplay, day: i64) -> Value {
             // DAILY ITEMS (four, two by two). The weekly pair is chosen first and the day's four from
             // what is left, so the six are always distinct.
             let mut weekly = rotation(&paid, day.div_euclid(7), 2);
-            if current_season() == 1 {
+            if shop_season == 1 {
                 if let Some(raider) = S1_SEASON_ITEMS.iter().find(|item| item.0 == "CID_028_Athena_Commando_F") {
                     weekly.retain(|item| item.0 != raider.0);
                     weekly.insert(0, raider);
@@ -8870,9 +8888,17 @@ const S1_DAILY_ITEMS: &[(&str, &str, &str, i64, &str, &str, &str)] = &[
 ///
 /// A thin wrapper, so [`storefront`] stays a plain function a test can call without a router
 /// and without a token.
+fn build_season_from_headers(headers: &axum::http::HeaderMap) -> Option<u32> {
+    headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .and_then(cl_from_user_agent)
+        .and_then(|cl| BUILD_BY_CL.iter().find(|(known, _)| *known as u64 == cl).map(|(_, version)| season_of_version(version)))
+}
+
 async fn season_store(State(state): State<OgState>, headers: axum::http::HeaderMap) -> Response {
     let account_id = state.row_for_headers(&headers);
-    storefront_for(&state, account_id, release_major_from_headers(&headers))
+    storefront_for_season(&state, account_id, release_major_from_headers(&headers), build_season_from_headers(&headers))
 }
 
 /// The news board, which is what the client shows on the front end's news panel.
