@@ -703,6 +703,7 @@ pub(crate) fn run_checked_with_dev_styles(
             touched |= ensure_christmas_2026_gift_box(&mut profile, caller.now, caller.account, caller.display);
             if caller.family == "modern" {
                 touched |= ensure_modern_default_banners(&mut profile);
+                touched |= ensure_modern_gift_box_unlocks(&mut profile);
             }
         }
     }
@@ -1612,6 +1613,7 @@ pub(crate) fn redeem_real_money_reply(
     caller: &Caller,
     client_rvn: i64,
     balance: i64,
+    pack_qty: i64,
     was_crew: bool,
     newly_credited: bool,
     seed: &dyn Fn(&str) -> (Value, Value),
@@ -1670,6 +1672,43 @@ pub(crate) fn redeem_real_money_reply(
         ((stored_rvn - 1).max(0), stored_rvn, stored_cmd)
     };
 
+    let pack_qty = if newly_credited && !was_crew {
+        pack_qty.max(0)
+    } else {
+        0
+    };
+
+    // On 28.01/modern, add a pending `GiftBox:gb_default` with empty `fromAccountId` (system/store
+    // reward, no broken sender lookup) so `FlowStep_TryShowNextGiftBoxes` plays Fortnite's native
+    // full-screen V-Bucks reveal screen right after checkout closes.
+    let added_giftbox = if newly_credited && !was_crew && pack_qty > 0 && (caller.build_major == Some(28) || caller.family == "modern") {
+        let gift_id = format!("vbucks-gift-{next_rvn}-{pack_qty}");
+        let gift_item = json!({
+            "templateId": "GiftBox:gb_default",
+            "attributes": {
+                "fromAccountId": "",
+                "lootList": [{
+                    "itemType": "Currency:MtxPurchased",
+                    "itemGuid": "Currency:MtxPurchased",
+                    "itemProfile": "common_core",
+                    "quantity": pack_qty,
+                }],
+                "params": {
+                    "userMessage": format!("You received {} V-Bucks!", pack_qty),
+                },
+                "level": 1,
+                "giftedOn": caller.now,
+            },
+            "quantity": 1,
+        });
+        core["items"][&gift_id] = gift_item.clone();
+        core["updated"] = json!(caller.now);
+        store.save(&caller.scope(), "common_core", &core);
+        Some((gift_id, gift_item))
+    } else {
+        None
+    };
+
     // Use `fullProfileUpdate` if the client's base revision is missing/drifted or the currency item
     // was just created so `UMcpProfile::ProcessProfileUpdate` cannot reject the delta (`WE HIT A ROADBLOCK`).
     // Otherwise ALWAYS include `statModified: "in_app_purchases"` alongside `itemQuantityChanged` so
@@ -1693,23 +1732,17 @@ pub(crate) fn redeem_real_money_reply(
                 "value": iap,
             }));
         }
+        if let Some((gift_id, gift_item)) = added_giftbox {
+            deltas.push(json!({
+                "changeType": "itemAdded",
+                "itemId": gift_id,
+                "item": gift_item,
+            }));
+        }
         deltas
     };
 
     let notifications = if newly_credited && !was_crew {
-        let granted = core["items"]["Currency:MtxPurchased"]["quantity"]
-            .as_i64()
-            .unwrap_or(balance);
-        // Prefer the exact newly credited pack quantity from the last IAP receipt if present,
-        // otherwise fall back to `granted`.
-        let pack_qty = core["stats"]["attributes"]["in_app_purchases"]["receipts"]
-            .as_array()
-            .and_then(|arr| arr.last())
-            .and_then(Value::as_str)
-            .and_then(|s| s.split('-').nth(2))
-            .and_then(|p| p.parse::<i64>().ok())
-            .filter(|&p| p > 0)
-            .unwrap_or(granted);
         vec![json!({
             "type": "CatalogPurchase",
             "primary": true,
@@ -1825,7 +1858,11 @@ pub fn gift(
     core["items"]["Currency:MtxPurchased"]["quantity"] = json!(left);
 
     let message: String = body["personalMessage"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(100).collect();
-    let wrap = body["giftWrapTemplateId"].as_str().filter(|t| t.starts_with("GiftBox:") && t.len() < 80).unwrap_or("GiftBox:gb_default").to_string();
+    let wrap = body["giftWrapTemplateId"]
+        .as_str()
+        .filter(|t| t.len() < 80 && t.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("GiftBox:")))
+        .unwrap_or("GiftBox:gb_default")
+        .to_string();
     for (k, (scope, mut their_core, mut their_athena)) in theirs.into_iter().enumerate() {
         their_athena["items"][&offer.template_id] = json!({ "templateId": offer.template_id, "attributes": { "item_seen": false, "favorite": false, "variants": [] }, "quantity": 1 });
         let mut loot_list = vec![json!({ "itemType": offer.template_id, "itemGuid": offer.template_id, "itemProfile": "athena", "quantity": 1 })];
@@ -2004,7 +2041,7 @@ fn remove_gift_boxes(profile: &mut Value, body: &Value, changes: &mut Vec<Value>
     let Some(items) = profile["items"].as_object_mut() else { return false };
     let mut removed = false;
     for id in ids.iter().take(50) {
-        if items.get(id).and_then(|i| i["templateId"].as_str()).is_some_and(|t| t.starts_with("GiftBox:")) {
+        if items.get(id).and_then(|i| i["templateId"].as_str()).is_some_and(|t| t.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("GiftBox:"))) {
             items.remove(id);
             changes.push(json!({ "changeType": "itemRemoved", "itemId": id }));
             removed = true;
@@ -4420,6 +4457,52 @@ fn ensure_modern_default_banners(profile: &mut Value) -> bool {
             profile["items"][template] = json!({
                 "templateId": template,
                 "attributes": { "item_seen": seen, "favorite": false },
+                "quantity": 1,
+            });
+            touched = true;
+        }
+    }
+    touched
+}
+
+/// Every seasonal `GiftBoxUnlock` asset shipped in 28.01 (`pakchunk10-WindowsClient.utoc`,
+/// `Content/Items/GiftBoxes/Unlocks/`). `UAthenaGiftingWrapOptionsPanel` reads these from `common_core`
+/// alongside the free default wraps on the Blueprint (`GB_Default`, `GB_GiftWrap1..4`).
+const MODERN_GIFT_BOX_UNLOCKS: [&str; 19] = [
+    "GiftBoxUnlock:S10BattlePassGB",
+    "GiftBoxUnlock:S11BattlePassGB",
+    "GiftBoxUnlock:S12BattlePassGB",
+    "GiftBoxUnlock:S13BattlePassGB",
+    "GiftBoxUnlock:S14BattlePassGB",
+    "GiftBoxUnlock:S15BattlePassGB",
+    "GiftBoxUnlock:S16BattlePassGB",
+    "GiftBoxUnlock:S17BattlePassGB",
+    "GiftBoxUnlock:S18BattlePassGB",
+    "GiftBoxUnlock:S19BattlePassGB",
+    "GiftBoxUnlock:S20BattlePassGB",
+    "GiftBoxUnlock:S21BattlePassGB",
+    "GiftBoxUnlock:S22BattlePassGB",
+    "GiftBoxUnlock:S23BattlePassGB",
+    "GiftBoxUnlock:S24BattlePassGB",
+    "GiftBoxUnlock:S25BattlePassGB",
+    "GiftBoxUnlock:S26BattlePassGB",
+    "GiftBoxUnlock:S27BattlePassGB",
+    "GiftBoxUnlock:S28BattlePassGB",
+];
+
+fn ensure_modern_gift_box_unlocks(profile: &mut Value) -> bool {
+    let mut touched = false;
+    for template in MODERN_GIFT_BOX_UNLOCKS {
+        let present = profile["items"].as_object().is_some_and(|items| {
+            items.iter().any(|(key, item)| {
+                key.eq_ignore_ascii_case(template)
+                    || item["templateId"].as_str().is_some_and(|id| id.eq_ignore_ascii_case(template))
+            })
+        });
+        if !present {
+            profile["items"][template] = json!({
+                "templateId": template,
+                "attributes": { "item_seen": true, "favorite": false },
                 "quantity": 1,
             });
             touched = true;

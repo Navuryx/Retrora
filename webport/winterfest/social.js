@@ -99,6 +99,7 @@ export class SocialPanel {
     this.tagProfile = null;
     this.tagCatalog = [];
     this.tagBusy = false;
+    this.tagMatchGeneration = 0;
     document.getElementById("social-search").addEventListener("submit", event => { event.preventDefault(); this.search(); });
     document.getElementById("social-query").addEventListener("input", () => this.clearSearch(false));
     document.querySelectorAll("[data-party-slot]").forEach(button => button.addEventListener("click", () => this.open()));
@@ -132,6 +133,8 @@ export class SocialPanel {
     this.tagProfile = null;
     this.tagCatalog = [];
     this.tagBusy = false;
+    ++this.tagMatchGeneration;
+    document.getElementById("social-tags-save").disabled = false;
     document.getElementById("social-tag-options").replaceChildren();
     document.getElementById("social-tag-matches").replaceChildren();
     document.getElementById("social-tags-status").textContent = "";
@@ -181,7 +184,8 @@ export class SocialPanel {
     const launch = this.getLaunch(), auth = this.getAuth();
     if (this.busy || !launch?.authenticated || !auth) return;
     this.busy = true;
-    const status = document.getElementById(this.root.dataset.socialPage === "find" ? "social-search-status" : "social-status");
+    const statusId = this.root.dataset.socialPage === "find" ? "social-search-status" : this.root.dataset.socialPage === "looking" ? "social-tags-status" : "social-status";
+    const status = document.getElementById(statusId);
     status.textContent = "Updating…";
     try {
       const updated = socialFriends(await auth.authorized("/api/v1/friends/" + encodeURIComponent(targetId), {
@@ -318,12 +322,13 @@ export class SocialPanel {
   async findTagMatches() {
     const auth = this.getAuth(), launch = this.getLaunch(), generation = this.generation, profile = this.tagProfile;
     if (!profile || !auth || !launch?.authenticated || this.root.hidden) return;
+    const matchGeneration = ++this.tagMatchGeneration;
     const status = document.getElementById("social-tags-status"), container = document.getElementById("social-tag-matches");
     if (!profile.looking_for_party) { status.textContent = "Save at least one tag and enable Looking for Party first."; return; }
     status.textContent = "Finding players…";
     try {
       const players = socialTagMatches(await auth.authorized("/api/v1/social/party-finder"), profile.tags);
-      if (generation !== this.generation || this.root.hidden || this.getAuth() !== auth || this.tagProfile !== profile) return;
+      if (generation !== this.generation || matchGeneration !== this.tagMatchGeneration || this.root.hidden || this.getAuth() !== auth || this.tagProfile !== profile) return;
       container.replaceChildren(...players.map(player => {
         const row = document.createElement("div"), name = document.createElement("strong"), tags = document.createElement("span"), button = document.createElement("button");
         row.className = "social-tag-match";
@@ -337,7 +342,7 @@ export class SocialPanel {
       }));
       status.textContent = players.length ? `${players.length} matching players online.` : "No matching players online in this region yet.";
     } catch (error) {
-      if (generation === this.generation && !this.root.hidden && this.tagProfile === profile) status.textContent = error.message || "Party matching could not load.";
+      if (generation === this.generation && matchGeneration === this.tagMatchGeneration && !this.root.hidden && this.tagProfile === profile) status.textContent = error.message || "Party matching could not load.";
     }
   }
 
@@ -505,7 +510,7 @@ export class SocialPanel {
       event.stopImmediatePropagation();
       if (!event.repeat) this.close();
     } else if (event.key === "Tab") {
-      const buttons = [...this.root.querySelectorAll("button:not(:disabled), input:not(:disabled), summary")].filter(node => node.getClientRects().length);
+      const buttons = [...this.root.querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled), summary")].filter(node => node.getClientRects().length);
       const first = buttons[0], last = buttons.at(-1);
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -521,6 +526,9 @@ export class SocialPanel {
 
   close(restoreFocus = true) {
     ++this.generation;
+    ++this.tagMatchGeneration;
+    this.tagBusy = false;
+    document.getElementById("social-tags-save").disabled = false;
     this.clearSearch();
     this.root.hidden = true;
     this.lobby.inert = false;

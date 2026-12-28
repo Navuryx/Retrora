@@ -2740,16 +2740,18 @@ fn pending_receipt_suffix_valid(purchase_id: &str) -> bool {
     !rest.is_empty() && rest.len() <= 80 && rest.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-' || matches!(byte, b'a'..=b'f'))
 }
 
-fn redeem_pending_vbucks(state: &OgState, db: &crate::db::Db, account: i64) -> Result<(i64, bool, bool), String> {
+fn redeem_pending_vbucks(state: &OgState, db: &crate::db::Db, account: i64) -> Result<(i64, i64, bool, bool), String> {
     let mut pending = pending_vbucks(state);
     let Some(item) = pending.iter_mut().find(|item| item.account == account && fresh_pending(item)) else {
         return Err("No V-Bucks pack is waiting.".into());
     };
     if item.credited {
         if item.balance > 0 {
-            return Ok((item.balance, item.crew, false));
+            return Ok((item.balance, item.pack, item.crew, false));
         }
-        return crate::api::shown_mtx_balance(db, account).map(|b| (b, item.crew, false));
+        let pack = item.pack;
+        let crew = item.crew;
+        return crate::api::shown_mtx_balance(db, account).map(|b| (b, pack, crew, false));
     }
     if !pending_receipt_suffix_valid(&item.purchase_id) {
         return Err("The purchase confirmation is invalid.".into());
@@ -2760,12 +2762,12 @@ fn redeem_pending_vbucks(state: &OgState, db: &crate::db::Db, account: i64) -> R
         let balance = crate::api::shown_mtx_balance(db, account)?;
         item.credited = true;
         item.balance = balance;
-        return Ok((balance, true, true));
+        return Ok((balance, 0, true, true));
     }
     let balance = crate::api::credit_vbucks(db, &row, item.pack, &item.purchase_id)?;
     item.credited = true;
     item.balance = balance;
-    Ok((balance, false, true))
+    Ok((balance, item.pack, false, true))
 }
 
 async fn admin_status(State(state): State<OgState>, request: Request) -> Response {
@@ -3120,16 +3122,17 @@ async fn profile_command(
     };
     if command == "RedeemRealMoneyPurchases" {
         let credited = if let (Some(db), Some(account_id)) = (&state.inner.db, row) {
-            redeem_pending_vbucks(&state, db, account_id).ok().filter(|(balance, _, _)| *balance > 0)
+            redeem_pending_vbucks(&state, db, account_id).ok().filter(|(balance, _, _, _)| *balance > 0)
         } else {
             None
         };
-        if let Some((balance, was_crew, newly_credited)) = credited {
+        if let Some((balance, pack_qty, was_crew, newly_credited)) = credited {
             let reply = crate::mcp::redeem_real_money_reply(
                 &state.inner.mcp,
                 &caller,
                 client_rvn,
                 balance,
+                pack_qty,
                 was_crew,
                 newly_credited,
                 &seed,
@@ -21555,6 +21558,11 @@ mod tests {
         let attributes = &core["profileChanges"][0]["profile"]["stats"]["attributes"];
         assert_eq!(attributes["mfa_enabled"], true);
         assert_eq!(attributes["allowed_to_send_gifts"], true);
+        let core_items = &core["profileChanges"][0]["profile"]["items"];
+        for season in 10..=28 {
+            let key = format!("GiftBoxUnlock:S{season}BattlePassGB");
+            assert!(core_items.get(&key).is_some(), "missing seasonal gift wrap {key} in 28.01 common_core");
+        }
         let (_, catalog) = send("GET", "/fortnite/api/storefront/v2/catalog".into(), json!({})).await;
         let daily = catalog["storefronts"].as_array().unwrap().iter().find(|front| front["name"] == "BRDailyStorefront").unwrap();
         let offer = &daily["catalogEntries"][0];
@@ -21567,11 +21575,13 @@ mod tests {
         assert_eq!(answer["price"], offer["prices"][0]);
         assert_eq!(answer["items"], offer["itemGrants"]);
         assert_eq!(send("GET", eligibility(&giver_id), json!({})).await.0, StatusCode::BAD_REQUEST);
-        let gift = json!({ "offerId": offer_id, "receiverAccountIds": [friend_id], "expectedTotalPrice": offer["prices"][0]["finalPrice"], "giftWrapTemplateId": "", "personalMessage": "" });
+        let gift = json!({ "offerId": offer_id, "receiverAccountIds": [friend_id], "expectedTotalPrice": offer["prices"][0]["finalPrice"], "giftWrapTemplateId": "giftbox:GB_S28_Gifter", "personalMessage": "" });
         let (status, reply) = send("POST", format!("/fortnite/api/game/v2/profile/{giver_id}/client/GiftCatalogEntry?profileId=common_core&rvn=-1"), gift).await;
         assert_eq!(status, StatusCode::OK, "{reply}");
         let (status, answer) = send("GET", eligibility(&friend_id), json!({})).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        let (_, giver_core_after) = send("POST", format!("/fortnite/api/game/v2/profile/{giver_id}/client/QueryProfile?profileId=common_core&rvn=-1"), json!({})).await;
+        assert!(giver_core_after["profileChanges"][0]["profile"]["items"].get("GiftBoxUnlock:S28BattlePassGB").is_some(), "GiftBoxUnlock must survive QueryProfile/apply_unlocks");
     }
 
     #[tokio::test]
@@ -22148,12 +22158,44 @@ mod tests {
             "RedeemRealMoneyPurchases must send in_app_purchases so 28.01 SumFulfillmentCounts increments"
         );
         assert!(redeem1["notifications"].is_array());
+        let gift_added = redeem1["profileChanges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["changeType"] == "itemAdded" && c["item"]["templateId"] == "GiftBox:gb_default")
+            .expect("28.01 RedeemRealMoneyPurchases must emit GiftBox:gb_default reveal");
+        let gift_id = gift_added["itemId"].as_str().unwrap().to_string();
+        assert_eq!(gift_added["item"]["attributes"]["fromAccountId"], "", "system store reveal must not set sender attribution");
+        assert_eq!(gift_added["item"]["attributes"]["lootList"][0]["quantity"], 1000, "GiftBox must show pack size, not full wallet balance");
+        assert_eq!(redeem1["notifications"][0]["lootResult"]["items"][0]["quantity"], 1000, "CatalogPurchase notification must show pack size");
+        let balance_after = redeem1["profileChanges"][0]["quantity"].as_i64().unwrap();
+        let rm_res = app
+            .clone()
+            .oneshot(req(
+                "POST",
+                &format!("/fortnite/api/game/v2/profile/{player_id}/client/RemoveGiftBox?profileId=common_core&rvn={next_rvn}"),
+                "player-tok",
+                Body::from(json!({ "giftBoxItemIds": [gift_id] }).to_string()),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(rm_res.status(), StatusCode::OK);
+        let rm_json: Value = serde_json::from_slice(&axum::body::to_bytes(rm_res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert!(
+            rm_json["profileChanges"].as_array().unwrap().iter().any(|c| c["changeType"] == "itemRemoved" && c["itemId"] == gift_id),
+            "RemoveGiftBox must remove the pending V-Bucks GiftBox"
+        );
+        let after_rm_rvn = rm_json["profileRevision"].as_i64().unwrap();
+        assert_eq!(after_rm_rvn, next_rvn + 1);
+        let core_after = app.clone().oneshot(req("POST", &format!("/fortnite/api/game/v2/profile/{player_id}/client/QueryProfile?profileId=common_core&rvn=-1"), "player-tok", Body::from("{}"))).await.unwrap();
+        let core_after: Value = serde_json::from_slice(&axum::body::to_bytes(core_after.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(core_after["profileChanges"][0]["profile"]["items"]["Currency:MtxPurchased"]["quantity"].as_i64(), Some(balance_after));
         // Repeat call at updated rvn must NOT send a mismatched `rvn - 1` base revision.
-        let redeem2 = app.clone().oneshot(req("POST", &format!("/fortnite/api/game/v2/profile/{player_id}/client/RedeemRealMoneyPurchases?profileId=common_core&rvn={next_rvn}"), "player-tok", Body::from(r#"{"receiptIds":[]}"#))).await.unwrap();
+        let redeem2 = app.clone().oneshot(req("POST", &format!("/fortnite/api/game/v2/profile/{player_id}/client/RedeemRealMoneyPurchases?profileId=common_core&rvn={after_rm_rvn}"), "player-tok", Body::from(r#"{"receiptIds":[]}"#))).await.unwrap();
         assert_eq!(redeem2.status(), StatusCode::OK);
         let redeem2: Value = serde_json::from_slice(&axum::body::to_bytes(redeem2.into_body(), 1 << 20).await.unwrap()).unwrap();
-        assert_eq!(redeem2["profileChangesBaseRevision"].as_i64(), Some(next_rvn));
-        assert_eq!(redeem2["profileRevision"].as_i64(), Some(next_rvn));
+        assert_eq!(redeem2["profileChangesBaseRevision"].as_i64(), Some(after_rm_rvn));
+        assert_eq!(redeem2["profileRevision"].as_i64(), Some(after_rm_rvn));
         assert_eq!(redeem2["profileChanges"], json!([]));
 
         // 5. Item Shop serves 12/25/2023 Winterfest items ONLY (no V-Bucks packs in Item Shop!), Winterfest first with descending stackRankValue (UE sorts higher ranks first).

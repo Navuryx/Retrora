@@ -3609,8 +3609,22 @@ fn spawn_buildfight_creative_props(pc: usize, cx: f64, cy: f64, cz: f64) {
             if spawn_creative_prop(pc, neon_cls, loc, 0.0) > 0x10000 { lights += 1; }
         }
     }
+    let mut spawnpads = 0usize;
+    let spawnpad_cls = load_first_ue5_class(&[
+        "/Game/Creative/Devices/PlayerSpawner/Device_PlayerSpawner_V2.Device_PlayerSpawner_V2_C",
+        "/Game/Creative/Devices/PlayerSpawner/BP_Creative_Player_Spawner.BP_Creative_Player_Spawner_C",
+        "/Game/Athena/Items/Traps/PlayerSpawn/Trap_Floor_Player_Spawn_Athena.Trap_Floor_Player_Spawn_Athena_C",
+    ]);
+    if spawnpad_cls != 0 {
+        for (loc, yaw) in [
+            ([HELIOS_BUILDFIGHT_SPAWN[0], HELIOS_BUILDFIGHT_SPAWN[1], cz + 10.0], 90.0),
+            ([HELIOS_BUILDFIGHT_OPPONENT_SPAWN[0], HELIOS_BUILDFIGHT_OPPONENT_SPAWN[1], cz + 10.0], 270.0),
+        ] {
+            if spawn_creative_prop(pc, spawnpad_cls, loc, yaw) > 0x10000 { spawnpads += 1; }
+        }
+    }
     super::log(&format!(
-        "modern build: 1v1 Creative props spawned (rifts={rifts}/2, buttons={buttons}/2, vaults={vaults}/1, launchpads={pads}/2, lights={lights}/6)"
+        "modern build: 1v1 Creative props spawned (rifts={rifts}/2, buttons={buttons}/2, vaults={vaults}/1, launchpads={pads}/2, lights={lights}/6, spawnpads={spawnpads}/2)"
     ));
 }
 
@@ -4230,6 +4244,7 @@ fn helios_creative_active() -> bool {
 const HELIOS_CREATIVE_SPAWN_ATTEMPTS: u32 = 12;
 const CREATIVE_MATERIAL_CAP: i32 = 999;
 static UE5_CREATIVE_HAS_SPAWNED: AtomicU32 = AtomicU32::new(0);
+static CREATIVE_CAM_RESTORED_FOR: AtomicUsize = AtomicUsize::new(0);
 static HELIOS_ADMIN_GOD: AtomicU32 = AtomicU32::new(0);
 static HELIOS_ADMIN_FLY: AtomicU32 = AtomicU32::new(0);
 static HELIOS_ADMIN_GHOST: AtomicU32 = AtomicU32::new(0);
@@ -4501,7 +4516,6 @@ fn helios_creative_keep_playing(gm: usize, gs: usize, pc: usize, pawn: usize) {
         ensure_creative_weapon_wall();
         // Only assert Authority/controller state once per pawn and keep HP topped up only when hurt
         // (avoids per-frame camera/health resets that caused Creative camera shake).
-        static CREATIVE_CAM_RESTORED_FOR: AtomicUsize = AtomicUsize::new(0);
         if CREATIVE_CAM_RESTORED_FOR.swap(pawn, Ordering::Relaxed) != pawn {
             ue5_keep_local_player_playing(pc, pawn);
             ue5_restore_player_camera(pc, pawn);
@@ -6459,6 +6473,7 @@ fn reset_helios_match_state() {
     UE5_BUILDFIGHT_RESET_AT_MS.store(0, Ordering::Relaxed);
     UE5_BOXFIGHT_ONLINE_SKIPPED_LOGGED.store(0, Ordering::Relaxed);
     UE5_CREATIVE_HAS_SPAWNED.store(0, Ordering::Relaxed);
+    CREATIVE_CAM_RESTORED_FOR.store(0, Ordering::Relaxed);
     UE5_CREATIVE_ISLAND_BUILT.store(0, Ordering::Relaxed);
     UE5_CREATIVE_LOOT_SPAWNED.store(0, Ordering::Relaxed);
     UE5_CREATIVE_FLYING.store(0, Ordering::Relaxed);
@@ -6496,16 +6511,21 @@ fn reset_helios_match_state() {
 }
 
 fn finish_helios_bus_drop(pc: usize, now: usize) {
+    let pawn = super::read_u64(pc + 0x2d0) as usize;
+    let initial_target = if pawn > 0x10000 { pawn } else { ue5_saved_local_pawn() };
+    // Detach ViewTarget from the Battle Bus BEFORE reset_helios_bus() destroys UE5_BUS_ACTOR.
+    UE5_VIEW_TARGET_BUS.store(0, Ordering::Relaxed);
+    if ue5_is_object_alive(pc) && ue5_is_object_alive(initial_target) {
+        ue5_set_view_target(pc, initial_target, 0.0);
+    }
     reset_helios_bus();
     ue5_hide_bus_route_on_map(UE5_HELIOS_GS.load(Ordering::Relaxed));
-    UE5_VIEW_TARGET_BUS.store(0, Ordering::Relaxed);
     destroy_all_helios_bots();
     UE5_BOTS_SPAWNED_FOR.store(0, Ordering::Relaxed);
     UE5_HUD_SYNC_AT_MS.store(now + 250, Ordering::Relaxed);
     UE5_WARMUP_STAGE.store(HELIOS_STAGE_MATCH, Ordering::Relaxed);
     UE5_INV_LOADOUT_KIND.store(0, Ordering::Relaxed);
     UE5_PLAYLIST_LOADED_AT_MS.store(now.saturating_sub(2_000), Ordering::Relaxed);
-    let pawn = super::read_u64(pc + 0x2d0) as usize;
     if pawn > 0x10000 {
         let cur_mm = ue5_movement_mode(pawn);
         if cur_mm == 6 {
@@ -6529,20 +6549,19 @@ fn finish_helios_bus_drop(pc: usize, now: usize) {
         ue5_set_player_vitals(pawn);
         ue5_restore_display_name(pc);
         ue5_keep_local_player_playing(pc, pawn);
-        ue5_restore_player_camera(pc, pawn);
         UE5_LOCAL_PAWN.store(pawn, Ordering::Relaxed);
         UE5_MATCH_PAWN_SEEN.store(1, Ordering::Relaxed);
     } else {
         let saved = ue5_saved_local_pawn();
         if saved != 0 {
             ue5_keep_local_player_playing(pc, saved);
-            ue5_restore_player_camera(pc, saved);
             UE5_MATCH_PAWN_SEEN.store(1, Ordering::Relaxed);
         }
     }
     let landed = ue5_saved_local_pawn();
     if ue5_is_object_alive(pc) && ue5_is_object_alive(landed) {
         seed_helios_inventory(pc, landed, super::read_u64(pc + 0x1e40 + 0x40));
+        ue5_restore_player_camera(pc, landed);
     }
     super::log(&format!(
         "modern build: Battle Bus drop complete -> player is at {:.0?} movement_mode={}",
@@ -8787,18 +8806,6 @@ fn ue5_restore_player_camera(pc: usize, pawn: usize) {
     if !ue5_is_object_alive(pc) || !ue5_is_object_alive(pawn) {
         return;
     }
-    unsafe {
-        // Restore bAutoManageActiveCameraTarget (pc + 0x358 = 1) and clear bIsInAircraft (pc + 0xf45 bit 3).
-        std::ptr::write_volatile((pc + 0x358) as *mut u8, 1);
-        let in_air_ptr = (pc + 0xf45) as *mut u8;
-        std::ptr::write_volatile(in_air_ptr, std::ptr::read_volatile(in_air_ptr) & !0x08);
-        // Clear AFortPlayerCameraManager::Aircraft / camera-mode override (cam_mgr + 0x23f8 = 0)
-        // just as native EXIT_AIRCRAFT (`0x8a60b0a`) does.
-        let cam_mgr = super::read_u64(pc + 0x348) as usize;
-        if ue5_is_object_alive(cam_mgr) {
-            std::ptr::write_volatile((cam_mgr + 0x23f8) as *mut usize, 0);
-        }
-    }
     let clear_timer = ue5_code_at(EXIT_AIRCRAFT_CLEAR_TIMER_RVA, EXIT_AIRCRAFT_CLEAR_TIMER_CODE);
     if clear_timer != 0 {
         let f: extern "C" fn(usize) = unsafe { std::mem::transmute(clear_timer) };
@@ -8809,11 +8816,24 @@ fn ue5_restore_player_camera(pc: usize, pawn: usize) {
         let f: extern "C" fn(usize, u8) = unsafe { std::mem::transmute(set_hud_aircraft) };
         f(pc, 0);
     }
+    unsafe {
+        // Clear bIsInAircraft (pc + 0xf45 bit 3), clear AFortPlayerCameraManager::Aircraft override
+        // (cam_mgr + 0x23f8 = 0), and restore bAutoManageActiveCameraTarget (pc + 0x358 = 1).
+        let in_air_ptr = (pc + 0xf45) as *mut u8;
+        std::ptr::write_volatile(in_air_ptr, std::ptr::read_volatile(in_air_ptr) & !0x08);
+        let cam_mgr = super::read_u64(pc + 0x348) as usize;
+        if ue5_is_object_alive(cam_mgr) {
+            std::ptr::write_volatile((cam_mgr + 0x23f8) as *mut usize, 0);
+        }
+        std::ptr::write_volatile((pc + 0x358) as *mut u8, 1);
+    }
+    UE5_VIEW_TARGET_BUS.store(0, Ordering::Relaxed);
     ue5_set_view_target(pc, pawn, 0.0);
 }
 
 fn ue5_leave_helios_bus(pc: usize, pawn: usize, exit: [f64; 3]) {
     UE5_BUS_RIDER.store(0, Ordering::Relaxed);
+    UE5_VIEW_TARGET_BUS.store(0, Ordering::Relaxed);
     // Restore Authority & visibility BEFORE native EXIT_AIRCRAFT runs so UE5's aircraft exit
     // cleanly initializes skydiving physics and restores camera ownership on the live pawn.
     ue5_keep_local_player_playing(pc, pawn);
@@ -8821,8 +8841,6 @@ fn ue5_leave_helios_bus(pc: usize, pawn: usize, exit: [f64; 3]) {
     ue5_set_actor_hidden(UE5_LOCAL_WEAPON.load(Ordering::Relaxed), false);
     ue5_set_actor_pose(pawn, exit, helios_bus_yaw());
     ue5_exit_native_bus(pc);
-    UE5_VIEW_TARGET_BUS.store(0, Ordering::Relaxed);
-    ue5_restore_player_camera(pc, pawn);
     // Only invoke BeginSkydiving if EXIT_AIRCRAFT did not already enter MOVE_Custom (6 = Skydiving);
     // never clobber skydiving back to MOVE_FALLING + zero velocity!
     if ue5_movement_mode(pawn) != 6 {
@@ -8845,6 +8863,7 @@ fn ue5_leave_helios_bus(pc: usize, pawn: usize, exit: [f64; 3]) {
             );
         }
     }
+    ue5_restore_player_camera(pc, pawn);
 }
 
 /// Computes realistic skydiving / glider descent velocity bounds so local-authority `MOVE_Custom (6)`
@@ -14160,10 +14179,13 @@ fn ue5_keep_player_alive(pawn: usize) {
     if pawn <= 0x10000 {
         return;
     }
-    let set_hp = UE5_SET_HEALTH.load(Ordering::Relaxed);
-    if set_hp != 0 {
-        let sfn: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_hp) };
-        sfn(pawn, 100.0);
+    let health = ue5_player_health(pawn);
+    if !health.is_finite() || health < 99.5 {
+        let set_hp = UE5_SET_HEALTH.load(Ordering::Relaxed);
+        if set_hp != 0 {
+            let sfn: extern "C" fn(usize, f32) = unsafe { std::mem::transmute(set_hp) };
+            sfn(pawn, 100.0);
+        }
     }
 }
 
