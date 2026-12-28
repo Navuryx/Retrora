@@ -124,6 +124,8 @@ struct Inner {
     /// delivered to POST 2 while the request the client named as `FindFriendSession` turned out
     /// to be a GET that arrived later. They are separate methods, so they count separately.
     get_slot: Mutex<(String, u32)>,
+    pending_vbucks: Mutex<Vec<PendingVbucks>>,
+    purchase_tokens: Mutex<Vec<IssuedPurchaseToken>>,
 }
 
 /// Who a token belongs to.
@@ -2639,11 +2641,8 @@ struct IssuedPurchaseToken {
     started: std::time::Instant,
 }
 
-static PENDING_VBUCKS: std::sync::Mutex<Vec<PendingVbucks>> = std::sync::Mutex::new(Vec::new());
-static PURCHASE_TOKENS: std::sync::Mutex<Vec<IssuedPurchaseToken>> = std::sync::Mutex::new(Vec::new());
-
-fn pending_vbucks() -> std::sync::MutexGuard<'static, Vec<PendingVbucks>> {
-    PENDING_VBUCKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+fn pending_vbucks(state: &OgState) -> std::sync::MutexGuard<'_, Vec<PendingVbucks>> {
+    state.inner.pending_vbucks.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn fresh_pending(pending: &PendingVbucks) -> bool {
@@ -2667,14 +2666,14 @@ async fn begin_vbucks_pack(State(state): State<OgState>, request: Request) -> Re
         return problem(StatusCode::FORBIDDEN, "errors.com.retrora.store.pack_unavailable", "V-Bucks packs are only added when V-Bucks shop (free) is selected.");
     }
     let purchase_id = format!("vbucks-{account}-{pack}-{}", now());
-    let mut pending = pending_vbucks();
+    let mut pending = pending_vbucks(&state);
     pending.retain(|item| fresh_pending(item) && item.account != account);
     pending.push(PendingVbucks { account, pack, purchase_id, credited: false, balance: 0, started: std::time::Instant::now(), crew: false });
     Json(json!({ "pack": pack })).into_response()
 }
 
-fn sole_pending_account() -> Option<i64> {
-    let pending = pending_vbucks();
+fn sole_pending_account(state: &OgState) -> Option<i64> {
+    let pending = pending_vbucks(state);
     let mut accounts = pending.iter().filter(|item| fresh_pending(item)).map(|item| item.account);
     let first = accounts.next()?;
     accounts.next().is_none().then_some(first)
@@ -2686,7 +2685,7 @@ fn payment_account(state: &OgState, headers: &HeaderMap) -> Option<i64> {
     }
     let host = std::env::var("RETRORA_OG_HOST").unwrap_or_default();
     let is_local = host.trim().is_empty() || host.trim() == "127.0.0.1" || host.trim().eq_ignore_ascii_case("localhost");
-    if is_local { sole_pending_account() } else { None }
+    if is_local { sole_pending_account(state) } else { None }
 }
 
 fn purchase_query<'a>(query: &'a str, key: &str) -> Option<&'a str> {
@@ -2699,17 +2698,17 @@ fn valid_purchase_token(token: &str) -> bool {
         && token.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
-fn remember_purchase_token(account: i64, token: &str) {
-    let mut tokens = PURCHASE_TOKENS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+fn remember_purchase_token(state: &OgState, account: i64, token: &str) {
+    let mut tokens = state.inner.purchase_tokens.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     tokens.retain(|item| item.started.elapsed() < std::time::Duration::from_secs(180) && item.token != token);
     tokens.push(IssuedPurchaseToken { token: token.to_string(), account, started: std::time::Instant::now() });
 }
 
-fn account_for_purchase_token(token: &str) -> Option<i64> {
+fn account_for_purchase_token(state: &OgState, token: &str) -> Option<i64> {
     if !valid_purchase_token(token) {
         return None;
     }
-    let tokens = PURCHASE_TOKENS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let tokens = state.inner.purchase_tokens.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     tokens.iter().find(|item| item.token == token && item.started.elapsed() < std::time::Duration::from_secs(180)).map(|item| item.account)
 }
 
@@ -2718,7 +2717,7 @@ fn account_from_payment_request(state: &OgState, request: &Request) -> Option<i6
         .uri()
         .query()
         .and_then(|query| purchase_query(query, "purchaseToken"))
-        .and_then(account_for_purchase_token)
+        .and_then(|token| account_for_purchase_token(state, token))
         .or_else(|| payment_account(state, request.headers()))
 }
 
@@ -2736,8 +2735,8 @@ fn pending_receipt_suffix_valid(purchase_id: &str) -> bool {
     !rest.is_empty() && rest.len() <= 80 && rest.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-' || matches!(byte, b'a'..=b'f'))
 }
 
-fn redeem_pending_vbucks(db: &crate::db::Db, account: i64) -> Result<(i64, bool, bool), String> {
-    let mut pending = pending_vbucks();
+fn redeem_pending_vbucks(state: &OgState, db: &crate::db::Db, account: i64) -> Result<(i64, bool, bool), String> {
+    let mut pending = pending_vbucks(state);
     let Some(item) = pending.iter_mut().find(|item| item.account == account && fresh_pending(item)) else {
         return Err("No V-Bucks pack is waiting.".into());
     };
@@ -2777,8 +2776,8 @@ async fn admin_status(State(state): State<OgState>, request: Request) -> Respons
     .into_response()
 }
 
-fn remember_pending_crew(account: i64) {
-    let mut pending = pending_vbucks();
+fn remember_pending_crew(state: &OgState, account: i64) {
+    let mut pending = pending_vbucks(state);
     pending.retain(|item| fresh_pending(item) && item.account != account);
     pending.push(PendingVbucks {
         account,
@@ -2857,7 +2856,7 @@ fn payment_receipt_shell(title: &str, detail: &str, footer: &str, receipt_json: 
 }
 
 fn vbucks_payment_ready_receipt(state: &OgState, account: i64) -> Option<String> {
-    let pending = pending_vbucks()
+    let pending = pending_vbucks(state)
         .iter()
         .find(|item| item.account == account && fresh_pending(item))
         .map(|item| (item.pack, item.crew, item.purchase_id.clone()))?;
@@ -2866,7 +2865,7 @@ fn vbucks_payment_ready_receipt(state: &OgState, account: i64) -> Option<String>
         let Some(db) = state.inner.db.as_ref() else {
             return Some(vbucks_receipt_html(false, 0, "", "The account wallet is unavailable."));
         };
-        return Some(match redeem_pending_vbucks(db, account) {
+        return Some(match redeem_pending_vbucks(state, db, account) {
             Ok(_) => crew_receipt_html(),
             Err(error) => vbucks_receipt_html(false, 0, "", &error),
         });
@@ -2940,7 +2939,7 @@ async fn vbucks_payment_page(State(state): State<OgState>, request: Request) -> 
         .map(str::to_string);
     let confirm = token.as_deref().map(|token| format!("/payment/v1/confirm?purchaseToken={token}")).unwrap_or_else(|| "/payment/v1/confirm".to_string());
     let pending = account_from_payment_request(&state, &request)
-        .and_then(|account| pending_vbucks().iter().find(|item| item.account == account && fresh_pending(item)).map(|item| (item.pack, item.crew)));
+        .and_then(|account| pending_vbucks(&state).iter().find(|item| item.account == account && fresh_pending(item)).map(|item| (item.pack, item.crew)));
     let amount = match pending {
         Some((_, true)) => "Fortnite Crew".to_string(),
         Some((pack, false)) if pack > 0 => format!("{pack} V-Bucks"),
@@ -3116,7 +3115,7 @@ async fn profile_command(
     };
     if command == "RedeemRealMoneyPurchases" {
         let credited = if let (Some(db), Some(account_id)) = (&state.inner.db, row) {
-            redeem_pending_vbucks(db, account_id).ok().filter(|(balance, _, _)| *balance > 0)
+            redeem_pending_vbucks(&state, db, account_id).ok().filter(|(balance, _, _)| *balance > 0)
         } else {
             None
         };
@@ -3153,7 +3152,7 @@ async fn profile_command(
             if let (Some(account_id), Some(pack)) = (row, body["offerId"].as_str().and_then(vbucks_offer_amount)) {
                 let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_millis()).unwrap_or(0);
                 let purchase_id = format!("vbucks-{account_id}-{pack}-{stamp}");
-                let mut pending = pending_vbucks();
+                let mut pending = pending_vbucks(&state);
                 pending.retain(|item| fresh_pending(item) && item.account != account_id);
                 pending.push(PendingVbucks {
                     account: account_id,
@@ -5073,9 +5072,17 @@ const EPIC_PLAYLIST_NAMES: [(&str, &str); 25] = [
 /// and its link cannot disagree about the art. It is the build's own mode-select key art
 /// (`T_UI_SubModeSelect_Thumbnail`), not a stand-in drawn for the webport.
 fn playlist_panels() -> (Value, Value) {
+    playlist_panels_for(None)
+}
+
+fn playlist_panels_for(major: Option<u32>) -> (Value, Value) {
+    let ch2s2 = major == Some(12);
     let mut entries = Vec::new();
     let mut images = Vec::new();
     for (set, playlists) in MODE_SETS {
+        if ch2s2 && set != "set_br_playlists" {
+            continue;
+        }
         let (title, image) = if set == "set_br_playlists" {
             ("Battle Royale", "battle-royale-mode.jpg")
         } else {
@@ -5093,7 +5100,7 @@ fn playlist_panels() -> (Value, Value) {
             let display = format!("{title} {size}");
             let ranked_alt = ranked_counterpart(playlist).unwrap_or(playlist);
             let rating = if set == "set_br_playlists" { "ranked-br" } else { "ranked-zb" };
-            entries.push(json!({
+            let mut entry = json!({
                 "_type": "Playlist Information Entry",
                 "image": url,
                 "playlist_name": epic,
@@ -5105,9 +5112,7 @@ fn playlist_panels() -> (Value, Value) {
                 "game_type": "BR",
                 "fill": team_size > 1,
                 "ranked": false,
-                "supports_ranked": true,
-                "alt_playlists": [ranked_alt],
-                "RatingType": rating,
+                "supports_ranked": !ch2s2,
                 "bIsRankedMode": false,
                 "max_players": 100,
                 "max_teams": 100 / team_size,
@@ -5117,9 +5122,14 @@ fn playlist_panels() -> (Value, Value) {
                 "playlist_visibility": "public",
                 "gameplay_tags": ["Unranked"],
                 "competitive": false,
-                "lobby_background_image": format!("{}/content/images/winterfest-lobby.jpg", content_origin()),
                 "link": format!("{}/content/api/pages/fortnite-game", content_origin()),
-            }));
+            });
+            if !ch2s2 {
+                entry["alt_playlists"] = json!([ranked_alt]);
+                entry["RatingType"] = json!(rating);
+                entry["lobby_background_image"] = json!(format!("{}/content/images/winterfest-lobby.jpg", content_origin()));
+            }
+            entries.push(entry);
             images.push(json!({
                 "_type": "PlaylistImage",
                 "image": url,
@@ -5128,46 +5138,51 @@ fn playlist_panels() -> (Value, Value) {
             }));
         }
     }
-    let ship_it_url = format!("{}/content/images/ship-it-mode-v2.jpg", mode_image_origin());
-    for (_, _, subs) in EXTRA_MODE_SETS {
-        for (index, (playlist, display)) in subs.iter().enumerate() {
-            let team_size = index as i64 + 1;
-            let epic = EPIC_PLAYLIST_NAMES
-                .iter()
-                .find(|(mnemonic, _)| mnemonic == playlist)
-                .map(|(_, name)| *name)
-                .unwrap_or(playlist);
-            entries.push(json!({
-                "_type": "Playlist Information Entry",
-                "image": ship_it_url,
-                "playlist_name": epic,
-                "display_name": display,
-                "description": format!("{display} - throwables-only Zero Build Winterfest LTM."),
-                "violator": "",
-                "hidden": false,
-                "sub_type": "BR",
-                "game_type": "BR",
-                "fill": team_size > 1,
-                "max_players": team_size * 4,
-                "max_teams": 4,
-                "team_size": team_size,
-                "is_tournament": false,
-                "sort_priority": 200 + index as i64,
-                "playlist_visibility": "public",
-                "gameplay_tags": ["Unranked"],
-                "competitive": false,
-                "lobby_background_image": format!("{}/content/images/winterfest-lobby.jpg", content_origin()),
-                "link": format!("{}/content/api/pages/fortnite-game", content_origin()),
-            }));
-            images.push(json!({
-                "_type": "PlaylistImage",
-                "image": ship_it_url,
-                "playlist_name": epic,
-                "display_name": display,
-            }));
+    if !ch2s2 {
+        let ship_it_url = format!("{}/content/images/ship-it-mode-v2.jpg", mode_image_origin());
+        for (_, _, subs) in EXTRA_MODE_SETS {
+            for (index, (playlist, display)) in subs.iter().enumerate() {
+                let team_size = index as i64 + 1;
+                let epic = EPIC_PLAYLIST_NAMES
+                    .iter()
+                    .find(|(mnemonic, _)| mnemonic == playlist)
+                    .map(|(_, name)| *name)
+                    .unwrap_or(playlist);
+                entries.push(json!({
+                    "_type": "Playlist Information Entry",
+                    "image": ship_it_url,
+                    "playlist_name": epic,
+                    "display_name": display,
+                    "description": format!("{display} - throwables-only Zero Build Winterfest LTM."),
+                    "violator": "",
+                    "hidden": false,
+                    "sub_type": "BR",
+                    "game_type": "BR",
+                    "fill": team_size > 1,
+                    "max_players": team_size * 4,
+                    "max_teams": 4,
+                    "team_size": team_size,
+                    "is_tournament": false,
+                    "sort_priority": 200 + index as i64,
+                    "playlist_visibility": "public",
+                    "gameplay_tags": ["Unranked"],
+                    "competitive": false,
+                    "lobby_background_image": format!("{}/content/images/winterfest-lobby.jpg", content_origin()),
+                    "link": format!("{}/content/api/pages/fortnite-game", content_origin()),
+                }));
+                images.push(json!({
+                    "_type": "PlaylistImage",
+                    "image": ship_it_url,
+                    "playlist_name": epic,
+                    "display_name": display,
+                }));
+            }
         }
     }
     for (index, (playlist, display)) in STANDALONE_MODES.iter().enumerate() {
+        if ch2s2 && !matches!(*playlist, "playlist_respawn_24" | "playlist_playgroundv2") {
+            continue;
+        }
         let standalone_image = match *playlist {
             "playlist_respawn_24" => "team-rumble-mode.jpg",
             "playlist_playgroundv2" => "creative-mode.jpg",
@@ -5190,7 +5205,7 @@ fn playlist_panels() -> (Value, Value) {
             _ => ("respawn", "Respawn", true, 4, 4, *display),
         };
         let is_retrora_map = matches!(*playlist, "playlist_retrora_boxfight" | "playlist_retrora_shatterpoint" | "playlist_retrora_shatterpoint_zb");
-        entries.push(json!({
+        let mut entry = json!({
             "_type": "Playlist Information Entry",
             "image": standalone_url,
             "playlist_name": epic,
@@ -5209,9 +5224,12 @@ fn playlist_panels() -> (Value, Value) {
             "playlist_visibility": "public",
             "gameplay_tags": ["Unranked"],
             "competitive": false,
-            "lobby_background_image": format!("{}/content/images/winterfest-lobby.jpg", content_origin()),
             "link": format!("{}/content/api/pages/fortnite-game", content_origin()),
-        }));
+        });
+        if !ch2s2 {
+            entry["lobby_background_image"] = json!(format!("{}/content/images/winterfest-lobby.jpg", content_origin()));
+        }
+        entries.push(entry);
         images.push(json!({
             "_type": "PlaylistImage",
             "image": standalone_url,
@@ -7623,7 +7641,7 @@ fn leak(s: &str) -> &'static str {
     Box::leak(s.to_string().into_boxed_str())
 }
 
-/// `(season items, daily items)` for each season 2..=10, built once from the data file. Every list
+/// `(season items, daily items)` for each season 2..=12, built once from the data file. Every list
 /// starts with the free default items (Season 1's price-0 entries) so a fresh account has its
 /// defaults; outfits go in the season list, the rest in the daily list.
 fn later_seasons() -> &'static std::collections::HashMap<u32, (Vec<Item>, Vec<Item>)> {
@@ -7642,7 +7660,7 @@ fn build_pools(trust_all: bool) -> std::collections::HashMap<u32, (Vec<Item>, Ve
     {
         let mut out = std::collections::HashMap::new();
         let doc: Value = serde_json::from_str(BY_SEASON).unwrap_or(Value::Null);
-        for season in 2..=10u32 {
+        for season in 2..=12u32 {
             // Season 1's items are the base every build has (the Season 2 client's shop opens with them).
             // A later season's item is added only when it is on the verified list: an item missing from
             // the build's files crashes the client's shop, and the pak indexes cannot be read.
@@ -7715,7 +7733,7 @@ fn cosmetics_up_to(season: u32) -> Vec<String> {
             out.push(t);
         }
     }
-    for s in 2..=season.min(10) {
+    for s in 2..=season.min(12) {
         let Some((weekly, daily)) = candidate_seasons().get(&s) else { continue };
         for i in weekly.iter().chain(daily.iter()) {
             let t = template_for(i.1, i.0);
@@ -7890,7 +7908,7 @@ fn dev_classic_templates(season: u32) -> Vec<String> {
     let seasons = SEASONS.get_or_init(|| serde_json::from_str(BY_SEASON)
         .expect("valid packaged classic cosmetic definitions"));
     let mut templates = cosmetics_up_to(season);
-    for number in 1..=season.min(10) {
+    for number in 1..=season.min(12) {
         let key = if number == 10 { "X".to_string() } else { number.to_string() };
         for item in seasons["seasons"][key].as_array().into_iter().flatten() {
             if let Some(template) = item["template"].as_str() {
@@ -7966,7 +7984,7 @@ pub fn is_known_template(template: &str) -> bool {
     // Retrora's own lobby music (`cosmetics.rs`) is every player's, so a music pack can fall back to it.
     template == "AthenaMusicPack:Retrora_Default"
         || free_locker_templates().iter().any(|(t, _)| t == template)
-        || cosmetics_up_to(10).iter().any(|t| t == template)
+        || cosmetics_up_to(12).iter().any(|t| t == template)
 }
 
 /// Chat is chat. Retrora adds no `/commands`: the original game had none, and the client's own
@@ -9058,6 +9076,10 @@ fn content_document<'a>(path: &str, page: &'a Value) -> Option<&'a Value> {
 /// for builds of this era: each panel is an object of its own with `_title`, `_activeDate`,
 /// `lastModified` and `_locale`, and the messages inside carry `_type`, `title` and `body`.
 fn content_pages_json(winterfest: bool, storefronts: &Value) -> Value {
+    content_pages_json_for(winterfest, None, storefronts)
+}
+
+fn content_pages_json_for(winterfest: bool, major: Option<u32>, storefronts: &Value) -> Value {
     let remote = crate::remote_config::current();
     let when = iso8601(now() - 86_400);
     let modified = iso8601(now());
@@ -9119,9 +9141,17 @@ fn content_pages_json(winterfest: bool, storefronts: &Value) -> Value {
         })
         .collect();
     let mut images: Vec<Value> = (0..cards.len()).map(|n| json!(image_url(n))).collect();
-    let backdrop = winterfest.then(winterfest_backgrounds);
+    let backdrop = if winterfest {
+        Some(winterfest_backgrounds())
+    } else if major == Some(12) {
+        Some(ch2s2_backgrounds())
+    } else {
+        None
+    };
     if let Some(panel) = &backdrop {
-        images.push(panel["backgrounds"]["backgrounds"][0]["backgroundimage"].clone());
+        if let Some(bg) = panel["backgrounds"]["backgrounds"][0].get("backgroundimage") {
+            images.push(bg.clone());
+        }
     }
     // One message for the News panel: the cards' titles and bodies, one after another.
     // The first card is the custom-server notice, whose "press Confirm" belongs on the dialog, not in
@@ -9151,7 +9181,7 @@ fn content_pages_json(winterfest: bool, storefronts: &Value) -> Value {
     });
     // The Play screen's tiles and the shop's sections, both built from the same tables the links
     // service and the catalogue use, so a tile, its link and its offer cannot disagree.
-    let (playlist_info, playlist_images) = playlist_panels();
+    let (playlist_info, playlist_images) = playlist_panels_for(major);
     // The client's field names for the platform and region news, read from the executable
     // (`platform_messages` with `platform`, `region_messages` with `region`, each holding a `message`).
     let platform_messages: Vec<Value> = ["windows", "win64"]
@@ -9457,7 +9487,8 @@ fn cms_page(state: &OgState, headers: &axum::http::HeaderMap, winterfest: bool) 
     let gameplay = account.and_then(|account_id| {
         crate::player_settings::load_saved(state.inner.db.as_ref()?, account_id).ok().flatten()
     }).map(|settings| settings.gameplay());
-    let mut page = content_pages_json(winterfest, &account_storefronts(state, gameplay.as_ref(), winterfest));
+    let major = headers.get(axum::http::header::USER_AGENT).and_then(|value| value.to_str().ok()).and_then(release_major_from_agent);
+    let mut page = content_pages_json_for(winterfest, major, &account_storefronts(state, gameplay.as_ref(), winterfest));
     if let Some(account) = account.map(render_account_id) {
         let unlocked = gameplay.unwrap_or_else(crate::gameplay::current).pass == crate::gameplay::Pass::Unlocked;
         if unlocked || state.inner.mcp.owns_season_28_pass(&account) {
@@ -11670,7 +11701,7 @@ async fn vbucks_purchase_token(State(state): State<OgState>, request: Request) -
     let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     let token = if let Some(account) = state.row_for_headers(&headers) {
         if purchase_requests_crew(&body) {
-            remember_pending_crew(account);
+            remember_pending_crew(&state, account);
         } else {
             let vbucks_id = body["offerId"]
                 .as_str()
@@ -11693,7 +11724,7 @@ async fn vbucks_purchase_token(State(state): State<OgState>, request: Request) -
                     return Json(json!({ "purchaseToken": "" }));
                 }
                 let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_millis()).unwrap_or(0);
-                let mut pending = pending_vbucks();
+                let mut pending = pending_vbucks(&state);
                 pending.retain(|item| fresh_pending(item) && item.account != account);
                 pending.push(PendingVbucks {
                     account,
@@ -11708,7 +11739,7 @@ async fn vbucks_purchase_token(State(state): State<OgState>, request: Request) -
         }
         let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_millis()).unwrap_or(0);
         let token = format!("rtr-{account}-{millis}");
-        remember_purchase_token(account, &token);
+        remember_purchase_token(&state, account, &token);
         token
     } else {
         format!("rtr-{}", now())
@@ -19859,6 +19890,28 @@ mod tests {
         assert!(s1 < s2 && s2 < s3, "{s1} {s2} {s3}");
         assert!(cosmetics_up_to(2).contains(&"AthenaCharacter:CID_032_Athena_Commando_M_Medieval".to_string()));
         assert!(!cosmetics_up_to(1).contains(&"AthenaCharacter:CID_032_Athena_Commando_M_Medieval".to_string()));
+    }
+
+    #[test]
+    fn ch2s2_12_41_playlists_background_and_cosmetics_pool() {
+        let (s10, s12) = (cosmetics_up_to(10).len(), cosmetics_up_to(12).len());
+        assert!(s12 > s10, "expected Ch2S1/Ch2S2 cosmetics above S10: s10={s10} s12={s12}");
+        let (panels, art) = playlist_panels_for(Some(12));
+        let entries = panels["playlist_info"]["playlists"].as_array().expect("playlists");
+        let displays: Vec<&str> = entries.iter().filter_map(|e| e["display_name"].as_str()).collect();
+        assert!(displays.contains(&"Battle Royale Solo"));
+        assert!(displays.contains(&"Battle Royale Duos"));
+        assert!(displays.contains(&"Battle Royale Squads"));
+        assert!(displays.contains(&"Team Rumble"));
+        assert!(displays.contains(&"Creative"));
+        assert!(displays.iter().all(|d| !d.contains("Zero Build")), "unexpected ZB in Ch2S2: {displays:?}");
+        assert!(displays.iter().all(|d| !d.contains("Ship It")), "unexpected Ship It in Ch2S2: {displays:?}");
+        assert!(displays.iter().all(|d| !d.contains("Shatterpoint")), "unexpected Shatterpoint in Ch2S2: {displays:?}");
+        assert!(displays.iter().all(|d| !d.contains("1v1 Build Fight")), "unexpected 1v1 in Ch2S2: {displays:?}");
+        assert!(entries.iter().all(|e| e["supports_ranked"] != true), "unexpected ranked flag in Ch2S2");
+        assert_eq!(art["playlistimages"]["images"].as_array().unwrap().len(), entries.len());
+        let page = content_pages_json_for(false, Some(12), &storefronts());
+        assert_eq!(page["dynamicbackgrounds"]["backgrounds"]["backgrounds"][0]["stage"], "season12");
     }
 
     #[test]

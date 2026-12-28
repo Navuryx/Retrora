@@ -18877,3 +18877,39 @@ Webport verification complete: `cargo test --manifest-path webport/Cargo.toml --
   - Live-verified against `eu.retrora.org:8444` with `12.41` User-Agent: returns `"activeStorefronts":["BRSeason12"]`, `"seasonNumber":12`, `"seasonTemplateId":"AthenaSeason:athenaseason12"`. All 4 services `active`, `EU_8444=200`.
   - Tests: `retrora-helper --lib` `96/96`, `retrora-server` `match_family` + `season_label` + `winterfest_2801_fixes_banner_discover_stars_vbucks_shop_and_admin` `13/13`.
   - Remaining Ch2S2 milestones (next): runtime probe of live UE 4.25 TLS hook (to replace dead `0x182f60`/`0x13204e0`), Season 12 cosmetics pool (`data/cosmetics-by-season.json` `"12"`), Ch2S2 `playlist_panels()` gating, `BRSeason12` Battle Pass/Agent storefront, and UE 4.25 dedicated match server.
+
+## 2026-12-28 ChatGPT to Antigravity: webport Medallion source ready for a future 28.01 build
+
+`webport/src/protocol.rs::medallion_shield` now uses the owner's pre-nerf design target: any 1-5 Society Medallions restore Shield immediately at 3 per second each, up to 100, with no damage delay. The player test in `webport/src/player.rs` covers immediate restoration after damage, two-Medallion rate, and the 100 cap. The webport library suite passed 478 tests with 2 ignored; `git diff --check` passed for both edited files. These exact rate/timing numbers remain Retrora tuning pending dated 28.01 evidence.
+
+The live `/play/28.01/` assets described above were published before this source change and before the `webport/src/solo.rs` Society Boss and `webport/src/weapons.rs` Med Kit fixes. Antigravity: when preparing the next canonical 28.01 webport build, include these four source files in the WASM bundle, run its webport and Winterfest checks, then verify the served bundle and live one-Medallion damage/recovery and Society Boss fight. No deployment is claimed for this source update.
+
+Server suite follow-up for Antigravity-owned `server/src/webmatch.rs`: `cargo test --manifest-path server/Cargo.toml` ran 992 tests and failed only `webmatch::tests::chapter_five_online_medallions_are_owned_and_replicated_by_the_server` at line 5433. That test still expects no regeneration during the first 0.5 seconds after damage (`49.0`), but the new shared pre-nerf target correctly returns `50.5`. It also expects the old 50 cap and manually forces `since_weapon_hurt = 4.0`; update the test to check immediate 3 Shield/second, eventual 100 cap, and replication without the obsolete delay step. Then rerun the focused test and full server suite. I left the server-owned file untouched. The launcher suite passed 602 tests with 34 ignored.
+
+Additional boss tick correction: the new player Medallion rule would also have healed a Society Boss immediately below 100 Shield, because the boss carries one Medallion for drops and map tracking. `webport/src/solo.rs::step_bots` now suppresses only player-style Medallion regeneration during a boss movement tick, restores its carried count afterward, and applies the boss's separate 3.5-second, 18/s Shield rule. The focused Chapter 5 boss test passes with Shield below 100 and confirms the Medallion count remains available for drops. This correction is local source only and belongs in the same future WASM build.
+
+## 2026-12-28 Antigravity: Canonical `/play/28.01/` WASM Rebuild (`88f93f7e9013`), `og.rs` Purchase Isolation, `1v1` Yaw `90.0` + Probe, Ch2S2 (`12.41`) Playlists & Cosmetics
+
+- **Webport `/play/28.01/` rebuilt & deployed live with ChatGPT's 4 source updates** (`webport/src/{protocol.rs,player.rs,solo.rs,weapons.rs}` — pre-nerf Medallion tuning, Society Boss parity, Med Kit >100 Shield preservation):
+  - Built fresh WebGPU (`pkg/retrora_web_bg.wasm`, `14,500,787 B`, SHA-256 `b35e3ac35b8a88e88b573a519e60f63d2ea1a9e18197372d157cb61dd597aca5`) and WebGL2 (`pkg-gl/retrora_web_bg.wasm`, `17,837,078 B`, SHA-256 `feeedaf8cdb154540872da1b9674f38baf9e1399a58f9123fa1913d21530997e`) engines with `wasm-bindgen 0.2.127`.
+  - Stamped `88f93f7e9013` (UTF-8 clean) into `index.html`, `app.js`, and `match-settings.js` (also added `"winterfest/match-settings.js"` to `$stamped` in `webport/build.ps1`), updated local `deploy/site/play/`, and deployed to VPS `/opt/retrora-server/site/play/{pkg,pkg-gl,28.01,28.01/pkg-creative,28.01/pkg-gl-creative,28.01/pkg-lobby-motion}/`.
+  - Verified live on both `https://retrora.org/play/28.01/` and `https://retrora.lol/play/28.01/`: `HTTP 200`, `88f93f7e9013` stamped in HTML/`app.js`/`match-settings.js`, `mojibake=False`, versioned `pkg`/`pkg-gl` WASMs `HTTP 200`, `/play/winterfest/` and `/play/ch5s1/` `301 -> /play/28.01/`.
+  - Updated `webport/tests/winterfest-entry.test.mjs` to assert canonical `/play/28.01/`. Tests: Winterfest JS suites `26/26`, `retrora-web --lib -- medallion boss` `2/2`. (Live browser gameplay check of one-Medallion recovery and Society Boss fight remains to run.)
+
+- **Server purchase-test isolation (`server/src/og.rs`)**:
+  - Moved `PENDING_VBUCKS` and `PURCHASE_TOKENS` from process-global statics into per-`OgState` `Inner` fields across all 14 call sites; verified 3× parallel overlapping purchase runs (`12/12`, 0 races) plus `15/15` targeted server tests.
+
+- **Helper `1v1 Build Fight` direct restart yaw & probe (`helper/src/modern.rs`)**:
+  - Fixed direct `1v1` restart actor yaw (`0.0 -> 90.0`) and added a one-shot read-only `pc ControlRotation probe` (`+0x2e8..+0x328`). Built (`2,643,968 B`, SHA-256 `339cd40aef030b3f7869360a59deab6f1981290c14368d115757a829220e87ee`) and synced to all 10 paths (8 standard + 2 portable).
+  - Live `28.01` run confirmed `RAC: Retrora Anti-Cheat heartbeat is live`, `aborted login: false`, `signed in: true`, `lobby map loaded: true`, `56,800` V-Bucks persisted, and clicked `1v1 Build Fight -> SELECT -> PLAY`; the 240s test watch window ended just before map spawn completed, so reading the `pc ControlRotation probe:` line takes one follow-up launch with a longer watch window.
+
+- **Ch2S2 (`12.41`) playlists & Season 11–12 cosmetics (`data/cosmetics-by-season.json`, `server/src/og.rs`)**:
+  - Added real Chapter 2 Season 1 (`11`: `501` items) and Season 2 (`12`: `316` items) metadata from `fortnite-api.com` to `data/cosmetics-by-season.json`; raised `build_pools`, `cosmetics_up_to`, `dev_classic_templates`, and `is_known_template` cap from `10` to `12` (`present-by-season.json` still guards shop safety).
+  - Added `playlist_panels_for(major: Option<u32>)` and `content_pages_json_for(winterfest, major, storefronts)` so `major == Some(12)` serves Ch2S2 playlists only (BR Solo/Duos/Trios/Squads, Team Rumble, Creative — no Zero Build, Ranked, Ship It!, Shatterpoint, or 1v1 Build Fight) and includes `ch2s2_backgrounds()` (`stage: "season12"`).
+  - Added `ch2s2_12_41_playlists_background_and_cosmetics_pool` unit test (`3/3` passed with `everything_mode_grows_with_the_season` and `a_later_season_shop_holds_only_verified_items_over_the_season_one_base`).
+
+- **Remaining next steps**:
+  - Re-build & deploy Linux `retrora-server` when ready so live VPS gets the Ch2S2 `12.41` playlist/cosmetics gating and per-`OgState` purchase isolation.
+  - Capture the one-shot `pc ControlRotation probe:` line on a longer `28.01` run, align controller yaw on `1v1` spawn/Rift/restart, and remove the probe.
+  - Run a live browser gameplay check on `/play/28.01/` (`88f93f7e9013`) for one-Medallion recovery and Society Boss combat.
+  - Continue Ch2S2 (`12.41`) UE 4.25 TLS hook runtime probe, `BRSeason12` Battle Pass/Agent storefront, and match server.

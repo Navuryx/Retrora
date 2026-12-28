@@ -5647,8 +5647,19 @@ fn helios_creative_try_spawn(gm: usize, gs: usize, pc: usize, attempts: u32, now
     }
     helios_creative_keep_playing(gm, gs, pc, spawned);
     if is_boxfight {
-        ue5_set_actor_pose(spawned, HELIOS_BUILDFIGHT_SPAWN, 0.0);
+        ue5_set_actor_pose(spawned, HELIOS_BUILDFIGHT_SPAWN, 90.0);
         ue5_restore_player_camera(pc, spawned);
+        static PROBED_ROT: AtomicU32 = AtomicU32::new(0);
+        if PROBED_ROT.swap(1, Ordering::Relaxed) == 0 && ue5_canonical_ptr(pc) {
+            let mut dump = String::new();
+            for off in [0x2e8usize, 0x2f0, 0x2f8, 0x300, 0x308, 0x310, 0x318, 0x320, 0x328] {
+                let p = unsafe { std::ptr::read_volatile((pc + off) as *const f64) };
+                let y = unsafe { std::ptr::read_volatile((pc + off + 8) as *const f64) };
+                let r = unsafe { std::ptr::read_volatile((pc + off + 16) as *const f64) };
+                dump.push_str(&format!(" +{off:#x}=({p:.1},{y:.1},{r:.1})"));
+            }
+            super::log(&format!("modern build: pc ControlRotation probe:{dump}"));
+        }
     } else {
         ue5_set_actor_pose(spawned, HELIOS_CREATIVE_ISLAND_SPAWN, 0.0);
         ue5_restore_player_camera(pc, spawned);

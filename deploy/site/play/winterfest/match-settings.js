@@ -1,8 +1,8 @@
-import { defaultGraphicsQuality, webportSettingsKey } from "../frontend.js?v=65d46d13bf45";
+import { defaultGraphicsQuality, webportSettingsKey } from "../frontend.js?v=88f93f7e9013";
 
 const key = webportSettingsKey("28.01");
 const qualities = ["low", "medium", "high"];
-const difficulties = ["easy", "normal", "normal_pro", "hard", "fnc_pro", "mixed"];
+const difficulties = ["easy", "normal", "hard", "normal_pro", "fnc_pro", "mixed"];
 
 export function readMatchSettings(storage) {
   try {
