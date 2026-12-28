@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#05060a">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Retrora Anti-Cheat coverage and appeal guidance.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' https://retrora.org; style-src 'unsafe-inline'; script-src 'sha256-MWKsFLtMFXCsdm+St27J8A+OgolGl8MJ6AKQg5orVRk='; form-action 'none'; base-uri 'none'">
+<title>Retrora | Anti-Cheat</title>
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<style>
+:root{color-scheme:dark;--bg:#05060a;--panel:#0b0d15;--panel2:#10131e;--line:#1c2030;--blue:#2347d9;--bluehi:#5a7bff;--purple:#6b2fd0;--purplehi:#a078f0;--text:#e9ebf5;--dim:#9aa0b8;--faint:#737991;--ok:#3ec28f;--partial:#f0a64b}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 "Segoe UI",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--bluehi);text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{width:min(1080px,calc(100% - 40px));margin:auto}
+.skip-link{position:absolute;left:12px;top:8px;padding:8px 12px;background:var(--panel);transform:translateY(-160%);z-index:5}
+.skip-link:focus{transform:none}
+a:focus-visible,summary:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #9cb0ff;outline-offset:3px}
+header{position:sticky;top:0;z-index:10;border-bottom:1px solid var(--line);background:rgba(5,6,10,.92);backdrop-filter:blur(10px)}
+.bar{min-height:68px;display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+.brand{display:inline-flex;align-items:center;gap:10px;color:var(--text);font-weight:800;letter-spacing:.16em}
+.nav{display:flex;gap:18px;margin-left:auto;flex-wrap:wrap}
+.nav a{color:var(--dim);font-size:14px}
+.nav a:hover,.nav a[aria-current="page"]{color:var(--text);text-decoration:none}
+.hero{padding:72px 0 40px;border-bottom:1px solid var(--line);background:radial-gradient(ellipse 60% 90% at 88% 0%,rgba(35,71,217,.18),transparent 70%),radial-gradient(ellipse 42% 70% at 100% 100%,rgba(107,47,208,.16),transparent 70%)}
+.hero-brand{display:flex;align-items:center;gap:18px;margin:0 0 16px}
+.rac-logo{width:72px;height:72px;flex:none;display:block}
+.brand svg{width:34px;height:34px;display:block}
+.eyebrow{color:var(--purplehi);text-transform:uppercase;letter-spacing:.2em;font-size:12px;font-weight:700;margin:0 0 8px}
+h1{font-size:clamp(36px,6vw,58px);line-height:1.05;letter-spacing:-.03em;margin:0;max-width:12ch}
+h2{font-size:28px;letter-spacing:-.02em;margin:0 0 10px}
+.lead,.detail{color:var(--dim)}
+.lead{max-width:62ch;margin:0 0 28px;font-size:18px}
+.hero-meta{display:flex;flex-wrap:wrap;gap:12px}
+.hero-actions{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 22px}
+.btn{display:inline-flex;align-items:center;min-height:44px;padding:10px 18px;border:1px solid var(--blue);background:var(--blue);color:#fff;font-size:14px;font-weight:700;text-decoration:none}
+.btn:hover{background:#2d55f0;text-decoration:none}
+.btn.secondary{background:var(--panel);border-color:#313a56;color:var(--text)}
+.btn.secondary:hover{background:var(--panel2);text-decoration:none}
+.hash-line{font-family:Consolas,ui-monospace,monospace;font-size:12px;color:var(--faint);word-break:break-all;margin:4px 0 0}
+.pill{display:inline-flex;align-items:center;min-height:34px;padding:4px 12px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-size:13px;font-weight:700}
+.section{padding:48px 0;border-bottom:1px solid var(--line)}
+.section-lead{margin:0 0 24px;max-width:64ch}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.card{padding:22px;background:var(--panel);border:1px solid var(--line);display:grid;gap:10px;align-content:start}
+.card h3{margin:0;font-size:18px}
+.card p{margin:0;color:var(--dim);font-size:15px}
+.tag{justify-self:start;white-space:nowrap;font-size:12px;font-weight:700;padding:3px 9px;border:1px solid var(--line);color:var(--dim)}
+.tag.ok{color:var(--ok);border-color:#287c5c}
+.tag.partial{color:var(--partial);border-color:#755727}
+.appeal{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:28px;align-items:start}
+.callout{margin:18px 0 0;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--purple);color:var(--dim)}
+.callout strong{color:var(--text)}
+.appeal-panel{padding:22px;background:var(--panel2);border:1px solid var(--line)}
+.appeal-fields label{display:block;margin:0 0 6px;font-size:14px;font-weight:700}
+.appeal-fields input,.appeal-fields textarea{width:100%;background:var(--panel);border:1px solid var(--line);color:var(--text);padding:10px 12px;font:inherit;margin-bottom:14px}
+.appeal-fields textarea{min-height:120px;resize:vertical}
+.appeal-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+.appeal-actions button{min-height:42px;padding:8px 16px;border:1px solid var(--blue);background:var(--blue);color:#fff;font:inherit;font-weight:700;cursor:pointer}
+.appeal-actions button:hover{background:#2d55f0}
+footer{padding:28px 0 44px;color:var(--faint);font-size:13px}
+[hidden]{display:none!important}
+[id]{scroll-margin-top:90px}
+@media(max-width:800px){.cards,.appeal{grid-template-columns:1fr}.hero{padding:48px 0 28px}.section{padding:32px 0}}
+@media(max-width:620px){.wrap{width:min(1080px,calc(100% - 28px))}.nav{gap:12px}}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header><div class="wrap bar"><a class="brand" href="https://retrora.org/"><svg viewBox="0 0 128 128" aria-hidden="true"><path d="M64 8 L112 28 V62 C112 90 90 110 64 122 C38 110 16 90 16 62 V28 Z" fill="#05060a"/><path d="M64 16 L104 33 V62 C104 86 86 103 64 114 C42 103 24 86 24 62 V33 Z" fill="#2347d9"/><path d="M48 40 H68 C78 40 84 46 84 55 C84 63 79 68 71 70 L86 90 H74 L61 72 H58 V90 H48 Z M58 50 V63 H67 C72 63 75 60 75 56 C75 52 72 50 67 50 Z" fill="#f4f6ff"/></svg>RAC</a><nav class="nav" aria-label="Main navigation"><a href="#download">Download</a><a href="/lol">Manual Install</a><a href="#coverage">Coverage</a><a href="#appeal">Appeals</a><a href="https://retrora.org/status">Status</a><a href="https://retrora.org/downloads">Downloads</a></nav></div></header>
+<main class="wrap" id="main">
+<section class="hero">
+<div class="hero-brand"><svg class="rac-logo" viewBox="0 0 128 128" role="img" aria-label="Retrora Anti-Cheat"><path d="M64 8 L112 28 V62 C112 90 90 110 64 122 C38 110 16 90 16 62 V28 Z" fill="#05060a"/><path d="M64 16 L104 33 V62 C104 86 86 103 64 114 C42 103 24 86 24 62 V33 Z" fill="#2347d9"/><path d="M48 40 H68 C78 40 84 46 84 55 C84 63 79 68 71 70 L86 90 H74 L61 72 H58 V90 H48 Z M58 50 V63 H67 C72 63 75 60 75 56 C75 52 72 50 67 50 Z" fill="#f4f6ff"/></svg><div><p class="eyebrow">Retrora Anti-Cheat</p><h1>RAC for public play</h1></div></div>
+<p class="lead">RAC is Retrora Anti-Cheat for public matchmaking. Download the standalone Windows manual installer below, or let RetroraSetup install it automatically. Local play and private servers do not require RAC.</p>
+<div class="hero-actions">
+<a class="btn" href="/downloads/RetroraAntiCheatSetup.exe" download>Download Manual Installer (Setup)</a>
+<a class="btn secondary" href="/downloads/RetroraAntiCheat.exe" download>Download RetroraAntiCheat.exe</a>
+<a class="btn secondary" href="/lol">Manual Install Guide</a>
+</div>
+<div class="hero-meta"><span class="pill">Public queues: active (RAC2)</span><span class="pill">Installer: v1.0.0 ready (Windows)</span></div>
+</section>
+<section class="section" id="download" aria-labelledby="download-title">
+<h2 id="download-title">Manual Installer (Windows)</h2>
+<p class="detail section-lead">Use these standalone downloads if RAC was removed, blocked, or needs to be repaired. Put both files in the same folder or run <strong>RetroraAntiCheatSetup.exe</strong> directly. Offline mode and private/friends servers do not require RAC.</p>
+<div class="cards">
+<article class="card"><span class="tag ok">Ready · v1.0.0</span><h3>RetroraAntiCheatSetup.exe</h3><p>Installs or repairs Retrora Anti-Cheat automatically (175 KB).</p><a class="btn" href="/downloads/RetroraAntiCheatSetup.exe" download>Download Setup</a><p class="hash-line">SHA-256: 723a172848db0b6439dd65ce68743052a452b2664d68cd374a35113c236f01fb</p></article>
+<article class="card"><span class="tag ok">Ready · v1.0.0</span><h3>RetroraAntiCheat.exe</h3><p>Standalone RAC background service binary (277 KB).</p><a class="btn secondary" href="/downloads/RetroraAntiCheat.exe" download>Download Binary</a><p class="hash-line">SHA-256: 2def371fc6e63a0b45a1f265f6aae16a744b691aab13dd0122bb004b18163722</p></article>
+</div>
+</section>
+<section class="section" id="coverage" aria-labelledby="coverage-title">
+<h2 id="coverage-title">Coverage</h2>
+<p class="detail section-lead">These cards describe the current RAC plan. Enforcement is still being verified and is not presented as complete.</p>
+<div class="cards">
+<article class="card"><span class="tag partial">In testing</span><h3>Public matchmaking</h3><p>RAC will be required once enforcement is verified for supported public queues.</p></article>
+<article class="card"><span class="tag partial">In testing</span><h3>Voice and text chat</h3><p>RAC manages public-play chat and voice sanctions. A mute stops text chat. A voice ban stops speaking. A full account ban stops both.</p></article>
+<article class="card"><span class="tag">Not required</span><h3>Local and private play</h3><p>Local play and private servers do not require the RAC installation.</p></article>
+<article class="card"><span class="tag">Roadmap</span><h3>Games</h3><p>Fortnite is the first target. Roblox is planned.</p></article>
+</div>
+</section>
+<section class="section" id="appeal" aria-labelledby="appeal-title">
+<div class="appeal">
+<div>
+<h2 id="appeal-title">Appeal a moderation decision</h2>
+<p class="detail">If your notice includes a private support route, use it. Otherwise ask staff where to submit an appeal. Do not post case details in a public channel.</p>
+<div class="callout"><strong>This page prepares a local draft.</strong> It does not send or save your appeal.</div>
+</div>
+<div class="appeal-panel appeal-fields">
+<label for="case-ref">Case reference (optional)</label>
+<input id="case-ref" maxlength="80" autocomplete="off" placeholder="Reference from your notice">
+<label for="case-summary">What should staff review?</label>
+<textarea id="case-summary" maxlength="1200" aria-describedby="privacy-help" placeholder="Briefly explain what happened and what you would like reviewed."></textarea>
+<p class="detail" id="privacy-help">Do not include passwords, verification codes, payment details or identity documents.</p>
+<div class="appeal-actions"><button id="prepare" type="button">Prepare draft</button><a href="https://discord.gg/XUMyeP5P8Y" rel="noreferrer">Official community</a></div>
+<div id="draft-block" hidden><label for="appeal-draft">Copy this draft into your private support route</label><textarea id="appeal-draft" readonly></textarea></div>
+<p class="detail" id="draft-status" role="status" aria-live="polite"></p>
+<noscript><p>Draft preparation requires JavaScript. Use a verified private support route to contact staff.</p></noscript>
+</div>
+</div>
+</section>
+</main>
+<footer class="wrap">Retrora by Navuryx. Unofficial and not associated with Epic Games.</footer>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+el("prepare").addEventListener("click", () => {
+  const reference = el("case-ref").value.trim().replace(/[\r\n]+/g, " ").slice(0, 80);
+  const explanation = el("case-summary").value.trim().slice(0, 1200);
+  if (!explanation) {
+    el("appeal-draft").value = "";
+    el("draft-block").hidden = true;
+    el("draft-status").textContent = "Add a short explanation before preparing a draft.";
+    el("case-summary").focus();
+    return;
+  }
+  const lines = ["Retrora moderation appeal", reference ? "Case reference: " + reference : "",
+    "Please review the decision on my account:", explanation].filter(Boolean);
+  el("appeal-draft").value = lines.join("\n\n");
+  el("draft-block").hidden = false;
+  el("draft-status").textContent = "Draft ready. Nothing has been sent.";
+  el("appeal-draft").focus();
+});
+</script>
+</body>
+</html>
