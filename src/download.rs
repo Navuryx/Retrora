@@ -2397,31 +2397,83 @@ struct Manifest {
     files: Vec<ManifestFile>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct ManifestFile {
     #[serde(rename = "Path", alias = "path", alias = "DisplayPath")]
     path: String,
     #[serde(rename = "Hash", alias = "hash")]
     hash: String,
+    #[serde(default, rename = "Size", alias = "size")]
+    size: u64,
     #[serde(rename = "Chunks", alias = "chunks")]
     chunks: Vec<ManifestChunk>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct ManifestChunk {
     #[serde(rename = "Hash", alias = "hash")]
     hash: String,
 }
 
+/// Returns true for optional UE5 IoStore packages that can be skipped from a minimal core
+/// download (`ondemandoptional`, `optional-`, `ondemand-`, and DX12 `sm6-` shader chunks).
+///
+/// Mirrors `server/src/chunker.rs::is_optional_chunk_file`.
+pub fn is_optional_chunk_file(relative: &str) -> bool {
+    let normalised = relative.replace("\\\\", "\\").replace('\\', "/");
+    let name = normalised.rsplit('/').next().unwrap_or(&normalised).to_ascii_lowercase();
+    if !name.ends_with(".ucas") && !name.ends_with(".utoc") && !name.ends_with(".pak") && !name.ends_with(".sig") {
+        return false;
+    }
+    name.contains("ondemandoptional")
+        || name.contains("optional-")
+        || name.contains("ondemand-")
+        || name.contains("sm6-")
+}
+
+/// Filters manifest files for a download, returning `(kept, skipped_count, skipped_bytes)`.
+fn filter_manifest_files(files: Vec<ManifestFile>, skip_optional: bool) -> (Vec<ManifestFile>, usize, u64) {
+    if !skip_optional {
+        return (files, 0, 0);
+    }
+    let mut kept = Vec::with_capacity(files.len());
+    let mut skipped = 0usize;
+    let mut skipped_bytes = 0u64;
+    for entry in files {
+        if is_optional_chunk_file(&entry.path) {
+            skipped += 1;
+            skipped_bytes = skipped_bytes.saturating_add(entry.size);
+        } else {
+            kept.push(entry);
+        }
+    }
+    (kept, skipped, skipped_bytes)
+}
+
 /// Downloads a chunked build and reassembles it.
 ///
-/// The manifest lists each file's MD5 plus the MD5 of every gzip-compressed chunk it was
-/// split into. Chunks are cached on disk so an interrupted download resumes rather than
-/// starting over, and every file is verified once written.
+/// Honors `RETRORA_MINIMAL_CORE=1` to skip optional UE5 high-res / on-demand / SM6 chunks
+/// (saves ~46.5 GB on Chapter 5 `28.01`). Defaults to full download.
 pub fn install_manifest(
     manifest_url: &str,
     name: &str,
     token: Option<&str>,
+    tx: &Sender<Event>,
+) -> Result<Build, String> {
+    let skip_optional = std::env::var("RETRORA_MINIMAL_CORE").as_deref() == Ok("1");
+    install_manifest_filtered(manifest_url, name, token, skip_optional, tx)
+}
+
+/// Downloads a chunked build and reassembles it, optionally skipping UE5 optional/SM6 packages.
+///
+/// The manifest lists each file's MD5 plus the MD5 of every gzip-compressed chunk it was
+/// split into. Chunks are cached on disk so an interrupted download resumes rather than
+/// starting over, and every file is verified once written.
+pub fn install_manifest_filtered(
+    manifest_url: &str,
+    name: &str,
+    token: Option<&str>,
+    skip_optional: bool,
     tx: &Sender<Event>,
 ) -> Result<Build, String> {
     let (base, file) = split_manifest_url(manifest_url)?;
@@ -2429,8 +2481,16 @@ pub fn install_manifest(
 
     let _ = tx.send(Event::Progress("Fetching the build manifest".into()));
     let text = net::get_text_auth(&format!("{base}/{file}"), token)?;
-    let manifest: Manifest =
+    let mut manifest: Manifest =
         serde_json::from_str(&text).map_err(|_| "That manifest isn't readable.".to_string())?;
+    let (kept, skipped, skipped_bytes) = filter_manifest_files(manifest.files, skip_optional);
+    if skipped > 0 {
+        let _ = tx.send(Event::Progress(format!(
+            "Minimal core download: skipping {skipped} optional UE5 files ({})",
+            bytes(skipped_bytes)
+        )));
+    }
+    manifest.files = kept;
     if manifest.files.is_empty() {
         return Err("That manifest lists no files.".into());
     }
@@ -3789,6 +3849,36 @@ mod tests {
         assert!(part.is_file(), "the partial was deleted");
         assert_eq!(std::fs::metadata(&part).unwrap().len(), 4096, "the partial changed size");
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn minimal_core_filter_skips_optional_ue5_iostore_files_only_when_enabled() {
+        let mk = |path: &str, size: u64| ManifestFile {
+            path: path.into(),
+            hash: String::new(),
+            size,
+            chunks: Vec::new(),
+        };
+        let files = vec![
+            mk("FortniteGame/Content/Paks/pakchunk0-WindowsClient.pak", 640),
+            mk("FortniteGame/Content/Paks/pakchunk10-WindowsClient.ucas", 4_000),
+            mk("FortniteGame/Content/Paks/pakchunk10ondemandoptional-WindowsClient.ucas", 20_000),
+            mk("FortniteGame/Content/Paks/pakchunk10optional-WindowsClient_s1.ucas", 14_000),
+            mk("FortniteGame/Content/Paks/pakchunk10ondemand-WindowsClient.ucas", 6_000),
+            mk("FortniteGame/Content/Paks/pakchunk10sm6-WindowsClient.ucas", 5_500),
+            mk("FortniteGame/Binaries/Win64/FortniteClient-Win64-Shipping.exe", 310),
+        ];
+
+        let (full, skipped_full, skipped_bytes_full) = filter_manifest_files(files.clone(), false);
+        assert_eq!(full.len(), 7);
+        assert_eq!(skipped_full, 0);
+        assert_eq!(skipped_bytes_full, 0);
+
+        let (core, skipped_core, skipped_bytes_core) = filter_manifest_files(files, true);
+        assert_eq!(core.len(), 3);
+        assert_eq!(skipped_core, 4);
+        assert_eq!(skipped_bytes_core, 45_500);
+        assert!(core.iter().all(|f| !is_optional_chunk_file(&f.path)));
     }
 
 }

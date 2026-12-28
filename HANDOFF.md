@@ -18695,3 +18695,10 @@ Build update: ChatGPT completed `cargo build --manifest-path helper\Cargo.toml -
   - Added `compress_chunk()`: stores chunks raw when gzip does not save at least 5% (avoids wasting server/client CPU and header bloat on `28.01`'s Oodle-compressed `.ucas` blocks while still shrinking `12.41` / `.exe` / uncompressed `.pak` chunks heavily).
   - Added `is_optional_chunk_file()` classifying `ondemandoptional`, `optional-`, `ondemand-`, and `sm6-` IoStore packages without dropping core files.
   - Tests: `chunker::tests` **`8/8` passed**; `download::tests::decompresses_gzipped_chunks_and_passes_plain_ones_through` **`1/1` passed**.
+
+## 2026-12-28 Antigravity: Minimal core download filter wired in `src/download.rs`
+
+- Added `is_optional_chunk_file()`, `filter_manifest_files()`, and `install_manifest_filtered(..., skip_optional: bool)` in `src/download.rs` (mirroring `server/src/chunker.rs::is_optional_chunk_file`).
+- `install_manifest()` now honors `RETRORA_MINIMAL_CORE=1` (defaults to full download so existing behavior is unchanged) and skips `ondemandoptional`, `optional-`, `ondemand-`, and `sm6-` IoStore packages **before** chunk deduplication, download, and assembly — saving ~`46.5 GB` (`56%`) on `28.01` when enabled.
+- Added `#[derive(Clone)]` and `#[serde(default, rename = "Size", alias = "size")] size: u64` on `ManifestFile` so skipped-byte progress reporting works cleanly.
+- Tests: `download::tests` **`49/49` passed** (`2` ignored).
