@@ -394,14 +394,36 @@ async fn og_serve(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
     for service in og::Service::all() {
         let address: SocketAddr = format!("{}:{}", listen_ip(), service.port()).parse()?;
-        let (cert_pem, key_pem) = if *service == og::Service::Notifications {
-            (certificate.cert_pem.clone().into_bytes(), certificate.key_pem.clone().into_bytes())
+        let tls_config = if *service == og::Service::Notifications {
+            axum_server::tls_rustls::RustlsConfig::from_pem(
+                certificate.cert_pem.clone().into_bytes(),
+                certificate.key_pem.clone().into_bytes(),
+            )
+            .await?
+        } else if let Some((pub_cert, pub_key)) = public_tls.clone() {
+            // Serve the OG CA-signed `*.ol.epicgames.com` leaf when clients keep Epic SNI
+            // (e.g. Ch2S2 12.41 libcurl) and the public Let's Encrypt cert for `eu.retrora.org`.
+            let resolver = sni_cert_resolver(
+                certificate.cert_pem.as_bytes(),
+                certificate.key_pem.as_bytes(),
+                &pub_cert,
+                &pub_key,
+            )?;
+            let mut server_cfg = rustls::ServerConfig::builder_with_provider(
+                std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
+            )
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_cert_resolver(resolver);
+            server_cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+            axum_server::tls_rustls::RustlsConfig::from_config(std::sync::Arc::new(server_cfg))
         } else {
-            public_tls
-                .clone()
-                .unwrap_or_else(|| (certificate.cert_pem.clone().into_bytes(), certificate.key_pem.clone().into_bytes()))
+            axum_server::tls_rustls::RustlsConfig::from_pem(
+                certificate.cert_pem.clone().into_bytes(),
+                certificate.key_pem.clone().into_bytes(),
+            )
+            .await?
         };
-        let tls_config = axum_server::tls_rustls::RustlsConfig::from_pem(cert_pem, key_pem).await?;
         let app = og::router_for(state.clone(), *service);
         let handle = axum_server::Handle::new();
         tokio::spawn(shutdown_into(handle.clone()));
@@ -579,6 +601,80 @@ fn public_tls_pem() -> Result<Option<(Vec<u8>, Vec<u8>)>, String> {
         std::fs::read(&path).map_err(|e| format!("Couldn't read {}: {e}", std::path::Path::new(&path).display()))
     };
     Ok(Some((read(cert)?, read(key)?)))
+}
+
+#[derive(Debug)]
+struct SniCertResolver {
+    epic: std::sync::Arc<rustls::sign::CertifiedKey>,
+    public: std::sync::Arc<rustls::sign::CertifiedKey>,
+}
+
+fn sni_is_epic_host(name: &str) -> bool {
+    let lower = name.trim_end_matches('.').to_ascii_lowercase();
+    lower == "epicgames.com"
+        || lower.ends_with(".epicgames.com")
+        || lower == "epicgames.dev"
+        || lower.ends_with(".epicgames.dev")
+        || lower == "epicgames.net"
+        || lower.ends_with(".epicgames.net")
+        || lower == "unrealengine.com"
+        || lower.ends_with(".unrealengine.com")
+}
+
+impl rustls::server::ResolvesServerCert for SniCertResolver {
+    fn resolve(&self, client_hello: rustls::server::ClientHello<'_>) -> Option<std::sync::Arc<rustls::sign::CertifiedKey>> {
+        if client_hello.server_name().is_some_and(sni_is_epic_host) {
+            Some(std::sync::Arc::clone(&self.epic))
+        } else {
+            Some(std::sync::Arc::clone(&self.public))
+        }
+    }
+}
+
+fn load_certified_key(cert_pem: &[u8], key_pem: &[u8]) -> Result<std::sync::Arc<rustls::sign::CertifiedKey>, String> {
+    use rustls_pki_types::pem::PemObject;
+    let certs: Vec<rustls_pki_types::CertificateDer<'static>> =
+        rustls_pki_types::CertificateDer::pem_slice_iter(cert_pem)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("Invalid TLS certificate PEM: {e}"))?;
+    if certs.is_empty() {
+        return Err("TLS certificate PEM contained no certificates".into());
+    }
+    let key = rustls_pki_types::PrivateKeyDer::from_pem_slice(key_pem)
+        .map_err(|e| format!("Invalid TLS private key PEM: {e}"))?;
+    let signing_key = rustls::crypto::aws_lc_rs::default_provider()
+        .key_provider
+        .load_private_key(key)
+        .map_err(|e| format!("Could not load TLS private key: {e}"))?;
+    Ok(std::sync::Arc::new(rustls::sign::CertifiedKey::new(certs, signing_key)))
+}
+
+fn sni_cert_resolver(
+    epic_cert: &[u8],
+    epic_key: &[u8],
+    public_cert: &[u8],
+    public_key: &[u8],
+) -> Result<std::sync::Arc<dyn rustls::server::ResolvesServerCert>, String> {
+    Ok(std::sync::Arc::new(SniCertResolver {
+        epic: load_certified_key(epic_cert, epic_key)?,
+        public: load_certified_key(public_cert, public_key)?,
+    }))
+}
+
+#[cfg(test)]
+mod sni_tests {
+    use super::sni_is_epic_host;
+
+    #[test]
+    fn sni_routes_epic_domains_to_og_leaf_and_retrora_to_public_cert() {
+        assert!(sni_is_epic_host("account-public-service-prod.ol.epicgames.com"));
+        assert!(sni_is_epic_host("api.epicgames.dev."));
+        assert!(sni_is_epic_host("content-controls-prod.ol.epicgames.net"));
+        assert!(sni_is_epic_host("datarouter.unrealengine.com"));
+        assert!(!sni_is_epic_host("eu.retrora.org"));
+        assert!(!sni_is_epic_host("retrora.org"));
+        assert!(!sni_is_epic_host("notepicgames.com"));
+    }
 }
 
 const HELP: &str = "\

@@ -132,7 +132,7 @@ export class Ch2s2Shop {
     delete btn.dataset.confirm;
     btn.disabled = true;
     btn.textContent = "Purchasing…";
-    const requestId = `c2s2-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+    const purchaseId = `c2s2-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
     try {
       const res = await auth.authorized("/api/v1/game/item-shop/purchase", {
         method: "POST",
@@ -140,8 +140,7 @@ export class Ch2s2Shop {
         body: JSON.stringify({
           build: "12.41",
           offer_id: offer.id,
-          expected_price: offer.price,
-          request_id: requestId,
+          purchase_id: purchaseId,
         }),
       });
       offer.owned = true;

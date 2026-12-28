@@ -104,6 +104,15 @@ struct Rect {
     bottom: i32,
 }
 
+#[repr(C)]
+struct CursorInfo {
+    cb_size: u32,
+    flags: u32,
+    h_cursor: isize,
+    pt_screen_pos: [i32; 2],
+}
+const CURSOR_SHOWING: u32 = 0x0000_0001;
+
 #[link(name = "winmm")]
 unsafe extern "system" {
     fn timeBeginPeriod(period: u32) -> u32;
@@ -137,7 +146,18 @@ unsafe extern "system" {
     fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
     fn EnumWindows(callback: extern "system" fn(isize, isize) -> i32, lparam: isize) -> i32;
     fn SetLayeredWindowAttributes(hwnd: isize, key: u32, alpha: u8, flags: u32) -> i32;
+    fn GetCursorInfo(info: *mut CursorInfo) -> i32;
     fn mouse_event(flags: u32, dx: u32, dy: u32, data: u32, extra: usize);
+}
+
+fn is_cursor_showing() -> bool {
+    let mut ci = CursorInfo {
+        cb_size: std::mem::size_of::<CursorInfo>() as u32,
+        flags: 0,
+        h_cursor: 0,
+        pt_screen_pos: [0, 0],
+    };
+    unsafe { GetCursorInfo(&mut ci) != 0 && (ci.flags & CURSOR_SHOWING) != 0 }
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -410,7 +430,7 @@ extern "system" fn hud_wnd_proc(hwnd: isize, msg: u32, w: usize, l: isize) -> is
             let game = locate_game_hwnd();
             let focused = is_game_focused();
             if game != 0 && focused {
-                if IN_MATCH.load(Ordering::Relaxed) && OPT_SHOW_PING.load(Ordering::Relaxed) {
+                if IN_MATCH.load(Ordering::Relaxed) && OPT_SHOW_PING.load(Ordering::Relaxed) && !is_cursor_showing() {
                     let mut r = Rect { left: 0, top: 0, right: 1280, bottom: 720 };
                     unsafe {
                         GetWindowRect(game, &mut r);

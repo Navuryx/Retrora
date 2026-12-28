@@ -6,7 +6,7 @@
 use crate::auth::{self, AppState, Response};
 use crate::chunker;
 use crate::db::{self, Account, Build};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse};
 use axum::routing::{get, post};
@@ -739,10 +739,17 @@ pub(crate) fn credit_pack_profile(
     Ok(balance)
 }
 
+#[derive(Default, Deserialize)]
+struct ItemShopQuery {
+    build: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct ItemShopPurchase {
     offer_id: String,
     purchase_id: String,
+    #[serde(default)]
+    build: Option<String>,
 }
 
 fn saved_game_profile(connection: &rusqlite::Connection, account: i64) -> Result<serde_json::Value, String> {
@@ -1099,7 +1106,7 @@ fn winterfest_gifts(state: &AppState, headers: &HeaderMap, claim: Option<usize>)
     }
 }
 
-async fn get_item_shop(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn get_item_shop(State(state): State<AppState>, headers: HeaderMap, Query(query): Query<ItemShopQuery>) -> Response {
     let account = match state.authenticate(&headers) {
         Ok(account) => account,
         Err(response) => return response,
@@ -1160,7 +1167,7 @@ async fn get_item_shop(State(state): State<AppState>, headers: HeaderMap) -> Res
     owned_templates.sort();
     owned_templates.dedup();
     Json(serde_json::json!({
-        "storefronts": crate::og::browser_shop_catalog(&state.db, &gameplay),
+        "storefronts": crate::og::browser_shop_catalog_for(&state.db, &gameplay, query.build.as_deref()),
         "balance": balance,
         "owned_templates": owned_templates,
     })).into_response()
@@ -1237,7 +1244,7 @@ async fn purchase_item_shop(
     if let Some(balance) = existing {
         return Json(serde_json::json!({ "balance": balance, "offer_id": body.offer_id, "replayed": true })).into_response();
     }
-    let Some(offer) = crate::og::browser_shop_offer(&state.db, &gameplay, &body.offer_id) else {
+    let Some(offer) = crate::og::browser_shop_offer_for(&state.db, &gameplay, &body.offer_id, body.build.as_deref()) else {
         return problem(StatusCode::CONFLICT, "offer_expired", "That Item Shop offer is no longer available. Refresh the shop and try again.");
     };
     let now = db::now();

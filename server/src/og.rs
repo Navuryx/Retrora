@@ -8571,7 +8571,29 @@ fn account_storefronts_for_season(state: &OgState, gameplay: Option<&crate::game
 }
 
 pub fn browser_shop_catalog(db: &crate::db::Db, gameplay: &crate::gameplay::Gameplay) -> Value {
-    let mut fronts = storefronts_for(gameplay, now() / 86_400);
+    browser_shop_catalog_for(db, gameplay, None)
+}
+
+pub fn browser_shop_catalog_for(db: &crate::db::Db, gameplay: &crate::gameplay::Gameplay, build: Option<&str>) -> Value {
+    let day = now() / 86_400;
+    let mut fronts = if build == Some("12.41") {
+        let mut s12 = Vec::new();
+        if let Some((weekly, daily)) = candidate_seasons().get(&12) {
+            let entry = |(id, kind, name, price, _grant, _, _): &Item| catalog_entry(id, &template_for(kind, id), name, *price);
+            let daily_entries: Vec<Value> = daily.iter().filter(|i| i.3 > 0).map(entry).collect();
+            let weekly_entries: Vec<Value> = weekly.iter().filter(|i| i.3 > 0).map(entry).collect();
+            if !weekly_entries.is_empty() {
+                s12.push(json!({ "name": "BRWeeklyStorefront", "catalogEntries": weekly_entries }));
+            }
+            if !daily_entries.is_empty() {
+                s12.push(json!({ "name": "BRDailyStorefront", "catalogEntries": daily_entries }));
+            }
+        }
+        s12.push(battle_pass_12_storefront());
+        Value::Array(s12)
+    } else {
+        storefronts_for(gameplay, day)
+    };
     crate::cosmetics::add_shop_offers(db, &mut fronts);
     if let Some(list) = fronts.as_array_mut() {
         if gameplay.vbucks != crate::gameplay::VBucks::Shop {
@@ -8582,8 +8604,12 @@ pub fn browser_shop_catalog(db: &crate::db::Db, gameplay: &crate::gameplay::Game
 }
 
 pub fn browser_shop_offer(db: &crate::db::Db, gameplay: &crate::gameplay::Gameplay, offer_id: &str) -> Option<crate::mcp::Offer> {
-    let fronts = browser_shop_catalog(db, gameplay);
-    fronts.as_array()?.iter().filter(|front| matches!(front["name"].as_str(), Some("BRDailyStorefront" | "BRWeeklyStorefront")))
+    browser_shop_offer_for(db, gameplay, offer_id, None)
+}
+
+pub fn browser_shop_offer_for(db: &crate::db::Db, gameplay: &crate::gameplay::Gameplay, offer_id: &str, build: Option<&str>) -> Option<crate::mcp::Offer> {
+    let fronts = browser_shop_catalog_for(db, gameplay, build);
+    fronts.as_array()?.iter().filter(|front| matches!(front["name"].as_str(), Some("BRDailyStorefront" | "BRWeeklyStorefront" | "BRSeason12")))
         .flat_map(|front| front["catalogEntries"].as_array().into_iter().flatten())
         .find(|entry| entry["offerId"].as_str() == Some(offer_id))
         .and_then(|entry| {

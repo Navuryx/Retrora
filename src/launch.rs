@@ -1018,12 +1018,13 @@ fn apply_retrora_game_user_settings(rs: &crate::gameplay::RetroraIngameSettings)
         updated = set_ini_key(&updated, section, "bUseVSync=", "bUseVSync=False", true);
         updated = set_ini_key(&updated, section, "bDisableMouseAcceleration=", "bDisableMouseAcceleration=True", true);
     }
-    let show = if rs.show_ping { "True" } else { "False" };
-    updated = set_ini_key(&updated, section, "bShowFPS=", &format!("bShowFPS={show}"), true);
     if rs.max_fps > 0 {
         let lim = format!("{:.6}", rs.max_fps as f32);
         updated = set_ini_key(&updated, section, "FrameRateLimit=", &format!("FrameRateLimit={lim}"), true);
     }
+    // Never tie Retrora's compact ping-only badge (`rs.show_ping`) to Fortnite's large native
+    // `bShowFPS` overlay (which overlaps the Voice Chat OPTIONS row and Settings descriptions).
+    updated = set_ini_key(&updated, section, "bShowFPS=", "bShowFPS=False", false);
     if updated != current {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -1096,15 +1097,27 @@ fn set_ini_key(current: &str, section: &str, key_prefix: &str, line: &str, on: b
             .position(|l| l.trim().starts_with('['))
             .map_or(lines.len(), |i| start + 1 + i)
     };
-    let is_ours = |l: &str| l.trim().to_ascii_lowercase().starts_with(key_prefix);
+    let needle = key_prefix.to_ascii_lowercase();
+    let is_ours = |l: &str| l.trim().to_ascii_lowercase().starts_with(&needle);
     match (on, section_at) {
         (true, Some(start)) => {
             let stop = end(&lines, start);
-            if let Some(i) = (start + 1..stop).find(|&i| is_ours(&lines[i])) {
-                lines[i] = line.to_string();
-            } else {
-                lines.insert(start + 1, line.to_string());
+            let mut replaced = false;
+            let mut kept = Vec::with_capacity(stop - start - 1);
+            for existing in lines[start + 1..stop].iter() {
+                if is_ours(existing) {
+                    if !replaced {
+                        kept.push(line.to_string());
+                        replaced = true;
+                    }
+                } else {
+                    kept.push(existing.clone());
+                }
             }
+            if !replaced {
+                kept.insert(0, line.to_string());
+            }
+            lines.splice(start + 1..stop, kept);
         }
         (true, None) => {
             if lines.last().is_some_and(|l| !l.trim().is_empty()) {

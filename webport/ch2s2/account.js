@@ -21,15 +21,14 @@ export async function saveCh2s2Loadout(auth, slot, template) {
   });
 }
 
-export async function purchaseCh2s2Offer(auth, offerId, expectedPrice, requestId) {
+export async function purchaseCh2s2Offer(auth, offerId, purchaseId) {
   return auth.authorized("/api/v1/game/item-shop/purchase", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       build: CH2S2_BUILD,
       offer_id: offerId,
-      expected_price: expectedPrice,
-      request_id: requestId,
+      purchase_id: purchaseId,
     }),
   });
 }

@@ -4883,6 +4883,27 @@ fn repair_supervised_option_setting(setting: usize) {
     }
 }
 
+fn log_supervised_probe(kind: &str, setting: usize, setting_fname: u32) {
+    static PROBE_COUNT: AtomicU32 = AtomicU32::new(0);
+    if !ue5_canonical_ptr(setting) {
+        return;
+    }
+    let vt = unsafe { std::ptr::read_volatile((setting + 0x29) as *const u8) };
+    let order = unsafe { std::ptr::read_volatile((setting + 0x28) as *const u8) };
+    let opts_num = (super::read_u64(setting + 0x38) & 0xffff_ffff) as usize;
+    let cur = ue5_read_fstring(setting + 0xd8);
+    let par = ue5_read_fstring(setting + 0xc8);
+    let enf = ue5_read_fstring(setting + 0x108);
+    if vt == 2 || par.is_empty() || enf.is_empty() || cur.is_empty() {
+        let n = PROBE_COUNT.fetch_add(1, Ordering::Relaxed);
+        if n < 24 {
+            super::log(&format!(
+                "supervised probe [{kind}] fname={setting_fname:#x} vt={vt} order={order} opts={opts_num} cur='{cur}' par='{par}' enf='{enf}'"
+            ));
+        }
+    }
+}
+
 extern "C" fn supervised_find_setting_wrapper(this: usize, setting_fname: u32) -> usize {
     let real_addr = REAL_SUPERVISED_FIND_SETTING.load(Ordering::Relaxed);
     if real_addr == 0 {
@@ -4891,6 +4912,7 @@ extern "C" fn supervised_find_setting_wrapper(this: usize, setting_fname: u32) -
     let real: extern "C" fn(usize, u32) -> usize = unsafe { std::mem::transmute(real_addr) };
     let setting = real(this, setting_fname);
     if ue5_canonical_ptr(setting) {
+        log_supervised_probe("find", setting, setting_fname);
         repair_supervised_option_setting(setting);
     }
     setting
@@ -5166,10 +5188,16 @@ extern "C" fn ue5_settings_tab_lookup_wrapper(tab_data: usize, fname: *const u32
         return lookup(tab_data, fname);
     }
     let tab_id = unsafe { std::ptr::read_unaligned(fname) };
-    if tab_id != RETRORA_SETTINGS_TAB_ID.load(Ordering::Relaxed) {
+    let want = RETRORA_SETTINGS_TAB_ID.load(Ordering::Relaxed);
+    static LOOKUP_LOGS: AtomicU32 = AtomicU32::new(0);
+    if tab_id != want {
+        if LOOKUP_LOGS.fetch_add(1, Ordering::Relaxed) < 20 {
+            super::log(&format!("retrora settings tab: FindTab miss id={tab_id:#x} want={want:#x} tab_data={tab_data:#x}"));
+        }
         return lookup(tab_data, fname);
     }
     let custom = ue5_retrora_settings_tab_info(tab_data, lookup);
+    super::log(&format!("retrora settings tab: FindTab HIT id={tab_id:#x} custom={custom:#x}"));
     if custom != 0 { custom } else { lookup(tab_data, fname) }
 }
 
@@ -5251,8 +5279,10 @@ extern "C" fn ue5_setting_registry_on_init_wrapper(this: usize, local_player: us
 
     register(this, col);
     let after_count = (super::read_u64(this + 0xa8) & 0xffff_ffff) as u32;
+    let col_fname = super::read_u64(col + 0x88) as u32;
+    let want_fname = RETRORA_SETTINGS_TAB_ID.load(Ordering::Relaxed);
     super::log(&format!(
-        "retrora settings tab: registered RetroraCollection col={col:#x} children={child_count} (top_level {top_count} -> {after_count})"
+        "retrora settings tab: registered RetroraCollection col={col:#x} col_fname={col_fname:#x} want={want_fname:#x} children={child_count} (top_level {top_count} -> {after_count})"
     ));
 }
 
