@@ -3613,9 +3613,11 @@ fn spawn_buildfight_creative_props(pc: usize, cx: f64, cy: f64, cz: f64) {
     }
     let mut spawnpads = 0usize;
     let spawnpad_cls = load_first_ue5_class(&[
-        "/Game/Creative/Devices/PlayerSpawner/Device_PlayerSpawner_V2.Device_PlayerSpawner_V2_C",
-        "/Game/Creative/Devices/PlayerSpawner/BP_Creative_Player_Spawner.BP_Creative_Player_Spawner_C",
-        "/Game/Athena/Items/Traps/PlayerSpawn/Trap_Floor_Player_Spawn_Athena.Trap_Floor_Player_Spawn_Athena_C",
+        "/CRD_PlayerSpawn/BP_Creative_Player_Spawner_Prop.BP_Creative_Player_Spawner_Prop_C",
+        "/Game/Creative/BuildingActors/Props/CP_Prop_Island_PlayerSpawnPad_02.CP_Prop_Island_PlayerSpawnPad_02_C",
+        "/Game/Creative/BuildingActors/Props/CP_Prop_Island_PlayerSpawnPad.CP_Prop_Island_PlayerSpawnPad_C",
+        "/Game/Athena/Items/Traps/MinigameSpawner/Trap_Floor_Minigame_Spawner.Trap_Floor_Minigame_Spawner_C",
+        "/Game/Blueprints/Adventures/BP_PlayerSpawnTeleportPad.BP_PlayerSpawnTeleportPad_C",
     ]);
     if spawnpad_cls != 0 {
         for (loc, yaw) in [

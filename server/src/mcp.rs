@@ -769,6 +769,15 @@ pub(crate) fn run_checked_with_dev_styles(
         "SetCosmeticLockerName" if profile_id == "athena" => {
             touched |= set_cosmetic_locker_name(&mut profile, body, &mut changes)
         }
+        "CopyCosmeticLoadout" if profile_id == "athena" => {
+            touched |= copy_cosmetic_loadout(&mut profile, body, &mut changes)
+        }
+        "DeleteCosmeticLoadout" if profile_id == "athena" => {
+            touched |= delete_cosmetic_loadout(&mut profile, body, &mut changes)
+        }
+        "SetRandomCosmeticLoadoutFlag" if profile_id == "athena" => {
+            touched |= set_random_cosmetic_loadout_flag(&mut profile, body, &mut changes)
+        }
         "UpdateQuestClientObjectives" if profile_id == "athena" => touched |= advance_client_objectives(&mut profile, body, caller.now),
         "ClaimQuestReward" if profile_id == "athena" => touched |= claim_quest_reward(&mut profile, body, caller.now),
         "ExchangeGameCurrencyForBattlePassOffer" if profile_id == "athena" => {
@@ -4841,6 +4850,118 @@ fn set_cosmetic_locker_name(profile: &mut Value, body: &Value, changes: &mut Vec
     false
 }
 
+fn copy_cosmetic_loadout(profile: &mut Value, body: &Value, changes: &mut Vec<Value>) -> bool {
+    let source_index = body["sourceIndex"].as_i64().unwrap_or(0);
+    let target_index = body["targetIndex"].as_i64().unwrap_or(0);
+    if target_index < 0 || target_index > 100 || source_index < 0 {
+        return false;
+    }
+    if !profile["items"].is_object() {
+        profile["items"] = json!({});
+    }
+    let mut loadouts: Vec<String> = profile["stats"]["attributes"]["loadouts"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(Value::as_str).map(String::from).collect())
+        .unwrap_or_else(|| vec!["sandbox_loadout".to_string()]);
+    if loadouts.is_empty() {
+        loadouts.push("sandbox_loadout".to_string());
+    }
+    let source_id = if source_index == 0 {
+        "sandbox_loadout".to_string()
+    } else {
+        match loadouts.get(source_index as usize) {
+            Some(id) if !id.is_empty() => id.clone(),
+            _ => return false,
+        }
+    };
+    let Some(source_item) = profile["items"].get(&source_id).cloned() else {
+        return false;
+    };
+    let target_idx = target_index as usize;
+    while loadouts.len() <= target_idx {
+        loadouts.push(String::new());
+    }
+    let target_id = if target_index == 0 {
+        "sandbox_loadout".to_string()
+    } else if !loadouts[target_idx].is_empty() {
+        loadouts[target_idx].clone()
+    } else {
+        let id = format!("retrora_loadout_{target_idx}");
+        loadouts[target_idx] = id.clone();
+        id
+    };
+    let mut copied = source_item;
+    if let Some(opt_name) = body["optNewNameForTarget"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        copied["attributes"]["locker_name"] = json!(opt_name.chars().take(32).collect::<String>());
+    }
+    let is_new = profile["items"].get(&target_id).is_none();
+    profile["items"][&target_id] = copied.clone();
+    if is_new {
+        changes.push(json!({ "changeType": "itemAdded", "itemId": target_id, "item": copied }));
+    } else {
+        changes.push(json!({
+            "changeType": "itemAttrChanged",
+            "itemId": target_id,
+            "attributeName": "locker_slots_data",
+            "attributeValue": copied["attributes"]["locker_slots_data"].clone(),
+        }));
+    }
+    let attrs = attributes_mut(profile);
+    attrs.insert("loadouts".into(), json!(loadouts));
+    attrs.insert("active_loadout_index".into(), json!(target_index));
+    attrs.insert("last_applied_loadout".into(), json!(target_id));
+    changes.push(json!({ "changeType": "statModified", "name": "loadouts", "value": json!(loadouts) }));
+    changes.push(json!({ "changeType": "statModified", "name": "active_loadout_index", "value": target_index }));
+    changes.push(json!({ "changeType": "statModified", "name": "last_applied_loadout", "value": target_id }));
+    true
+}
+
+fn delete_cosmetic_loadout(profile: &mut Value, body: &Value, changes: &mut Vec<Value>) -> bool {
+    let index = body["index"].as_i64().unwrap_or(-1);
+    if index <= 0 {
+        return false;
+    }
+    let mut loadouts: Vec<String> = profile["stats"]["attributes"]["loadouts"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(Value::as_str).map(String::from).collect())
+        .unwrap_or_default();
+    let idx = index as usize;
+    if idx >= loadouts.len() || loadouts[idx].is_empty() {
+        return false;
+    }
+    let removed_id = std::mem::take(&mut loadouts[idx]);
+    if let Some(items) = profile["items"].as_object_mut() {
+        if items.remove(&removed_id).is_some() {
+            changes.push(json!({ "changeType": "itemRemoved", "itemId": removed_id }));
+        }
+    }
+    let fallback_index = body["fallbackLoadoutIndex"].as_i64().unwrap_or(0).max(0);
+    let attrs = attributes_mut(profile);
+    attrs.insert("loadouts".into(), json!(loadouts));
+    let active = attrs.get("active_loadout_index").and_then(Value::as_i64).unwrap_or(0);
+    if active == index {
+        let next_active = if fallback_index < loadouts.len() as i64 && !loadouts[fallback_index as usize].is_empty() {
+            fallback_index
+        } else {
+            0
+        };
+        let next_id = loadouts.get(next_active as usize).filter(|s| !s.is_empty()).map(String::as_str).unwrap_or("sandbox_loadout").to_string();
+        attrs.insert("active_loadout_index".into(), json!(next_active));
+        attrs.insert("last_applied_loadout".into(), json!(next_id));
+        changes.push(json!({ "changeType": "statModified", "name": "active_loadout_index", "value": next_active }));
+        changes.push(json!({ "changeType": "statModified", "name": "last_applied_loadout", "value": next_id }));
+    }
+    changes.push(json!({ "changeType": "statModified", "name": "loadouts", "value": json!(loadouts) }));
+    true
+}
+
+fn set_random_cosmetic_loadout_flag(profile: &mut Value, body: &Value, changes: &mut Vec<Value>) -> bool {
+    let random = body["random"].as_bool().unwrap_or(false);
+    attributes_mut(profile).insert("use_random_loadout".into(), json!(random));
+    changes.push(json!({ "changeType": "statModified", "name": "use_random_loadout", "value": random }));
+    true
+}
+
 fn equip(profile: &mut Value, body: &Value, changes: &mut Vec<Value>, violations: &mut Vec<Violation>) -> bool {
     let Some(slot) = body["slotName"].as_str() else { return false };
     let Some((stat, is_list)) = stat_for_slot(slot) else { return false };
@@ -6759,5 +6880,29 @@ mod early_build_tests {
         assert!(ensure_stw_starter(&mut profile));
         assert!(!ensure_stw_starter(&mut profile));
         assert!(profile["items"]["schematic-sid_assault_auto_c_ore_t01"]["templateId"] == "Schematic:sid_assault_auto_c_ore_t01");
+    }
+
+    #[test]
+    fn ch2s2_cosmetic_loadout_copy_delete_and_random_flag() {
+        let mut profile = json!({ "items": {}, "stats": { "attributes": {} } });
+        assert!(ensure_season_12_athena(&mut profile));
+        let mut changes = Vec::new();
+        assert!(copy_cosmetic_loadout(&mut profile, &json!({
+            "sourceIndex": 0,
+            "targetIndex": 1,
+            "optNewNameForTarget": "Midas Main"
+        }), &mut changes));
+        assert_eq!(profile["stats"]["attributes"]["active_loadout_index"], 1);
+        assert_eq!(profile["stats"]["attributes"]["last_applied_loadout"], "retrora_loadout_1");
+        assert_eq!(profile["items"]["retrora_loadout_1"]["attributes"]["locker_name"], "Midas Main");
+
+        assert!(set_random_cosmetic_loadout_flag(&mut profile, &json!({ "random": true }), &mut changes));
+        assert_eq!(profile["stats"]["attributes"]["use_random_loadout"], true);
+
+        assert!(delete_cosmetic_loadout(&mut profile, &json!({ "index": 1, "fallbackLoadoutIndex": 0 }), &mut changes));
+        assert!(profile["items"].get("retrora_loadout_1").is_none());
+        assert_eq!(profile["stats"]["attributes"]["active_loadout_index"], 0);
+        assert_eq!(profile["stats"]["attributes"]["last_applied_loadout"], "sandbox_loadout");
+        assert!(!delete_cosmetic_loadout(&mut profile, &json!({ "index": 0 }), &mut changes), "cannot delete default slot 0");
     }
 }
