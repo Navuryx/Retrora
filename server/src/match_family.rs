@@ -217,6 +217,7 @@ pub fn from_env_or_active_build() -> MatchFamily {
     if let Ok(raw) = std::env::var("RETRORA_GS_FAMILY") {
         return match raw.trim().to_ascii_lowercase().as_str() {
             "1.8.1" | "181" | "s1" | "season1" | "ue416" => MatchFamily::Season1,
+            "12.41" | "1241" | "ch2s2" | "s12" | "season12" | "ue425" => MatchFamily::Chapter2S2,
             "28.01" | "2801" | "winterfest" | "ue5" | "s28" => MatchFamily::Winterfest28,
             "modern" => MatchFamily::UnknownModern,
             other => from_build_text(other),
@@ -225,6 +226,9 @@ pub fn from_env_or_active_build() -> MatchFamily {
     if let Ok(map) = std::env::var("RETRORA_GS_MAP") {
         if map.contains("Helios") {
             return MatchFamily::Winterfest28;
+        }
+        if map.contains("Apollo") {
+            return MatchFamily::Chapter2S2;
         }
     }
     active_build_text()

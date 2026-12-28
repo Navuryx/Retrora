@@ -69,21 +69,22 @@ Copy-Item -Force (Join-Path $repo "data\heights-28.01.bin") (Join-Path $Out "hei
 Copy-Item -Force (Join-Path $webport "boot-1.8.1.png") (Join-Path $Out "boot-1.8.1.png")
 $winterfestSrc = Join-Path $webport "winterfest"
 if (Test-Path -LiteralPath $winterfestSrc) {
-    $winterfestOut = Join-Path $Out "winterfest"
-    New-Item -ItemType Directory -Force -Path $winterfestOut | Out-Null
-    Copy-Item -Force -Recurse (Join-Path $winterfestSrc "*") $winterfestOut
-    $ch5Alias = Join-Path $Out "ch5s1"
-    if (-not (Test-Path -LiteralPath $ch5Alias)) {
-        New-Item -ItemType Junction -Path $ch5Alias -Target $winterfestOut | Out-Null
+    $chapterOut = Join-Path $Out "28.01"
+    foreach ($legacy in @("28.01", "ch5s1", "winterfest")) {
+        $p = Join-Path $Out $legacy
+        if (Test-Path -LiteralPath $p) {
+            $item = Get-Item -LiteralPath $p -Force
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                [System.IO.Directory]::Delete($p, $false)
+            }
+        }
     }
-    $chapterAlias = Join-Path $Out "28.01"
-    if (-not (Test-Path -LiteralPath $chapterAlias)) {
-        New-Item -ItemType Junction -Path $chapterAlias -Target $winterfestOut | Out-Null
-    }
+    New-Item -ItemType Directory -Force -Path $chapterOut | Out-Null
+    Copy-Item -Force -Recurse (Join-Path $winterfestSrc "*") $chapterOut
     $creatorEmote = Join-Path $repo "assets/custom-emotes/hoppindih/emote.glb"
-    Copy-Item -LiteralPath $creatorEmote -Destination (Join-Path $winterfestOut "ui/hoppindih-creator.glb")
+    Copy-Item -LiteralPath $creatorEmote -Destination (Join-Path $chapterOut "ui/hoppindih-creator.glb") -Force
     foreach ($build in $builds) {
-        $practiceFolder = Join-Path $winterfestOut "$($build.Folder)-creative"
+        $practiceFolder = Join-Path $chapterOut "$($build.Folder)-creative"
         New-Item -ItemType Directory -Force -Path $practiceFolder | Out-Null
         $engineSource = if ($PracticeEngines) { Join-Path $PracticeEngines "$($build.Folder)-creative" } else { Join-Path $Out $build.Folder }
         foreach ($name in "retrora_web.js", "retrora_web_bg.wasm") {
@@ -91,7 +92,7 @@ if (Test-Path -LiteralPath $winterfestSrc) {
         }
     }
     $motionEngineSource = if ($LobbyMotionEngine) { $LobbyMotionEngine } else { Join-Path $Out "pkg-gl" }
-    $motionEngineFolder = Join-Path $winterfestOut "pkg-lobby-motion"
+    $motionEngineFolder = Join-Path $chapterOut "pkg-lobby-motion"
     New-Item -ItemType Directory -Force -Path $motionEngineFolder | Out-Null
     foreach ($name in "retrora_web.js", "retrora_web_bg.wasm") {
         Copy-Item -Force (Join-Path $motionEngineSource $name) (Join-Path $motionEngineFolder $name)
@@ -111,11 +112,18 @@ New-Item -ItemType Directory -Force -Path $fontsOut | Out-Null
 if (Test-Path (Join-Path $webport "fonts")) { Copy-Item -Force (Join-Path $webport "fonts\*") $fontsOut }
 foreach ($name in $worldFiles) { Copy-Item -LiteralPath (Join-Path $webport $name) -Destination (Join-Path $Out $name) -Force }
 # The version covers both engines and the page files, so a change to any of them gets past the browser cache.
-$stamped = @("index.html", "frontend.js", "observer.html", "observer.js")
+$stamped = @(
+    @{ Src = "index.html"; Dst = "index.html" },
+    @{ Src = "frontend.js"; Dst = "frontend.js" },
+    @{ Src = "observer.html"; Dst = "observer.html" },
+    @{ Src = "observer.js"; Dst = "observer.js" }
+)
 if (Test-Path -LiteralPath $winterfestSrc) {
-    $stamped += @("winterfest/index.html", "winterfest/app.js", "winterfest/match-settings.js")
+    foreach ($wfFile in @("index.html", "app.js", "match-settings.js", "controls.js", "lobby.js", "world-view.js")) {
+        $stamped += @{ Src = "winterfest/$wfFile"; Dst = "28.01/$wfFile" }
+    }
 }
-$parts = @((Join-Path $Out "pkg\retrora_web_bg.wasm"), (Join-Path $Out "pkg-gl\retrora_web_bg.wasm"), (Join-Path $Out "pkg\retrora_web.js"), (Join-Path $Out "pkg-gl\retrora_web.js"), (Join-Path $repo "data\map-actors-1.8.1.json"), (Join-Path $repo "data\map-actors-28.01.json"), (Join-Path $webport "boot-1.8.1.png")) + ($stamped | ForEach-Object { Join-Path $webport $_ }) + (Get-ChildItem (Join-Path $webport "audio") -File | Sort-Object Name | ForEach-Object { $_.FullName }) + (Get-ChildItem (Join-Path $webport "cosmetics") -File | Sort-Object Name | ForEach-Object { $_.FullName })
+$parts = @((Join-Path $Out "pkg\retrora_web_bg.wasm"), (Join-Path $Out "pkg-gl\retrora_web_bg.wasm"), (Join-Path $Out "pkg\retrora_web.js"), (Join-Path $Out "pkg-gl\retrora_web.js"), (Join-Path $repo "data\map-actors-1.8.1.json"), (Join-Path $repo "data\map-actors-28.01.json"), (Join-Path $webport "boot-1.8.1.png")) + ($stamped | ForEach-Object { Join-Path $webport $_.Src }) + (Get-ChildItem (Join-Path $webport "audio") -File | Sort-Object Name | ForEach-Object { $_.FullName }) + (Get-ChildItem (Join-Path $webport "cosmetics") -File | Sort-Object Name | ForEach-Object { $_.FullName })
 $parts += Join-Path $repo "data\heights-1.8.1.bin"
 $parts += Join-Path $repo "data\heights-28.01.bin"
 $parts += Join-Path $webport "build.ps1"
@@ -125,10 +133,10 @@ if (Test-Path -LiteralPath $winterfestSrc) {
     $parts += Join-Path $motionEngineFolder "retrora_web.js"
     $parts += Join-Path $motionEngineFolder "retrora_web_bg.wasm"
     foreach ($build in $builds) {
-        $parts += Join-Path $winterfestOut "$($build.Folder)-creative/retrora_web_bg.wasm"
-        $parts += Join-Path $winterfestOut "$($build.Folder)-creative/retrora_web.js"
+        $parts += Join-Path $chapterOut "$($build.Folder)-creative/retrora_web_bg.wasm"
+        $parts += Join-Path $chapterOut "$($build.Folder)-creative/retrora_web.js"
     }
-    $parts += @("startup.css", "lobby.js", "character.js", "controls.js", "modes.js", "ui/mode-thumbnail.png", "ui/battle-royale-mode.jpg", "ui/zero-build-mode.jpg") | ForEach-Object { Join-Path $winterfestSrc $_ }
+    $parts += @("startup.css", "startup.js", "lobby.js", "character.js", "controls.js", "modes.js", "shop.js", "store.js", "account.js", "locker.js", "social.js", "replays.js", "world-view.js", "ui/shop/art.json", "ui/mode-thumbnail.png", "ui/battle-royale-mode.jpg", "ui/zero-build-mode.jpg") | ForEach-Object { Join-Path $winterfestSrc $_ }
 }
 $parts += Get-ChildItem (Join-Path $webport "textures") -File | Sort-Object Name | ForEach-Object { $_.FullName }
 if (Test-Path (Join-Path $webport "fonts")) { $parts += Get-ChildItem (Join-Path $webport "fonts") -File | Sort-Object Name | ForEach-Object { $_.FullName } }
@@ -140,9 +148,9 @@ foreach ($build in $builds) {
     Copy-Item -Force -LiteralPath (Join-Path $folder "retrora_web.js") -Destination (Join-Path $folder "retrora_web-$version.js")
     Copy-Item -Force -LiteralPath (Join-Path $folder "retrora_web_bg.wasm") -Destination (Join-Path $folder "retrora_web_bg-$version.wasm")
 }
-foreach ($name in $stamped) {
-    $text = [System.IO.File]::ReadAllText((Join-Path $webport $name)).Replace("__BUILD__", $version)
-    [System.IO.File]::WriteAllText((Join-Path $Out $name), $text, (New-Object System.Text.UTF8Encoding $false))
+foreach ($entry in $stamped) {
+    $text = [System.IO.File]::ReadAllText((Join-Path $webport $entry.Src)).Replace("__BUILD__", $version)
+    [System.IO.File]::WriteAllText((Join-Path $Out $entry.Dst), $text, (New-Object System.Text.UTF8Encoding $false))
 }
 $publicPlay = [System.IO.Path]::GetFullPath((Join-Path $repo "deploy/site/play"))
 if ([System.IO.Path]::GetFullPath($Out).TrimEnd('\', '/') -eq $publicPlay.TrimEnd('\', '/')) {

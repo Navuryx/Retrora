@@ -687,6 +687,9 @@ pub(crate) fn run_checked_with_dev_styles(
         if caller.build_major == Some(28) || caller.season == 28 {
             touched |= ensure_season_28_reward_graph(&mut profile, caller.now);
         }
+        if caller.build_major == Some(12) || caller.season == 12 {
+            touched |= ensure_season_12_athena(&mut profile);
+        }
         // Season 1's quest assets are only in Season 1 builds (1.8.1): a later build's client would not know these templates.
         if caller.build_season == Some(1) && caller.family.is_empty() {
             touched |= ensure_athena_dailies(&mut profile, caller.now, &caller.scope());
@@ -843,6 +846,9 @@ pub(crate) fn run_checked_with_dev_styles(
         touched |= apply_pass(&mut profile, caller.gameplay.pass, caller.pass_start_level);
         if caller.build_major == Some(28) || caller.season == 28 {
             touched |= ensure_season_28_reward_graph(&mut profile, caller.now);
+        }
+        if caller.build_major == Some(12) || caller.season == 12 {
+            touched |= ensure_season_12_athena(&mut profile);
         }
         touched |= apply_athena_unlocks(&mut profile, &athena_unlock, config);
         if caller.family == "modern" {
@@ -4581,6 +4587,46 @@ fn owns(profile: &Value, id: &str) -> bool {
     })
 }
 
+fn ensure_season_12_athena(profile: &mut Value) -> bool {
+    let mut changed = false;
+    if !profile["items"].is_object() {
+        profile["items"] = json!({});
+        changed = true;
+    }
+    if profile["items"].get("sandbox_loadout").is_none() {
+        profile["items"]["sandbox_loadout"] = json!({
+            "templateId": "CosmeticLocker:cosmeticlocker_athena",
+            "attributes": {
+                "locker_slots_data": { "slots": {} },
+                "locker_name": "Loadout 1",
+                "banner_icon_template": "StandardBanner1",
+                "banner_color_template": "DefaultColor1",
+                "item_seen": true,
+                "favorite": false,
+            },
+            "quantity": 1,
+        });
+        changed = true;
+    }
+    let attrs = attributes_mut(profile);
+    for (k, v) in [
+        ("loadouts", json!(["sandbox_loadout"])),
+        ("active_loadout_index", json!(0)),
+        ("last_applied_loadout", json!("sandbox_loadout")),
+        ("use_random_loadout", json!(false)),
+        ("past_seasons", json!([])),
+        ("vote_data", json!({})),
+        ("season_match_boost", json!(0)),
+        ("season_friend_match_boost", json!(0)),
+    ] {
+        if !attrs.contains_key(k) {
+            attrs.insert(k.into(), v);
+            changed = true;
+        }
+    }
+    changed
+}
+
 fn set_cosmetic_locker_slot(profile: &mut Value, body: &Value, changes: &mut Vec<Value>) -> bool {
     let locker_id = body["lockerItem"].as_str().unwrap_or("sandbox_loadout").to_string();
     let category = body["category"].as_str().unwrap_or("").trim();
@@ -4621,7 +4667,8 @@ fn set_cosmetic_locker_slot(profile: &mut Value, body: &Value, changes: &mut Vec
         }
         items[idx] = json!(item);
     } else {
-        items = vec![json!(item)];
+        let fill_count = if category.eq_ignore_ascii_case("ItemWrap") { 7 } else { 1 };
+        items = vec![json!(item); fill_count];
     }
     slot["items"] = Value::Array(items);
     if let Some(variants) = body.get("variantUpdates").and_then(Value::as_array) {

@@ -18934,3 +18934,33 @@ Guard placement also passed a focused test against checked-in `data/heights-28.0
 - **Live `28.01` `1v1 Build Fight` `ControlRotation` probe captured**:
   - `aborted login: false`, `signed in: true`, `lobby map loaded: true`, `56,800` V-Bucks persisted, `1v1 Build Fight arena built (floors=121/121, ramps=2/2, barriers=14/14)`.
   - One-shot `pc ControlRotation probe:` reported all `+0x2e8..+0x328` triples as `(0.0, 0.0, 0.0)` at spawn. Next step: resolve `AController::SetControlRotation` via UE5 reflection/`ProcessEvent` rather than guessing an offset, align camera yaw to `90.0` on `1v1` spawn/Rift/restart, and remove the probe.
+
+## 2026-12-28 Antigravity (3× Neon audits): `/play/28.01/` `c638533f9604` Live, DR7 HWBP Bug Fix, Camera-Shake Fixes, Ch2S2 `BRSeason12` & `CosmeticLocker`
+
+- **Three parallel `Gemini Neon (High)` read-only audits completed**:
+  1. `28.01` camera & `SetControlRotation`: mapped every `1v1`/Creative warp/reset path, confirmed `GNAMES == 0` on UE5 (`FNAME_FROM_WIDE_RVA = 0x10933bc` works), and pinpointed Shatterpoint's 60Hz `Velocity.XY *= 1.18` sprint jitter and missing `ue5_restore_player_camera` / velocity zeroing on Rift & round resets.
+  2. Ch2S2 (`12.41`) storefront & TLS: found critical x86-64 **`DR7_EXEC_DR0` bug** (`0x3 | (0x3 << 16)` data R/W instead of `0x3` execute — explains why HWBP never fired), missing `CURLOPT_PINNEDPUBLICKEY` (`10230`) / `CURLOPT_SSL_CTX_FUNCTION` (`20108`) handling under `verify_only`, missing `BRSeason12` storefront, dev-locker clamping `12.41` to `10`, missing `sandbox_loadout` seed, and `slotIndex == -1` wrap bug.
+  3. Webport `28.01` shop art & build: caught 3 files (`controls.js`, `lobby.js`, `world-view.js`) still stuck on stale `65d46d13bf45` (not stamped by `build.ps1`), mapped `0/53` `art.json` overlap with 28.01's Winterfest shop, and confirmed `store.js`/`account.js`/`startup.js` reject `5000` (free-pack contract).
+
+- **Webport `/play/28.01/` rebuilt & deployed live (`c638533f9604`)** with ChatGPT's Society guards update (`webport/src/solo.rs`):
+  - WebGPU `pkg/retrora_web_bg.wasm`: `14,502,575 B` (`5f5ad9069988e017f3ad55728461899399c12e93f3c5bd24e0276f87bfef4c1e`)
+  - WebGL2 `pkg-gl/retrora_web_bg.wasm`: `17,838,802 B` (`59c938fb5323587c98a77e77e26ec8c1445c6224ecf19e985798aaa3381fe0ae`)
+  - Stamped & synced all 6 `__BUILD__` files (`index.html`, `app.js`, `match-settings.js`, `controls.js`, `lobby.js`, `world-view.js`) -> live verified `index=True controls=True lobby=True world-view=True` on both `retrora.org` and `retrora.lol`.
+  - Patched `webport/build.ps1` to output directly to `$Out\28.01` (no NTFS junctions), stamp all 6 files, and include missing JS/`art.json` files in `$parts`.
+
+- **Helper (`helper/src/modern.rs`, `96/96` tests, rebuilt `2,642,432 B`, SHA-256 `97bfd92a8db3bd3f9a1759f565f9be0749b942ead48c90b5eccf4414334c63bf`, synced to all 10 paths)**:
+  - Fixed `DR7_EXEC_DR0` (`0x3 | (0x3 << 16)` -> `0x3`).
+  - No-oped `CURLOPT_PINNEDPUBLICKEY` (`10230`) and `CURLOPT_SSL_CTX_FUNCTION` (`20108`) strictly when `verify_only == true` (Ch2S2 only; UE5 untouched).
+  - Removed Shatterpoint 60Hz `Velocity.XY *= 1.18` sawtooth overwrite.
+  - Added velocity zeroing + `ue5_restore_player_camera(pc, pawn)` on Creative Rift warps and `1v1` round resets; removed temporary `PROBED_ROT` dump.
+
+- **Ch2S2 (`12.41`) backend (`server/src/{match_family.rs,og.rs,mcp.rs}`, `14/14` targeted tests passed)**:
+  - `match_family.rs`: added `ch2s2`/`1241`/`s12`/`ue425` and `Apollo` env aliases.
+  - `og.rs`: added `BRSeason12` storefront (`950` BP, `2800` Bundle, `150` Tier), excluded `BRSeason12` from `shop_sections()`, threaded `account_storefronts_for(state, gameplay, major)`, and fixed dev-locker season clamp (`build_major == Some(12)` -> `12`).
+  - `mcp.rs`: added `ensure_season_12_athena` (seeds `sandbox_loadout` + `loadouts` / `active_loadout_index` / `last_applied_loadout` / `use_random_loadout`) and fixed `SetCosmeticLockerSlot` `slotIndex == -1` to fill all 7 `ItemWrap` slots.
+
+- **Next steps**:
+  - Cross-compile & deploy `retrora-server-20261228j` so VPS gets `BRSeason12` storefront & `CosmeticLocker` seeding.
+  - Test Ch2S2 `12.41` login live with the fixed `DR7_EXEC_DR0 = 0x3` + `RETRORA_CH2_HWBP=1`.
+  - Add `UObject::ProcessEvent` + `SetControlRotation` / `StopAllCameraShakes` wrapper in `modern.rs` for `1v1` spawn/Rift/reset camera yaw alignment.
+  - Run authenticated browser gameplay check on `/play/28.01/` (`c638533f9604`) for Medallion recovery, Society Boss, and guards.

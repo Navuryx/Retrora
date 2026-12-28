@@ -3887,7 +3887,12 @@ fn tick_creative_devices(gs: usize, pc: usize, pawn: usize, now_ms: usize) {
                     }
                     ensure_buildfight_arena(gs, pc);
                     ensure_buildfight_weapon_racks();
+                    let movement = ue5_character_movement(pawn);
+                    if movement > 0x10000 {
+                        unsafe { std::ptr::write_volatile((movement + 0xb8) as *mut [f64; 3], [0.0, 0.0, 0.0]); }
+                    }
                     ue5_set_actor_pose(pawn, HELIOS_BUILDFIGHT_SPAWN, 90.0);
+                    ue5_restore_player_camera(pc, pawn);
                     ue5_set_player_vitals(pawn);
                     ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
                     ue5_refill_creative_ammo(pc, 999);
@@ -3899,7 +3904,12 @@ fn tick_creative_devices(gs: usize, pc: usize, pawn: usize, now_ms: usize) {
                     }
                     ensure_creative_island_platform(gs, pc);
                     ensure_creative_weapon_wall();
+                    let movement = ue5_character_movement(pawn);
+                    if movement > 0x10000 {
+                        unsafe { std::ptr::write_volatile((movement + 0xb8) as *mut [f64; 3], [0.0, 0.0, 0.0]); }
+                    }
                     ue5_set_actor_pose(pawn, HELIOS_CREATIVE_ISLAND_SPAWN, 0.0);
+                    ue5_restore_player_camera(pc, pawn);
                     ue5_set_player_vitals(pawn);
                     ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
                     ue5_refill_creative_ammo(pc, 999);
@@ -4053,6 +4063,7 @@ fn tick_buildfight_1v1(gs: usize, pc: usize, pawn: usize, now_ms: u64) {
         }
         destroy_creative_temp_builds();
         ue5_set_actor_pose(pawn, HELIOS_BUILDFIGHT_SPAWN, 90.0);
+        ue5_restore_player_camera(pc, pawn);
         ue5_set_player_vitals(pawn);
         ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
         ue5_refill_creative_ammo(pc, 999);
@@ -4120,7 +4131,12 @@ fn tick_buildfight_1v1(gs: usize, pc: usize, pawn: usize, now_ms: u64) {
         let rounds = UE5_BUILDFIGHT_ROUNDS_WON.fetch_add(1, Ordering::Relaxed) + 1;
         super::log(&format!("modern build: 1v1 Build Fight round #{rounds} won -> resetting fighters & vitals"));
         destroy_creative_temp_builds();
+        let movement = ue5_character_movement(pawn);
+        if movement > 0x10000 {
+            unsafe { std::ptr::write_volatile((movement + 0xb8) as *mut [f64; 3], [0.0, 0.0, 0.0]); }
+        }
         ue5_set_actor_pose(pawn, HELIOS_BUILDFIGHT_SPAWN, 90.0);
+        ue5_restore_player_camera(pc, pawn);
         ue5_set_player_vitals(pawn);
         ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
         ue5_refill_creative_ammo(pc, 999);
@@ -5649,17 +5665,6 @@ fn helios_creative_try_spawn(gm: usize, gs: usize, pc: usize, attempts: u32, now
     if is_boxfight {
         ue5_set_actor_pose(spawned, HELIOS_BUILDFIGHT_SPAWN, 90.0);
         ue5_restore_player_camera(pc, spawned);
-        static PROBED_ROT: AtomicU32 = AtomicU32::new(0);
-        if PROBED_ROT.swap(1, Ordering::Relaxed) == 0 && ue5_canonical_ptr(pc) {
-            let mut dump = String::new();
-            for off in [0x2e8usize, 0x2f0, 0x2f8, 0x300, 0x308, 0x310, 0x318, 0x320, 0x328] {
-                let p = unsafe { std::ptr::read_volatile((pc + off) as *const f64) };
-                let y = unsafe { std::ptr::read_volatile((pc + off + 8) as *const f64) };
-                let r = unsafe { std::ptr::read_volatile((pc + off + 16) as *const f64) };
-                dump.push_str(&format!(" +{off:#x}=({p:.1},{y:.1},{r:.1})"));
-            }
-            super::log(&format!("modern build: pc ControlRotation probe:{dump}"));
-        }
     } else {
         ue5_set_actor_pose(spawned, HELIOS_CREATIVE_ISLAND_SPAWN, 0.0);
         ue5_restore_player_camera(pc, spawned);
@@ -12208,21 +12213,8 @@ fn tick_helios_bots(gs: usize, pc: usize, player_pawn: usize, now_ms: u64) {
             apply_player_medallion_shield = Some(apply_player_medallion_shield.map_or(desired, |v| v.max(desired)));
         }
     }
-    // Retrora Blitz: boosted sprint velocity when player is sprinting on foot.
-    if is_blitz && !st.player_eliminated && ue5_movement_mode(player_pawn) == MOVE_WALKING {
-        let pm = ue5_character_movement(player_pawn);
-        if pm > 0x10000 {
-            unsafe {
-                let vel = (pm + 0xb8) as *mut [f64; 2];
-                let v = std::ptr::read_volatile(vel);
-                let spd = v[0].hypot(v[1]);
-                if spd > 430.0 && spd < 860.0 {
-                    let boost = (spd * 1.18).min(860.0) / spd;
-                    std::ptr::write_volatile(vel, [v[0] * boost, v[1] * boost]);
-                }
-            }
-        }
-    }
+    // Retrora Blitz/Shatterpoint: avoid 60Hz Velocity.XY overwrites that fight CalcVelocity and cause sprint camera jitter.
+    let _ = is_blitz;
     let match_elapsed_ms = now_ms.saturating_sub(st.match_start_ms);
     let stage = UE5_WARMUP_STAGE.load(Ordering::Relaxed);
     let mut restore_landing_vitals = false;
@@ -14375,8 +14367,8 @@ const CONTEXT_DEBUG_CONTROL: u32 = 0x0010_0011;
 const EXCEPTION_SINGLE_STEP: u32 = 0x8000_0004;
 const EXCEPTION_CONTINUE_EXECUTION: i32 = -1;
 const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
-/// Local+global enable on DR0 + RW=execute (11b) + LEN=1 byte (00b). Global survives some thread switches the local bit misses.
-const DR7_EXEC_DR0: u64 = 0x3 | (0x3 << 16);
+/// Local+global enable on DR0 + RW=execute (00b) + LEN=1 byte (00b). Global survives some thread switches the local bit misses.
+const DR7_EXEC_DR0: u64 = 0x3;
 const THREAD_CTX_ACCESS: u32 = 0x001F;
 /// `curl_easy_setopt` address armed via a hardware execute breakpoint (Chapter 2 .text integrity leaves it alone).
 static SETOPT_HWBP: AtomicUsize = AtomicUsize::new(0);
@@ -15264,6 +15256,8 @@ fn setopt(original: &AtomicUsize, handle: usize, option: i32, arg: usize) -> i32
         }
         CURLOPT_SSL_VERIFYPEER => real(handle, option, want_peer),
         CURLOPT_SSL_VERIFYHOST => real(handle, option, want_host),
+        10230 if verify_only => 0, // CURLOPT_PINNEDPUBLICKEY (UE4 Ch2S2 only)
+        20108 if verify_only => 0, // CURLOPT_SSL_CTX_FUNCTION (UE4 Ch2S2 only)
         _ => real(handle, option, arg),
     }
 }

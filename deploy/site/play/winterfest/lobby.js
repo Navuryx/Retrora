@@ -1,8 +1,8 @@
 import { lobbyMaterials, platformGlow } from "./materials.js";
-import { renderBudget } from "../frontend.js?v=65d46d13bf45";
+import { renderBudget } from "../frontend.js?v=c638533f9604";
 import { settleImage } from "./startup.js";
-import { readEmote, readIdle, readMatchEmote, readRig, poseRig, posedBounds } from "./character.js?v=65d46d13bf45";
-import { pakFilesBase } from "../frontend.js?v=65d46d13bf45";
+import { readEmote, readIdle, readMatchEmote, readRig, poseRig, posedBounds } from "./character.js?v=c638533f9604";
+import { pakFilesBase } from "../frontend.js?v=c638533f9604";
 import { readRadiance, skyIrradiance } from "./environment.js";
 
 const text = new TextDecoder();
@@ -464,8 +464,8 @@ void main() {
     if (!sourcePromise) {
       sourcePromise = (async () => {
         const folder = new URL("./pkg-lobby-motion/", import.meta.url);
-        const engine = await import(new URL("retrora_web.js?v=65d46d13bf45", folder).href);
-        await engine.default({ module_or_path: new URL("retrora_web_bg.wasm?v=65d46d13bf45", folder) });
+        const engine = await import(new URL("retrora_web.js?v=c638533f9604", folder).href);
+        await engine.default({ module_or_path: new URL("retrora_web_bg.wasm?v=c638533f9604", folder) });
         return engine.open_paks(pakFilesBase(new URLSearchParams("release=1.8.1")), true);
       })().catch(error => { sourcePromise = null; throw error; });
     }

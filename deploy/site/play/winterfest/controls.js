@@ -1,4 +1,4 @@
-import { activate, connectedGamepad, focusables, MenuPad, moveFocus } from "../frontend.js?v=65d46d13bf45";
+import { activate, connectedGamepad, focusables, MenuPad, moveFocus } from "../frontend.js?v=c638533f9604";
 
 export function nextLobbyTab(tabs, selected, direction) {
   const enabled = tabs.filter(tab => !tab.disabled);

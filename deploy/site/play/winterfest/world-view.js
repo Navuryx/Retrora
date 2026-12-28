@@ -1,5 +1,5 @@
 import { cameraMatrix } from "./lobby.js";
-import { renderBudget } from "../frontend.js?v=65d46d13bf45";
+import { renderBudget } from "../frontend.js?v=c638533f9604";
 import { worldBatches } from "./world.js";
 import { terrainModels, terrainHeight } from "./world-terrain.js";
 

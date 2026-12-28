@@ -1,4 +1,4 @@
-import { defaultGraphicsQuality, webportSettingsKey } from "../frontend.js?v=88f93f7e9013";
+import { defaultGraphicsQuality, webportSettingsKey } from "../frontend.js?v=c638533f9604";
 
 const key = webportSettingsKey("28.01");
 const qualities = ["low", "medium", "high"];

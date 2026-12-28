@@ -1,15 +1,15 @@
 import { Auth, accountHome, apiBase, forget, readKey } from "./account.js";
 import { loadGroup, loadInterfaceFonts, loadManifest, restoreAccount, settleImage, withDeadline } from "./startup.js";
 import { FREE_PACKS, PurchaseStore, receiptDelay } from "./store.js";
-import { MenuControls } from "./controls.js?v=88f93f7e9013";
-import { ModePanel } from "./modes.js?v=88f93f7e9013";
+import { MenuControls } from "./controls.js?v=c638533f9604";
+import { ModePanel } from "./modes.js?v=c638533f9604";
 import { waitForLobbyFrame } from "./presentation.js";
 import { ItemShop } from "./shop.js";
 import { Locker, lockerData } from "./locker.js";
 import { SocialPanel } from "./social.js";
-import { bindMatchSettings, readMatchSettings } from "./match-settings.js?v=88f93f7e9013";
-import { bindCareerReplays } from "./replays.js?v=88f93f7e9013";
-import { GameAudio, readChapterReplays } from "../frontend.js?v=88f93f7e9013";
+import { bindMatchSettings, readMatchSettings } from "./match-settings.js?v=c638533f9604";
+import { bindCareerReplays } from "./replays.js?v=c638533f9604";
+import { GameAudio, readChapterReplays } from "../frontend.js?v=c638533f9604";
 
 const element = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -407,7 +407,7 @@ async function enterLobby() {
   try {
     await loadGroup(current.manifest, "lobby_assets", base, current.cache, current.signal,
       progress => { if (current.generation === attempt) status("lobby-loading", "CONNECTING…", "", progress); });
-    const { openLobby } = await import("./lobby.js?v=88f93f7e9013");
+    const { openLobby } = await import("./lobby.js?v=c638533f9604");
     if (current.generation !== attempt) return;
     let renderError = null;
     const view = await openLobby(element("scene"), current.manifest, current.cache, error => {

@@ -3020,7 +3020,7 @@ async fn profile_command(
             unlock.extend(winterfest_dev_locker().iter().cloned());
             unlock.extend(dev_classic_templates(10));
         } else {
-            let season = build_season.or(build_major).unwrap_or_else(current_season);
+            let season = if build_major == Some(12) { 12 } else { build_season.or(build_major).unwrap_or_else(current_season) };
             unlock.extend(dev_classic_templates(season));
         }
         if modern_headers(&parts.headers) || build_major.is_some_and(|m| m >= 28) {
@@ -5261,7 +5261,7 @@ fn shop_sections(fronts: &Value) -> Value {
     if let Some(fronts) = fronts.as_array() {
         for front in fronts {
             let name = front["name"].as_str().unwrap_or_default();
-            if matches!(name, "BRSeason28" | "BRSubscription" | "CurrencyStorefront") {
+            if matches!(name, "BRSeason28" | "BRSeason12" | "BRSubscription" | "CurrencyStorefront") {
                 continue;
             }
             let full: Vec<Value> = front["catalogEntries"].as_array().cloned().unwrap_or_default();
@@ -5641,7 +5641,7 @@ async fn gift_eligibility(
     let gameplay = state.row_for_headers(headers).zip(state.inner.db.as_ref())
         .and_then(|(row, db)| crate::player_settings::load_saved(db, row).ok().flatten())
         .map(|settings| settings.gameplay());
-    let fronts = account_storefronts(&state, gameplay.as_ref(), release_major_from_headers(headers) == Some(28));
+    let fronts = account_storefronts_for(&state, gameplay.as_ref(), release_major_from_headers(headers));
     let entry = fronts.as_array().into_iter().flatten()
         .flat_map(|front| front["catalogEntries"].as_array().into_iter().flatten())
         .find(|entry| entry["offerId"].as_str() == Some(offer_id.as_str()));
@@ -6979,6 +6979,11 @@ async fn friends_add_by_path(
 /// [`season_items()`] carries the ids this build ships; an id the build does not contain is
 /// listed and owned but renders as the default, because the mesh is not in the pak.
 fn storefront(state: &OgState, account_id: Option<i64>, winterfest: bool) -> Response {
+    storefront_for(state, account_id, winterfest.then_some(28))
+}
+
+fn storefront_for(state: &OgState, account_id: Option<i64>, major: Option<u32>) -> Response {
+    let winterfest = major == Some(28);
     let now = now();
     let day = 86_400;
     let ongoing = iso8601(now + 365 * day);
@@ -7048,7 +7053,7 @@ fn storefront(state: &OgState, account_id: Option<i64>, winterfest: bool) -> Res
         .as_ref()
         .map(crate::player_settings::PlayerSettings::gameplay)
         .unwrap_or_else(crate::gameplay::current);
-    let fronts = account_storefronts(state, Some(&gameplay), winterfest);
+    let fronts = account_storefronts_for(state, Some(&gameplay), major);
     let read_balance = |custom_amount| account_id.filter(|_| winterfest).and_then(|id| {
         state.inner.mcp.wallet_balance(&format!("{}@modern", render_account_id(id)), custom_amount)
     });
@@ -7337,6 +7342,59 @@ fn battle_pass_28_storefront() -> Value {
             pass_28_catalog_entry(PASS_28_OFFER, "Battle Pass"),
             pass_28_catalog_entry(PASS_28_BUNDLE_OFFER, "Battle Pass Bundle"),
             pass_28_stars_catalog_entry(),
+        ],
+    })
+}
+
+pub(crate) const PASS_12_OFFER: &str = "offer-bp-s12";
+pub(crate) const PASS_12_BUNDLE_OFFER: &str = "offer-bp-s12-bundle";
+pub(crate) const PASS_12_TIER_OFFER: &str = "offer-bp-s12-tier";
+
+fn pass_12_catalog_entry(offer_id: &str, title: &str, price: i64, sort: i64) -> Value {
+    let grant = if offer_id == PASS_12_TIER_OFFER { "Token:AthenaSeason12Tier" } else { "AthenaSeason:athenaseason12" };
+    let mut requirements = Vec::new();
+    if offer_id != PASS_12_TIER_OFFER {
+        requirements.push(json!({ "requirementType": "DenyOnItemOwnership", "requiredId": "AthenaSeason:athenaseason12", "minQuantity": 1 }));
+    }
+    json!({
+        "offerId": offer_id,
+        "offerType": "StaticPrice",
+        "devName": format!("BRSeason12:{title}"),
+        "title": title,
+        "shortDescription": "Chapter 2 Season 2 Battle Pass",
+        "description": title,
+        "refundable": false,
+        "sortPriority": sort,
+        "catalogGroupPriority": 0,
+        "categories": [],
+        "requirements": requirements,
+        "prices": [{
+            "currencyType": "MtxCurrency",
+            "currencySubType": "",
+            "regularPrice": price,
+            "finalPrice": price,
+            "dynamicRegularPrice": price,
+            "saleExpiration": "2027-12-31T23:59:59.999Z",
+            "basePrice": price,
+        }],
+        "itemGrants": [{ "templateId": grant, "quantity": 1 }],
+        "metaInfo": [
+            { "key": "SectionId", "value": "BattlePass" },
+            { "key": "TileSize", "value": "Small" },
+            { "key": "SeasonNumber", "value": "12" },
+            { "key": "inDate", "value": "2020-02-20T00:00:00.000Z" },
+            { "key": "outDate", "value": "2027-12-31T23:59:59.999Z" },
+        ],
+    })
+}
+
+fn battle_pass_12_storefront() -> Value {
+    json!({
+        "name": "BRSeason12",
+        "catalogEntries": [
+            pass_12_catalog_entry(PASS_12_OFFER, "Battle Pass", 950, 100),
+            pass_12_catalog_entry(PASS_12_BUNDLE_OFFER, "Battle Bundle", 2800, 90),
+            pass_12_catalog_entry(PASS_12_TIER_OFFER, "Battle Pass Tier", 150, 80),
         ],
     })
 }
@@ -8373,6 +8431,11 @@ fn crew_28_entry() -> Value {
 }
 
 fn account_storefronts(state: &OgState, gameplay: Option<&crate::gameplay::Gameplay>, winterfest: bool) -> Value {
+    account_storefronts_for(state, gameplay, winterfest.then_some(28))
+}
+
+fn account_storefronts_for(state: &OgState, gameplay: Option<&crate::gameplay::Gameplay>, major: Option<u32>) -> Value {
+    let winterfest = major == Some(28);
     let mut fronts = gameplay.map(|settings| storefronts_for(settings, now() / 86_400)).unwrap_or_else(storefronts);
     if winterfest {
         for front in fronts.as_array_mut().into_iter().flatten() {
@@ -8473,6 +8536,10 @@ fn account_storefronts(state: &OgState, gameplay: Option<&crate::gameplay::Gamep
         if let Some(fronts) = fronts.as_array_mut() {
             fronts.push(battle_pass_28_storefront());
             fronts.push(subscription_28_storefront());
+        }
+    } else if major == Some(12) {
+        if let Some(fronts) = fronts.as_array_mut() {
+            fronts.push(battle_pass_12_storefront());
         }
     }
     if let Some(list) = fronts.as_array_mut() {
@@ -8797,7 +8864,7 @@ const S1_DAILY_ITEMS: &[(&str, &str, &str, i64, &str, &str, &str)] = &[
 /// and without a token.
 async fn season_store(State(state): State<OgState>, headers: axum::http::HeaderMap) -> Response {
     let account_id = state.row_for_headers(&headers);
-    storefront(&state, account_id, release_major_from_headers(&headers) == Some(28))
+    storefront_for(&state, account_id, release_major_from_headers(&headers))
 }
 
 /// The news board, which is what the client shows on the front end's news panel.
@@ -9488,7 +9555,7 @@ fn cms_page(state: &OgState, headers: &axum::http::HeaderMap, winterfest: bool) 
         crate::player_settings::load_saved(state.inner.db.as_ref()?, account_id).ok().flatten()
     }).map(|settings| settings.gameplay());
     let major = headers.get(axum::http::header::USER_AGENT).and_then(|value| value.to_str().ok()).and_then(release_major_from_agent);
-    let mut page = content_pages_json_for(winterfest, major, &account_storefronts(state, gameplay.as_ref(), winterfest));
+    let mut page = content_pages_json_for(winterfest, major, &account_storefronts_for(state, gameplay.as_ref(), major));
     if let Some(account) = account.map(render_account_id) {
         let unlocked = gameplay.unwrap_or_else(crate::gameplay::current).pass == crate::gameplay::Pass::Unlocked;
         if unlocked || state.inner.mcp.owns_season_28_pass(&account) {
