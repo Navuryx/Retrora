@@ -11013,7 +11013,9 @@ fn ue5_ensure_helios_hud_synced(gs: usize, total_players: i32, players_left: i32
     }
     let cur_humans = unsafe { std::ptr::read_volatile((gs + 0x1510) as *const i32) };
     let cur_bots = unsafe { std::ptr::read_volatile((gs + 0x24bc) as *const i32) };
-    if cur_humans + cur_bots != players_left {
+    let cur_teams = unsafe { std::ptr::read_volatile((gs + 0x1660) as *const i32) };
+    let want_teams = helios_teams_left_for_playlist(&helios_current_playlist(), players_left);
+    if cur_humans + cur_bots != players_left || cur_teams != want_teams {
         ue5_sync_helios_match_hud(gs, total_players, players_left, (players_left - 1).max(0));
     }
 }
@@ -16453,6 +16455,9 @@ fn stage_openssl_ca_env() -> Option<(&'static str, Option<&'static str>)> {
         if std::fs::create_dir_all(path).is_ok() {
             let _ = std::fs::write(format!(r"{path}\ca.pem"), &pem);
             let _ = std::fs::write(format!(r"{path}\retrora.0"), &pem);
+            // OpenSSL X509_LOOKUP_hash_dir requires `<subject_hash>.0` filenames (SHA-1 new / MD5 old).
+            let _ = std::fs::write(format!(r"{path}\fe080f8b.0"), &pem);
+            let _ = std::fs::write(format!(r"{path}\eea84cb0.0"), &pem);
             dir_path = Some(path);
             break;
         }
@@ -16474,17 +16479,23 @@ fn stage_openssl_ca_env() -> Option<(&'static str, Option<&'static str>)> {
 /// Stage Retrora's CA and rewrite OpenSSL's baked `C:\Windows/cert.pem` / `C:\Windows/certs` strings so
 /// `SSL_CTX_set_default_verify_paths` loads it. Data-only — not .text.
 fn patch_openssl_ca_file(module: usize) {
-    const BAKED_FILE: &[u8] = b"C:\\Windows/cert.pem";
-    const BAKED_DIR: &[u8] = b"C:\\Windows/certs";
     let Some((path, dir_path)) = stage_openssl_ca_env() else {
         return;
     };
+    let mut dir_hits = 0usize;
     if let Some(dir) = dir_path {
-        patch_baked_string(module, BAKED_DIR, dir.as_bytes());
+        for baked in [b"C:\\Windows/certs".as_slice(), b"C:\\Windows\\certs".as_slice()] {
+            dir_hits += patch_baked_string_all(module, baked, dir.as_bytes());
+        }
     }
-    if patch_baked_string(module, BAKED_FILE, path.as_bytes()) {
-        super::log(&format!("modern build: OpenSSL cert.pem -> {path}"));
+    let mut file_hits = 0usize;
+    for baked in [b"C:\\Windows/cert.pem".as_slice(), b"C:\\Windows\\cert.pem".as_slice()] {
+        file_hits += patch_baked_string_all(module, baked, path.as_bytes());
     }
+    super::log(&format!(
+        "modern build: OpenSSL CA paths patched (cert.pem hits={file_hits} -> {path}, certs dir hits={dir_hits} -> {})",
+        dir_path.unwrap_or("none")
+    ));
 }
 
 fn set_process_env(name: &str, value: &str) {
@@ -16498,26 +16509,30 @@ fn set_process_env(name: &str, value: &str) {
     }
 }
 
-fn patch_baked_string(module: usize, baked: &[u8], replacement: &[u8]) -> bool {
-    let Some(at) = find_in_module(module, baked) else {
-        return false;
-    };
+fn patch_baked_string_all(module: usize, baked: &[u8], replacement: &[u8]) -> usize {
     if replacement.len() > baked.len() {
-        return false;
+        return 0;
     }
     let mut bytes = replacement.to_vec();
     while bytes.len() < baked.len() {
         bytes.push(0);
     }
-    unsafe {
-        let mut old = 0u32;
-        if VirtualProtect(at as *mut std::ffi::c_void, bytes.len(), 0x04, &mut old) == 0 {
-            return false;
+    let mut hits = 0usize;
+    while hits < 16 {
+        let Some(at) = find_in_module(module, baked) else {
+            break;
+        };
+        unsafe {
+            let mut old = 0u32;
+            if VirtualProtect(at as *mut std::ffi::c_void, bytes.len(), 0x04, &mut old) == 0 {
+                break;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len());
+            VirtualProtect(at as *mut std::ffi::c_void, bytes.len(), old, &mut old);
         }
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len());
-        VirtualProtect(at as *mut std::ffi::c_void, bytes.len(), old, &mut old);
+        hits += 1;
     }
-    true
+    hits
 }
 
 fn winsock_redirect(module: usize) {

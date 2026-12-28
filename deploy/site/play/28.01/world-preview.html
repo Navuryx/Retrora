@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Private Winterfest original geometry inspection</title>
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 100%; height: 100%; background: #080d16; color: #e4e9f0; font: 14px system-ui, sans-serif; }
+body { display: grid; grid-template-rows: auto minmax(0, 1fr); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+header { padding: 12px 18px; background: #121b2a; }
+h1 { margin: 0 0 6px; font-size: 19px; }
+p { margin: 4px 0; }
+#status { color: #a6cce8; }
+canvas { width: 100%; height: 100%; min-height: 0; display: block; touch-action: none; }
+</style>
+</head>
+<body>
+<header><h1>Private Winterfest 2023 geometry inspection</h1><p>Original 28.01 models, placements, terrain heights and supported textures. Drag to orbit; scroll to zoom.</p><p>Diagnostic shading only. Landscape materials, visibility holes, runtime textures, collision and gameplay are unfinished. Vertex colors can be material masks. This is not a playable release.</p><p id="status" role="status">Loading verified original cell data...</p></header>
+<canvas id="world" aria-label="Original Winterfest map geometry inspection"></canvas>
+<script type="module">
+import { prepareWorldScene, loadWorldModels } from "./world.js";
+import { openWorldGeometry } from "./world-view.js";
+import { prepareWorldMaterials, loadWorldTextures } from "./world-materials.js";
+import { prepareTerrainPatch, loadTerrainPatch } from "./world-terrain.js";
+const controller = new AbortController();
+const status = document.getElementById("status");
+let view;
+let materials;
+const fail = error => { status.textContent = error.message; document.body.dataset.state = "failed"; };
+try {
+  const reports = await Promise.all(["cell-scene", "cell-materials", "terrain"].map(async name => {
+    const response = await fetch(`./reports/${name}.json`, { signal: controller.signal, cache: "no-store" });
+    if (!response.ok) throw new Error("The verified original cell report is unavailable.");
+    const bytes = await response.arrayBuffer();
+    if (bytes.byteLength > 32 * 1024 * 1024) throw new Error("The original cell report exceeds its size limit.");
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }));
+  const [cellScene, cellMaterials, terrainReport] = reports;
+  const scene = prepareWorldScene(cellScene, cellMaterials);
+  status.textContent = "Verifying original terrain heights...";
+  const terrain = await loadTerrainPatch(prepareTerrainPatch(terrainReport, scene), scene,
+    new URL("./terrain-assets/", location.href), controller.signal);
+  const models = await loadWorldModels(scene, new URL("./source-assets/", location.href), controller.signal,
+    progress => { status.textContent = `Verifying original models: ${Math.round(progress * 100)}%`; });
+  const bindings = prepareWorldMaterials(scene, cellScene, cellMaterials);
+  materials = await loadWorldTextures(scene, bindings, new URL("./source-assets/", location.href), controller.signal,
+    progress => { status.textContent = `Verifying original color and normal textures: ${Math.round(progress * 100)}%`; });
+  view = openWorldGeometry(document.getElementById("world"), scene, models, fail, materials, terrain);
+  materials.dispose();
+  window.winterfestWorld = view;
+  status.textContent = `${models.size} verified models; ${view.stats.placements} placements; ${view.stats.terrain_components} terrain components; ${view.stats.original_diffuse_textures} color and ${view.stats.original_normal_textures} normal textures. Not playable.`;
+  document.body.dataset.state = "ready";
+} catch (error) { materials?.dispose(); fail(error); }
+addEventListener("pagehide", () => { controller.abort(); view?.dispose(); materials?.dispose(); }, { once: true });
+</script>
+</body>
+</html>
