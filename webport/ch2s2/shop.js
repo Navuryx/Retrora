@@ -1,3 +1,5 @@
+import { fetchCh2s2Shop, purchaseCh2s2Offer } from "./account.js?v=__BUILD__";
+
 const VALID_TEMPLATE = /^(Athena[A-Za-z]+|Token):[A-Za-z0-9._-]+$/;
 
 export function ch2s2ShopCatalog(value) {
@@ -51,21 +53,27 @@ export class Ch2s2Shop {
     this.statusEl = document.getElementById("shop-status");
     this.retryBtn = document.getElementById("shop-retry-btn");
     this.busy = false;
+    this.pendingPurchases = new Map();
+    this.purchaseAuth = null;
+    this.loadGeneration = 0;
     this.retryBtn.addEventListener("click", () => this.load());
   }
 
   async load() {
     const auth = this.getAuth();
     if (!auth) return;
+    const generation = this.loadGeneration = (this.loadGeneration || 0) + 1;
     this.statusEl.textContent = "Loading Season 12 shop…";
     this.retryBtn.hidden = true;
     try {
-      const response = await auth.authorized("/api/v1/game/item-shop?build=12.41");
-      if (Number.isSafeInteger(response?.balance) && response.balance >= 0) this.onBalance?.(response.balance);
+      const response = await fetchCh2s2Shop(auth);
       const sections = ch2s2ShopCatalog(response);
+      if (generation !== this.loadGeneration || auth !== this.getAuth()) return;
+      if (Number.isSafeInteger(response?.balance) && response.balance >= 0) this.onBalance?.(response.balance);
       this.sectionsEl.replaceChildren(...sections.map(section => this.renderSection(section)));
       this.statusEl.textContent = sections.length ? "" : "No Season 12 offers available yet.";
     } catch (error) {
+      if (generation !== this.loadGeneration || auth !== this.getAuth()) return;
       this.sectionsEl.replaceChildren();
       this.statusEl.textContent = error.message || "Could not load Item Shop.";
       this.retryBtn.hidden = false;
@@ -132,23 +140,26 @@ export class Ch2s2Shop {
     delete btn.dataset.confirm;
     btn.disabled = true;
     btn.textContent = "Purchasing…";
-    const purchaseId = `c2s2-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+    if (this.purchaseAuth !== auth) {
+      this.pendingPurchases.clear();
+      this.purchaseAuth = auth;
+    }
+    let purchaseId = this.pendingPurchases.get(offer.id);
+    if (!purchaseId) {
+      purchaseId = `c2s2-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+      this.pendingPurchases.set(offer.id, purchaseId);
+    }
     try {
-      const res = await auth.authorized("/api/v1/game/item-shop/purchase", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          build: "12.41",
-          offer_id: offer.id,
-          purchase_id: purchaseId,
-        }),
-      });
+      const res = await purchaseCh2s2Offer(auth, offer.id, purchaseId);
+      if (auth !== this.getAuth()) return;
+      this.pendingPurchases.delete(offer.id);
       offer.owned = true;
       btn.textContent = "Owned";
       priceEl.textContent = "Owned";
       if (Number.isSafeInteger(res?.balance) && res.balance >= 0) this.onBalance?.(res.balance);
       this.statusEl.textContent = `Purchased ${offer.title}.`;
     } catch (error) {
+      if (auth !== this.getAuth()) return;
       btn.disabled = false;
       btn.textContent = "Purchase";
       this.statusEl.textContent = error.message || "Purchase failed.";

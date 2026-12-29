@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Retrora — Chapter 2 Season 2 (12.41)</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="./ch2s2.css?v=85d261962d3f">
+</head>
+<body data-page="startup">
+<div id="backdrop" aria-hidden="true"></div>
+
+<section id="startup" aria-label="Chapter 2 Season 2 sign-in">
+  <div class="agency-card">
+    <p class="agency-kicker">TOP SECRET // APOLLO</p>
+    <h1>RETRORA <span>12.41</span></h1>
+    <p class="agency-sub">Chapter 2 Season 2 — Spy HQ Lobby</p>
+    <p id="startup-status" role="status">Checking session…</p>
+    <div class="agency-actions">
+      <a id="signin-link" class="btn-gold" href="/portal/" hidden>Sign in on Retrora</a>
+      <button id="retry-btn" class="btn-ghost" type="button" hidden>Retry</button>
+      <a class="btn-ghost" href="/play/">Back to Play</a>
+    </div>
+  </div>
+</section>
+
+<div id="lobby" hidden>
+  <header class="topbar">
+    <div class="brand">
+      <span class="badge">CH2 S2</span>
+      <strong>12.41</strong>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Lobby navigation">
+      <button role="tab" type="button" data-tab="play" aria-selected="true">PLAY</button>
+      <button role="tab" type="button" data-tab="locker" aria-selected="false">LOCKER</button>
+      <button role="tab" type="button" data-tab="shop" aria-selected="false">ITEM SHOP</button>
+    </nav>
+    <div class="account-bar">
+      <span id="wallet-balance" class="wallet" aria-label="V-Bucks balance">-- V</span>
+      <span id="player-name" class="player-name">Agent</span>
+      <button id="signout-btn" class="btn-ghost small" type="button">Sign out</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="panel-play" class="panel" data-panel="play" role="tabpanel">
+      <div class="hero">
+        <p class="agency-kicker">OPERATION: APOLLO</p>
+        <h2 id="selected-mode-title">Battle Royale — Solo</h2>
+        <p id="selected-mode-sub" class="muted">Classic Apollo island · 100 Agents · No Zero Build · No Ranked</p>
+        <div class="play-controls">
+          <button id="play-btn" class="btn-gold large" type="button">Match Preview</button>
+          <button id="open-modes-btn" class="btn-ghost large" type="button">Change Mode</button>
+        </div>
+        <p id="play-status" class="status-line" role="status"></p>
+      </div>
+      <div id="mode-grid" class="mode-grid" aria-label="Apollo playlists"></div>
+    </section>
+
+    <section id="panel-locker" class="panel" data-panel="locker" role="tabpanel" hidden>
+      <div class="panel-head">
+        <div>
+          <p class="agency-kicker">AGENT LOADOUT</p>
+          <h2>LOCKER</h2>
+        </div>
+        <p id="locker-status" class="status-line" role="status"></p>
+      </div>
+      <div class="locker-slots" id="locker-slots" role="tablist" aria-label="Locker slots"></div>
+      <div class="locker-layout">
+        <div id="locker-grid" class="item-grid" aria-label="Owned cosmetics"></div>
+        <aside class="preview-card">
+          <div id="locker-preview-art" class="preview-art">No item selected</div>
+          <h3 id="locker-preview-name">Select a cosmetic</h3>
+          <p id="locker-preview-meta" class="muted">Saved per build to 12.41.</p>
+          <button id="locker-equip-btn" class="btn-gold" type="button" disabled>Equip</button>
+        </aside>
+      </div>
+    </section>
+
+    <section id="panel-shop" class="panel" data-panel="shop" role="tabpanel" hidden>
+      <div class="panel-head">
+        <div>
+          <p class="agency-kicker">SEASON 12 STOREFRONT</p>
+          <h2>ITEM SHOP</h2>
+        </div>
+        <div class="shop-actions">
+          <span id="shop-status" class="status-line" role="status"></span>
+          <button id="shop-retry-btn" class="btn-ghost small" type="button" hidden>Refresh</button>
+        </div>
+      </div>
+      <div id="shop-sections" class="shop-sections"></div>
+    </section>
+  </main>
+</div>
+
+<script type="module" src="./app.js?v=85d261962d3f"></script>
+</body>
+</html>

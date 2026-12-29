@@ -130,7 +130,7 @@ if (Test-Path -LiteralPath $ch2s2Src) {
     $ch2s2Out = Join-Path $Out "12.41"
     New-Item -ItemType Directory -Force -Path $ch2s2Out | Out-Null
     Copy-Item -Force -Recurse (Join-Path $ch2s2Src "*") $ch2s2Out
-    foreach ($cFile in @("index.html", "app.js", "account.js", "locker.js")) {
+    foreach ($cFile in @("index.html", "app.js", "account.js", "locker.js", "shop.js")) {
         $stamped += @{ Src = "ch2s2/$cFile"; Dst = "12.41/$cFile" }
     }
 }
@@ -148,6 +148,9 @@ if (Test-Path -LiteralPath $winterfestSrc) {
         $parts += Join-Path $chapterOut "$($build.Folder)-creative/retrora_web.js"
     }
     $parts += @("startup.css", "social.css", "startup.js", "lobby.js", "character.js", "controls.js", "modes.js", "shop.js", "store.js", "account.js", "locker.js", "social.js", "replays.js", "world-view.js", "ui/shop/art.json", "ui/mode-thumbnail.png", "ui/battle-royale-mode.jpg", "ui/zero-build-mode.jpg", "ui/creative-mode.jpg") | ForEach-Object { Join-Path $winterfestSrc $_ }
+}
+if (Test-Path -LiteralPath $ch2s2Src) {
+    $parts += @("modes.js", "ch2s2.css") | ForEach-Object { Join-Path $ch2s2Src $_ }
 }
 $parts += Get-ChildItem (Join-Path $webport "textures") -File | Sort-Object Name | ForEach-Object { $_.FullName }
 if (Test-Path (Join-Path $webport "fonts")) { $parts += Get-ChildItem (Join-Path $webport "fonts") -File | Sort-Object Name | ForEach-Object { $_.FullName } }

@@ -2336,6 +2336,8 @@ static REAL_UE5_SERVER_ATTEMPT_INTERACT: AtomicUsize = AtomicUsize::new(0);
 static UE5_HOOKED_PC_VT: AtomicUsize = AtomicUsize::new(0);
 static UE5_HOOKED_INTERACT_VT: AtomicUsize = AtomicUsize::new(0);
 static UE5_MARKER_DIAG_FOR_PC: AtomicUsize = AtomicUsize::new(0);
+static REAL_UE5_MARKER_SLOT_4A0: AtomicUsize = AtomicUsize::new(0);
+static UE5_HOOKED_MARKER_VT: AtomicUsize = AtomicUsize::new(0);
 
 const UE5_LOAD_ASSET_BLOCKING_SIG: &[Option<u8>] = &[
     Some(0x48), Some(0x89), Some(0x5c), Some(0x24), Some(0x10),
@@ -13623,6 +13625,49 @@ fn ue5_find_marker_component_on_pc(pc: usize, marker_cls: usize) -> (usize, Opti
     (0, None)
 }
 
+extern "C" fn ue5_marker_slot_4a0_wrapper(
+    this: usize,
+    arg1: usize,
+    arg2: usize,
+    arg3: usize,
+) -> usize {
+    static LOGGED: AtomicU32 = AtomicU32::new(0);
+    if LOGGED.fetch_add(1, Ordering::Relaxed) < 32 {
+        let owner = if ue5_canonical_ptr(this) { super::read_u64(this + 0x90) } else { 0 };
+        super::log(&format!(
+            "modern build: AthenaMarkerComponent+0x4a0 called this={this:#x} owner={owner:#x} a1={arg1:#x} a2={arg2:#x} a3={arg3:#x}"
+        ));
+    }
+    let real = REAL_UE5_MARKER_SLOT_4A0.load(Ordering::Relaxed);
+    if real != 0 {
+        let f: extern "C" fn(usize, usize, usize, usize) -> usize = unsafe { std::mem::transmute(real) };
+        f(this, arg1, arg2, arg3)
+    } else {
+        0
+    }
+}
+
+fn hook_marker_component_vtable_once(cdo_vt: usize) {
+    if !ue5_canonical_ptr(cdo_vt) || UE5_HOOKED_MARKER_VT.swap(cdo_vt, Ordering::Relaxed) == cdo_vt {
+        return;
+    }
+    let game = GAME.load(Ordering::Relaxed);
+    let wrapper = ue5_marker_slot_4a0_wrapper as *const () as usize;
+    let orig = unsafe { std::ptr::read_volatile((cdo_vt + 0x4a0) as *const usize) };
+    if orig <= game || orig.saturating_sub(game) >= 0x1200_0000 || orig == wrapper {
+        super::log(&format!(
+            "modern build: AthenaMarkerComponent+0x4a0 skip hook vt={cdo_vt:#x} orig={orig:#x}"
+        ));
+        return;
+    }
+    REAL_UE5_MARKER_SLOT_4A0.store(orig, Ordering::Relaxed);
+    write_pointer_patch(cdo_vt + 0x4a0, wrapper);
+    super::log(&format!(
+        "modern build: hooked AthenaMarkerComponent+0x4a0 vt={cdo_vt:#x} orig={orig:#x} (rva={:#x})",
+        orig - game
+    ));
+}
+
 fn ue5_probe_marker_component_once(pc: usize) {
     if !ue5_canonical_ptr(pc) || UE5_MARKER_DIAG_FOR_PC.swap(pc, Ordering::Relaxed) == pc {
         return;
@@ -13661,6 +13706,7 @@ fn ue5_probe_marker_component_once(pc: usize) {
         "modern build: AthenaMarkerComponent probe pc={pc:#x} pc_role={pc_role} cls={cls:#x} cdo={cdo:#x} cdo_vt={cdo_vt:#x} (rva={cdo_vt_rva:#x}) exists={} comp={comp:#x} class={comp_cls_name} pc_off={pc_off_str} inst_vt={inst_vt:#x} outer={outer:#x} owner={owner:#x} owner_role={owner_role}",
         comp != 0
     ));
+    hook_marker_component_vtable_once(cdo_vt as usize);
 }
 
 fn hook_pc_vtable_once(pc: usize) {

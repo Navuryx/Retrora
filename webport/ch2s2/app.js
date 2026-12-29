@@ -69,7 +69,7 @@ document.getElementById("open-modes-btn").addEventListener("click", () => {
   modeGrid.scrollIntoView({ behavior: "smooth", block: "center" });
 });
 document.getElementById("play-btn").addEventListener("click", () => {
-  playStatus.textContent = `${selectedMode.title} queued — Apollo 12.41 browser match engine is Milestone 2.`;
+  playStatus.textContent = `${selectedMode.title} browser matches are not available yet.`;
 });
 document.getElementById("signout-btn").addEventListener("click", () => {
   forget();

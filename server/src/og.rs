@@ -5730,9 +5730,17 @@ fn supervised_option_entry(value: &str, label: &str) -> Value {
 }
 
 fn supervised_setting(namespace: &str, name: &str, value: &str) -> Value {
+    let bool_opts = if namespace == "chat" && name == "enhanced-voice-reporting" {
+        json!([
+            supervised_option_entry("false", "Off When Possible"),
+            supervised_option_entry("true", "Always On"),
+        ])
+    } else {
+        Value::Null
+    };
     let (typed, str_val, value_type, restrictive_order, options) = match value {
-        "true" => (json!(true), "true", "boolean", "falseRestrictive", Value::Null),
-        "false" => (json!(false), "false", "boolean", "falsePermissive", Value::Null),
+        "true" => (json!(true), "true", "boolean", "falseRestrictive", bool_opts),
+        "false" => (json!(false), "false", "boolean", "falsePermissive", bool_opts),
         other => {
             let opts = if namespace == "party" && name == "party-joinability" {
                 json!([
@@ -20350,6 +20358,14 @@ mod tests {
         }).expect("profile|player-surveys missing");
         assert_eq!(surveys["definition"]["restrictiveOrder"], json!("falseRestrictive"));
         assert_eq!(surveys["definition"]["ageBracket"]["enforcedLimit"], json!("true"));
+        let voice_rep = body["response"]["settings"].as_array().and_then(|list| {
+            list.iter().find(|s| s["namespace"] == "chat" && s["settingName"] == "enhanced-voice-reporting")
+        }).expect("chat|enhanced-voice-reporting missing");
+        assert_eq!(voice_rep["definition"]["valueType"], json!("boolean"));
+        assert_eq!(voice_rep["definition"]["options"][0]["value"], json!("false"));
+        assert_eq!(voice_rep["definition"]["options"][0]["translations"]["label"], json!("Off When Possible"));
+        assert_eq!(voice_rep["definition"]["options"][1]["value"], json!("true"));
+        assert_eq!(voice_rep["definition"]["options"][1]["translations"]["label"], json!("Always On"));
         let (priv_status, priv_body) = send(&app, "GET", "/profile/privacy_settings").await;
         assert_eq!(priv_status, StatusCode::OK);
         assert_eq!(priv_body["privacySettings"]["playRegion"], json!("PUBLIC"));

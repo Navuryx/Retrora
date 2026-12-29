@@ -24,7 +24,7 @@ if (playRelease === "28.01" && bootParams.get("play") !== "1" && bootParams.get(
   if (["127.0.0.1", "localhost"].includes(location.hostname) && !winterfestEntry.searchParams.has("auth")) winterfestEntry.searchParams.set("auth", "0");
   location.replace(winterfestEntry);
 } else if (playRelease === "12.41") {
-  const apolloEntry = location.protocol === "file:" ? new URL("https://retrora.org/play/12.41/", location.href)
+  const apolloEntry = location.protocol === "file:" ? new URL("https://retrora.org/play/12.41/")
     : /^(?:www\.)?retrora\.(?:lol|org)$/i.test(location.hostname) ? new URL("/play/12.41/", location.href)
     : new URL("./12.41/", location.href);
   apolloEntry.search = location.search;
@@ -39,7 +39,7 @@ if (playRelease === "28.01" && bootParams.get("play") !== "1" && bootParams.get(
 }
 </script>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<link rel="modulepreload" href="./frontend.js?v=65d46d13bf45">
+<link rel="modulepreload" href="./frontend.js?v=85d261962d3f">
 <style>
   @font-face { font-family: "Burbank Big"; src: url("./fonts/burbankbigcondensed-black.otf") format("opentype"); font-weight: 900; font-display: swap; }
   @font-face { font-family: "Burbank Big Regular"; src: url("./fonts/burbankbigregular-black.otf") format("opentype"); font-weight: 700; font-display: swap; }
@@ -1507,9 +1507,9 @@ if (playRelease === "28.01" && bootParams.get("play") !== "1" && bootParams.get(
 </section>
 
 <script type="module">
-import * as fe from "./frontend.js?v=65d46d13bf45";
+import * as fe from "./frontend.js?v=85d261962d3f";
 
-const BUILD = "65d46d13bf45";
+const BUILD = "85d261962d3f";
 const HELIOS_MAP = { xTop: 129952, yLeft: -130048, size: 260000 };
 const HELIOS_POIS = [
   ["Lavish Lair", 66000, 10000], ["Classy Courts", 84000, 62000], ["Rebel's Roost", 88000, -45000],

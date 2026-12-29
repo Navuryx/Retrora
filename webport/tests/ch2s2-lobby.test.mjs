@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Ch2s2Locker, ch2s2LockerData } from "../ch2s2/locker.js";
 import { APOLLO_MODES, loadApolloMode, modeStorageKey, saveApolloMode } from "../ch2s2/modes.js";
-import { ch2s2ShopCatalog, cosmeticIconUrl } from "../ch2s2/shop.js";
+import { Ch2s2Shop, ch2s2ShopCatalog, cosmeticIconUrl } from "../ch2s2/shop.js";
 
 function memoryStorage() {
   const map = new Map();
@@ -60,16 +60,155 @@ test("Ch2S2 shop catalog accepts BRSeason12 Token grants and skips CurrencyStore
   assert.equal(cosmeticIconUrl("AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar"), "../cosmetics/CID_694_Athena_Commando_M_CatBurglar.png");
 });
 
-test("Ch2S2 locker validator keeps valid owned items and loadout map", () => {
+test("Ch2S2 purchase retries reuse the receipt ID after an uncertain response", async () => {
+  const requests = [];
+  let attempts = 0;
+  const auth = { authorized: async (url, options) => {
+    requests.push({ url, body: JSON.parse(options.body) });
+    attempts += 1;
+    if (attempts === 1) throw new Error("Connection lost after purchase.");
+    return { balance: 500, replayed: true };
+  } };
+  const shop = Object.create(Ch2s2Shop.prototype);
+  shop.getAuth = () => auth;
+  shop.onBalance = balance => { shop.balance = balance; };
+  shop.statusEl = { textContent: "" };
+  shop.busy = false;
+  shop.pendingPurchases = new Map();
+  shop.purchaseAuth = null;
+  const offer = { id: "offer-midas", title: "Midas", price: 1500, owned: false };
+  const button = { dataset: { confirm: "true" }, disabled: false, textContent: "Confirm" };
+  const price = { textContent: "1,500 V-Bucks" };
+  await shop.purchase(offer, button, price);
+  assert.equal(offer.owned, false);
+  assert.equal(shop.statusEl.textContent, "Connection lost after purchase.");
+  button.dataset.confirm = "true";
+  await shop.purchase(offer, button, price);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].url, "/api/v1/game/item-shop/purchase");
+  assert.deepEqual(requests[0].body, requests[1].body);
+  assert.equal(requests[0].body.build, "12.41");
+  assert.equal(requests[0].body.offer_id, offer.id);
+  assert.match(requests[0].body.purchase_id, /^c2s2-/);
+  assert.equal(shop.pendingPurchases.size, 0);
+  assert.equal(offer.owned, true);
+  assert.equal(button.textContent, "Owned");
+  assert.equal(price.textContent, "Owned");
+  assert.equal(shop.balance, 500);
+});
+
+test("Ch2S2 purchase completion cannot update a different account's shop", async () => {
+  let complete;
+  const oldAuth = { authorized: () => new Promise(resolve => { complete = resolve; }) };
+  let auth = oldAuth;
+  const shop = Object.create(Ch2s2Shop.prototype);
+  shop.getAuth = () => auth;
+  shop.onBalance = balance => { shop.balance = balance; };
+  shop.statusEl = { textContent: "" };
+  shop.busy = false;
+  shop.pendingPurchases = new Map();
+  shop.purchaseAuth = null;
+  const offer = { id: "offer-midas", title: "Midas", price: 1500, owned: false };
+  const button = { dataset: { confirm: "true" }, disabled: false, textContent: "Confirm" };
+  const price = { textContent: "1,500 V-Bucks" };
+  const purchase = shop.purchase(offer, button, price);
+  auth = { authorized: async () => ({}) };
+  complete({ balance: 500 });
+  await purchase;
+  assert.equal(offer.owned, false);
+  assert.equal(shop.balance, undefined);
+  assert.equal(shop.statusEl.textContent, "");
+});
+
+test("Ch2S2 shop exposes 12.41 catalog failures with a retry action", async () => {
+  const requests = [];
+  const auth = { authorized: async url => {
+    requests.push(url);
+    throw new Error("Catalog unavailable.");
+  } };
+  const shop = Object.create(Ch2s2Shop.prototype);
+  shop.getAuth = () => auth;
+  shop.statusEl = { textContent: "" };
+  shop.retryBtn = { hidden: true };
+  shop.sectionsEl = { replaceChildren: (...children) => { shop.children = children; } };
+  await shop.load();
+  assert.deepEqual(requests, ["/api/v1/game/item-shop?build=12.41"]);
+  assert.equal(shop.statusEl.textContent, "Catalog unavailable.");
+  assert.equal(shop.retryBtn.hidden, false);
+  assert.deepEqual(shop.children, []);
+});
+
+test("Ch2S2 shop ignores a stale catalog response after a newer load", async () => {
+  const requests = [];
+  const auth = { authorized: url => {
+    assert.equal(url, "/api/v1/game/item-shop?build=12.41");
+    return new Promise((resolve, reject) => requests.push({ resolve, reject }));
+  } };
+  const shop = Object.create(Ch2s2Shop.prototype);
+  shop.getAuth = () => auth;
+  shop.statusEl = { textContent: "" };
+  shop.retryBtn = { hidden: true };
+  shop.sectionsEl = { replaceChildren: (...children) => { shop.children = children; } };
+  shop.renderSection = section => section;
+  shop.onBalance = balance => { shop.balance = balance; };
+  const older = shop.load();
+  const newer = shop.load();
+  requests[1].resolve({ balance: 900, storefronts: [] });
+  await newer;
+  requests[0].reject(new Error("Old request failed."));
+  await older;
+  assert.equal(shop.balance, 900);
+  assert.equal(shop.statusEl.textContent, "No Season 12 offers available yet.");
+  assert.equal(shop.retryBtn.hidden, true);
+  assert.deepEqual(shop.children, []);
+});
+
+test("Ch2S2 locker validator merges server free/owned arrays and normalizes slot IDs", () => {
   const parsed = ch2s2LockerData({
-    items: [
-      { kind: "character", template: "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar", name: "Midas" },
-      { kind: "character" },
+    free: [
+      { kind: "outfit", template: "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar", name: "Midas" },
+      { kind: "outfit" },
     ],
-    loadout: { character: "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar" },
+    owned: [
+      { kind: "outfit", template: "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar", name: "Midas Owned" },
+      { kind: "emote", template: "AthenaDance:EID_NeverGonna", name: "Never Gonna" },
+    ],
+    loadout: { character: "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar", loading: "AthenaLoadingScreen:LSID_001" },
   });
-  assert.equal(parsed.items.length, 1);
-  assert.equal(parsed.loadout.character, "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar");
+  assert.equal(parsed.items.length, 2);
+  assert.equal(parsed.items[0].name, "Midas Owned");
+  assert.equal(parsed.items[1].kind, "emote");
+  assert.equal(parsed.loadout.outfit, "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar");
+  assert.equal(parsed.loadout.loadingscreen, "AthenaLoadingScreen:LSID_001");
+});
+
+test("Ch2S2 locker ignores an older account response", async () => {
+  let resolveOld;
+  let resolveNew;
+  const oldAuth = { authorized: url => {
+    assert.equal(url, "/api/v1/cosmetics/locker?build=12.41");
+    return new Promise(resolve => { resolveOld = resolve; });
+  } };
+  const newAuth = { authorized: url => {
+    assert.equal(url, "/api/v1/cosmetics/locker?build=12.41");
+    return new Promise(resolve => { resolveNew = resolve; });
+  } };
+  let auth = oldAuth;
+  const locker = Object.create(Ch2s2Locker.prototype);
+  locker.getAuth = () => auth;
+  locker.statusEl = { textContent: "" };
+  locker.data = { items: [], loadout: {} };
+  locker.renderSlots = () => {};
+  locker.renderItems = () => {};
+  const older = locker.load();
+  auth = newAuth;
+  const newer = locker.load();
+  resolveNew({ owned: [{ kind: "outfit", template: "AthenaCharacter:CID_New" }], free: [], loadout: {} });
+  await newer;
+  resolveOld({ owned: [{ kind: "outfit", template: "AthenaCharacter:CID_Old" }], free: [], loadout: {} });
+  await older;
+  assert.equal(locker.data.items[0].template, "AthenaCharacter:CID_New");
+  assert.equal(locker.statusEl.textContent, "1 items available for 12.41.");
 });
 
 test("Ch2S2 equip saves the original selection when the user changes categories", async () => {
@@ -81,7 +220,7 @@ test("Ch2S2 equip saves the original selection when the user changes categories"
   } };
   const locker = Object.create(Ch2s2Locker.prototype);
   locker.getAuth = () => auth;
-  locker.activeSlot = "character";
+  locker.activeSlot = "outfit";
   locker.selected = { template: "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar", name: "Midas" };
   locker.data = { items: [], loadout: {} };
   locker.equipBtn = { disabled: false };
@@ -95,12 +234,35 @@ test("Ch2S2 equip saves the original selection when the user changes categories"
   complete({});
   await saving;
   assert.equal(request.url, "/api/v1/cosmetics/loadout?build=12.41");
-  assert.deepEqual(JSON.parse(request.options.body), { slot: "character", template: "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar" });
-  assert.equal(locker.data.loadout.character, "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar");
+  assert.deepEqual(JSON.parse(request.options.body), { slot: "outfit", template: "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar" });
+  assert.equal(locker.data.loadout.outfit, "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar");
   assert.equal(locker.data.loadout.pickaxe, undefined);
   assert.equal(locker.statusEl.textContent, "Equipped Midas.");
   assert.equal(locker.previewMeta.textContent, "Unchanged");
   assert.equal(locker.equipBtn.disabled, false);
+});
+
+test("Ch2S2 equip completion cannot change another account's loadout", async () => {
+  let complete;
+  const oldAuth = { authorized: () => new Promise(resolve => { complete = resolve; }) };
+  let auth = oldAuth;
+  const locker = Object.create(Ch2s2Locker.prototype);
+  locker.getAuth = () => auth;
+  locker.activeSlot = "outfit";
+  locker.selected = { template: "AthenaCharacter:CID_Old", name: "Old" };
+  locker.data = { items: [], loadout: {} };
+  locker.equipBtn = { disabled: false };
+  locker.statusEl = { textContent: "" };
+  locker.previewMeta = { textContent: "" };
+  locker.saving = false;
+  locker.renderItems = () => {};
+  const saving = locker.equipSelected();
+  auth = { authorized: async () => ({}) };
+  locker.statusEl.textContent = "New account";
+  complete({});
+  await saving;
+  assert.deepEqual(locker.data.loadout, {});
+  assert.equal(locker.statusEl.textContent, "New account");
 });
 
 test("Ch2S2 shop rejects malformed catalog responses cleanly", () => {
@@ -113,7 +275,7 @@ test("Ch2S2 shop purchase sends { build, offer_id, purchase_id } matching server
   const { readFile } = await import("node:fs/promises");
   const shopSrc = await readFile(new URL("../ch2s2/shop.js", import.meta.url), "utf8");
   const acctSrc = await readFile(new URL("../ch2s2/account.js", import.meta.url), "utf8");
-  assert.match(shopSrc, /purchase_id:\s*purchaseId/);
+  assert.match(shopSrc, /purchaseCh2s2Offer\(\s*auth,\s*offer\.id,\s*purchaseId\s*\)/);
   assert.match(acctSrc, /purchase_id:\s*purchaseId/);
   assert.equal(/request_id|expected_price/.test(shopSrc), false);
   assert.equal(/request_id|expected_price/.test(acctSrc), false);

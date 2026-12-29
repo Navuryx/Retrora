@@ -2,20 +2,46 @@ import { fetchCh2s2Locker, saveCh2s2Loadout } from "./account.js?v=__BUILD__";
 import { cosmeticIconUrl } from "./shop.js?v=__BUILD__";
 
 export const CH2S2_SLOTS = [
-  { id: "character", label: "Outfit" },
+  { id: "outfit", label: "Outfit" },
   { id: "backpack", label: "Back Bling" },
   { id: "pickaxe", label: "Pickaxe" },
   { id: "glider", label: "Glider" },
   { id: "contrail", label: "Contrail" },
-  { id: "dance", label: "Emotes" },
+  { id: "emote", label: "Emotes" },
   { id: "wrap", label: "Wraps" },
   { id: "music", label: "Music" },
-  { id: "loading", label: "Loading" },
+  { id: "loadingscreen", label: "Loading" },
 ];
 
+const SLOT_ALIASES = {
+  character: "outfit",
+  dance: "emote",
+  loading: "loadingscreen",
+};
+
+function normalizeSlot(kind) {
+  return SLOT_ALIASES[kind] || kind;
+}
+
 export function ch2s2LockerData(value) {
-  const items = Array.isArray(value?.items) ? value.items.filter(item => item && typeof item.template === "string" && typeof item.kind === "string") : [];
-  const loadout = value?.loadout && typeof value.loadout === "object" ? { ...value.loadout } : {};
+  const seen = new Set();
+  const items = [];
+  for (const list of [value?.items, value?.owned, value?.free]) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || typeof item.template !== "string" || typeof item.kind !== "string") continue;
+      const key = item.template.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({ ...item, kind: normalizeSlot(item.kind) });
+    }
+  }
+  const loadout = {};
+  if (value?.loadout && typeof value.loadout === "object") {
+    for (const [slot, template] of Object.entries(value.loadout)) {
+      if (typeof template === "string") loadout[normalizeSlot(slot)] = template;
+    }
+  }
   return { items, loadout };
 }
 
@@ -33,19 +59,24 @@ export class Ch2s2Locker {
     this.activeSlot = CH2S2_SLOTS[0].id;
     this.selected = null;
     this.saving = false;
+    this.loadGeneration = 0;
     this.equipBtn.addEventListener("click", () => this.equipSelected());
   }
 
   async load() {
     const auth = this.getAuth();
     if (!auth) return;
+    const generation = this.loadGeneration = (this.loadGeneration || 0) + 1;
     this.statusEl.textContent = "Loading 12.41 locker…";
     try {
-      this.data = ch2s2LockerData(await fetchCh2s2Locker(auth));
+      const data = ch2s2LockerData(await fetchCh2s2Locker(auth));
+      if (generation !== this.loadGeneration || auth !== this.getAuth()) return;
+      this.data = data;
       this.renderSlots();
       this.renderItems();
       this.statusEl.textContent = `${this.data.items.length} items available for 12.41.`;
     } catch (error) {
+      if (generation !== this.loadGeneration || auth !== this.getAuth()) return;
       this.statusEl.textContent = error.message || "Could not load 12.41 locker.";
     }
   }
@@ -121,20 +152,26 @@ export class Ch2s2Locker {
   async equipSelected() {
     const auth = this.getAuth();
     if (!auth || !this.selected || this.saving) return;
+    const slot = this.activeSlot;
+    const selected = this.selected;
     this.saving = true;
     this.equipBtn.disabled = true;
     this.statusEl.textContent = "Saving 12.41 loadout…";
     try {
-      await saveCh2s2Loadout(auth, this.activeSlot, this.selected.template);
-      this.data.loadout[this.activeSlot] = this.selected.template;
-      this.previewMeta.textContent = "Currently equipped for 12.41.";
-      this.statusEl.textContent = `Equipped ${this.selected.name || this.selected.template}.`;
+      await saveCh2s2Loadout(auth, slot, selected.template);
+      if (auth !== this.getAuth()) return;
+      this.data.loadout[slot] = selected.template;
+      if (this.activeSlot === slot && this.selected?.template === selected.template) {
+        this.previewMeta.textContent = "Currently equipped for 12.41.";
+      }
+      this.statusEl.textContent = `Equipped ${selected.name || selected.template}.`;
       this.renderItems();
     } catch (error) {
+      if (auth !== this.getAuth()) return;
       this.statusEl.textContent = error.message || "Could not save loadout.";
-      this.equipBtn.disabled = false;
     } finally {
       this.saving = false;
+      this.equipBtn.disabled = !this.selected || this.data.loadout[this.activeSlot] === this.selected.template;
     }
   }
 }
