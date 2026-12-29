@@ -16484,18 +16484,37 @@ fn delayed_ssl_wrap(module: usize) {
 /// Returns `(file_path, dir_path)` for callers that also want to patch OpenSSL's baked strings.
 fn stage_openssl_ca_env() -> Option<(&'static str, Option<&'static str>)> {
     let src = super::server_certificate_file();
-    let Ok(pem) = std::fs::read(&src) else {
+    let Ok(mut pem) = std::fs::read(&src) else {
         super::log(&format!("modern build: could not read CA from {}", src.display()));
         return None;
     };
+    if !pem.ends_with(b"\n") {
+        pem.push(b'\n');
+    }
+    // Append Windows ROOT CAs (incl. ISRG Root X1 for Let's Encrypt) so OpenSSL trusts public hosts too.
+    let roots_pem = super::windows_root_certificates_pem(&[]);
+    if !roots_pem.is_empty() {
+        pem.extend_from_slice(&roots_pem);
+    }
     let file_candidates = [r"C:\Retrora\ca.pem", r"E:\Retrora\ca.pem"];
     let dir_candidates = [r"C:\Retrora\certs", r"E:\Retrora\certs"];
+    let write_atomic = |dest: &str, bytes: &[u8]| -> bool {
+        let tmp = format!("{dest}.tmp");
+        if std::fs::write(&tmp, bytes).is_ok() {
+            if std::fs::rename(&tmp, dest).is_ok() {
+                return true;
+            }
+            let _ = std::fs::remove_file(&tmp);
+        }
+        std::fs::write(dest, bytes).is_ok()
+    };
+    let retrora_only = std::fs::read(&src).unwrap_or_default();
     let mut file_path: Option<&'static str> = None;
     for path in file_candidates {
         if let Some(parent) = std::path::Path::new(path).parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if std::fs::write(path, &pem).is_ok() {
+        if write_atomic(path, &pem) {
             file_path = Some(path);
             break;
         }
@@ -16503,11 +16522,11 @@ fn stage_openssl_ca_env() -> Option<(&'static str, Option<&'static str>)> {
     let mut dir_path: Option<&'static str> = None;
     for path in dir_candidates {
         if std::fs::create_dir_all(path).is_ok() {
-            let _ = std::fs::write(format!(r"{path}\ca.pem"), &pem);
-            let _ = std::fs::write(format!(r"{path}\retrora.0"), &pem);
+            let _ = write_atomic(&format!(r"{path}\ca.pem"), &pem);
+            let _ = write_atomic(&format!(r"{path}\retrora.0"), &retrora_only);
             // OpenSSL X509_LOOKUP_hash_dir requires `<subject_hash>.0` filenames (SHA-1 new / MD5 old).
-            let _ = std::fs::write(format!(r"{path}\fe080f8b.0"), &pem);
-            let _ = std::fs::write(format!(r"{path}\eea84cb0.0"), &pem);
+            let _ = write_atomic(&format!(r"{path}\fe080f8b.0"), &retrora_only);
+            let _ = write_atomic(&format!(r"{path}\eea84cb0.0"), &retrora_only);
             dir_path = Some(path);
             break;
         }
@@ -16522,7 +16541,11 @@ fn stage_openssl_ca_env() -> Option<(&'static str, Option<&'static str>)> {
     if let Some(dir) = dir_path {
         set_process_env("SSL_CERT_DIR", dir);
     }
-    super::log(&format!("modern build: staged Retrora CA -> {path} (from {})", src.display()));
+    super::log(&format!(
+        "modern build: staged Retrora CA + Windows ROOT bundle ({} bytes) -> {path} (from {})",
+        pem.len(),
+        src.display()
+    ));
     Some((path, dir_path))
 }
 

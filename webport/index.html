@@ -17,7 +17,7 @@ function browserReleaseParams(page) {
 }
 const bootParams = browserReleaseParams(location);
 const playRelease = (bootParams.get("release") || "").trim();
-if (playRelease === "28.01" && bootParams.get("play") !== "1" && bootParams.get("fly") !== "1") {
+if (playRelease === "28.01" && bootParams.get("play") !== "1" && bootParams.get("fly") !== "1" && bootParams.get("experience") !== "buildfight") {
   const winterfestEntry = winterfestLobbyUrl(location);
   winterfestEntry.search = location.search;
   winterfestEntry.hash = location.hash;
@@ -2270,7 +2270,7 @@ function signedIn() {
   $("modes-user").textContent = `Signed in as: ${auth.user}`;
   $("lobby-name").textContent = auth.user;
   $("admin-who").textContent = `${auth.user} (admin)`;
-  if (isCh5Release && params.get("play") === "1") {
+  if (isCh5Release && (params.get("play") === "1" || buildfightPractice)) {
     void loadLocker();
     void refreshWallet();
     void launchCh5Match();

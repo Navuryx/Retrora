@@ -92,7 +92,7 @@ export function selectedWebRelease(params) {
     // Both names are the same release, and both are playable with `play=1`. Only `28.01` used to be,
     // so the documented `?release=winterfest-2023&play=1` entry reported itself unavailable and the
     // page never started a match.
-    const directMatch = (params.get("play") === "1" || params.get("fly") === "1");
+    const directMatch = (params.get("play") === "1" || params.get("fly") === "1" || params.get("experience") === "buildfight");
     return { requested, available: directMatch, build: "28.01", entry: "winterfest", match: "28.01" };
   }
   const available = requested === "1.8.1" || /^[a-f0-9]{12}$/i.test(requested);
@@ -254,7 +254,7 @@ export function pakFilesBase(params, pageLocation = location) {
   const asked = params.get("files");
   if (asked) return asked;
   const rawBuild = selectedWebRelease(params).build || "1.8.1";
-  const inMatch = rawBuild === "28.01" && (params.get("play") === "1" || params.get("fly") === "1");
+  const inMatch = rawBuild === "28.01" && (params.get("play") === "1" || params.get("fly") === "1" || params.get("experience") === "buildfight");
   const build = inMatch ? "1.8.1" : rawBuild;
   const localPage = pageLocation.protocol === "file:" || pageLocation.hostname === "localhost" || pageLocation.hostname === "127.0.0.1";
   return localPage ? `https://retrora.org/gamefiles/${build}/` : `/gamefiles/${build}/`;
@@ -264,7 +264,7 @@ export function terrainDataUrls(params, files, build, pageLocation = location) {
   const override = params.get("data");
   if (override) return [override];
   const release = selectedWebRelease(params).build || "1.8.1";
-  const direct2801 = release === "28.01" && (params.get("play") === "1" || params.get("fly") === "1");
+  const direct2801 = release === "28.01" && (params.get("play") === "1" || params.get("fly") === "1" || params.get("experience") === "buildfight");
   const heightFile = `heights-${release}.bin`;
   const terrainFiles = release === "28.01" ? files.replace(/\/gamefiles\/1\.8\.1\/?$/, "/gamefiles/28.01/") : files;
   const hosted = new URL(heightFile, new URL(terrainFiles, pageLocation.href));

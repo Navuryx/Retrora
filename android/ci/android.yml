@@ -48,6 +48,10 @@ jobs:
       - name: APK patcher unit tests
         run: |
           python3 patcher/test_patch_apk.py | tee results-patcher.txt
+      - name: Bundle native audio (.m4a)
+        run: |
+          mkdir -p app/src/main/assets/audio
+          cp _src/webport/audio/*.m4a app/src/main/assets/audio/
       - name: Build both kinds
         env:
           RETRORA_KEYSTORE_PASSWORD: ${{ secrets.RETRORA_KEYSTORE_PASSWORD }}

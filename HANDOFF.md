@@ -19324,3 +19324,18 @@ Please wire, test, and deploy those endpoints under server ownership, then publi
 - **Android Native `1.8.1` (`android/app/src/main/java/org/retrora/app/Season1Activity.java`):**
   - Achieved full control parity with iOS (`Season1View.swift`): added bots slider (`1..99`, default `49`), `CROUCH`/`SPRINT` mutually exclusive toggles (cleared on `JUMP` down + `ACTION_CANCEL`), `BUILD`/`EDIT` buttons with adaptive labels (`CANCEL`/`OK`/`RESET`/`ROT`), build piece + `MAT` bar (`WALL`/`FLOOR`/`STAIR`/`ROOF`/`MAT`), skydiving `UP`/`DOWN` lift holds (`nativeLift`), 6-slot clickable **Quickbar** (`KeyF`, `Digit1..5`), center **crosshair**, and the `query("online")` -> `{"cmd":"lobby","on":false}` handshake matching iOS.
 - **Sanity checks:** balanced braces verified across all 4 edited Swift/Java files (`Season1Activity.java` 137/137, `Season1View.swift` 176/176, `Season1Remake.swift` 93/93, `RetroraApp.swift` 149/149). No Rust crate changes in this batch.
+## 2026-12-29 Antigravity (batch 11, 3 Neon subagents) — Shared native `1.8.1` audio (`AudioTracker` + iOS `AVAudioPlayer` + Android `SoundPool`/`MediaPlayer`), Windows `ROOT` CA bundle for `12.41`/`28.01`, and direct Build Fight URL live (`28edb40607fc`)
+
+- **Shared Native `1.8.1` Audio Engine (zero new Rust crates, zero `webport/` edits, reuses all 48 `.m4a` files):**
+  - `xbox/engine/src/lib.rs`: added `AudioTracker` (20 Hz diff of `hud_state()`, emitting `"loop:lobby"`, `"loop:bus"`, `"loop:stop"`, and all 23 match SFX basenames) + `retrora_engine_query("audio")` with two-call FFI peek-before-drain. `cargo check --manifest-path xbox\engine\Cargo.toml` clean (`1.52s`, zero warnings/errors).
+  - iOS (`ios/Retrora/Season1View.swift`, `ios/ci/ios.yml`): added `Season1Audio` (`AVAudioPlayer`, ambient mix-with-others, pause/stop wired) and copied `_src/webport/audio/*.m4a` into `Retrora/Audio/`.
+  - Android (`android/app/src/main/java/org/retrora/app/Season1Activity.java`, `android/app/build.gradle`, `android/ci/android.yml`): added `Season1Audio` (`SoundPool` for the 20 short SFX <=780 KB PCM + `MediaPlayer` for `lobby`/`bus`/`drop`/`storm`/`victory` >1 MB PCM), `noCompress += ['m4a']`, and copied `_src/webport/audio/*.m4a` into `app/src/main/assets/audio/`.
+- **TLS / OpenSSL CA Bundle Fix (`12.41` & `28.01`):**
+  - `helper/src/lib.rs`: added `windows_root_certificates_pem()` (pure-Rust base64 over existing `CertOpenStore` + `CertEnumCertificatesInStore`, read-only LM+CU deduplicated by DER).
+  - `helper/src/modern.rs::stage_openssl_ca_env()`: appends Windows `ROOT` CAs (incl. `ISRG Root X1` for Let's Encrypt `eu.retrora.org`) atomically (`.tmp` + rename) to `C:\Retrora\ca.pem` alongside active `Retrora Local CA`, keeping `fe080f8b.0`/`eea84cb0.0`. Rebuilt `xinput1_3.dll` (`2,679,296 B`, SHA-256 `0BB6403DD9E19892F2464CCB84BB7C15A4441FE352DA5C7E159D846616C2BA16`) synced **10/10** paths.
+  - `src/launch.rs`: fixed `SSL_CERT_DIR` from `C:\Retrora` to `C:\Retrora\certs`.
+  - `server/src/main.rs`: added `fortnite.com` / `*.fortnite.com` to `sni_is_epic_host()`.
+- **Webport Direct Build Fight URL & Nginx `.m4a` (`28edb40607fc`) — LIVE:**
+  - `webport/index.html` (`:20, :2273`) & `webport/frontend.js` (`:95, :257, :267`): allowed `/play/?release=28.01&experience=buildfight` to launch Build Fight directly without requiring `&play=1` (preserving all existing tests; `onlineMatchUrl` untouched).
+  - `deploy/nginx-webports-routes.conf`: added `m4a` to the `/play/audio/` static allowlist.
+  - `webport/build.ps1 -ReuseEngines` passed (`85` pass / `0` fail / `9` skipped + `frontend.test.mjs`), deployed live (`200` on `retrora.org` & `retrora.lol` for `/play/`, `audio/lobby.m4a`, `.wasm`, `BUILDFIGHT_DIRECT=2`, `nginx -t` OK).

@@ -19,6 +19,10 @@ jobs:
           LIB=$PWD/_src/ios/engine/target/aarch64-apple-ios/release/libretrora_ios_engine.a
           ls -la "$LIB"
           echo "REMAKE_LIB=$LIB" >> $GITHUB_ENV
+      - name: Bundle native audio (.m4a)
+        run: |
+          mkdir -p Retrora/Audio
+          cp _src/webport/audio/*.m4a Retrora/Audio/
       - name: XcodeGen
         run: brew install xcodegen && xcodegen generate
       - name: Build for devices

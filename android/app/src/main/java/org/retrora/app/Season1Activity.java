@@ -52,6 +52,7 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
     private TextView endTitle;
     private TextView endDetail;
     private TouchOverlay touch;
+    private Season1Audio audio;
     private boolean started;
     private boolean running;
     private boolean inMatch;
@@ -442,6 +443,7 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
             }
             started = true;
             running = true;
+            if (audio == null) audio = new Season1Audio(this);
             lastFrameNanos = 0;
             Choreographer.getInstance().postFrameCallback(this);
         } else {
@@ -450,9 +452,25 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        if (audio != null) audio.setPaused(true);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (audio != null) audio.setPaused(false);
+    }
+
+    @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
         running = false;
         Choreographer.getInstance().removeFrameCallback(this);
+        if (audio != null) {
+            audio.release();
+            audio = null;
+        }
         if (started) {
             Season1Engine.nativeStop();
             started = false;
@@ -466,6 +484,9 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
         lastFrameNanos = frameTimeNanos;
         int state = Season1Engine.nativeFrame(dt, padAxes, padButtons);
         inMatch = state == 2;
+        if (state >= 1 && audio != null) {
+            audio.drain(Season1Engine.nativeQuery("audio"));
+        }
         if (state == 1) {
             joiningOnline = false;
             clearGamepad();
@@ -528,6 +549,10 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
     protected void onDestroy() {
         running = false;
         Choreographer.getInstance().removeFrameCallback(this);
+        if (audio != null) {
+            audio.release();
+            audio = null;
+        }
         if (downloader != null) downloader.cancel();
         if (started) {
             Season1Engine.nativeStop();
@@ -542,6 +567,99 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    /** SoundPool for short SFX (<=780 KB PCM) and MediaPlayer for longer loops/cues (>1 MB PCM). */
+    private static final class Season1Audio {
+        private static final String[] SHORT_SFX = {
+            "rifle", "pump_shotgun", "tactical_shotgun", "pistol", "submachine_gun", "revolver",
+            "pickaxe", "pickaxe_swing_01", "pickaxe_swing_02", "pickaxe_swing_03", "pickaxe_swing_04",
+            "jump", "land", "footstep", "glider", "glider_close", "build", "llama_break", "hurt", "ui"
+        };
+        private final android.content.res.AssetManager assets;
+        private final android.media.SoundPool pool;
+        private final java.util.HashMap<String, Integer> ids = new java.util.HashMap<>();
+        private android.media.MediaPlayer loopPlayer;
+
+        Season1Audio(Activity host) {
+            this.assets = host.getAssets();
+            android.media.AudioAttributes attrs = new android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_GAME)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build();
+            this.pool = new android.media.SoundPool.Builder().setMaxStreams(12).setAudioAttributes(attrs).build();
+            for (String name : SHORT_SFX) {
+                try (android.content.res.AssetFileDescriptor afd = assets.openFd("audio/" + name + ".m4a")) {
+                    ids.put(name, pool.load(afd, 1));
+                } catch (Exception ignored) {}
+            }
+        }
+
+        void drain(String json) {
+            if (json == null || json.length() <= 2) return;
+            try {
+                JSONArray cues = new JSONArray(json);
+                for (int i = 0; i < cues.length(); i++) {
+                    String cue = cues.optString(i, "");
+                    if ("loop:stop".equals(cue)) {
+                        stopLoop();
+                    } else if (cue.startsWith("loop:")) {
+                        String name = cue.substring(5);
+                        startLoop(name, "lobby".equals(name) ? 0.28f : 0.35f);
+                    } else {
+                        Integer id = ids.get(cue);
+                        float vol = ("footstep".equals(cue) || "storm".equals(cue)) ? 0.22f : 0.45f;
+                        if (id != null) {
+                            pool.play(id, vol, vol, 1, 0, 1f);
+                        } else {
+                            playLongOneShot(cue, vol);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
+        private void startLoop(String name, float vol) {
+            stopLoop();
+            try (android.content.res.AssetFileDescriptor afd = assets.openFd("audio/" + name + ".m4a")) {
+                android.media.MediaPlayer mp = new android.media.MediaPlayer();
+                mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                mp.setLooping(true);
+                mp.setVolume(vol, vol);
+                mp.prepare();
+                mp.start();
+                loopPlayer = mp;
+            } catch (Exception ignored) {}
+        }
+
+        private void playLongOneShot(String name, float vol) {
+            try (android.content.res.AssetFileDescriptor afd = assets.openFd("audio/" + name + ".m4a")) {
+                android.media.MediaPlayer mp = new android.media.MediaPlayer();
+                mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                mp.setVolume(vol, vol);
+                mp.setOnCompletionListener(android.media.MediaPlayer::release);
+                mp.prepare();
+                mp.start();
+            } catch (Exception ignored) {}
+        }
+
+        private void stopLoop() {
+            if (loopPlayer != null) {
+                try { loopPlayer.stop(); } catch (Exception ignored) {}
+                try { loopPlayer.release(); } catch (Exception ignored) {}
+                loopPlayer = null;
+            }
+        }
+
+        void setPaused(boolean paused) {
+            if (loopPlayer == null) return;
+            try { if (paused) loopPlayer.pause(); else loopPlayer.start(); } catch (Exception ignored) {}
+        }
+
+        void release() {
+            stopLoop();
+            pool.release();
+        }
     }
 
     /** Full native touch layout: stick, look, action buttons, quickbar, build/edit bar, and skydiving lift. */

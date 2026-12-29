@@ -23,6 +23,10 @@ android {
         buildConfig true
     }
 
+    androidResources {
+        noCompress += ['m4a']
+    }
+
     // The two kinds of Retrora, as on Windows: one updates itself (asking Android's installer), Manual Update stays the version
     // it was installed as and points to the downloads page.
     flavorDimensions 'updates'

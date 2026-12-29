@@ -619,6 +619,8 @@ fn sni_is_epic_host(name: &str) -> bool {
         || lower.ends_with(".epicgames.net")
         || lower == "unrealengine.com"
         || lower.ends_with(".unrealengine.com")
+        || lower == "fortnite.com"
+        || lower.ends_with(".fortnite.com")
 }
 
 impl rustls::server::ResolvesServerCert for SniCertResolver {

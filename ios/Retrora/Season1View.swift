@@ -2,6 +2,7 @@
 // real island with Metal into this screen. The app runs its frames from a display link, draws the HUD from the engine's `hud`
 // state, and turns touches into the browser version's touch controls (webport/index.html): a move stick on the left, drag to
 // look, and buttons that send the same keys. A connected controller (GameController) works as the browser's Gamepad API layout.
+import AVFoundation
 import SwiftUI
 import UIKit
 import GameController
@@ -40,6 +41,7 @@ final class Season1Engine: ObservableObject {
     private let token: String?
     private let name: String
     private let refreshToken: (() async -> String?)?
+    private let audio = Season1Audio()
     private var joiningOnline = false
     private var paused = false
 
@@ -78,6 +80,7 @@ final class Season1Engine: ObservableObject {
         let next: Phase = switch state { case 0: .loading; case 1: .lobby; case 2: .match; default: .failed(query("error").isEmpty ? "The game stopped." : query("error")) }
         if next != phase { phase = next }
         if case .failed = next { stop(); return }
+        audio.drain(query("audio"))
         if next != .match { joiningOnline = false }
         hudClock += dt
         if hudClock > 0.1 {   // ten HUD updates a second is plenty for numbers and bars
@@ -104,6 +107,7 @@ final class Season1Engine: ObservableObject {
     func setPaused(_ p: Bool) {
         paused = p
         link?.isPaused = p
+        audio.setPaused(p)
         if p { last = 0 }
     }
 
@@ -146,6 +150,7 @@ final class Season1Engine: ObservableObject {
     func leave() { joiningOnline = false; command("{\"cmd\":\"leave\"}") }
 
     func stop() {
+        audio.stop()
         link?.invalidate(); link = nil
         sym("retrora_engine_stop", VoidFn.self)?()
     }
@@ -170,6 +175,63 @@ final class Season1Engine: ObservableObject {
              v(pad.leftTrigger), v(pad.rightTrigger), v(pad.buttonOptions), v(pad.buttonMenu), v(pad.leftThumbstickButton), v(pad.rightThumbstickButton),
              v(pad.dpad.up), v(pad.dpad.down), v(pad.dpad.left), v(pad.dpad.right), v(pad.buttonHome)]
         return (axes, b)
+    }
+}
+
+private final class Season1Audio {
+    private var cache: [String: Data] = [:]
+    private var loopPlayer: AVAudioPlayer?
+    private var active: [AVAudioPlayer] = []
+
+    init() {
+        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
+    }
+
+    private func data(for cue: String) -> Data? {
+        if let d = cache[cue] { return d }
+        let url = Bundle.main.url(forResource: cue, withExtension: "m4a")
+            ?? Bundle.main.url(forResource: cue, withExtension: "m4a", subdirectory: "Audio")
+        guard let url, let d = try? Data(contentsOf: url) else { return nil }
+        cache[cue] = d
+        return d
+    }
+
+    func drain(_ json: String) {
+        guard json.count > 2,
+              let cues = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String] else { return }
+        for cue in cues {
+            if cue == "loop:stop" {
+                loopPlayer?.stop()
+                loopPlayer = nil
+            } else if cue.hasPrefix("loop:") {
+                let name = String(cue.dropFirst(5))
+                loopPlayer?.stop()
+                if let d = data(for: name), let p = try? AVAudioPlayer(data: d) {
+                    p.numberOfLoops = -1
+                    p.volume = name == "lobby" ? 0.28 : 0.35
+                    p.play()
+                    loopPlayer = p
+                }
+            } else if let d = data(for: cue), let p = try? AVAudioPlayer(data: d) {
+                active.removeAll { !$0.isPlaying }
+                if active.count >= 16 { active.removeFirst().stop() }
+                p.volume = (cue == "footstep" || cue == "storm") ? 0.22 : 0.45
+                p.play()
+                active.append(p)
+            }
+        }
+    }
+
+    func setPaused(_ paused: Bool) {
+        if paused { loopPlayer?.pause() } else { loopPlayer?.play() }
+    }
+
+    func stop() {
+        loopPlayer?.stop()
+        loopPlayer = nil
+        active.forEach { $0.stop() }
+        active.removeAll()
     }
 }
 

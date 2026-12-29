@@ -46,6 +46,194 @@ struct Engine {
     in_match: bool,
     since_start: f64,
     loaded: bool,
+    audio: AudioTracker,
+}
+
+#[derive(Default)]
+struct HudSnap {
+    phase: String,
+    weapon: String,
+    slot: u64,
+    loaded: Option<u64>,
+    reloading: bool,
+    hit: bool,
+    health: f64,
+    grounded: bool,
+    pos: [f64; 2],
+    materials: u64,
+    jump_events: u64,
+    land_events: u64,
+    harvest_swings: u64,
+    fire_events: u64,
+    edit_events: u64,
+    break_events: u64,
+    ended: bool,
+}
+
+#[derive(Default)]
+struct AudioTracker {
+    clock: f64,
+    now: f64,
+    step_at: f64,
+    storm_at: f64,
+    drop_played: bool,
+    active_loop: Option<&'static str>,
+    prev: Option<HudSnap>,
+    pending: Vec<String>,
+}
+
+fn weapon_fire_sound(weapon: &str) -> Option<&'static str> {
+    match weapon {
+        "Assault Rifle" | "Striker AR" | "Enforcer AR" => Some("rifle"),
+        "Pump Shotgun" | "Hammer Pump Shotgun" => Some("pump_shotgun"),
+        "Tactical Shotgun" | "Frenzy Auto Shotgun" => Some("tactical_shotgun"),
+        "Pistol" | "Ranger Pistol" => Some("pistol"),
+        "Submachine Gun" | "Thunder Burst SMG" => Some("submachine_gun"),
+        "Revolver" => Some("revolver"),
+        _ => None,
+    }
+}
+
+impl AudioTracker {
+    fn set_loop(&mut self, want: Option<&'static str>) {
+        if self.active_loop != want {
+            self.active_loop = want;
+            self.pending.push(match want {
+                Some("lobby") => "loop:lobby".into(),
+                Some("bus") => "loop:bus".into(),
+                _ => "loop:stop".into(),
+            });
+        }
+    }
+
+    fn push(&mut self, cue: impl Into<String>) {
+        if self.pending.len() < 32 {
+            self.pending.push(cue.into());
+        }
+    }
+
+    fn step(&mut self, dt: f64, state: i32, view: &TerrainView) {
+        self.now += dt;
+        self.clock += dt;
+        if state == STATE_LOADING {
+            self.set_loop(None);
+            self.prev = None;
+            return;
+        }
+        if state == STATE_LOBBY {
+            self.drop_played = false;
+            self.prev = None;
+            self.set_loop(Some("lobby"));
+            return;
+        }
+        if self.clock < 0.05 && self.prev.is_some() {
+            return;
+        }
+        self.clock = 0.0;
+        let raw = view.hud_state();
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { return };
+        if v.is_null() || v["waiting"].as_bool() == Some(true) {
+            self.drop_played = false;
+            self.prev = None;
+            self.set_loop(Some("lobby"));
+            return;
+        }
+        let phase = v["phase"].as_str().unwrap_or("").to_string();
+        let cur = HudSnap {
+            phase: phase.clone(),
+            weapon: v["weapon"].as_str().unwrap_or("").to_string(),
+            slot: v["slot"].as_u64().unwrap_or(0),
+            loaded: v["loaded"].as_u64(),
+            reloading: v["reloading"].as_bool().unwrap_or(false),
+            hit: v["hit"].as_bool().unwrap_or(false),
+            health: v["health"].as_f64().unwrap_or(100.0),
+            grounded: v["grounded"].as_bool().unwrap_or(false),
+            pos: [v["pos"][0].as_f64().unwrap_or(0.0), v["pos"][1].as_f64().unwrap_or(0.0)],
+            materials: v["materials"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64()).sum()).unwrap_or(0),
+            jump_events: v["jump_events"].as_u64().unwrap_or(0),
+            land_events: v["land_events"].as_u64().unwrap_or(0),
+            harvest_swings: v["harvest_swings"].as_u64().unwrap_or(0),
+            fire_events: v["fire_events"].as_u64().unwrap_or(0),
+            edit_events: v["edit_events"].as_u64().unwrap_or(0),
+            break_events: v["break_events"].as_u64().unwrap_or(0),
+            ended: !v["ended"].is_null(),
+        };
+        if cur.phase == "bus" {
+            self.drop_played = false;
+            self.set_loop(Some("bus"));
+        } else {
+            self.set_loop(None);
+        }
+        if let Some(prev) = self.prev.take() {
+            if cur.phase != prev.phase {
+                if prev.phase == "bus" && matches!(cur.phase.as_str(), "skydive" | "glide") && !self.drop_played {
+                    self.push("drop");
+                    self.drop_played = true;
+                }
+                if cur.phase == "glide" {
+                    self.push("glider");
+                }
+                if prev.phase == "glide" && matches!(cur.phase.as_str(), "ground" | "skydive") {
+                    self.push("glider_close");
+                }
+            }
+            let on_foot = matches!(cur.phase.as_str(), "ground" | "warmup");
+            if prev.phase != "bus" && cur.jump_events != prev.jump_events && on_foot {
+                self.push("jump");
+            }
+            let landed = cur.land_events != prev.land_events;
+            if landed && on_foot {
+                self.push("land");
+            }
+            if cur.harvest_swings != prev.harvest_swings && cur.weapon == "Pickaxe" {
+                self.push(format!("pickaxe_swing_{:02}", 1 + (cur.harvest_swings % 4)));
+            }
+            if cur.weapon == "Pickaxe" && cur.hit && !prev.hit {
+                self.push("pickaxe");
+            }
+            if let Some(fire) = weapon_fire_sound(&cur.weapon) {
+                let ammo_drop = cur.weapon == prev.weapon
+                    && cur.slot == prev.slot
+                    && !cur.reloading
+                    && cur.loaded.zip(prev.loaded).is_some_and(|(a, b)| a < b);
+                if cur.fire_events != prev.fire_events || ammo_drop {
+                    self.push(fire);
+                }
+            }
+            if cur.reloading && !prev.reloading {
+                self.push("ui");
+            }
+            if cur.edit_events != prev.edit_events || cur.materials < prev.materials {
+                self.push("build");
+            }
+            if cur.break_events != prev.break_events {
+                self.push("llama_break");
+            }
+            if cur.health < prev.health {
+                self.push("hurt");
+            }
+            if !landed && cur.grounded && prev.grounded && on_foot {
+                let moved = (cur.pos[0] - prev.pos[0]).hypot(cur.pos[1] - prev.pos[1]);
+                if moved > 9.0 && self.now >= self.step_at {
+                    self.push("footstep");
+                    self.step_at = self.now + 0.42;
+                }
+            }
+            if cur.ended && !prev.ended && v["ended"]["won"].as_bool() == Some(true) {
+                self.push("victory");
+            }
+        }
+        if cur.phase == "ground" && !v["storm"].is_null() {
+            let cx = v["storm"]["center"][0].as_f64().unwrap_or(0.0);
+            let cy = v["storm"]["center"][1].as_f64().unwrap_or(0.0);
+            let r = v["storm"]["radius"].as_f64().unwrap_or(f64::INFINITY);
+            if (cur.pos[0] - cx).hypot(cur.pos[1] - cy) > r && self.now >= self.storm_at {
+                self.push("storm");
+                self.storm_at = self.now + 4.0;
+            }
+        }
+        self.prev = Some(cur);
+    }
 }
 
 thread_local! {
@@ -260,7 +448,7 @@ unsafe fn start(target: wgpu::SurfaceTargetUnsafe, width: u32, height: u32, buil
     view.set_pad_settings(parsed.sensitivity, parsed.invert_y, 0.15);
     view.set_lobby(true);
     let loaded = build == "28.01" && !has_paks && !world_bundle_loaded;
-    Ok(Engine { view, _source: source, build, zero_build, actors, name: parsed.name, width: width.max(1), height: height.max(1), in_match: false, since_start: 0.0, loaded })
+    Ok(Engine { view, _source: source, build, zero_build, actors, name: parsed.name, width: width.max(1), height: height.max(1), in_match: false, since_start: 0.0, loaded, audio: AudioTracker::default() })
 }
 
 /// Starts the engine. Returns 0, or non-zero with the reason in `error`.
@@ -315,13 +503,15 @@ pub extern "C" fn retrora_engine_frame(dt: f64, axes: *const f32, buttons: *cons
             if !f.loaded && (f.view.first_meshes_in() || f.since_start > LOADING_LIMIT_SECONDS) {
                 f.loaded = true;
             }
-            if !f.loaded {
+            let state = if !f.loaded {
                 STATE_LOADING
             } else if f.in_match {
                 STATE_MATCH
             } else {
                 STATE_LOBBY
-            }
+            };
+            f.audio.step(dt, state, &f.view);
+            state
         })
     }));
     match result {
@@ -355,13 +545,20 @@ pub extern "C" fn retrora_engine_query(what: *const c_char, out: *mut c_char, ou
             return ERROR.with(|e| e.borrow().clone());
         }
         ENGINE.with(|e| {
-            let slot = e.borrow();
-            let Some(f) = slot.as_ref() else { return String::new() };
+            let mut slot = e.borrow_mut();
+            let Some(f) = slot.as_mut() else { return String::new() };
             match what.as_str() {
                 "hud" => f.view.hud_state(),
                 "stats" => f.view.stats(),
                 "online" => f.view.online_status(),
                 "nearest" => f.view.debug_state(),
+                "audio" => {
+                    let json = serde_json::to_string(&f.audio.pending).unwrap_or_else(|_| "[]".into());
+                    if !out.is_null() && (out_len as usize) > json.len() {
+                        f.audio.pending.clear();
+                    }
+                    json
+                }
                 "loading" => {
                     let problems = f.view.stream_errors();
                     if let Some(first) = problems.first() {

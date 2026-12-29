@@ -123,7 +123,7 @@ pub fn launch_with(build: &Build, creds: &Credentials, options: &LaunchOptions) 
             if pinned {
                 for (name, value) in [
                     ("SSL_CERT_FILE", r"C:\Retrora\ca.pem"),
-                    ("SSL_CERT_DIR", r"C:\Retrora"),
+                    ("SSL_CERT_DIR", r"C:\Retrora\certs"),
                     ("CURL_CA_BUNDLE", r"C:\Retrora\ca.pem"),
                 ] {
                     cmd.env(name, value);

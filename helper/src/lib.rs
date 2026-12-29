@@ -3472,6 +3472,66 @@ unsafe fn encoded_certificate<'a>(context: *const c_void) -> &'a [u8] {
     }
 }
 
+fn base64_pem(der: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut b64 = String::with_capacity((der.len() + 2) / 3 * 4);
+    for chunk in der.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        b64.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        b64.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        b64.push(if chunk.len() > 1 { TABLE[((n >> 6) & 0x3f) as usize] as char } else { '=' });
+        b64.push(if chunk.len() > 2 { TABLE[(n & 0x3f) as usize] as char } else { '=' });
+    }
+    let mut out = String::with_capacity(b64.len() + b64.len() / 64 + 64);
+    out.push_str("-----BEGIN CERTIFICATE-----\n");
+    for line in b64.as_bytes().chunks(64) {
+        if let Ok(s) = std::str::from_utf8(line) {
+            out.push_str(s);
+            out.push('\n');
+        }
+    }
+    out.push_str("-----END CERTIFICATE-----\n");
+    out
+}
+
+/// Export all Windows ROOT store certificates (including ISRG Root X1 for Let's Encrypt) as PEM
+/// so OpenSSL/libcurl builds (`12.41` / `28.01`) keep trusting public hosts alongside Retrora Local CA.
+pub(crate) fn windows_root_certificates_pem(skip_der: &[u8]) -> Vec<u8> {
+    const SYSTEM_STORE_PROVIDER_W: usize = 10;
+    const CURRENT_USER_READONLY: u32 = 0x0001_8000;
+    const LOCAL_MACHINE_READONLY: u32 = 0x0002_8000;
+    let name: Vec<u16> = "ROOT\0".encode_utf16().collect();
+    let mut seen: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
+    if !skip_der.is_empty() {
+        seen.insert(skip_der.to_vec());
+    }
+    let mut out = Vec::with_capacity(96 * 1024);
+    unsafe {
+        for flags in [LOCAL_MACHINE_READONLY, CURRENT_USER_READONLY] {
+            let store = CertOpenStore(SYSTEM_STORE_PROVIDER_W, 0, 0, flags, name.as_ptr() as *const c_void);
+            if store == 0 {
+                continue;
+            }
+            let mut context = CertEnumCertificatesInStore(store, std::ptr::null());
+            while !context.is_null() {
+                let encoding = *(context as *const u32);
+                if (encoding & 1) != 0 {
+                    let der = encoded_certificate(context);
+                    if !der.is_empty() && der.len() < 65_536 && der[0] == 0x30 && seen.insert(der.to_vec()) {
+                        out.extend_from_slice(base64_pem(der).as_bytes());
+                    }
+                }
+                context = CertEnumCertificatesInStore(store, context);
+            }
+            CertCloseStore(store, 0);
+        }
+    }
+    out
+}
+
 unsafe fn root_with_server_certificate(system: isize) -> Result<isize, String> {
     const MEMORY_PROVIDER: usize = 2;
     const COLLECTION_PROVIDER: usize = 11;
