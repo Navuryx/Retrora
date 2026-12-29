@@ -53,6 +53,7 @@ final class PakDownloader: ObservableObject {
 
     private var total: UInt64 = 1
     private var received: UInt64 = 0
+    private var resolvedURL: URL?
 
     private var work: Task<Void, Never>?
     /// Pause / Cancel: finished files stay; Download again picks up from the next one.
@@ -66,6 +67,8 @@ final class PakDownloader: ObservableObject {
                 try await run()
                 done = true
                 onFinish?(nil)
+            } catch is CancellationError {
+                return
             } catch {
                 failed = error.localizedDescription
                 onFinish?(error.localizedDescription)
@@ -109,27 +112,73 @@ final class PakDownloader: ObservableObject {
 
     // MARK: ranged reads
 
-    private func range(_ start: UInt64, _ end: UInt64) async throws -> Data {
-        var req = URLRequest(url: season1URL)
-        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        req.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 206 else { throw DownloadError.http(code) }
-        return data
-    }
-
-    private func totalLength() async throws -> UInt64 {
+    private func resolveDownloadURL(forceRefresh: Bool = false) async throws -> URL {
+        if !forceRefresh, let cached = resolvedURL { return cached }
+        final class NoRedirect: NSObject, URLSessionTaskDelegate {
+            func urlSession(_ session: URLSession, task: URLSessionTask,
+                            willPerformHTTPRedirection response: HTTPURLResponse,
+                            newRequest request: URLRequest,
+                            completionHandler: @escaping (URLRequest?) -> Void) {
+                completionHandler(nil)
+            }
+        }
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
         var req = URLRequest(url: season1URL)
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         req.setValue("bytes=0-3", forHTTPHeaderField: "Range")
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, http.statusCode == 206 else { throw DownloadError.http((resp as? HTTPURLResponse)?.statusCode ?? 0) }
-        // Magic bytes, not the HTTP status, decide that this is the build (AGENTS.md).
-        guard data.prefix(2) == Data([0x50, 0x4B]) else { throw DownloadError.notZip }
-        guard let cr = http.value(forHTTPHeaderField: "Content-Range"), let slash = cr.lastIndex(of: "/"),
-              let len = UInt64(cr[cr.index(after: slash)...]) else { throw DownloadError.badDirectory }
-        return len
+        let (_, resp) = try await session.data(for: req)
+        if let http = resp as? HTTPURLResponse,
+           (300..<400).contains(http.statusCode),
+           let loc = http.value(forHTTPHeaderField: "Location"),
+           let target = URL(string: loc, relativeTo: season1URL)?.absoluteURL {
+            resolvedURL = target
+            return target
+        }
+        resolvedURL = season1URL
+        return season1URL
+    }
+
+    private func range(_ start: UInt64, _ end: UInt64) async throws -> Data {
+        for attempt in 0..<2 {
+            let url = try await resolveDownloadURL(forceRefresh: attempt > 0)
+            var req = URLRequest(url: url)
+            req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+            req.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 206 { return data }
+            if attempt == 0 && (code == 401 || code == 403 || code == 410 || code == 200) {
+                resolvedURL = nil
+                continue
+            }
+            throw DownloadError.http(code)
+        }
+        throw DownloadError.http(0)
+    }
+
+    private func totalLength() async throws -> UInt64 {
+        for attempt in 0..<2 {
+            let url = try await resolveDownloadURL(forceRefresh: attempt > 0)
+            var req = URLRequest(url: url)
+            req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+            req.setValue("bytes=0-3", forHTTPHeaderField: "Range")
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 206, let http = resp as? HTTPURLResponse {
+                // Magic bytes, not the HTTP status, decide that this is the build (AGENTS.md).
+                guard data.prefix(2) == Data([0x50, 0x4B]) else { throw DownloadError.notZip }
+                guard let cr = http.value(forHTTPHeaderField: "Content-Range"), let slash = cr.lastIndex(of: "/"),
+                      let len = UInt64(cr[cr.index(after: slash)...]) else { throw DownloadError.badDirectory }
+                return len
+            }
+            if attempt == 0 && (code == 401 || code == 403 || code == 410 || code == 200) {
+                resolvedURL = nil
+                continue
+            }
+            throw DownloadError.http(code)
+        }
+        throw DownloadError.http(0)
     }
 
     private func centralDirectory() async throws -> [ZipEntry] {
@@ -151,6 +200,7 @@ final class PakDownloader: ObservableObject {
             let method = cd.u16(p + 10)
             var comp = UInt64(cd.u32(p + 20)), size = UInt64(cd.u32(p + 24))
             let nameLen = Int(cd.u16(p + 28)), extraLen = Int(cd.u16(p + 30)), commentLen = Int(cd.u16(p + 32))
+            guard p + 46 + nameLen + extraLen + commentLen <= cd.count else { throw DownloadError.badDirectory }
             var offset = UInt64(cd.u32(p + 42))
             let name = String(decoding: cd[(cd.startIndex + p + 46)..<(cd.startIndex + p + 46 + nameLen)], as: UTF8.self)
             // Zip64 extra field: only the values that were 0xFFFFFFFF are present, in this order.
@@ -158,11 +208,13 @@ final class PakDownloader: ObservableObject {
             let eEnd = e + extraLen
             while e + 4 <= eEnd {
                 let id = cd.u16(e), sz = Int(cd.u16(e + 2))
+                guard e + 4 + sz <= eEnd else { throw DownloadError.badDirectory }
                 if id == 0x0001 {
                     var q = e + 4
-                    if size == 0xFFFF_FFFF { size = cd.u64(q); q += 8 }
-                    if comp == 0xFFFF_FFFF { comp = cd.u64(q); q += 8 }
-                    if offset == 0xFFFF_FFFF { offset = cd.u64(q) }
+                    let fEnd = q + sz
+                    if size == 0xFFFF_FFFF { guard q + 8 <= fEnd else { throw DownloadError.badDirectory }; size = cd.u64(q); q += 8 }
+                    if comp == 0xFFFF_FFFF { guard q + 8 <= fEnd else { throw DownloadError.badDirectory }; comp = cd.u64(q); q += 8 }
+                    if offset == 0xFFFF_FFFF { guard q + 8 <= fEnd else { throw DownloadError.badDirectory }; offset = cd.u64(q) }
                 }
                 e += 4 + sz
             }

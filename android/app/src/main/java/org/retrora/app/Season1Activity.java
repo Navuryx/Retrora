@@ -22,8 +22,10 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -53,6 +55,8 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
     private boolean started;
     private boolean running;
     private boolean inMatch;
+    private boolean joiningOnline;
+    private int botCount = 49;
     private float hudClock;
     private final float[] padAxes = new float[4];
     private final float[] padButtons = new float[17];
@@ -148,12 +152,25 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
         sub.setTextColor(Color.argb(200, 255, 255, 255));
         lobby.addView(sub);
         Button solo = new Button(this);
-        solo.setText("Play Solo with 49 bots");
+        solo.setText("Play Solo with " + botCount + " bots");
         solo.setOnClickListener(v -> {
-            String err = Season1Engine.nativeCommand("{\"cmd\":\"solo\",\"bots\":49,\"seed\":" + (1 + (int) (Math.random() * 999_999)) + "}");
+            joiningOnline = false;
+            String err = Season1Engine.nativeCommand("{\"cmd\":\"solo\",\"bots\":" + botCount + ",\"seed\":" + (1 + (int) (Math.random() * 999_999)) + "}");
             if (err != null) notice.setText(err);
         });
         lobby.addView(solo);
+        SeekBar botsSlider = new SeekBar(this);
+        botsSlider.setMax(98);
+        botsSlider.setProgress(botCount - 1);
+        botsSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int p, boolean fromUser) {
+                botCount = p + 1;
+                solo.setText("Play Solo with " + botCount + " bots");
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        lobby.addView(botsSlider);
         Button online = new Button(this);
         online.setText("Play Online");
         online.setOnClickListener(v -> {
@@ -162,7 +179,13 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
                 return;
             }
             String err = Season1Engine.nativeCommand("{\"cmd\":\"online\",\"token\":" + jsonString(token) + ",\"mode\":\"solo\",\"fill\":true}");
-            notice.setText(err == null ? "Joining the match" : err);
+            if (err != null) {
+                joiningOnline = false;
+                notice.setText(err);
+            } else {
+                joiningOnline = true;
+                notice.setText("Joining the match");
+            }
         });
         lobby.addView(online);
         Button leave = new Button(this);
@@ -375,6 +398,7 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
             String raw = Season1Engine.nativeQuery("hud");
             if (raw == null || raw.isEmpty()) return;
             JSONObject hud = new JSONObject(raw);
+            touch.setHud(hud);
             hudStats.setText(hud.optInt("players_left", 0) + " LEFT   " + hud.optInt("kills", 0) + " KILLS");
             hudPrompt.setText(hud.optString("prompt", ""));
             hudShield.setMax(Math.max(1, hud.optInt("max_shield", 100)));
@@ -443,6 +467,7 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
         int state = Season1Engine.nativeFrame(dt, padAxes, padButtons);
         inMatch = state == 2;
         if (state == 1) {
+            joiningOnline = false;
             clearGamepad();
             loadingOverlay.setVisibility(View.GONE);
             lobby.setVisibility(View.VISIBLE);
@@ -458,6 +483,22 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
             if (hudClock >= 0.1f) {
                 hudClock = 0f;
                 updateHud();
+                if (joiningOnline) {
+                    try {
+                        String rawOnline = Season1Engine.nativeQuery("online");
+                        if (rawOnline != null && !rawOnline.isEmpty()) {
+                            JSONObject o = new JSONObject(rawOnline);
+                            if (o.optBoolean("welcomed", false)) {
+                                joiningOnline = false;
+                                Season1Engine.nativeCommand("{\"cmd\":\"lobby\",\"on\":false}");
+                            } else if ("closed".equals(o.optString("state"))) {
+                                joiningOnline = false;
+                                notice.setText(o.optString("error", "Disconnected from match server."));
+                                Season1Engine.nativeCommand("{\"cmd\":\"leave\"}");
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
             }
         } else if (state < 0) {
             running = false;
@@ -503,22 +544,54 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    /** Move stick on the left half, look drag on the right, action buttons on the right edge. */
+    /** Full native touch layout: stick, look, action buttons, quickbar, build/edit bar, and skydiving lift. */
     private static final class TouchOverlay extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF stickBase = new RectF();
         private float stickX, stickY, stickKnobX, stickKnobY;
         private boolean stickActive;
+        private boolean crouching;
+        private boolean sprinting;
+        private boolean building;
+        private boolean editing;
+        private boolean airborne;
+        private int activeSlot;
+        private final String[] slotLabels = {"AXE", "", "", "", "", ""};
         private float lookLastX = Float.NaN, lookLastY = Float.NaN;
         private final float range;
         private int stickPointer = -1, lookPointer = -1, firePointer = -1;
         private int jumpPointer = -1, aimPointer = -1, usePointer = -1, reloadPointer = -1;
+        private int liftUpPointer = -1, liftDownPointer = -1;
         private final RectF fire = new RectF(), jump = new RectF(), aim = new RectF(), use = new RectF(), reload = new RectF();
+        private final RectF crouch = new RectF(), sprint = new RectF(), build = new RectF(), edit = new RectF();
+        private final RectF liftUp = new RectF(), liftDown = new RectF();
+        private final RectF[] pieceRects = {new RectF(), new RectF(), new RectF(), new RectF(), new RectF()};
+        private final String[] pieceLabels = {"WALL", "FLOOR", "STAIR", "ROOF", "MAT"};
+        private final String[] pieceKeys = {"F1", "F2", "F3", "F4", "CycleMaterial"};
+        private final RectF[] slotRects = {new RectF(), new RectF(), new RectF(), new RectF(), new RectF(), new RectF()};
 
         TouchOverlay(Season1Activity host) {
             super(host);
             range = host.dp(60);
             setWillNotDraw(false);
+        }
+
+        void setHud(JSONObject hud) {
+            building = hud.optJSONObject("building") != null;
+            editing = hud.optBoolean("editing", false);
+            String phase = hud.optString("phase", "ground");
+            airborne = !"ground".equals(phase);
+            activeSlot = hud.optInt("slot", 0);
+            JSONArray slots = hud.optJSONArray("slots");
+            for (int i = 0; i < 6; i++) {
+                String label = i == 0 ? "AXE" : "";
+                if (slots != null && i < slots.length() && !slots.isNull(i)) {
+                    String s = slots.optString(i, "");
+                    if (!s.isEmpty()) label = s.length() > 5 ? s.substring(0, 5) : s;
+                }
+                slotLabels[i] = label;
+            }
+            invalidate();
         }
 
         @Override
@@ -529,6 +602,29 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
             aim.set(w - 48 * u, h - 74 * u, w - 32 * u, h - 58 * u);
             use.set(w - 48 * u, h - 52 * u, w - 32 * u, h - 40 * u);
             reload.set(w - 64 * u, h - 64 * u, w - 48 * u, h - 52 * u);
+            crouch.set(w - 38 * u, h - 38 * u, w - 23 * u, h - 24 * u);
+            sprint.set(5 * u, h - 50 * u, 20 * u, h - 36 * u);
+            build.set(w - 19 * u, h - 80 * u, w - 4 * u, h - 66 * u);
+            edit.set(w - 19 * u, h - 96 * u, w - 4 * u, h - 82 * u);
+            liftUp.set(5 * u, h * 0.34f, 18 * u, h * 0.34f + 12 * u);
+            liftDown.set(5 * u, h * 0.34f + 14 * u, 18 * u, h * 0.34f + 26 * u);
+            float pw = 12 * u, pg = 1.5f * u;
+            float pStart = (w - (5 * pw + 4 * pg)) * 0.5f;
+            for (int i = 0; i < 5; i++) {
+                float px = pStart + i * (pw + pg);
+                pieceRects[i].set(px, 3 * u, px + pw, 13 * u);
+            }
+            float sw = 10 * u, sg = 1 * u;
+            float sStart = w - 6 * sw - 5 * sg - 4 * u;
+            for (int i = 0; i < 6; i++) {
+                float sx = sStart + i * (sw + sg);
+                slotRects[i].set(sx, h - 18 * u, sx + sw, h - 7 * u);
+            }
+        }
+
+        private void tapKey(String code) {
+            Season1Engine.nativeKey(code, true);
+            Season1Engine.nativeKey(code, false);
         }
 
         @Override
@@ -545,6 +641,10 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
                         Season1Engine.nativeFire(1);
                     } else if (jump.contains(x, y) && jumpPointer < 0) {
                         jumpPointer = id;
+                        if (crouching) {
+                            crouching = false;
+                            Season1Engine.nativeKey("ControlLeft", false);
+                        }
                         Season1Engine.nativeKey("Space", true);
                     } else if (aim.contains(x, y) && aimPointer < 0) {
                         aimPointer = id;
@@ -555,6 +655,34 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
                     } else if (reload.contains(x, y) && reloadPointer < 0) {
                         reloadPointer = id;
                         Season1Engine.nativeKey("KeyR", true);
+                    } else if (crouch.contains(x, y)) {
+                        crouching = !crouching;
+                        if (crouching && sprinting) {
+                            sprinting = false;
+                            Season1Engine.nativeKey("ShiftLeft", false);
+                        }
+                        Season1Engine.nativeKey("ControlLeft", crouching);
+                    } else if (sprint.contains(x, y)) {
+                        sprinting = !sprinting;
+                        if (sprinting && crouching) {
+                            crouching = false;
+                            Season1Engine.nativeKey("ControlLeft", false);
+                        }
+                        Season1Engine.nativeKey("ShiftLeft", sprinting);
+                    } else if (build.contains(x, y)) {
+                        tapKey(editing ? "Backspace" : "KeyQ");
+                    } else if (edit.contains(x, y)) {
+                        tapKey("KeyG");
+                    } else if (airborne && liftUp.contains(x, y) && liftUpPointer < 0) {
+                        liftUpPointer = id;
+                        Season1Engine.nativeLift(1f);
+                    } else if (airborne && liftDown.contains(x, y) && liftDownPointer < 0) {
+                        liftDownPointer = id;
+                        Season1Engine.nativeLift(-1f);
+                    } else if (building && !editing && handlePieceTap(x, y)) {
+                        // handled
+                    } else if (handleSlotTap(x, y)) {
+                        // handled
                     } else if (x < getWidth() * 0.5f && stickPointer < 0) {
                         stickPointer = id;
                         stickActive = true;
@@ -616,6 +744,12 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
                     } else if (id == reloadPointer) {
                         reloadPointer = -1;
                         Season1Engine.nativeKey("KeyR", false);
+                    } else if (id == liftUpPointer) {
+                        liftUpPointer = -1;
+                        Season1Engine.nativeLift(0f);
+                    } else if (id == liftDownPointer) {
+                        liftDownPointer = -1;
+                        Season1Engine.nativeLift(0f);
                     }
                     break;
                 case MotionEvent.ACTION_CANCEL:
@@ -626,31 +760,79 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
                     aimPointer = -1;
                     usePointer = -1;
                     reloadPointer = -1;
+                    liftUpPointer = -1;
+                    liftDownPointer = -1;
+                    crouching = false;
+                    sprinting = false;
                     stickActive = false;
                     lookLastX = Float.NaN;
                     Season1Engine.nativeStick(0, 0);
+                    Season1Engine.nativeLift(0f);
                     Season1Engine.nativeFire(2);
                     Season1Engine.nativeAim(false);
                     Season1Engine.nativeKey("Space", false);
                     Season1Engine.nativeKey("KeyE", false);
                     Season1Engine.nativeKey("KeyR", false);
+                    Season1Engine.nativeKey("ControlLeft", false);
+                    Season1Engine.nativeKey("ShiftLeft", false);
                     break;
             }
             invalidate();
             return true;
         }
 
+        private boolean handlePieceTap(float x, float y) {
+            for (int i = 0; i < pieceRects.length; i++) {
+                if (pieceRects[i].contains(x, y)) {
+                    tapKey(pieceKeys[i]);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean handleSlotTap(float x, float y) {
+            for (int i = 0; i < slotRects.length; i++) {
+                if (slotRects[i].contains(x, y)) {
+                    tapKey(i == 0 ? "KeyF" : "Digit" + i);
+                    return true;
+                }
+            }
+            return false;
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
-            paint.setStyle(Paint.Style.STROKE);
+            // Subtle center crosshair
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.argb(210, 255, 255, 255));
+            canvas.drawCircle(getWidth() * 0.5f, getHeight() * 0.5f, 4f, paint);
+
             paint.setStrokeWidth(3);
-            paint.setColor(Color.argb(120, 255, 255, 255));
-            drawButton(canvas, fire, "FIRE");
-            drawButton(canvas, jump, "JUMP");
-            drawButton(canvas, aim, "AIM");
-            drawButton(canvas, use, "USE");
-            drawButton(canvas, reload, "R");
+            drawButton(canvas, fire, "FIRE", false);
+            drawButton(canvas, jump, "JUMP", false);
+            drawButton(canvas, aim, editing ? "RESET" : "AIM", false);
+            drawButton(canvas, use, "USE", false);
+            drawButton(canvas, reload, editing ? "ROT" : "R", false);
+            drawButton(canvas, crouch, "CROUCH", crouching);
+            drawButton(canvas, sprint, "SPRINT", sprinting);
+            drawButton(canvas, build, editing ? "CANCEL" : "BUILD", building);
+            drawButton(canvas, edit, editing ? "OK" : "EDIT", editing);
+            if (airborne) {
+                drawButton(canvas, liftUp, "UP", liftUpPointer >= 0);
+                drawButton(canvas, liftDown, "DOWN", liftDownPointer >= 0);
+            }
+            if (building && !editing) {
+                for (int i = 0; i < pieceRects.length; i++) {
+                    drawButton(canvas, pieceRects[i], pieceLabels[i], false);
+                }
+            }
+            for (int i = 0; i < slotRects.length; i++) {
+                drawButton(canvas, slotRects[i], slotLabels[i], i == activeSlot);
+            }
             if (stickActive) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setColor(Color.argb(120, 255, 255, 255));
                 stickBase.set(stickX - range, stickY - range, stickX + range, stickY + range);
                 canvas.drawOval(stickBase, paint);
                 paint.setStyle(Paint.Style.FILL);
@@ -659,10 +841,16 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
             }
         }
 
-        private void drawButton(Canvas canvas, RectF r, String label) {
+        private void drawButton(Canvas canvas, RectF r, String label, boolean active) {
+            if (active) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(Color.argb(95, 56, 189, 248));
+                canvas.drawRoundRect(r, 12, 12, paint);
+            }
             paint.setStyle(Paint.Style.STROKE);
-            paint.setColor(Color.argb(140, 255, 255, 255));
+            paint.setColor(active ? Color.argb(230, 125, 211, 252) : Color.argb(140, 255, 255, 255));
             canvas.drawRoundRect(r, 12, 12, paint);
+            if (label == null || label.isEmpty()) return;
             paint.setStyle(Paint.Style.FILL);
             paint.setTextAlign(Paint.Align.CENTER);
             paint.setTextSize(r.height() * 0.28f);

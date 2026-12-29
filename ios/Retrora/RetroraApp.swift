@@ -11,7 +11,11 @@ struct RetroraApp: App {
                 .preferredColorScheme(.dark)
                 // Season 1 (1.8.1) runs inside Retrora, full screen (Season1View.swift).
                 .fullScreenCover(isPresented: $store.playingSeason1) {
-                    Season1View(token: store.session?.access, name: store.username) { store.playingSeason1 = false; store.running = 0 }
+                    Season1View(
+                        token: store.session?.access,
+                        name: store.username,
+                        refreshToken: { try? await store.authed { $0 } }
+                    ) { store.playingSeason1 = false; store.running = 0 }
                 }
                 .onChange(of: phase) { now in
                     // Back from the game: nothing is running any more (unless Season 1 is open inside Retrora).

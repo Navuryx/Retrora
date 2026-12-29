@@ -39,10 +39,15 @@ final class Season1Engine: ObservableObject {
     private weak var layer: CAMetalLayer?
     private let token: String?
     private let name: String
+    private let refreshToken: (() async -> String?)?
     private var joiningOnline = false
     private var paused = false
 
-    init(token: String?, name: String) { self.token = token; self.name = name }
+    init(token: String?, name: String, refreshToken: (() async -> String?)? = nil) {
+        self.token = token
+        self.name = name
+        self.refreshToken = refreshToken
+    }
 
     func start(layer: CAMetalLayer, pixels: CGSize) {
         guard phase == .starting else { return }
@@ -122,13 +127,20 @@ final class Season1Engine: ObservableObject {
 
     func playSolo(bots: Int) { if let e = command("{\"cmd\":\"solo\",\"bots\":\(bots),\"seed\":\(Int.random(in: 1...999_999))}") { notice = e } }
     func playOnline() {
-        guard let token, !token.isEmpty else { notice = "Sign in on the Account page to play online."; return }
-        if let e = command("{\"cmd\":\"online\",\"token\":\(jsonString(token)),\"mode\":\"solo\",\"fill\":true}") {
-            joiningOnline = false
-            notice = e
-        } else {
-            joiningOnline = true
-            notice = "Joining the match"
+        Task { @MainActor in
+            var activeToken = token
+            if let refreshToken, let fresh = await refreshToken() { activeToken = fresh }
+            guard let activeToken, !activeToken.isEmpty else {
+                notice = "Sign in on the Account page to play online."
+                return
+            }
+            if let e = command("{\"cmd\":\"online\",\"token\":\(jsonString(activeToken)),\"mode\":\"solo\",\"fill\":true}") {
+                joiningOnline = false
+                notice = e
+            } else {
+                joiningOnline = true
+                notice = "Joining the match"
+            }
         }
     }
     func leave() { joiningOnline = false; command("{\"cmd\":\"leave\"}") }
@@ -201,8 +213,8 @@ struct Season1View: View {
     @Environment(\.scenePhase) private var scenePhase
     let close: () -> Void
 
-    init(token: String?, name: String, close: @escaping () -> Void) {
-        _engine = StateObject(wrappedValue: Season1Engine(token: token, name: name))
+    init(token: String?, name: String, refreshToken: (() async -> String?)? = nil, close: @escaping () -> Void) {
+        _engine = StateObject(wrappedValue: Season1Engine(token: token, name: name, refreshToken: refreshToken))
         self.close = close
     }
 
