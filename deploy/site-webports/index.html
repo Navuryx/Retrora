@@ -1,0 +1,919 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Retrora | Play in your browser</title>
+<link rel="canonical" href="https://retrora.lol/">
+<meta name="description" content="Sign up or log in to Retrora, then pick a season to play.">
+<meta name="theme-color" content="#000000">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+  :root {
+    --bg: #000000; --panel: #0b0d15; --panel-2: #10131e; --line: #1c2030;
+    --blue: #2347d9; --blue-hi: #5a7bff; --purple: #6b2fd0; --purple-hi: #a078f0;
+    --text: #e9ebf5; --dim: #9aa0b8; --faint: #636984; --ok: #3ec28f; --warn: #e0a84a; --bad: #e0536a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 "Segoe UI", system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: var(--blue-hi); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1000px; margin: 0 auto; padding: 0 16px; }
+  header { position: sticky; top: 0; z-index: 10; background: rgba(0,0,0,.92); border-bottom: 1px solid var(--line); backdrop-filter: blur(10px); }
+  .bar { display: flex; align-items: center; min-height: 64px; gap: 20px; flex-wrap: wrap; }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .2em; font-size: 15px; color: var(--text); }
+  .logo:hover { text-decoration: none; }
+  .logo img { border-radius: 50%; display: block; }
+  nav { display: flex; gap: 22px; margin-left: auto; align-items: center; flex-wrap: wrap; }
+  nav a { color: var(--dim); font-size: 14px; }
+  nav a:hover { color: var(--text); text-decoration: none; }
+  .who { display: flex; align-items: center; gap: 12px; color: var(--dim); font-size: 14px; }
+  .btn, button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 11px 20px; border-radius: 0; font-family: inherit; font-size: 15px; font-weight: 600; line-height: 1.2; border: 1px solid transparent; cursor: pointer; text-decoration: none; color: var(--text); background: var(--panel); }
+  .btn:hover, button:hover { text-decoration: none; }
+  .btn-primary { background: var(--blue); color: #fff; }
+  .btn-primary:hover { background: #2d55f0; }
+  .btn-ghost { border-color: var(--line); color: var(--text); background: var(--panel); }
+  .btn-ghost:hover { border-color: var(--purple); }
+  .btn-soon { opacity: .55; cursor: default; }
+  .btn-sm { padding: 7px 12px; font-size: 13px; }
+  button:disabled { opacity: .55; cursor: default; }
+  .eyebrow { font-size: 12px; letter-spacing: .22em; text-transform: uppercase; color: var(--purple-hi); font-weight: 600; margin: 48px 0 14px; }
+  h1 { font-size: clamp(32px, 5vw, 48px); line-height: 1.08; letter-spacing: -.025em; margin: 0 0 14px; font-weight: 700; }
+  .lead { color: var(--dim); max-width: 62ch; margin: 0 0 28px; }
+  .auth { max-width: 420px; background: var(--panel); border: 1px solid var(--line); padding: 22px; margin-bottom: 64px; }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); margin-bottom: 18px; }
+  .tabs button { background: transparent; color: var(--dim); border: 0; }
+  .tabs button[aria-selected="true"] { background: var(--panel-2); color: var(--text); box-shadow: inset 0 -2px 0 var(--blue); }
+  label { display: block; font-size: 13px; color: var(--dim); margin: 14px 0 6px; }
+  input { width: 100%; font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 0; padding: 10px 12px; }
+  input:focus { outline: 2px solid var(--blue-hi); outline-offset: -1px; }
+  .password-row { display: flex; align-items: stretch; gap: 8px; }
+  .password-row input { flex: 1; min-width: 0; }
+  .password-toggle { flex: none; min-width: 74px; padding: 8px 12px; border-color: var(--line); background: var(--panel-2); font-size: 13px; }
+  .password-toggle:focus-visible { outline: 2px solid var(--blue-hi); outline-offset: 2px; }
+  .hint { font-size: 12px; color: var(--faint); margin-top: 6px; }
+  .msg { min-height: 22px; font-size: 14px; margin: 12px 0 4px; }
+  .msg.bad { color: var(--bad); } .msg.ok { color: var(--ok); }
+  .auth .btn-primary { width: 100%; margin-top: 8px; }
+  .hidden { display: none !important; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
+  .filters button { padding: 7px 12px; font-size: 13px; color: var(--dim); border-color: var(--line); }
+  .filters button[aria-pressed="true"] { border-color: var(--blue-hi); color: var(--text); }
+  .season-group { border-bottom: 1px solid var(--line); padding: 4px 0 18px; margin: 0 0 12px; }
+  .group { display: flex; align-items: baseline; gap: 10px; padding: 12px 2px; font-size: 19px; font-weight: 700; cursor: pointer; }
+  .group::-webkit-details-marker { display: none; }
+  .group::before { content: ""; width: 0; height: 0; border: 5px solid transparent; border-left-color: var(--purple-hi); transform-origin: 2px 5px; transition: transform .15s ease; }
+  .season-group[open] > .group::before { transform: rotate(90deg); }
+  .group span { color: var(--faint); font-size: 13px; font-weight: 400; margin-left: auto; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 40px; }
+  #seasons { margin-bottom: 40px; }
+  .card { background: var(--panel); border: 1px solid var(--line); padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .card h3 { margin: 0; font-size: 16px; }
+  .card.featured { border-color: var(--blue-hi); box-shadow: inset 3px 0 0 var(--blue-hi); padding: 20px 22px; }
+  .card.featured h3 { font-size: 21px; }
+  .empty { color: var(--faint); margin: 0 0 40px; }
+  .card .ver { color: var(--faint); font-size: 13px; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); }
+  .pill { font-size: 12px; font-weight: 600; padding: 1px 8px; border: 1px solid var(--line); white-space: nowrap; }
+  .pill.ok { color: var(--ok); border-color: rgba(62,194,143,.4); }
+  .pill.warn { color: var(--warn); border-color: rgba(224,168,74,.4); }
+  .pill.off { color: var(--faint); }
+  .card .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+  body.settings-open { overflow: hidden; }
+  #settings-backdrop { position: fixed; inset: 0; z-index: 29; background: rgba(0, 0, 0, .78); }
+  .settings-panel fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .settings-panel summary { cursor: pointer; padding: 14px 0; }
+  .settings-head { position: sticky; top: -24px; background: var(--panel); z-index: 1; padding: 16px 0; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+  .settings-panel { position: fixed; z-index: 30; top: max(16px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: min(720px, calc(100% - 32px)); max-height: calc(100dvh - 32px - env(safe-area-inset-bottom)); overflow: auto; overscroll-behavior: contain; padding: 24px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 24px 80px rgba(0, 0, 0, .55); }
+  .settings-panel { color-scheme: dark; scrollbar-width: thin; scrollbar-color: var(--line) var(--panel); }
+  .settings-panel button[type=submit] { width: 100%; min-height: 44px; margin-top: 18px; }
+  .settings-panel h2 { margin: 0 0 4px; font-size: 26px; }
+  .settings-panel h3 { margin: 22px 0 4px; font-size: 18px; }
+  .settings-panel p { margin: 0 0 12px; color: var(--dim); font-size: 14px; }
+  .settings-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .settings-line { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(180px, 2fr); align-items: center; gap: 16px; padding: 9px 0; border-top: 1px solid var(--line); }
+  .settings-line label { margin: 0; font-size: 15px; color: var(--text); }
+  .settings-line label small { display: block; max-width: 55ch; margin-top: 4px; color: var(--dim); font-size: 12px; line-height: 1.5; }
+  .settings-line input[type=range] { width: 100%; accent-color: var(--blue-hi); }
+  .settings-line input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--blue-hi); }
+  .settings-line select { width: 100%; padding: 10px 12px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); font: inherit; }
+  .settings-line output { color: var(--dim); font-size: 13px; }
+  .settings-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+  .settings-choices button { padding: 7px 14px; border-color: var(--line); font-size: 13px; }
+  .settings-choices button[aria-pressed=true] { border-color: var(--blue-hi); background: var(--blue); }
+  @media (max-width: 600px) { .settings-line { grid-template-columns: 1fr; gap: 4px; } }
+  .note { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--purple-hi); padding: 16px 18px; color: var(--dim); margin-bottom: 64px; }
+  .note b { color: var(--text); }
+  footer { border-top: 1px solid var(--line); padding: 28px 0 44px; color: var(--faint); font-size: 13px; }
+  body { min-height: 100vh; background: var(--bg); }
+  .card.featured { background: #101a3a; border-color: var(--blue); }
+  .card.featured h3 { font-size: 24px; }
+  @media (max-width: 600px) { .bar { gap: 8px; } nav { margin-left: 0; gap: 10px; } .grid { grid-template-columns: 1fr; } .card.featured { padding: 16px; } .card .actions > * { flex: 1 1 100%; } .settings-panel { top: max(8px, env(safe-area-inset-top)); width: calc(100% - 16px); max-height: calc(100dvh - 16px - env(safe-area-inset-bottom)); padding: 16px; } .settings-head { top: -16px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <a class="logo" href="/"><img src="/logo.png" width="34" height="34" alt="">RETRORA</a>
+    <nav>
+      <a class="btn-ghost btn-sm" href="https://discord.gg/XUMyeP5P8Y" target="_blank" rel="noopener noreferrer">Discord</a>
+      
+      
+      
+      
+      <span class="who hidden" id="who"><span>Signed in as <b id="who-name"></b></span><button class="btn-ghost btn-sm" type="button" id="sign-out">Sign out</button></span>
+    </nav>
+  </div>
+</header>
+<div class="wrap">
+
+  <main>
+    <section id="signed-out">
+      <div class="eyebrow">Retrora Play</div>
+      <h1>Play Fortnite in your browser.</h1>
+      <p class="lead">Sign in to your Retrora account and choose a webport. Play on your computer, phone or tablet, with nothing to install.</p>
+      <div class="auth">
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" id="tab-signup" aria-selected="true">Sign up</button>
+          <button type="button" role="tab" id="tab-login" aria-selected="false">Log in</button>
+        </div>
+        <form id="auth-form" novalidate>
+          <label for="username">Username</label>
+          <input id="username" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_-]{3,24}">
+          <div class="hint" id="username-hint">3 to 24 letters, digits, dash or underscore.</div>
+          <label for="password">Password</label>
+          <div class="password-row"><input id="password" name="password" type="password" autocomplete="new-password" required minlength="8"><button class="password-toggle" type="button" data-toggle-password aria-controls="password" aria-pressed="false" aria-label="Show password">Show</button></div>
+          <div id="confirm-row">
+            <label for="confirm">Confirm password</label>
+            <div class="password-row"><input id="confirm" name="confirm" type="password" autocomplete="new-password"><button class="password-toggle" type="button" data-toggle-password aria-controls="confirm" aria-pressed="false" aria-label="Show password">Show</button></div>
+          </div>
+          <div class="msg" id="msg" role="status"></div>
+          <div id="code-row" class="hidden">
+            <label>Discord Approve</label>
+            <div class="hint">Retrora's Discord bot sent you a DM. Press Approve there to finish signing in.</div>
+            <button class="btn-ghost btn-sm" type="button" id="cancel-code">Cancel</button>
+          </div>
+          <button class="btn-primary" type="submit" id="submit">Create account</button>
+          <button class="btn-ghost" type="button" id="discord-login">Sign in with Discord</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="signed-in" class="hidden">
+      <div class="eyebrow">Retrora Play</div>
+      <h1>Pick a season</h1>
+      <p class="lead">Play Season 1 (1.8.1) and Chapter 5 Season 1 (28.01 · Winterfest 2023) right here in your browser.</p>
+      <article class="card featured" aria-labelledby="winterfest-lobby-title">
+        <div><h3 id="winterfest-lobby-title">Chapter 5 Season 1 - Winterfest 2023 · v28.01</h3><div class="ver">Winterfest 2023 lobby, Helios Island Battle Royale &amp; Zero Build, Item Shop, Locker, and 14-day presents.</div></div>
+        <div class="row"><span>Status</span><span class="pill ok">Webport</span></div>
+        <div class="actions"><a class="btn btn-primary btn-sm" href="/play/28.01/">Play</a></div>
+      </article>
+      <div id="seasons"></div>
+      <div id="settings-backdrop" class="hidden"></div>
+      <section id="browser-settings" class="settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="browser-settings-title">
+        <div class="settings-head"><h2 id="browser-settings-title">Settings</h2><button type="button" class="btn-ghost btn-sm" id="close-settings">Close</button></div>
+        <p>Match choices apply to this build on this browser. Account choices are shared by your Retrora account.</p>
+        <form id="personal-settings">
+          <fieldset id="web-match-settings">
+          <h3>Match settings</h3>
+          <div class="settings-line"><label for="web-offline">Play mode</label><select id="web-offline"><option value="online">Online: players and bots</option><option value="offline">Offline: solo with optional bots</option></select></div>
+          <div class="settings-line"><label for="web-bots">Offline bots</label><input id="web-bots" type="checkbox"></div>
+          <div class="settings-line"><label for="web-bot-count">Bot count</label><input id="web-bot-count" type="number" min="0" max="99" step="1" required></div>
+          <div class="settings-line"><label for="web-bot-difficulty">Bot difficulty</label><select id="web-bot-difficulty"><option value="easy">Easy</option><option value="normal">Normal</option><option value="normal_pro">Normal Pro</option><option value="hard">Hard</option><option value="fnc_pro">FNC Pro</option><option value="mixed">Mixed</option></select></div>
+          <p>Online bots fill empty slots during warmup. Real players take priority. Downloads include your saved match settings.</p>
+          </fieldset>
+          <p id="match-settings-status" role="status"></p>
+          <h3>Account settings</h3>
+          <fieldset id="portal-account-settings" disabled>
+          <div class="settings-line"><label for="setting-cosmetics">Cosmetics</label><select id="setting-cosmetics" data-setting="cosmetics"><option value="season">Season items</option><option value="all">All available items</option></select></div>
+          <div class="settings-line"><label for="setting-item_shop">Item Shop</label><select id="setting-item_shop" data-setting="item_shop"><option value="rotating">Daily rotation</option><option value="rotating_all">Daily rotation, all seasons</option><option value="all">All season items</option><option value="all_seasons">All items, all seasons</option></select></div>
+          <div class="settings-line"><label for="setting-vbucks">V-Bucks</label><select id="setting-vbucks" data-setting="vbucks"><option value="shop">Free packs in shop</option><option value="quests">Daily quests</option><option value="quests_easy">Easy quests</option><option value="quests_hard">Hard quests</option><option value="quests_brutal">Brutal quests</option><option value="infinite">Unlimited</option><option value="custom">Custom balance</option></select></div>
+          <div class="settings-line"><label for="setting-custom_vbucks">Custom V-Bucks</label><input id="setting-custom_vbucks" data-setting="custom_vbucks" data-number type="number" min="0" max="999999999" step="1"></div>
+          <div class="settings-line"><label for="setting-founder_pack">Founder's Pack</label><input id="setting-founder_pack" data-setting="founder_pack" type="checkbox"></div>
+          <div class="settings-line"><label for="setting-all_banners">All banners</label><input id="setting-all_banners" data-setting="all_banners" type="checkbox"></div>
+          </fieldset>
+          <button class="btn btn-primary btn-sm" type="submit">Save settings</button>
+        </form>
+        <p id="portal-settings-status" role="status"></p>
+        <h3 id="discord-heading" style="scroll-margin-top: 90px">Discord and two-factor</h3>
+        <div id="discord-account"><p>Loading...</p></div>
+        <p id="discord-status" role="status"></p>
+      </section>
+      <div class="note"><b>How the browser version works.</b> Season 1 (1.8.1) runs in this tab. Press Play in browser and the page fetches the game files it needs from Retrora as you play, a few pieces at a time, and keeps them in your browser's cache so the next visit starts faster. Nothing to install. You stay logged in on this browser until you sign out.</div>
+    </section>
+  </main>
+
+  <footer>Retrora is a fan project and is not affiliated with Epic Games. <a href="https://discord.gg/XUMyeP5P8Y" target="_blank" rel="noopener noreferrer">Join our Discord</a></footer>
+</div>
+
+<script>
+const API = "https://api.retrora.org";
+const FEATURED = "1.8.1";
+const WEBPORT_BUILDS = ["1.8.1", "28.01"];
+
+
+const SEASONS = [
+  [-1, "0.6.5"],
+  [0, "1.7.2"],
+  [1, "1.8.0 1.8.1 1.8.2 1.9 1.9.1"],
+  [2, "1.10 1.11 2.1 2.2 2.3 2.4 2.4.2 2.5"],
+  [3, "3.0 3.1 3.1.1 3.2 3.3 3.4 3.4.2 3.5 3.5.1 3.5.2 3.6"],
+  [4, "4.0 4.1 4.2 4.2.1 4.3 4.3.1 4.4 4.4.2 4.5"],
+  [5, "5.00 5.00.1 5.02 5.10 5.10.1 5.10.2 5.21 5.21.2 5.30 5.30.1 5.30.2 5.40 5.40.2 5.41"],
+  [6, "6.00 6.00.1 6.01 6.02 6.10 6.10.1 6.10.2 6.20 6.20.1 6.20.2 6.21 6.21.1 6.22 6.23 6.24 6.30 6.31"],
+  [7, "7.00 7.00.1 7.01.1 7.10 7.10.1 7.20 7.20.2 7.30 7.30.2 7.40 7.40.1 7.40.2"],
+  [8, "8.00 8.00.1 8.01 8.10.1 8.11 8.11.1 8.20 8.20.2 8.30 8.30.1 8.30.2 8.40 8.50 8.51"],
+  [9, "9.00 9.01 9.10 9.20 9.20.1 9.21 9.21.1 9.30 9.30.2 9.40 9.40.1 9.40.2 9.41"],
+  [10, "10.00 10.00.2 10.10 10.10.1 10.20 10.20.1 10.30 10.31 10.31.1 10.40 10.40.1"],
+  [11, "11.00 11.00.1 11.10 11.10.1 11.11 11.20 11.21 11.30 11.30.7 11.31 11.31.1 11.40 11.40.1 11.40.2 11.40.3 11.50 11.50.7"],
+  [12, "12.00 12.00.1 12.10 12.10.1 12.20 12.20.1 12.21 12.30 12.30.1 12.30.2 12.40 12.41 12.50 12.50.1 12.50.2 12.60 12.61"],
+  [13, "13.00 13.00.1 13.20 13.30 13.40 13.40.1"],
+  [14, "14.00 14.10 14.20 14.30 14.40 14.50 14.60"],
+  [15, "15.00 15.10 15.20 15.21 15.30 15.50"],
+  [16, "16.00 16.10 16.20 16.30 16.40 16.50"],
+  [17, "17.00 17.10 17.20 17.21 17.30 17.40 17.50"],
+  [18, "18.00 18.10 18.20 18.21 18.30 18.30.7 18.40"],
+  [19, "19.00 19.01 19.10 19.20 19.30 19.40 19.40.7"],
+  [20, "20.00 20.10 20.20 20.30 20.40"],
+  [21, "21.00 21.10 21.20 21.30 21.40 21.50 21.51 21.51.7"],
+  [22, "22.00 22.00.7 22.10 22.20 22.30 22.40"],
+  [23, "23.00 23.00.7 23.10 23.20 23.30 23.40 23.50"],
+  [24, "24.00 24.01 24.10 24.20 24.30 24.40"],
+  [25, "25.00 25.10 25.11 25.20 25.30"],
+  [26, "26.00 26.10 26.20 26.30"],
+  [27, "27.00 27.10 27.11"],
+  [28, "28.00 28.01 28.10 28.20 28.30"],
+  [29, "29.00 29.10 29.20 29.30 29.40"],
+  [30, "30.00 30.10 30.20 30.30 30.40"],
+  [31, "31.00 31.10 31.20 31.30 31.40 31.41"],
+  [32, "32.00 32.10 32.11"],
+  [33, "33.00 33.10 33.11 33.20 33.30"],
+  [34, "34.00 34.10 34.20 34.21 34.30 34.40"],
+  [35, "35.00 35.10 35.20"],
+  [36, "36.00 36.10 36.20 36.30"],
+  [37, "37.00 37.10 37.20 37.30 37.31 37.40 37.50 37.51"],
+  [38, "38.00 38.10 38.11"],
+  [39, "39.00 39.10 39.11 39.20 39.30 39.40 39.50 39.51"],
+  [40, "40.00 40.10 40.20 40.30 40.40 40.41"],
+  [41, "41.00 41.10 41.20 41.30"],
+  [42, "42.00 42.10 42.20 42.30"],
+];
+
+const $ = (id) => document.getElementById(id);
+let mode = "signup";
+let filter = "web";
+const hosted = loadHosted();
+
+
+function store(key, value) {
+  try { value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch (e) {}
+}
+function load(key) {
+  try { return localStorage.getItem(key); } catch (e) { return null; }
+}
+function wantsLogin() {
+  return new URLSearchParams(location.search).has("login");
+}
+function keep(session, fallbackName) {
+  store("retrora.access", session.access);
+  if (session.refresh) store("retrora.refresh", session.refresh);
+  store("retrora.user", session.username || fallbackName);
+}
+function forget() {
+  store("retrora.access", null);
+  store("retrora.refresh", null);
+  store("retrora.user", null);
+}
+async function renew() {
+  const refresh = load("retrora.refresh");
+  if (!refresh) throw new Error("No saved login.");
+  const session = await call("/api/v1/auth/refresh", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ refresh }),
+  });
+  keep(session, load("retrora.user"));
+  return session.access;
+}
+
+function setMode(next) {
+  mode = next;
+  $("tab-signup").setAttribute("aria-selected", String(next === "signup"));
+  $("tab-login").setAttribute("aria-selected", String(next === "login"));
+  $("confirm-row").classList.toggle("hidden", next !== "signup");
+  $("username-hint").classList.toggle("hidden", next !== "signup");
+  document.querySelector('label[for="username"]').textContent = "Username";
+  $("username").setAttribute("maxlength", "24");
+  $("username").setAttribute("placeholder", next === "signup" ? "Choose a username" : "Your Retrora username");
+  $("password").setAttribute("autocomplete", next === "signup" ? "new-password" : "current-password");
+  $("submit").textContent = next === "signup" ? "Create account" : "Log in";
+  say("");
+}
+
+function say(text, kind) {
+  const m = $("msg");
+  m.textContent = text;
+  m.className = "msg" + (kind ? " " + kind : "");
+}
+
+async function call(path, options) {
+  const response = await fetch(API + path, options);
+  let body = {};
+  try { body = await response.json(); } catch (e) {}
+  if (!response.ok) {
+    const error = new Error((body.error && body.error.message) || body.message || "The Retrora service answered " + response.status + ".");
+    error.status = response.status;
+    error.body = body;
+    throw error;
+  }
+  return body;
+}
+
+$("tab-signup").onclick = () => setMode("signup");
+$("tab-login").onclick = () => setMode("login");
+
+document.querySelectorAll("[data-toggle-password]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const input = $(button.getAttribute("aria-controls"));
+    const visible = input.type === "password";
+    input.type = visible ? "text" : "password";
+    button.setAttribute("aria-pressed", String(visible));
+    button.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+    button.textContent = visible ? "Hide" : "Show";
+  });
+});
+
+$("auth-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const username = $("username").value.trim();
+  const password = $("password").value;
+  const validName = /^[A-Za-z0-9_-]{3,24}$/;
+  if (!validName.test(username)) return say("Usernames are 3 to 24 letters, digits, dash or underscore.", "bad");
+  if (password.length < 8) return say("Passwords need at least 8 characters.", "bad");
+  if (mode === "signup" && password !== $("confirm").value) return say("The two passwords are different.", "bad");
+  const button = $("submit");
+  button.disabled = true;
+  button.textContent = mode === "signup" ? "Creating account" : "Logging in";
+  try {
+    const session = await call("/api/v1/auth/" + (mode === "signup" ? "register" : "login"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    keep(session, username);
+    $("password").value = "";
+    $("confirm").value = "";
+    showSignedIn(session.username || username);
+  } catch (e) {
+    if (e.body && e.body.error && e.body.error.code === "two_factor" && e.body.challenge) {
+      startChallenge(e.body.challenge, username);
+      return;
+    }
+    say(e.message || "Could not reach the Retrora service. Try again in a moment.", "bad");
+  } finally {
+    button.disabled = false;
+    button.textContent = mode === "signup" ? "Create account" : "Log in";
+  }
+});
+
+$("sign-out").onclick = () => {
+  forget();
+  $("who").classList.add("hidden");
+  $("signed-in").classList.add("hidden");
+  $("signed-out").classList.remove("hidden");
+  setMode("login");
+};
+
+function pill([kind, text]) {
+  return `<span class="pill ${kind}">${text}</span>`;
+}
+
+function seasonName(g) {
+  if (g < 0) return "Pre-Battle Royale";
+  if (g <= 10 || g > 32) return "Season " + g;
+  if (g === 27) return "Season OG";
+  if (g === 32) return "Chapter 2 Remix";
+  const [chapter, before] = g <= 18 ? [2, 10] : g <= 22 ? [3, 18] : g <= 26 ? [4, 22] : [5, 27];
+  return `Chapter ${chapter} Season ${g - before}`;
+}
+
+function chapterOf(g) {
+  if (g <= 10) return "c1";
+  if (g <= 18 || g === 32) return "c2";
+  if (g <= 22) return "c3";
+  if (g <= 27) return "c4";
+  return "c5";
+}
+
+function loadHosted() {
+  try { return JSON.parse(sessionStorage.getItem("retrora.hosted")) || {}; } catch (e) { return {}; }
+}
+function saveHosted() {
+  try { sessionStorage.setItem("retrora.hosted", JSON.stringify(hosted)); } catch (e) {}
+}
+
+function playLink(version) {
+  if (version === "1.8.1") return "/play/1.8.1";
+  if (version === "28.01") return "/play/28.01/";
+  if (version === "12.41") return "/play/12.41/";
+  return `/play/?release=${encodeURIComponent(version)}`;
+}
+
+function versionsOf(g, list) {
+  const versions = list.split(" ");
+  return versions;
+}
+
+function isWebportBuild(version) {
+  return version === "1.8.1" || version === "28.01" || version === "12.41";
+}
+
+function status(version) {
+  if (version === "28.01") return ["ok", "Webport"];
+  if (version === "12.41") return ["warn", "Lobby preview"];
+  if (version === FEATURED) return hosted[version] === true ? ["ok", "Webport"] : ["off", "Checking game files"];
+  return ["off", "Coming Soon"];
+}
+
+let personalSettings = null;
+let settingsBuild = "1.8.1";
+let settingsRequest = 0;
+let settingsUser = null;
+let settingsTrigger = null;
+let settingsSaving = false;
+
+async function readPersonalSettings() {
+  let token = load("retrora.access");
+  if (!token) token = await renew();
+  try {
+    return await call("/api/v1/me/gameplay", { cache: "no-store", headers: { authorization: "Bearer " + token } });
+  } catch (error) {
+    if (error.status !== 401) throw error;
+    token = await renew();
+    return call("/api/v1/me/gameplay", { cache: "no-store", headers: { authorization: "Bearer " + token } });
+  }
+}
+
+function renderPersonalSettings(settings) {
+  personalSettings = settings;
+  $("portal-account-settings").disabled = false;
+  for (const input of $("personal-settings").querySelectorAll("[data-setting]")) {
+    const value = settings[input.dataset.setting];
+    if (input.type === "checkbox") input.checked = Boolean(value);
+    else input.value = value ?? "";
+  }
+}
+
+async function savePersonalSettings() {
+  if (!["1.8.1", "28.01"].includes(settingsBuild) || settingsSaving) return;
+  saveWebMatchSettings();
+  if (!personalSettings) return;
+  const user = settingsUser;
+  const request = settingsRequest;
+  if (user !== load("retrora.user")) {
+    $("portal-settings-status").textContent = "Your account changed. Reopen Settings before saving.";
+    return;
+  }
+  settingsSaving = true;
+  const settings = { ...personalSettings };
+  for (const input of $("personal-settings").querySelectorAll("[data-setting]")) {
+    settings[input.dataset.setting] = input.type === "checkbox" ? input.checked : input.hasAttribute("data-number") ? Number(input.value) : input.value;
+  }
+  $("portal-settings-status").textContent = "Saving settings...";
+  try {
+    let token = load("retrora.access") || await renew();
+    const submit = () => {
+      if (user !== load("retrora.user")) throw new Error("Your account changed. Reopen Settings before saving.");
+      return call("/api/v1/me/gameplay", { method: "PUT", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify(settings) });
+    };
+    let saved;
+    try { saved = await submit(); }
+    catch (error) {
+      if (error.status !== 401) throw error;
+      token = await renew();
+      saved = await submit();
+    }
+    if (user !== load("retrora.user") || request !== settingsRequest) return;
+    renderPersonalSettings(saved);
+    $("portal-settings-status").textContent = "Saved to your account.";
+  } catch (error) {
+    $("portal-settings-status").textContent = error.message || "Could not save account settings.";
+  } finally { settingsSaving = false; }
+}
+
+function readWebMatchSettings() {
+  const raw = localStorage.getItem(`retrora.settings.${settingsBuild}`) || (settingsBuild === "1.8.1" ? localStorage.getItem("retrora.settings") : null);
+  try {
+    const saved = JSON.parse(raw || "{}");
+    return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+  } catch (error) { return {}; }
+}
+
+function refreshWebMatchControls() {
+  const offline = $("web-offline").value === "offline";
+  $("web-bots").disabled = !offline;
+  const disabled = !offline || !$("web-bots").checked;
+  $("web-bot-count").disabled = disabled;
+  $("web-bot-difficulty").disabled = disabled;
+}
+
+function populateWebMatchSettings(saved) {
+  $("web-offline").value = saved.offline === true ? "offline" : "online";
+  $("web-bots").checked = saved.bots !== false;
+  $("web-bot-count").value = Number.isFinite(saved.botCount) ? Math.round(Math.max(0, Math.min(99, saved.botCount))) : 24;
+  $("web-bot-difficulty").value = ["easy", "normal", "normal_pro", "hard", "fnc_pro", "mixed"].includes(saved.botDifficulty) ? saved.botDifficulty : "mixed";
+  refreshWebMatchControls();
+}
+
+function saveWebMatchSettings() {
+  if (!["1.8.1", "28.01"].includes(settingsBuild)) return;
+  try {
+    const count = Number($("web-bot-count").value);
+    const difficulty = $("web-bot-difficulty").value;
+    const saved = { ...readWebMatchSettings(), offline: $("web-offline").value === "offline", bots: $("web-bots").checked,
+      botCount: Number.isFinite(count) ? Math.round(Math.max(0, Math.min(99, count))) : 24,
+      botDifficulty: ["easy", "normal", "normal_pro", "hard", "fnc_pro", "mixed"].includes(difficulty) ? difficulty : "mixed" };
+    localStorage.setItem(`retrora.settings.${settingsBuild}`, JSON.stringify(saved));
+    populateWebMatchSettings(saved);
+    $("match-settings-status").textContent = `Match settings saved for ${settingsBuild}.`;
+  } catch (error) { $("match-settings-status").textContent = "Browser storage is unavailable. Match settings could not be saved."; }
+}
+
+async function showBrowserSettings(show, build = settingsBuild) {
+  if (show && !/^\d+\.\d+(?:\.\d+)?$/.test(build)) return;
+  const request = ++settingsRequest;
+  $("browser-settings").classList.toggle("hidden", !show);
+  $("settings-backdrop").classList.toggle("hidden", !show);
+  document.body.classList.toggle("settings-open", show);
+  $("seasons").inert = show;
+  for (const button of document.querySelectorAll("[data-open-settings]")) button.setAttribute("aria-expanded", String(show && button.dataset.openSettings === build));
+  if (!show) {
+    const trigger = settingsTrigger?.isConnected ? settingsTrigger : [...document.querySelectorAll("[data-open-settings]")].find(button => button.dataset.openSettings === settingsBuild);
+    trigger?.focus();
+    return;
+  }
+  settingsBuild = build;
+  personalSettings = null;
+  settingsUser = load("retrora.user");
+  const webportReady = ["1.8.1", "28.01"].includes(build);
+  $("portal-account-settings").disabled = true;
+  $("browser-settings-title").textContent = `Settings: v${build}`;
+  $("browser-settings").scrollTop = 0;
+  $("personal-settings").classList.toggle("hidden", !webportReady);
+  $("match-settings-status").textContent = "";
+  $("close-settings").focus();
+  if (!webportReady) {
+    $("portal-settings-status").textContent = "Settings will be available when this webport is published.";
+    return;
+  }
+  try { populateWebMatchSettings(readWebMatchSettings()); }
+  catch (error) { populateWebMatchSettings({}); $("match-settings-status").textContent = "Browser storage is unavailable."; }
+  $("portal-settings-status").textContent = "Loading your account settings...";
+  try {
+    const saved = await readPersonalSettings();
+    if (request !== settingsRequest || settingsUser !== load("retrora.user")) return;
+    renderPersonalSettings(saved);
+    $("portal-settings-status").textContent = "";
+  } catch (error) {
+    if (request === settingsRequest) $("portal-settings-status").textContent = error.message || "Could not load your account settings.";
+  }
+}
+
+function fillCard(card, g, version) {
+  const featured = version === FEATURED || version === "28.01" || version === "12.41";
+  const actions = [];
+  if ((version === FEATURED && hosted[version] === true) || version === "28.01" || version === "12.41") actions.push(`<a class="btn btn-primary btn-sm" href="${playLink(version)}">${version === "12.41" ? "Open Lobby" : "Play"}</a>`);
+  actions.push(`<button class="btn btn-ghost btn-sm" type="button" data-open-settings="${version}" aria-controls="browser-settings" aria-expanded="false">Settings</button>`);
+  card.className = "card" + (featured ? " featured" : "");
+  const blurb = version === "28.01"
+    ? `<div class="ver">Winterfest 2023 · Helios Island, Battle Royale &amp; Zero Build in your browser.</div>`
+    : version === "12.41"
+      ? `<div class="ver">Chapter 2 Season 2 · Apollo lobby preview (Battle Pass, Item Shop &amp; Locker).</div>`
+      : version === FEATURED ? `<div class="ver">Season 1 webport. Play here in your browser.</div>` : "";
+  card.innerHTML = `
+    <div><h3>${seasonName(g)} - v${version}</h3>${blurb}</div>
+    <div class="row"><span>Status</span>${pill(status(version))}</div>
+    <div class="actions">${actions.join("")}</div>`;
+}
+
+const cards = new Map();
+let checking = null;
+
+function render() {
+  const root = $("seasons");
+  root.innerHTML = "";
+  cards.clear();
+  if (filter !== "web") {
+    const featuredGroup = document.createElement("details");
+    featuredGroup.className = "season-group";
+    featuredGroup.open = true;
+    const featuredHeading = document.createElement("summary");
+    featuredHeading.className = "group";
+    featuredHeading.append(document.createTextNode("Playable in Browser Now"));
+    const featuredCount = document.createElement("span");
+    featuredCount.textContent = "3 versions";
+    featuredHeading.append(featuredCount);
+    featuredGroup.append(featuredHeading);
+    const featuredGrid = document.createElement("div");
+    featuredGrid.className = "grid";
+    for (const [fg, fv] of [[1, FEATURED], [12, "12.41"], [28, "28.01"]]) {
+      const fCard = document.createElement("article");
+      fillCard(fCard, fg, fv);
+      if (!cards.has(fv)) cards.set(fv, []);
+      cards.get(fv).push([fCard, fg]);
+      featuredGrid.appendChild(fCard);
+    }
+    featuredGroup.append(featuredGrid);
+    root.append(featuredGroup);
+  }
+  for (const [g, list] of SEASONS) {
+    if (filter.startsWith("c") && chapterOf(g) !== filter) continue;
+    const allVersions = versionsOf(g, list);
+    const versions = filter === "web" ? allVersions.filter((v) => (v === FEATURED && hosted[v] === true) || v === "28.01" || v === "12.41") : allVersions;
+    if (!versions.length) continue;
+    const group = document.createElement("details");
+    group.className = "season-group";
+    group.open = g === 1 || g === 12 || g === 28;
+    const heading = document.createElement("summary");
+    heading.className = "group";
+    heading.append(document.createTextNode(seasonName(g)));
+    const count = document.createElement("span");
+    count.textContent = `${versions.length} ${versions.length === 1 ? "version" : "versions"}`;
+    heading.append(count);
+    group.append(heading);
+    const grid = document.createElement("div");
+    grid.className = "grid";
+    for (const version of versions) {
+      const card = document.createElement("article");
+      fillCard(card, g, version);
+      if (!cards.has(version)) cards.set(version, []);
+      cards.get(version).push([card, g]);
+      grid.appendChild(card);
+    }
+    group.append(grid);
+    root.append(group);
+  }
+  if (!cards.size) root.innerHTML = `<p class="empty">${checking ? "Checking which versions have their game files hosted." : "No version has its game files hosted yet."}</p>`;
+}
+
+async function isHosted(version) {
+  try {
+    const origin = location.hostname === "localhost" || location.hostname === "127.0.0.1" ? "https://retrora.org" : "";
+    const response = await fetch(origin + "/gamefiles/" + version + "/manifest.json", { cache: "no-store", headers: { accept: "application/json" } });
+    if (!response.ok || !(response.headers.get("content-type") || "").includes("json")) return false;
+    const manifest = await response.json();
+    return manifest.build === version && Array.isArray(manifest.files) && manifest.files.length > 0 && manifest.files.every((file) => typeof file.name === "string" && file.name.toLowerCase().endsWith(".pak") && Number.isSafeInteger(file.size) && file.size >= 64);
+  } catch (e) {
+    return null;
+  }
+}
+
+function checkHosted() {
+  if (checking) return checking;
+  const queue = [FEATURED];
+  const worker = async () => {
+    while (queue.length) {
+      const version = queue.shift();
+      const answer = await isHosted(version);
+      if (answer !== null) {
+        hosted[version] = answer;
+        saveHosted();
+      }
+      const shown = cards.get(version);
+      if (shown) for (const [c, g] of shown) fillCard(c, g, version);
+      if (answer && filter === "web") render();
+    }
+  };
+  checking = Promise.all(Array.from({ length: 6 }, worker)).then(() => {
+    checking = null;
+    if (filter === "web") render();
+  });
+  return checking;
+}
+
+function describeSettings() {
+  const descriptions = {
+    cosmetics: "Season items follow the original free rewards and shop. All unlocks every outfit, glider, harvesting tool, and emote Retrora knows. Switching back removes extras you did not buy; purchases remain.",
+    founder_pack: "Off keeps the original founder-only glider, umbrella, and banners. On grants them for every season that has them. In game, /founder and /founder off also work.",
+    all_banners: "Standard uses the original icons. All unlocks every known banner icon in the editor.",
+    bots: "Fill Battle Royale matches with bots that drop from the bus, roam, and fight. Applies to the next match.",
+    item_shop: "Choose a rotating daily shop or the full known catalog. All seasons includes items beyond the current season.",
+    battle_pass: "Earn rewards by levelling up, or open the whole pass immediately.",
+    pass_start_level: "Raises a pass below this level without removing progress.",
+    vbucks: "Earn daily quest rewards, use an unlimited balance, or press Purchase on a free pack in the game's Store tab to add V-Bucks to your account.",
+    winterfest: "Fourteen gifts. Choose all on the first day or a number each day from the start date. Unopened gifts stay out of your Locker until unlocked."
+  };
+  for (const [key, description] of Object.entries(descriptions)) {
+    const label = document.querySelector(`label[for="setting-${key}"]`);
+    if (label) {
+      const detail = document.createElement("small");
+      detail.textContent = description;
+      label.append(detail);
+    }
+  }
+}
+
+function bindBrowserSettings() {
+  describeSettings();
+  $("seasons").addEventListener("click", (event) => {
+    const trigger = event.target.closest("[data-open-settings]");
+    if (trigger) { settingsTrigger = trigger; showBrowserSettings(true, trigger.dataset.openSettings); }
+  });
+  for (const id of ["web-offline", "web-bots"]) $(id).addEventListener("change", refreshWebMatchControls);
+  $("settings-backdrop").addEventListener("click", () => showBrowserSettings(false));
+  $("close-settings").addEventListener("click", () => showBrowserSettings(false));
+  document.addEventListener("keydown", (event) => {
+    if ($("browser-settings").classList.contains("hidden")) return;
+    if (event.key === "Escape") { event.preventDefault(); showBrowserSettings(false); }
+    if (event.key === "Tab") {
+      const controls = [...$("browser-settings").querySelectorAll("button, input, select, summary, a[href]")].filter(control => !control.matches(":disabled") && control.getClientRects().length);
+      const first = controls[0], last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    }
+  });
+  $("personal-settings").addEventListener("submit", (event) => {
+    event.preventDefault();
+    savePersonalSettings();
+  });
+}
+
+// ---- Discord: two-factor sign-in, Sign in with Discord, linking (server/src/two_factor.rs) ----------------------------
+let challenge = null;
+let waiting = null;
+
+function signedInWith(session, fallbackName) {
+  stopWaiting();
+  keep(session, fallbackName);
+  $("password").value = "";
+  $("confirm").value = "";
+  showSignedIn(session.username || fallbackName);
+}
+function stopWaiting() {
+  if (waiting) clearInterval(waiting);
+  waiting = null;
+}
+function showCodeRow(show) {
+  $("code-row").classList.toggle("hidden", !show);
+  $("submit").classList.toggle("hidden", show);
+  $("discord-login").classList.toggle("hidden", show);
+}
+function startChallenge(id, username) {
+  challenge = { id, username };
+  showCodeRow(true);
+  say("Check your Discord DMs and press Approve.", "ok");
+  stopWaiting();
+  // An Approve on the DM signs this page in by itself.
+  waiting = setInterval(async () => {
+    try {
+      const body = await call("/api/v1/auth/login/2fa/wait", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ challenge: id }) });
+      if (body.access) { showCodeRow(false); signedInWith(body, username); }
+    } catch (e) {
+      stopWaiting();
+      showCodeRow(false);
+      say(e.message, "bad");
+    }
+  }, 2000);
+}
+$("cancel-code").onclick = () => { stopWaiting(); challenge = null; showCodeRow(false); say(""); };
+
+// Discord's authorize page in a new tab; this page waits for the result. The tab is opened during the click, so it is not blocked.
+async function discordAuthorize(mode, onDone) {
+  const tab = window.open("about:blank", "_blank");
+  const headers = { "content-type": "application/json" };
+  if (mode === "link") headers.authorization = "Bearer " + load("retrora.access");
+  try {
+    const begun = await call("/api/v1/discord/oauth/begin", { method: "POST", headers, body: JSON.stringify({ mode }) });
+    if (tab) tab.location.href = begun.url; else location.href = begun.url;
+    stopWaiting();
+    waiting = setInterval(async () => {
+      try {
+        const body = await call("/api/v1/discord/oauth/poll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ state: begun.state }) });
+        if (body.waiting) return;
+        stopWaiting();
+        onDone(body);
+      } catch (e) {
+        stopWaiting();
+        onDone(null, e);
+      }
+    }, 2000);
+  } catch (e) {
+    if (tab) tab.close();
+    onDone(null, e);
+  }
+}
+$("discord-login").onclick = () => {
+  say("Finish on Discord's page, then come back to this tab.", "ok");
+  discordAuthorize("login", (body, e) => {
+    if (body && body.access) signedInWith(body, body.username || "Player");
+    else say((e && e.message) || "Discord did not sign you in.", "bad");
+  });
+};
+
+// A call as the signed-in player, renewing the session once if it has expired.
+async function account(path, options = {}) {
+  const send = () => call(path, { ...options, headers: { ...(options.headers || {}), "content-type": "application/json", authorization: "Bearer " + load("retrora.access") } });
+  try { return await send(); } catch (e) {
+    if (e.status !== 401) throw e;
+    await renew();
+    return send();
+  }
+}
+function discordSay(text, kind) {
+  const m = $("discord-status");
+  m.textContent = text;
+  m.className = kind || "";
+}
+async function renderDiscord() {
+  const box = $("discord-account");
+  let state;
+  try { state = await account("/api/v1/me/discord"); } catch (e) { box.innerHTML = ""; discordSay(e.message, "bad"); return; }
+  box.innerHTML = "";
+  const line = (html) => { const p = document.createElement("p"); p.innerHTML = html; box.appendChild(p); return p; };
+  const button = (text, primary, onClick) => { const b = document.createElement("button"); b.type = "button"; b.className = (primary ? "btn btn-primary" : "btn-ghost") + " btn-sm"; b.textContent = text; b.onclick = onClick; box.appendChild(b); return b; };
+  if (state.linked) {
+    line("Linked to <b></b> on Discord. Sign in with Discord works.").querySelector("b").textContent = state.discord_name;
+    const row = document.createElement("label");
+    row.className = "settings-line";
+    row.innerHTML = '<span>Two-factor: also ask me to Approve in Discord when I log in with my password</span><input type="checkbox">';
+    const box2 = row.querySelector("input");
+    box2.checked = !!state.two_factor;
+    box2.onchange = async () => {
+      try { await account("/api/v1/me/discord/two-factor", { method: "PUT", body: JSON.stringify({ on: box2.checked }) }); discordSay(box2.checked ? "Two-factor is on." : "Two-factor is off.", "ok"); }
+      catch (e) { box2.checked = !box2.checked; discordSay(e.message, "bad"); }
+    };
+    box.appendChild(row);
+    button("Unlink Discord", false, async () => {
+      try { await account("/api/v1/me/discord", { method: "DELETE" }); discordSay("Discord unlinked (two-factor is off with it).", "ok"); renderDiscord(); }
+      catch (e) { discordSay(e.message, "bad"); }
+    });
+    return;
+  }
+  line("Link your Discord to sign in with it, and to turn on two-factor if you want it. Pick one way:");
+  button("Authorize on Discord", true, () => {
+    discordSay("Finish on Discord's page, then come back to this tab.", "ok");
+    discordAuthorize("link", (body, e) => {
+      if (body && body.linked) { discordSay("Discord linked.", "ok"); renderDiscord(); }
+      else discordSay((e && e.message) || "Discord was not linked.", "bad");
+    });
+  });
+  button("Get a /link code", false, async () => {
+    try { const r = await account("/api/v1/me/discord/link-code", { method: "POST", body: "{}" }); discordSay("Type /link " + r.code + " in Retrora's Discord within 10 minutes, then reopen these settings.", "ok"); }
+    catch (e) { discordSay(e.message, "bad"); }
+  });
+  const name = document.createElement("input");
+  name.placeholder = "Your Discord username";
+  name.setAttribute("aria-label", "Your Discord username");
+  box.appendChild(name);
+  button("Send me a DM", false, async () => {
+    if (!name.value.trim()) return discordSay("Type your Discord username.", "bad");
+    try { await account("/api/v1/me/discord/link-request", { method: "POST", body: JSON.stringify({ discord: name.value.trim() }) }); discordSay("Check your Discord DMs and press Approve, then reopen these settings.", "ok"); }
+    catch (e) { discordSay(e.message, "bad"); }
+  });
+}
+
+function showSignedIn(name) {
+  $("who-name").textContent = name;
+  $("who").classList.remove("hidden");
+  $("signed-out").classList.add("hidden");
+  $("signed-in").classList.remove("hidden");
+  render();
+  checkHosted();
+  renderDiscord();
+  // ?settings=1.8.1 opens that build's settings; ?settings=security (the browser game's Account button) opens them at the
+  // Discord and two-factor section. Both wait for sign-in: this runs once the player is signed in.
+  const asked = new URLSearchParams(location.search).get("settings");
+  const security = asked === "security";
+  const requested = security ? "1.8.1" : asked;
+  if (requested && /^\d+\.\d+(?:\.\d+)?$/.test(requested)) {
+    settingsTrigger = [...document.querySelectorAll("[data-open-settings]")].find(button => button.dataset.openSettings === requested) || null;
+    showBrowserSettings(true, requested);
+    if (security) $("discord-heading").scrollIntoView({ block: "start" });
+    const url = new URL(location.href);
+    url.searchParams.delete("settings");
+    history.replaceState(null, "", url);
+  }
+}
+
+bindBrowserSettings();
+
+(async () => {
+  const token = load("retrora.access");
+  if (!token && !load("retrora.refresh")) return setMode(wantsLogin() ? "login" : "signup");
+  try {
+    const me = await call("/api/v1/me", { headers: { authorization: "Bearer " + token } });
+    showSignedIn(me.username || load("retrora.user") || "Player");
+  } catch (e) {
+    try {
+      const fresh = await renew();
+      const me = await call("/api/v1/me", { headers: { authorization: "Bearer " + fresh } });
+      showSignedIn(me.username || load("retrora.user") || "Player");
+    } catch (again) {
+      forget();
+      setMode("login");
+    }
+  }
+})();
+</script>
+</body>
+</html>

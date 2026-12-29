@@ -711,11 +711,24 @@ pub fn mixed_2801_tier_for_slot(id: u32, count: usize, mix_seed: u64) -> Difficu
             }
         }
     }
-    if count > hard_count + MIXED_2801_NORMAL_PRO_COUNT {
+    let phantom_slot = mixed_2801_phantom_bot_id(count, mix_seed).unwrap_or(0) as usize;
+    if count > hard_count + MIXED_2801_NORMAL_PRO_COUNT + usize::from(phantom_slot != 0) {
         let np = splitmix64(mix_seed ^ 0xC2B2_AE3D_27D4_EB4F);
         if np % 1000 < MIXED_2801_NORMAL_PRO_LOBBY_PER_MILLE {
-            let first = mixed_2801_special_slot(count, hard_count, mix_seed, 0x1656_67B1_9E37_79F9, fnc_slot);
-            let second = mixed_2801_special_slot(count, hard_count, mix_seed, 0x85EB_CA77_C2B2_AE63, first);
+            let skip = if phantom_slot != 0 { phantom_slot } else { fnc_slot };
+            let mut first = mixed_2801_special_slot(count, hard_count, mix_seed, 0x1656_67B1_9E37_79F9, skip);
+            if first == fnc_slot || first == phantom_slot {
+                first = mixed_2801_special_slot(count, hard_count, mix_seed, 0x243F_6A88_85A3_08D3, fnc_slot);
+            }
+            let mut second = mixed_2801_special_slot(count, hard_count, mix_seed, 0x85EB_CA77_C2B2_AE63, first);
+            if second == fnc_slot || second == phantom_slot || second == first {
+                for cand in (hard_count + 1)..=count {
+                    if cand != fnc_slot && cand != phantom_slot && cand != first {
+                        second = cand;
+                        break;
+                    }
+                }
+            }
             if (id as usize) == first || ((id as usize) == second && second != first) {
                 return Difficulty::NormalPro;
             }

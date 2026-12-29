@@ -23,6 +23,13 @@ if (playRelease === "28.01" && bootParams.get("play") !== "1" && bootParams.get(
   winterfestEntry.hash = location.hash;
   if (["127.0.0.1", "localhost"].includes(location.hostname) && !winterfestEntry.searchParams.has("auth")) winterfestEntry.searchParams.set("auth", "0");
   location.replace(winterfestEntry);
+} else if (playRelease === "12.41") {
+  const apolloEntry = location.protocol === "file:" ? new URL("https://retrora.org/play/12.41/", location.href)
+    : /^(?:www\.)?retrora\.(?:lol|org)$/i.test(location.hostname) ? new URL("/play/12.41/", location.href)
+    : new URL("./12.41/", location.href);
+  apolloEntry.search = location.search;
+  apolloEntry.hash = location.hash;
+  location.replace(apolloEntry);
 } else if (!playRelease) {
   location.replace(location.protocol === "file:" ? "https://retrora.org/portal/" : "/portal/");
 } else {
