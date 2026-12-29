@@ -114,6 +114,7 @@ pub struct HeliosBots {
     landing_storm: Option<LandingStorm>,
     field_brains: Vec<Brain>,
     boss_brains: Vec<Brain>,
+    guard_brains: Vec<Brain>,
     human_hurt: HashMap<u32, (f32, f32)>,
     fired_at: HashMap<u32, f32>,
     planner: Option<Planner>,
@@ -145,6 +146,7 @@ impl HeliosBots {
         let storm = Storm::new(bus.started_at + bus.duration, island, &mut rng, ground.as_ref());
         let field_brains = field.bots.iter().map(|bot| Brain::field(bot, field.difficulty_for(bot.id), seed ^ 0xB4A1)).collect();
         let boss_brains = bosses.bots.iter().zip(&BOSS_PROFILES).map(|(bot, profile)| Brain::boss(bot, bosses.difficulty_for(bot.id), seed ^ 0xB055_B4A1, profile)).collect();
+        let guard_brains = guards.bots.iter().map(|bot| Brain::field(bot, guards.difficulty_for(bot.id), seed ^ 0x60A2_B4A1)).collect();
         HeliosBots {
             match_id: format!("helios-vps-{seed:016x}"),
             seed,
@@ -156,6 +158,7 @@ impl HeliosBots {
             landing_storm: None,
             field_brains,
             boss_brains,
+            guard_brains,
             human_hurt: HashMap::new(),
             fired_at: HashMap::new(),
             planner: None,
@@ -327,7 +330,11 @@ impl HeliosBots {
                 brain.suggest(order.intent, now);
             }
         }
-        for (set, brains, hunts) in [(&mut self.field, &mut self.field_brains, true), (&mut self.bosses, &mut self.boss_brains, false)] {
+        for (set, brains, hunts) in [
+            (&mut self.field, &mut self.field_brains, true),
+            (&mut self.bosses, &mut self.boss_brains, false),
+            (&mut self.guards, &mut self.guard_brains, false),
+        ] {
             let fighters = fighters_of(set);
             let few_left = hunts && set.alive() <= bots::HUNT_WHEN_LEFT;
             let world = World { now, storm, ground: self.ground.as_ref(), humans, human_hurt: &self.human_hurt, fighters: &fighters, routes, few_left };
@@ -335,6 +342,7 @@ impl HeliosBots {
                 brain.think(bot, &world);
             }
         }
+        // Keep guards anchored inside the storm when the safe zone closes past their patrol POI.
         if let Some(storm) = storm {
             for guard in &mut self.guards.bots {
                 if !matches!(guard.state, State::Roaming | State::Fighting { .. }) {
@@ -352,8 +360,6 @@ impl HeliosBots {
                         forage: false,
                         climb: true,
                     });
-                } else {
-                    guard.orders = None;
                 }
             }
         }
@@ -1034,5 +1040,19 @@ mod tests {
             hosted.guards.bots[0].state
         );
         assert!(hosted.guards.bots[0].orders.is_some(), "guard outside the storm did not rotate inward");
+    }
+
+    #[test]
+    fn vault_guards_use_brains_and_share_boss_team() {
+        let mut hosted = landed(17);
+        assert_eq!(hosted.guard_brains.len(), hosted.guards.bots.len());
+        assert!(!hosted.guard_brains.is_empty());
+        for (boss_idx, boss) in hosted.bosses.bots.iter().enumerate() {
+            let shared: Vec<_> = hosted.guards.bots.iter().filter(|g| g.team == boss.team).collect();
+            assert_eq!(shared.len(), GUARDS_PER_BOSS, "boss {boss_idx} ({}) missing cohesive guards", boss.name);
+        }
+        let target = hosted.guards.bots[0].pos;
+        hosted.advance(hosted.now + 2.0, &[human(1, [target.0 + 400.0, target.1, target.2])]);
+        assert!(hosted.guards.bots[0].orders.is_some(), "guard brain should issue tactical orders during match tick");
     }
 }

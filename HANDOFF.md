@@ -19198,3 +19198,9 @@ Antigravity-owned deployment tasks: sync the changed `webport/index.html` entry 
 1. Rebuild `account-service` with `--features account-service-only` (already confirmed `cargo check` passes cleanly) into a staging binary beside `/opt/retrora-account-release-link-v1/account-service` so `?build=12.41` becomes live on `api.retrora.org` without disturbing `retrora-og` (do not swap without smoke-testing `/api/v1/game/item-shop`).
 2. Refresh `1.8.1` webport (`deploy/site/play/pkg*/`) via canonical `webport/build.ps1` stamp so `/play/` picks up the Dec 28 bot AI fixes (`16aa742f`, `b3950211`).
 3. Prepare Mac/Linux/iOS/Android/Xbox readiness matrix in `docs/porting-status-20261228.md` tracking `1.8.1` (playable), `28.01` (live), and `12.41` (TLS blocker + Apollo match server).
+
+## 2026-12-28 Antigravity (batch 5, no subagents): Vault Guard `Brain` AI, Ch2S2 contract tests, `account-service-20261228` staged
+
+- **AI Bots (`server/src/native_2801_bots.rs`):** wired `guard_brains: Vec<Brain>` (`Brain::field`) so Society Vault Guards run `Brain::think` alongside field bots and bosses (keeping `team = 10 + boss_idx` and storm-inward rotation fallback), and added `vault_guards_use_brains_and_share_boss_team`. `native_2801_bots::tests::`: **`19` pass / `0` fail**.
+- **Ch2S2 webport tests (`webport/tests/ch2s2-lobby.test.mjs`):** added malformed-catalog rejection and `{ build, offer_id, purchase_id }` payload contract assertions — **`6` pass / `0` fail**.
+- **Porting / `retrora-api` staging:** cross-compiled `retrora-server` with `--features account-service-only` (`x86_64-unknown-linux-gnu.2.31`) and staged at `/opt/retrora-account-release-link-v1/account-service-20261228` (live `retrora-api` left untouched until smoke-tested against `/api/v1/game/item-shop?build=12.41` and `/api/v1/cosmetics/locker?build=12.41`).
