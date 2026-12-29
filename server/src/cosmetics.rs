@@ -134,6 +134,21 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
             slot       TEXT NOT NULL,
             template   TEXT NOT NULL,
             PRIMARY KEY (account_id, build, slot)
+        );
+        CREATE TABLE IF NOT EXISTS build_favorites (
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            build      TEXT NOT NULL,
+            template   TEXT NOT NULL,
+            favorite   INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (account_id, build, template)
+        );
+        CREATE TABLE IF NOT EXISTS build_variants (
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            build      TEXT NOT NULL,
+            template   TEXT NOT NULL,
+            channel    TEXT NOT NULL,
+            active     TEXT NOT NULL,
+            PRIMARY KEY (account_id, build, template, channel)
         );",
     )
     .map_err(|e| format!("Couldn't set up the cosmetics tables: {e}"))?;
@@ -870,6 +885,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/cosmetics/locker", get(locker))
         .route("/api/v1/cosmetics/loadout", post(set_loadout))
+        .route("/api/v1/cosmetics/favorite", post(set_build_favorite))
         .route("/api/v1/cosmetics/equipped", get(equipped))
         .route("/api/v1/cosmetics/mine", get(mine))
         .route("/api/v1/cosmetics/custom", post(upload).layer(DefaultBodyLimit::max(2 * 1024 * 1024)))
@@ -935,9 +951,45 @@ async fn locker(State(state): State<AppState>, headers: HeaderMap, Query(query):
         Ok(loadout) => loadout,
         Err(error) => return database(error),
     };
+    let favorites = build.map(|b| read_build_favorites(&state.db, account.id, b)).unwrap_or_else(|| Ok(std::collections::HashSet::new()));
+    let favorites = match favorites { Ok(f) => f, Err(error) => return database(error) };
+    let saved_variants = build.map(|b| read_build_variants(&state.db, account.id, b)).unwrap_or_else(|| Ok(std::collections::HashMap::new()));
+    let saved_variants = match saved_variants { Ok(v) => v, Err(error) => return database(error) };
+    let owned_variants = if build.is_some() {
+        read_mcp_owned_variants(&state.db, account.id)
+    } else {
+        std::collections::HashMap::new()
+    };
+    let decorate = |item: &LockerItem| -> Value {
+        let mut obj = serde_json::Map::new();
+        obj.insert("template".into(), json!(item.template));
+        obj.insert("kind".into(), json!(item.kind));
+        obj.insert("name".into(), json!(item.name));
+        if build.is_some() {
+            obj.insert("favorite".into(), json!(favorites.contains(&item.template.to_ascii_lowercase())));
+            if let Some(mcp_vars) = owned_variants.get(&item.template.to_ascii_lowercase()) {
+                let mut merged = Vec::new();
+                for v in mcp_vars {
+                    let active = saved_variants
+                        .get(&item.template.to_ascii_lowercase())
+                        .and_then(|m| m.get(&v.channel))
+                        .filter(|chosen| v.owned.iter().any(|o| o == *chosen))
+                        .cloned()
+                        .unwrap_or_else(|| v.active.clone());
+                    merged.push(json!({ "channel": v.channel, "active": active, "owned": v.owned }));
+                }
+                if !merged.is_empty() {
+                    obj.insert("variants".into(), Value::Array(merged));
+                }
+            }
+        }
+        Value::Object(obj)
+    };
+    let free_json: Vec<Value> = free_locker().iter().map(decorate).collect();
+    let owned_json: Vec<Value> = owned.iter().map(decorate).collect();
     Json(json!({
-        "free": free_locker(),
-        "owned": owned,
+        "free": free_json,
+        "owned": owned_json,
         "granted": granted,
         "loadout": loadout,
         "equipped_custom": build.is_none().then(|| equipped_custom(&state.db, account.id).map(|c| c.id)).flatten(),
@@ -946,11 +998,118 @@ async fn locker(State(state): State<AppState>, headers: HeaderMap, Query(query):
     .into_response()
 }
 
+#[derive(Clone)]
+struct McpVariantDef {
+    channel: String,
+    active: String,
+    owned: Vec<String>,
+}
+
+fn valid_variant_token(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn read_build_favorites(db: &Db, account_id: i64, build: &str) -> Result<std::collections::HashSet<String>, String> {
+    let conn = lock(db)?;
+    let read_error = |e| format!("Couldn't read favorites: {e}");
+    let mut stmt = conn.prepare("SELECT template FROM build_favorites WHERE account_id = ?1 AND build = ?2 AND favorite = 1").map_err(read_error)?;
+    let rows = stmt.query_map(params![account_id, build], |r| Ok(r.get::<_, String>(0)?.to_ascii_lowercase())).map_err(read_error)?;
+    rows.collect::<Result<_, _>>().map_err(read_error)
+}
+
+fn read_build_variants(db: &Db, account_id: i64, build: &str) -> Result<std::collections::HashMap<String, std::collections::HashMap<String, String>>, String> {
+    let conn = lock(db)?;
+    let read_error = |e| format!("Couldn't read saved variants: {e}");
+    let mut stmt = conn.prepare("SELECT template, channel, active FROM build_variants WHERE account_id = ?1 AND build = ?2").map_err(read_error)?;
+    let rows = stmt.query_map(params![account_id, build], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map_err(read_error)?;
+    let mut out: std::collections::HashMap<String, std::collections::HashMap<String, String>> = std::collections::HashMap::new();
+    for row in rows {
+        let (tpl, ch, act) = row.map_err(read_error)?;
+        out.entry(tpl.to_ascii_lowercase()).or_default().insert(ch, act);
+    }
+    Ok(out)
+}
+
+fn read_mcp_owned_variants(db: &Db, account_id: i64) -> std::collections::HashMap<String, Vec<McpVariantDef>> {
+    let mut out = std::collections::HashMap::new();
+    let aid = crate::og::render_account_id(account_id);
+    let raw: Option<String> = lock(db).ok().and_then(|conn| {
+        conn.query_row("SELECT body FROM mcp_profiles WHERE account = ?1 AND profile_id = 'athena'", [aid], |r| r.get(0)).ok()
+    });
+    let Some(body) = raw.and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { return out };
+    let Some(items) = body["items"].as_object() else { return out };
+    for (id, item) in items {
+        let tpl = item["templateId"].as_str().unwrap_or(id);
+        let Some(variants) = item["attributes"]["variants"].as_array() else { continue };
+        let mut parsed = Vec::new();
+        for v in variants {
+            let Some(channel) = v["channel"].as_str().filter(|s| valid_variant_token(s)) else { continue };
+            let Some(owned_arr) = v["owned"].as_array() else { continue };
+            let owned: Vec<String> = owned_arr.iter().filter_map(|x| x.as_str()).filter(|s| valid_variant_token(s)).map(str::to_string).collect();
+            if owned.is_empty() { continue }
+            let active = v["active"].as_str().filter(|a| owned.iter().any(|o| o == a)).map(str::to_string).unwrap_or_else(|| owned[0].clone());
+            parsed.push(McpVariantDef { channel: channel.to_string(), active, owned });
+        }
+        if !parsed.is_empty() {
+            out.insert(tpl.to_ascii_lowercase(), parsed);
+        }
+    }
+    out
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+struct VariantChoice {
+    channel: String,
+    active: String,
+}
+
 #[derive(Deserialize)]
 struct LoadoutBody {
     slot: String,
     #[serde(default)]
     template: String,
+    #[serde(default)]
+    variants: Option<Vec<VariantChoice>>,
+}
+
+#[derive(Deserialize)]
+struct FavoriteBody {
+    template: String,
+    favorite: bool,
+}
+
+async fn set_build_favorite(State(state): State<AppState>, headers: HeaderMap, Query(query): Query<LoadoutQuery>, Json(body): Json<FavoriteBody>) -> Response {
+    let account = match state.authenticate(&headers) {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let Some(build) = (match query.release() { Ok(build) => build, Err(response) => return response }) else {
+        return problem(StatusCode::BAD_REQUEST, "build", "A build query parameter is required.");
+    };
+    let template = body.template.trim();
+    if kind_of_template(template).is_none() {
+        return problem(StatusCode::BAD_REQUEST, "template", "That is not a valid Locker item.");
+    }
+    let granted = granted_templates(&state.db, account.id).iter().any(|t| t == template);
+    let owned = match game_owned_items(&state.db, account.id) {
+        Ok(items) => items.iter().any(|item| item.template == template),
+        Err(error) => return database(error),
+    };
+    if !(in_free_locker(template) || granted || owned) {
+        return problem(StatusCode::BAD_REQUEST, "template", "That item isn't in your Locker.");
+    }
+    let saved = lock(&state.db).and_then(|conn| {
+        conn.execute(
+            "INSERT INTO build_favorites (account_id, build, template, favorite) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(account_id, build, template) DO UPDATE SET favorite = excluded.favorite",
+            params![account.id, build, template, i64::from(body.favorite)],
+        )
+        .map_err(|e| format!("Couldn't save favorite: {e}"))
+    });
+    if let Err(e) = saved {
+        return database(e);
+    }
+    Json(json!({ "ok": true, "template": template, "favorite": body.favorite })).into_response()
 }
 
 async fn set_loadout(State(state): State<AppState>, headers: HeaderMap, Query(query): Query<LoadoutQuery>, Json(body): Json<LoadoutBody>) -> Response {
@@ -974,8 +1133,30 @@ async fn set_loadout(State(state): State<AppState>, headers: HeaderMap, Query(qu
             return problem(StatusCode::BAD_REQUEST, "template", "That item isn't in your Locker.");
         }
     }
+    let mut confirmed_variants: Vec<VariantChoice> = Vec::new();
+    if let Some(requested) = body.variants.as_ref().filter(|v| !v.is_empty()) {
+        if build.is_none() || template.is_empty() || requested.len() > 16 {
+            return problem(StatusCode::BAD_REQUEST, "variants", "Those styles cannot be saved for this item.");
+        }
+        let owned_map = read_mcp_owned_variants(&state.db, account.id);
+        let Some(defs) = owned_map.get(&template.to_ascii_lowercase()) else {
+            return problem(StatusCode::BAD_REQUEST, "variants", "That item has no owned styles.");
+        };
+        for choice in requested {
+            if !valid_variant_token(&choice.channel) || !valid_variant_token(&choice.active) {
+                return problem(StatusCode::BAD_REQUEST, "variants", "Invalid style selection.");
+            }
+            let Some(def) = defs.iter().find(|d| d.channel == choice.channel) else {
+                return problem(StatusCode::BAD_REQUEST, "variants", "That style channel is not owned.");
+            };
+            if !def.owned.iter().any(|o| o == &choice.active) {
+                return problem(StatusCode::BAD_REQUEST, "variants", "That style is not owned.");
+            }
+            confirmed_variants.push(choice.clone());
+        }
+    }
     let saved = lock(&state.db).and_then(|conn| {
-        if let Some(build) = build {
+        let res: rusqlite::Result<usize> = if let Some(build) = build {
             if template.is_empty() {
                 conn.execute("DELETE FROM build_loadout WHERE account_id = ?1 AND build = ?2 AND slot = ?3", params![account.id, build, slot])
             } else {
@@ -983,7 +1164,16 @@ async fn set_loadout(State(state): State<AppState>, headers: HeaderMap, Query(qu
                     "INSERT INTO build_loadout (account_id, build, slot, template) VALUES (?1, ?2, ?3, ?4)
                      ON CONFLICT(account_id, build, slot) DO UPDATE SET template = excluded.template",
                     params![account.id, build, slot, template],
-                )
+                ).and_then(|_| {
+                    for v in &confirmed_variants {
+                        conn.execute(
+                            "INSERT INTO build_variants (account_id, build, template, channel, active) VALUES (?1, ?2, ?3, ?4, ?5)
+                             ON CONFLICT(account_id, build, template, channel) DO UPDATE SET active = excluded.active",
+                            params![account.id, build, template, v.channel, v.active],
+                        )?;
+                    }
+                    Ok(1)
+                })
             }
         } else if template.is_empty() {
             conn.execute("DELETE FROM web_loadout WHERE account_id = ?1 AND slot = ?2", params![account.id, slot])
@@ -992,8 +1182,8 @@ async fn set_loadout(State(state): State<AppState>, headers: HeaderMap, Query(qu
                 "INSERT INTO web_loadout (account_id, slot, template) VALUES (?1, ?2, ?3) ON CONFLICT(account_id, slot) DO UPDATE SET template = ?3",
                 params![account.id, slot, template],
             )
-        }
-        .map_err(|e| format!("Couldn't save the loadout: {e}"))
+        };
+        res.map_err(|e| format!("Couldn't save the loadout: {e}"))
     });
     if let Err(e) = saved {
         return database(e);
@@ -1003,7 +1193,11 @@ async fn set_loadout(State(state): State<AppState>, headers: HeaderMap, Query(qu
         let now = crate::og::iso8601(crate::og::now());
         crate::mcp::set_favorite(&store, &crate::og::render_account_id(account.id), pc_slot, template, &now).unwrap_or(false)
     });
-    Json(json!({ "ok": true, "slot": slot, "template": template, "pc_synced": pc })).into_response()
+    let mut response = json!({ "ok": true, "slot": slot, "template": template, "pc_synced": pc });
+    if !confirmed_variants.is_empty() {
+        response["variants"] = json!(confirmed_variants);
+    }
+    Json(response).into_response()
 }
 
 async fn equipped(State(state): State<AppState>, headers: HeaderMap, Query(query): Query<LoadoutQuery>) -> Response {
@@ -1818,6 +2012,76 @@ pub mod tests {
         }
         let (status, _) = h.call("POST", "/api/v1/cosmetics/loadout?build=unknown", Some(&alice), equip).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn build_1241_variants_and_favorites_persist_and_validate_ownership() {
+        let h = Harness::new();
+        let (alice_acct, alice) = h.account("c2_alice", false);
+        let (_, bob) = h.account("c2_bob", false);
+        let midas = "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar";
+        {
+            let conn = lock(&h.state.db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS mcp_profiles (account TEXT NOT NULL, profile_id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (account, profile_id));",
+            ).unwrap();
+            let profile = json!({
+                "items": {
+                    midas: {
+                        "templateId": midas,
+                        "attributes": {
+                            "item_seen": true,
+                            "favorite": false,
+                            "variants": [{ "channel": "Material", "active": "Mat1", "owned": ["Mat1", "Mat2"] }]
+                        },
+                        "quantity": 1
+                    }
+                }
+            });
+            conn.execute(
+                "INSERT INTO mcp_profiles (account, profile_id, body) VALUES (?1, 'athena', ?2)",
+                params![crate::og::render_account_id(alice_acct.id), profile.to_string()],
+            ).unwrap();
+        }
+        // Reject unowned style
+        let (st, _) = h.call(
+            "POST",
+            "/api/v1/cosmetics/loadout?build=12.41",
+            Some(&alice),
+            json!({"slot":"outfit","template":midas,"variants":[{"channel":"Material","active":"Mat99"}]}),
+        ).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        // Save owned style and verify echo
+        let (st, res) = h.call(
+            "POST",
+            "/api/v1/cosmetics/loadout?build=12.41",
+            Some(&alice),
+            json!({"slot":"outfit","template":midas,"variants":[{"channel":"Material","active":"Mat2"}]}),
+        ).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(res["variants"], json!([{"channel":"Material","active":"Mat2"}]));
+        // Save favorite and verify bob cannot favorite alice's skin
+        let (st, fav) = h.call(
+            "POST",
+            "/api/v1/cosmetics/favorite?build=12.41",
+            Some(&alice),
+            json!({"template":midas,"favorite":true}),
+        ).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(fav["favorite"], true);
+        let (st, _) = h.call(
+            "POST",
+            "/api/v1/cosmetics/favorite?build=12.41",
+            Some(&bob),
+            json!({"template":midas,"favorite":true}),
+        ).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        // Reload locker and confirm persistence
+        let (st, locker) = h.call("GET", "/api/v1/cosmetics/locker?build=12.41", Some(&alice), Value::Null).await;
+        assert_eq!(st, StatusCode::OK);
+        let item = locker["owned"].as_array().unwrap().iter().find(|i| i["template"] == midas).unwrap();
+        assert_eq!(item["favorite"], true);
+        assert_eq!(item["variants"], json!([{"channel":"Material","active":"Mat2","owned":["Mat1","Mat2"]}]));
     }
 
     #[tokio::test]

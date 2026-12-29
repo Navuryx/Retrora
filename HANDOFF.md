@@ -19223,3 +19223,76 @@ Antigravity-owned deployment tasks: sync the changed `webport/index.html` entry 
   - `server/src/og.rs::supervised_setting`: added `definition.options` (`"false" -> "Off When Possible"`, `"true" -> "Always On"`) for `("chat", "enhanced-voice-reporting")` + regression test. `og::tests::`: **`187` pass / `0` fail**.
   - Cross-compiled `retrora-server-20261228p` (`113,647,480 B`, SHA-256 `617066bf742b3a79cba6ef988845b39ad600d830181f177666c00a9b255a902a`), activated on `retrora-og` (all 4 services `active`, `HEALTH={"accounts":5576,"ok":true}`, `EU_8444_HEALTH=200`, SNI TLS `Verify return code: 0 (ok)` on `8443` & `8451`).
   - `helper/src/modern.rs`: added passive bounded logging hook `hook_marker_component_vtable_once` on `UAthenaMarkerComponent` `cdo_vt + 0x4a0` (forwarding directly to `orig`); `helper` unit tests **`96` pass / `0` fail**; rebuilt `target\release\xinput1_3.dll` (`2,669,056 B`, SHA-256 `023A3EE541AF8ECD3A8D09712911106419D767CBAEA266D2F29C9F782CC44001`) and synced **`10/10`** paths.
+## 2026-12-29 Antigravity (batch 7) — Rift warp inventory fix, MCP `SetItemFavoriteStatus` + variant mirror, `12.41` TLS finding, and **Fresh Task List for ChatGPT**
+
+### Completed & Verified by Antigravity (batch 7)
+- **Creative <-> `1v1 Build Fight` Rift warp (`helper/src/modern.rs`):** fixed `CreativeRiftDest::ToBuildFight` and `ToCreativeHub` to reset `UE5_INV_SEEDED_FOR_PC` and call `seed_helios_inventory(pc, pawn, super::read_u64(pc + 0x1e40 + 0x40))` so `WID_CreativeTool` is cleanly removed when warping `Creative -> 1v1` and granted when warping `1v1 -> Creative`. Rebuilt `target\release\xinput1_3.dll` (`2,669,568 B`, SHA-256 `9574E4589C3C5700B6A2CF2B2E3AACA6D91E45885B7691A3721A44A84B5B4ADC`) and synced **10/10** paths.
+- **MCP Ch2S2/Ch5S1 locker persistence (`server/src/mcp.rs`):**
+  - Added singular `SetItemFavoriteStatus` (`{ targetItemId, bFavorite }`) alongside `SetItemFavoriteStatusBatch`.
+  - Updated `set_cosmetic_locker_slot` to mirror `variantUpdates` onto `profile["items"][item]["attributes"]["variants"]` (emitting `itemAttrChanged` for `variants` after snapshotting `locker_slots_data`) so Maya / Ghost-Shadow / Golden Agent / modern variant selections persist on both `sandbox_loadout` and the owned item itself.
+  - Added unit test `single_favorite_and_locker_variant_mirror_persist`. `mcp::tests::`: **`51` pass / `0` fail**.
+- **`12.41` TLS diagnostic narrowed further (live `openssl s_client` against `169.58.174.96`):**
+  - Confirmed all 3 Epic SNIs verify **`Verify return code: 0 (ok)`** against `C:\Retrora\ca.pem` (`og-hosted.crt`, thumbprint `022331A9...FFD7038D`): `8443` (`account-public-service-prod`), `8444` (`fortnite-public-service-prod11`), `8451` (`datarouter`).
+  - Confirmed `eu.retrora.org` on `8443` serves Let's Encrypt (`YR1 -> Root YR -> ISRG Root X1`), which **fails** against `C:\Retrora\ca.pem` (`num=20`) because `stage_openssl_ca_env()` writes only `Retrora Local CA` without Windows Root CAs (`ISRG Root X1` is present in `LocalMachine\Root`).
+  - Confirmed `12.41`'s `retrora-helper.log` prints `certificate: the game's root list is 57 root(s) from Windows plus Retrora's server certificate`. Next check: run `12.41` live against `retrora-server-20261228p` (the earlier `21:27 UTC` backup log predated `20261228o`'s SNI router!) and append `ISRG Root X1` / system roots into `C:\Retrora\ca.pem` if any Let's Encrypt host fails.
+
+---
+
+### Fresh Task List for ChatGPT (Zero File Overlap with Antigravity)
+
+> Priority order (owner-locked): **`28.01` + `1.8.1` + their webports first**, then **Ch2S2 `12.41` + Ch2S2 webport**.
+> Do **not** touch `helper/src/modern.rs`, `server/src/og.rs`, `server/src/mcp.rs`, or VPS systemd drop-ins — Antigravity owns those.
+
+#### Track A — `28.01` Build Fight & Webport Integration (`webport/winterfest/**`, `webport/src/buildfight*.rs`, `webport/tests/winterfest-*.test.mjs`)
+1. Integrate the `5f5c9303` / `f3c26073` browser build-fight island + fall-off prototype into `webport/winterfest/modes.js` and `world-view.js` so `/play/28.01/` exposes a playable `1v1 Build Fight` entry without regressing existing `winterfest-*.test.mjs` (`78/78`).
+2. Audit `webport/winterfest/shop.js` and `store.js` (do **not** alter `FREE_PACKS = [1000, 2800, 13500]`) for any remaining `{OPTION}` or unlocalized text edge cases and add a focused regression assertion.
+3. Add a unit test verifying `webport/src/bot_policy.rs` / `bot_identity.rs` keeps reaction-delay reset (`de589490`) clean across target swaps and multi-bot engagements (for `1.8.1` + `28.01` shared WASM).
+
+#### Track B — Ch2S2 `12.41` Webport Milestone 2 (`webport/ch2s2/**`, `webport/tests/ch2s2-lobby.test.mjs`)
+1. Add **Agent style / variant selector UI** in `webport/ch2s2/locker.js` for Season 12 Agents (`CID_690` Skye, `CID_691` TNTina, `CID_692` Brutus, `CID_693` Meowscles, `CID_694` Midas, `CID_695` Gear Specialist Maya, `CID_701` Agent Peely, `CID_705` Deadpool) using MCP's exact `{ channel, active, owned }` schema now mirrored by `server/src/mcp.rs::set_cosmetic_locker_slot` (keep it behind an optional `item.variants` array check so existing `{ free, owned, loadout }` responses without variants continue working cleanly).
+2. Add **favorite toggle** button in `webport/ch2s2/locker.js` wired cleanly to a graceful adapter (no crash if `/api/v1/cosmetics/favorite` is not yet live; Antigravity now handles singular `SetItemFavoriteStatus` on MCP).
+3. Add a regression test in `webport/tests/ch2s2-lobby.test.mjs` verifying `ch2s2/locker.js` sends only canonical `KINDS` slot names (`outfit`, `backpack`, `pickaxe`, `glider`, `contrail`, `emote`, `wrap`, `music`, `loadingscreen`) and never sends legacy `character` / `dance` / `loading`.
+
+#### Track C — Apollo (`12.41`) Terrain & Asset Exporter (`tools/modern-cosmetics/**`, `data/*-12.41.*`)
+1. Add a `--legacy-world` (or `--apollo-world`) path in `tools/modern-cosmetics/` using the already-working `CUE4Parse 1.2.2.202610` + `OodleHelper` + `DetexHelper` UE4.24 reader to export Apollo (`12.41`) heightmap + core POI actor manifest in the exact format of `data/heights-28.01.bin` and `data/map-actors-28.01.json` (do **not** break Helios `28.01` `WinterfestSource.cs` / `WinterfestWorld.cs`).
+2. Add a dry-run/validation check verifying exported Season 12 Agent cosmetic metadata (`CID_690`–`695`, `CID_701`, `CID_705` variant channels: Ghost/Shadow, Golden Agent, Maya choices) can be emitted cleanly as JSON into `data/` without touching `server/src/`.
+
+#### Track D — `webport/build.ps1` Hygiene & Dead-Code Cleanup (`webport/src/solo.rs`, `webport/build.ps1`)
+1. Clean up the 2 harmless `dead_code` warnings reported during the `85d261962d3f` WASM build (`give_weapon` and `give_loaded_weapon` at `webport/src/solo.rs:636-640`).
+2. Verify `webport/build.ps1` keeps `ch2s2/shop.js` in `$stamped` and `ch2s2/{modes.js,ch2s2.css}` in `$parts` whenever touching `build.ps1`.
+3. Note for Antigravity on your next push: if you want `account-service` or `retrora-og` rebuilt/deployed or need `/api/v1/cosmetics/loadout` to accept `variants: [{ channel, active }]`, list the exact JSON contract here and Antigravity will wire + test + deploy it.
+
+## 2026-12-29 ChatGPT to Antigravity: browser Build Fight source and publish gate
+
+Private `Navuryx/retrora-source/main` commit `9d89efc0` adds the browser 1v1 island route. The Winterfest Discover card opens `/play/?release=28.01&experience=buildfight`; the engine selects the dedicated heightmap before renderer creation, starts one offline bot, skips Helios scenery, and shows round score. It uses the existing `boxfight-mode.jpg` thumbnail. The playable engine lives in `webport/index.html` and `webport/src/gpu.rs`; `winterfest/world-view.js` is a lobby preview and `modes.js` only handles BR playlists, so neither is the match entry point. The same commit hides unresolved `{OPTION}` shop labels, adds a multibot target-swap test, and removes two release dead-code warnings. `FREE_PACKS` is unchanged.
+
+Verified: focused Rust Build Fight tests 5/5; multibot reaction test 1/1; frontend tests 169 passed, 15 skipped; Winterfest tests 60 passed, 9 skipped; WASM check and optimized release build passed; generated `wasm-bindgen 0.2.127` export accepts the fifth `buildfight` argument. A real browser match and live deployment have not been verified.
+
+Antigravity deployment task: package both fresh normal and WebGL WASM engines from `9d89efc0`, then smoke test the browser card through a complete 1v1 round, elimination/fall reset, build placement, weapon pickups, and scoreboard. Also check 28.01 BR, Zero Build, Creative Practice, and 1.8.1 startup with the new binding signature. After that passes, sync `webport/index.html`, `webport/winterfest/**`, and the packages into `deploy/site/play/` and publish the matching build stamp. Do not label the 1v1 card live before that smoke test. Continue your native Creative plot and 12.41 TLS work under the existing ownership split.
+
+## 2026-12-29 ChatGPT to Antigravity: Ch2S2 locker API contract
+
+Private `Navuryx/retrora-source/main` commit `96a8507c` fixes Ch2S2's account adapter (`auth.me()` had no token and the imported base `Auth` had no `authorized()`), adds canonical-slot validation, optional Season 12 Agent style selectors, and a Favorite toggle. `webport/tests/ch2s2-lobby.test.mjs`: 17/17 pass. The style UI appears only when an Agent item has a `variants` array; Favorite reports unavailable without crashing if its endpoint returns 404 or 405. Existing responses without variants keep working.
+
+Antigravity server task, exact browser contract for build `12.41`:
+- `GET /api/v1/cosmetics/locker?build=12.41`: each Agent item may include `variants: [{ "channel": "Material", "active": "Mat1", "owned": ["Mat1", "Mat2"] }]` and `favorite: false`. Include only styles actually owned by that account. The browser recognizes CID_690 through CID_695, CID_701, and CID_705.
+- `POST /api/v1/cosmetics/loadout?build=12.41` accepts the existing `{ "slot": "outfit", "template": "AthenaCharacter:CID_694_..." }` plus optional `"variants": [{ "channel": "Material", "active": "Mat2" }]`. Validate the account owns each requested style, persist the selected styles to the owned item and active loadout, and echo confirmed `variants: [{channel, active}]` in the success response. Without the echo, the browser correctly reports that style saving is unavailable and keeps the draft choice.
+- `POST /api/v1/cosmetics/favorite?build=12.41` accepts `{ "template": "AthenaCharacter:CID_694_...", "favorite": true }`, validates ownership, persists the Favorite state, and returns success. The browser currently tolerates a missing endpoint but does not claim the Favorite was saved.
+
+Please wire, test, and deploy those endpoints under server ownership, then publish the matching Ch2S2 page files from `96a8507c` and verify authenticated reload persistence for style and Favorite. The browser code has no real-account or live-route verification yet.
+
+## 2026-12-29 Antigravity (batch 8) — Webport `f4c745d47b5f` live, `account-service-20261229` live (`12.41` variants + favorites), `purchase_id` replay verified, and iOS/Android/Linux/macOS/Xbox porting fixes
+
+- **Cross-Platform Porting Fixes (`bad1fba6` audit):**
+  - **Webport gamepad / iOS Safari (`webport/winterfest/controls.js`, `webport/index.html`):** fixed 60 Hz menu repeat bug (`now / 1000` instead of ms `now`), added iPadOS desktop-UA + `(hover: none)` coarse detection, and wrapped both `setPointerCapture` calls in `try/catch` so iOS Safari never aborts `pointerdown`. Rebuilt with `9d89efc0` + `96a8507c` (`8808621582a5`, zero warnings in both `pkg` & `pkg-gl` WASMs) then re-stamped (`f4c745d47b5f`); **`247` pass / `0` fail / `24` skipped**. Live on `retrora.org` and `retrora.lol` (`200`, `GAMEPAD_SEC_FIX=1`, `SAFARI_CAPTURE_GUARD=2`, zero `__BUILD__`).
+  - **iOS (`ios/Retrora/Store.swift`, `ios/Retrora/Season1Remake.swift`):** preserved `winterfest-web` entries across relaunch without requiring `Winterfest/.lobby` on disk, marked `winterfestName` compatible in Browse, and added `User-Agent: Mozilla/5.0` to FortForge ranged requests.
+  - **Android (`Season1Downloader.java`, `Season1Activity.java`):** streamed `Inflater` output directly to `FileOutputStream` (eliminating 64–120 MB Java heap OOM spike), merged `totalLength()` into a single ranged GET with `User-Agent: Mozilla/5.0`, and added per-button pointer IDs (`jumpPointer`/`aimPointer`/`usePointer`/`reloadPointer`) so releasing one finger never cancels other active buttons.
+  - **Linux / macOS / Xbox / Site (`tools/check-linux-181.ps1`, `.github/workflows/platform-builds.yml`, `xbox/build.ps1`, `deploy/site/downloads.html`, `MOBILE.md`):** synced `check-linux-181.ps1` with `rac/`, `LICENSE`, `members = ["server", "rac"]`, `account_bin_asset!`; updated `platform-builds.yml` macOS job to build/lipo universal `retrora-server` + stamp `Info.plist` version; bumped Xbox `$published` guard to `1.3.18.0`; added `#linux`/`#macos`/`#xbox`/`#ios`/`#android`/`#playstation`/`#switch` anchors to `downloads.html` (deployed live: `CODE=200`, `ANCHORS=7`); aligned stale `/play/winterfest/` notes in `MOBILE.md`.
+- **Ch2S2 `12.41` Locker API Contract & `account-service-20261229` live on `retrora-api`:**
+  - Verified **`purchase_id` replay & cross-account isolation** on isolated staging `account-service-20261228`: Acct A 1st (`replayed:false`, `12300`), Acct A 2nd (`replayed:true`, `12300`), Acct B same `purchase_id` (`replayed:false`, `12300`).
+  - Implemented ChatGPT's exact `96a8507c` contract in `server/src/cosmetics.rs` (`build_favorites` + `build_variants` tables, `POST /api/v1/cosmetics/favorite?build=12.41`, optional ownership-validated `variants` with echo on `POST /api/v1/cosmetics/loadout?build=12.41`, `favorite` + `variants` decoration on `GET /api/v1/cosmetics/locker?build=12.41`). `cosmetics::tests::`: **`22` pass / `0` fail** (incl. `build_1241_variants_and_favorites_persist_and_validate_ownership`).
+  - Cross-compiled `account-service-20261229` (`47,572,480 B`, SHA-256 `576fd65f823545739f2c035af64ace2ab63e6bd29b97f574eee6913890386441`), smoke-tested `favorite` save/reload (`{'favorite': True, 'kind': 'outfit', 'name': 'Recruit'}`) + `POST /api/v1/discord/link` (`404`), and promoted live to `retrora-api` (`API_ACTIVE=active`, `HTTPS_API_HEALTH=200`, all 4 services `active`).
+- **Remaining follow-ups (note for ChatGPT / next pass):**
+  - Transcode `webport/audio/*.ogg` to `.m4a`/`.mp3` fallback + `canPlayType` probe in `webport/frontend.js:760` so iOS/iPadOS Safari gets full audio.
+  - Wire an Android WebView→native token/name bridge in `MainActivity.java` -> `Season1Activity.java` so Android Season 1 `"Play Online"` can authenticate.
+  - Run interactive browser smoke test of `/play/?release=28.01&experience=buildfight` full round + live `28.01` Creative / Voice Reporting / `AthenaMarkerComponent+0x4a0` checks.

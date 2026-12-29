@@ -230,6 +230,10 @@ main { max-width: 1240px; margin: 0 auto; padding: 28px 24px 64px; }
 }
 .preview-art img { width: 100%; height: 100%; object-fit: cover; }
 .preview-card h3 { margin: 0; font-size: 18px; }
+.locker-variants { display: grid; gap: 8px; }
+.locker-variants label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.locker-variants select { width: 100%; padding: 8px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line-soft); }
+#locker-favorite-btn[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
 
 .shop-actions { display: flex; align-items: center; gap: 12px; }
 .shop-sections { display: flex; flex-direction: column; gap: 28px; }

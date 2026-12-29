@@ -23,6 +23,13 @@ if (playRelease === "28.01" && bootParams.get("play") !== "1" && bootParams.get(
   winterfestEntry.hash = location.hash;
   if (["127.0.0.1", "localhost"].includes(location.hostname) && !winterfestEntry.searchParams.has("auth")) winterfestEntry.searchParams.set("auth", "0");
   location.replace(winterfestEntry);
+} else if (playRelease === "12.41") {
+  const apolloEntry = location.protocol === "file:" ? new URL("https://retrora.org/play/12.41/")
+    : /^(?:www\.)?retrora\.(?:lol|org)$/i.test(location.hostname) ? new URL("/play/12.41/", location.href)
+    : new URL("./12.41/", location.href);
+  apolloEntry.search = location.search;
+  apolloEntry.hash = location.hash;
+  location.replace(apolloEntry);
 } else if (!playRelease) {
   location.replace(location.protocol === "file:" ? "https://retrora.org/portal/" : "/portal/");
 } else {
@@ -1593,6 +1600,7 @@ const flyMode = params.get("fly") === "1";
 // The shared online match: this site's /match/ socket, or ?match= on a local test page. Elsewhere matches are offline.
 const matchUrl = fe.onlineMatchUrl(params, selectedRelease.build);
 const creativePractice = isCh5Release && params.get("experience") === "creative";
+const buildfightPractice = isCh5Release && params.get("experience") === "buildfight";
 document.body.classList.toggle("creative-practice", creativePractice);
 const stormSpeed = fe.numericOption(params, "storm", 1, 0.1, 20);
 const botCount = Math.round(fe.numericOption(params, "bots", 24, 0, 99));
@@ -1790,7 +1798,7 @@ async function startTerrainWith(gl) {
   let lastError = null;
   for (const url of terrainUrls) {
     try {
-      const view = await engine.start_terrain("view", url, "hud", gl);
+      const view = await engine.start_terrain("view", url, "hud", gl, buildfightPractice);
       log(`terrain: ${url} (${view.backend()})`, "ok");
       return view;
     } catch (e) {
@@ -4204,25 +4212,26 @@ function showMatchLoadError(message) {
 async function launchCh5Match() {
   if (state.mm) return;
   const creative = params.get("experience") === "creative";
-  const rankedMatch = !creative && params.get("ranked") === "1";
+  const buildfight = buildfightPractice;
+  const rankedMatch = !creative && !buildfight && params.get("ranked") === "1";
   const requestedMode = (params.get("mode") || "solo").toLowerCase();
   if (["solo", "duo", "trio", "squad"].includes(requestedMode)) $("match-type").value = requestedMode;
   $("squad-fill").value = params.get("fill") === "1" || params.get("fill") === "on" ? "on" : "off";
-  zeroBuildMode = !creative && (params.get("zb") === "1" || params.get("zb") === "true");
+  zeroBuildMode = !creative && !buildfight && (params.get("zb") === "1" || params.get("zb") === "true");
   state.view?.set_match_rules?.("28.01", zeroBuildMode, state.actors);
   void prepareMatchArt();
   const mm = { cancelled: false, ranked: rankedMatch };
   state.mm = mm;
   $("lobby-loading-actions").classList.add("hidden");
   show("matchload");
-  $("ml-tip").textContent = creative ? "Build and edit freely on Helios." : tip();
+  $("ml-tip").textContent = buildfight ? "Build, fight, and score rounds against one opponent." : creative ? "Build and edit freely on Helios." : tip();
   const modeLabel = $("match-type").value === "duo" ? "Duos" : $("match-type").value === "trio" ? "Trios" : $("match-type").value === "squad" ? "Squads" : "Solo";
-  $("ml-mode").textContent = creative ? "Solo · Offline" : zeroBuildMode ? `${modeLabel} · Zero Build` : modeLabel;
+  $("ml-mode").textContent = creative || buildfight ? "Solo · Offline" : zeroBuildMode ? `${modeLabel} · Zero Build` : modeLabel;
   const titleNode = document.querySelector("#matchload .ml-title");
-  if (titleNode) titleNode.textContent = creative ? "Creative Practice" : `${rankedMatch ? "Ranked " : ""}${zeroBuildMode ? "Zero Build" : "Battle Royale"}`;
-  progress("ml-fill", "ml-text", 0.08, "Preparing Helios island");
+  if (titleNode) titleNode.textContent = buildfight ? "1v1 Build Fight" : creative ? "Creative Practice" : `${rankedMatch ? "Ranked " : ""}${zeroBuildMode ? "Zero Build" : "Battle Royale"}`;
+  progress("ml-fill", "ml-text", 0.08, buildfight ? "Preparing the arena" : "Preparing Helios island");
   let prepared = false;
-  const queuedParty = creative ? null : params.get("party");
+  const queuedParty = creative || buildfight ? null : params.get("party");
   try {
     if (rankedMatch && (queuedParty || requestedMode !== "solo" || $("squad-fill").value === "on")) {
       throw new Error("Ranked requires a signed-in Solo player with no party.");
@@ -4235,12 +4244,12 @@ async function launchCh5Match() {
         throw new Error("Your party changed. Return to the lobby and ready up again.");
       }
     }
-    if (!mm.cancelled) prepared = await prepareWorldAssets(mm);
+    if (!mm.cancelled) prepared = buildfight || await prepareWorldAssets(mm);
   } catch (error) {
     mm.why = message(error);
   }
   if (mm.cancelled) return;
-  const offline = creative || (!rankedMatch && !queuedParty && (settings.offline || (fe.isLocal() && params.get("match") === "off")));
+  const offline = creative || buildfight || (!rankedMatch && !queuedParty && (settings.offline || (fe.isLocal() && params.get("match") === "off")));
   let online = false;
   if (prepared && !offline) {
     progress("ml-fill", "ml-text", 0.14, "Connecting to Chapter 5 match");
@@ -4254,15 +4263,15 @@ async function launchCh5Match() {
     showMatchLoadError(mm.why || failure);
     return;
   }
-  await startMatch(online, creative);
+  await startMatch(online, creative, buildfight);
 }
 
-async function startMatch(online, creative = false) {
+async function startMatch(online, creative = false, buildfight = false) {
   $("lobby-loading-actions").classList.add("hidden");
   const loading = {};
   state.loading = loading;
   show("matchload");
-  $("ml-tip").textContent = creative ? "Build and edit freely on Helios." : tip();
+  $("ml-tip").textContent = buildfight ? "Build, fight, and score rounds against one opponent." : creative ? "Build and edit freely on Helios." : tip();
   progress("ml-fill", "ml-text", 0.1, "Joining the match");
   state.online = online;
   if (!online) {
@@ -4273,7 +4282,7 @@ async function startMatch(online, creative = false) {
     if (state.loading !== loading) return;
     state.view.leave_solo();
     try {
-      state.view.start_solo(state.actors, seed, creative ? 0 : matchBots, stormSpeed, auth.user || "Player");
+      state.view.start_solo(buildfight ? null : state.actors, seed, creative ? 0 : buildfight ? 1 : matchBots, stormSpeed, auth.user || "Player");
       if (creative) state.view.begin_creative_practice();
     } catch (error) {
       leaveMatch();
@@ -4285,8 +4294,8 @@ async function startMatch(online, creative = false) {
   applySettings(state.view);
   state.view.pause(true);
   const modeLabel = $("match-type").value === "duo" ? "Duos" : $("match-type").value === "trio" ? "Trios" : $("match-type").value === "squad" ? "Squads" : "Solo";
-  $("ml-mode").textContent = creative ? "Solo · Offline" : zeroBuildMode ? `${modeLabel} · Zero Build` : modeLabel;
-  state.replay = isCh5Release && !creative && auth.user ? new fe.ChapterReplay(auth.user, `${online ? "Online" : "Offline"} ${zeroBuildMode ? "Zero Build" : "Battle Royale"} · ${modeLabel}`) : null;
+  $("ml-mode").textContent = creative || buildfight ? "Solo · Offline" : zeroBuildMode ? `${modeLabel} · Zero Build` : modeLabel;
+  state.replay = isCh5Release && !creative && !buildfight && auth.user ? new fe.ChapterReplay(auth.user, `${online ? "Online" : "Offline"} ${zeroBuildMode ? "Zero Build" : "Battle Royale"} · ${modeLabel}`) : null;
   state.playing = true;
   state.ended = false;
   state.winRecorded = false;
@@ -4305,9 +4314,9 @@ async function startMatch(online, creative = false) {
     }
     const warmup = online && h && h.waiting != null;
     const settled = w ? w.in_flight <= 2 && w.meshes_ready > 0 : true;
-    const flightReady = creative || typeof state.view.flight_art_ready !== "function" || state.view.flight_art_ready();
-    const cast = (!w || (w.characters && (creative || warmup || w.bus))) && flightReady;
-    const islandLabel = "Loading the island";
+    const flightReady = creative || buildfight || typeof state.view.flight_art_ready !== "function" || state.view.flight_art_ready();
+    const cast = (!w || (w.characters && (creative || buildfight || warmup || w.bus))) && flightReady;
+    const islandLabel = buildfight ? "Loading the arena" : "Loading the island";
     progress("ml-fill", "ml-text", Math.min(0.95, 0.1 + waited / 9000), cast ? warmup ? "Loading spawn island" : islandLabel : "Loading the characters");
     if (cast && (waited > 2500 && settled || waited > 20000)) break;
     if (waited > 90000) {
@@ -4320,11 +4329,11 @@ async function startMatch(online, creative = false) {
     await new Promise((r) => setTimeout(r, 200));
   }
   const h = online ? JSON.parse(state.view.hud_state() || "null") : null;
-  progress("ml-fill", "ml-text", 1, creative ? "Entering Creative Practice" : online && h && h.waiting != null ? "Entering spawn island" : "Boarding the battle bus");
+  progress("ml-fill", "ml-text", 1, buildfight ? "Entering Build Fight" : creative ? "Entering Creative Practice" : online && h && h.waiting != null ? "Entering spawn island" : "Boarding the battle bus");
   await new Promise((r) => setTimeout(r, 300));
   if (state.loading !== loading) return;
   state.loading = null;
-  if (!creative) state.career.matches += 1;
+  if (!creative && !buildfight) state.career.matches += 1;
   state.view.pause(false);
   show("match");
   state.timings.drop = Math.round(performance.now());
@@ -4985,10 +4994,10 @@ function renderHud(now) {
   $("kills").textContent = String(h.kills);
   $("kills").setAttribute("aria-label", `${h.kills} ${h.kills === 1 ? "elimination" : "eliminations"}`);
   const storm = $("storm-line");
-  storm.textContent = h.phase === "warmup" ? clock(h.online ? h.waiting : h.warmup) : h.storm ? clock(h.storm.ends_in) : "";
-  storm.classList.toggle("moving", Boolean(h.storm?.shrinking));
+  storm.textContent = h.buildfight ? `Round ${h.buildfight.round} · You ${h.buildfight.score[0]}–${h.buildfight.score[1]} Builder` : h.phase === "warmup" ? clock(h.online ? h.waiting : h.warmup) : h.storm ? clock(h.storm.ends_in) : "";
+  storm.classList.toggle("moving", Boolean(!h.buildfight && h.storm?.shrinking));
   storm.classList.toggle("hidden", !storm.textContent);
-  storm.setAttribute("aria-label", h.phase === "warmup" ? `Battle Bus leaves in ${storm.textContent}` : stormLine(h.storm));
+  storm.setAttribute("aria-label", h.buildfight ? storm.textContent : h.phase === "warmup" ? `Battle Bus leaves in ${storm.textContent}` : stormLine(h.storm));
   renderTeamRoster(h);
   const ammo = $("ammo");
   const ammunition = fe.weaponAmmoHud(h);
@@ -5950,7 +5959,7 @@ function wireTouch(view) {
   const canControl = () => !state.menu && !state.ended && (state.screen === "match" || flyMode);
   canvas.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse" || !canControl()) return;
-    canvas.setPointerCapture(e.pointerId);
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
     if (e.clientX < innerWidth / 2 && stickId === null) {
       stickId = e.pointerId;
       origin = [e.clientX, e.clientY];
@@ -6023,7 +6032,7 @@ function wireTouch(view) {
       e.preventDefault();
       if (!canControl() || activePointer !== null) return;
       activePointer = e.pointerId;
-      $(id).setPointerCapture(e.pointerId);
+      try { $(id).setPointerCapture(e.pointerId); } catch {}
       down();
     });
     for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) $(id).addEventListener(end, e => {

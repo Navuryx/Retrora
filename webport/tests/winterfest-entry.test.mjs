@@ -55,3 +55,33 @@ test("the versioned 1.8.1 entry selects Season 1 and preserves its options", () 
   assert.equal(params.get("gl"), "1");
   assert.equal(new URL("./pkg-gl/retrora_web.js", location).pathname, "/play/pkg-gl/retrora_web.js");
 });
+
+test("12.41 release links enter the Apollo lobby on either Retrora domain", () => {
+  for (const host of ["retrora.org", "retrora.lol"]) {
+    const result = new URL(destination(`https://${host}/play/?release=12.41&gl=1#agents`));
+    assert.equal(result.origin, `https://${host}`);
+    assert.equal(result.pathname, "/play/12.41/");
+    assert.equal(result.searchParams.get("release"), "12.41");
+    assert.equal(result.searchParams.get("gl"), "1");
+    assert.equal(result.hash, "#agents");
+  }
+  assert.equal(destination("https://retrora.org/play/?release=1.8.1"), null);
+});
+
+test("Winterfest Build Fight card opens the dedicated offline arena", () => {
+  const html = readFileSync(new URL("../winterfest/index.html", import.meta.url), "utf8");
+  assert.match(html, /data-experience="buildfight"/);
+  assert.match(html, /ui\/boxfight-mode\.jpg/);
+  const app = readFileSync(new URL("../winterfest/app.js", import.meta.url), "utf8");
+  const play = app.match(/function playWinterfest\(mode, party = null\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(play);
+  let destination;
+  const location = { hostname: "retrora.org", origin: "https://retrora.org", href: "https://retrora.org/play/28.01/", assign: value => { destination = value.href; } };
+  runInNewContext(`${play}\nplayWinterfest({ size: "solo", fill: false, buildfight: true });`, { URL, URLSearchParams, location, params: new URLSearchParams() });
+  const route = new URL(destination);
+  assert.equal(route.pathname, "/play/");
+  assert.equal(route.searchParams.get("release"), "28.01");
+  assert.equal(route.searchParams.get("experience"), "buildfight");
+  assert.equal(route.searchParams.get("mode"), "solo");
+  assert.equal(route.searchParams.get("fill"), "0");
+});

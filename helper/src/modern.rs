@@ -3916,6 +3916,8 @@ fn tick_creative_devices(gs: usize, pc: usize, pawn: usize, now_ms: usize) {
                     ue5_set_actor_pose(pawn, HELIOS_BUILDFIGHT_SPAWN, 90.0);
                     ue5_restore_player_camera(pc, pawn);
                     ue5_set_player_vitals(pawn);
+                    UE5_INV_SEEDED_FOR_PC.store(0, Ordering::Relaxed);
+                    seed_helios_inventory(pc, pawn, super::read_u64(pc + 0x1e40 + 0x40));
                     ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
                     ue5_refill_creative_ammo(pc, 999);
                     super::log("modern build: Creative Rift -> warped directly to 1v1 Build Fight arena");
@@ -3948,6 +3950,8 @@ fn tick_creative_devices(gs: usize, pc: usize, pawn: usize, now_ms: usize) {
                     ue5_set_actor_pose(pawn, HELIOS_CREATIVE_ISLAND_SPAWN, 0.0);
                     ue5_restore_player_camera(pc, pawn);
                     ue5_set_player_vitals(pawn);
+                    UE5_INV_SEEDED_FOR_PC.store(0, Ordering::Relaxed);
+                    seed_helios_inventory(pc, pawn, super::read_u64(pc + 0x1e40 + 0x40));
                     ue5_refill_creative_materials(pc, CREATIVE_MATERIAL_CAP);
                     ue5_refill_creative_ammo(pc, 999);
                     super::log("modern build: 1v1 Rift -> warped back to Creative Hub island");

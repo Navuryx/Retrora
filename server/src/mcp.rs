@@ -716,6 +716,7 @@ pub(crate) fn run_checked_with_dev_styles(
             touched |= set_banner(&mut profile, core_banners.as_ref(), body, &mut changes, &mut violations)
         }
         "SetItemFavoriteStatusBatch" => touched |= set_favorites(&mut profile, body, &mut changes),
+        "SetItemFavoriteStatus" => touched |= set_single_favorite(&mut profile, body, &mut changes),
         "MarkItemSeen" => touched |= mark_seen(&mut profile, body, &mut changes),
         "RemoveGiftBox" => touched |= remove_gift_boxes(&mut profile, body, &mut changes),
         "SetReceiveGiftsEnabled" if profile_id == "common_core" => {
@@ -4795,7 +4796,8 @@ fn set_cosmetic_locker_slot(profile: &mut Value, body: &Value, changes: &mut Vec
         items = vec![json!(item); fill_count];
     }
     slot["items"] = Value::Array(items);
-    if let Some(variants) = body.get("variantUpdates").and_then(Value::as_array) {
+    let mirror_variants = body.get("variantUpdates").and_then(Value::as_array).cloned();
+    if let Some(ref variants) = mirror_variants {
         let idx = slot_index.max(0) as usize;
         let mut active: Vec<Value> = slot["activeVariants"].as_array().cloned().unwrap_or_default();
         while active.len() <= idx {
@@ -4804,12 +4806,40 @@ fn set_cosmetic_locker_slot(profile: &mut Value, body: &Value, changes: &mut Vec
         active[idx] = json!({ "variants": variants });
         slot["activeVariants"] = Value::Array(active);
     }
+    let locker_slots_snapshot = entry["attributes"]["locker_slots_data"].clone();
     changes.push(json!({
         "changeType": "itemAttrChanged",
         "itemId": locker_id,
         "attributeName": "locker_slots_data",
-        "attributeValue": entry["attributes"]["locker_slots_data"].clone(),
+        "attributeValue": locker_slots_snapshot,
     }));
+    if let (false, Some(variants)) = (item.is_empty(), mirror_variants) {
+        if let Some(owned_item) = profile["items"].get_mut(item) {
+            let mut item_variants = owned_item["attributes"]["variants"].as_array().cloned().unwrap_or_default();
+            let mut mirrored = false;
+            for upd in &variants {
+                let Some(channel) = upd["channel"].as_str().filter(|s| !s.is_empty()) else { continue };
+                let Some(active_val) = upd["active"].as_str().filter(|s| !s.is_empty()) else { continue };
+                if let Some(existing) = item_variants.iter_mut().find(|v| v["channel"].as_str() == Some(channel)) {
+                    existing["active"] = json!(active_val);
+                    mirrored = true;
+                } else {
+                    let owned = upd["owned"].as_array().cloned().unwrap_or_else(|| vec![json!(active_val)]);
+                    item_variants.push(json!({ "channel": channel, "active": active_val, "owned": owned }));
+                    mirrored = true;
+                }
+            }
+            if mirrored {
+                owned_item["attributes"]["variants"] = Value::Array(item_variants.clone());
+                changes.push(json!({
+                    "changeType": "itemAttrChanged",
+                    "itemId": item,
+                    "attributeName": "variants",
+                    "attributeValue": item_variants,
+                }));
+            }
+        }
+    }
     true
 }
 
@@ -5035,6 +5065,20 @@ fn set_banner(profile: &mut Value, core_banners: Option<&Value>, body: &Value, c
         touched = true;
     }
     touched
+}
+
+fn set_single_favorite(profile: &mut Value, body: &Value, changes: &mut Vec<Value>) -> bool {
+    let Some(id) = body["targetItemId"].as_str().filter(|s| !s.is_empty()) else { return false };
+    let Some(flag) = body["bFavorite"].as_bool() else { return false };
+    let Some(item) = profile["items"].get_mut(id) else { return false };
+    item["attributes"]["favorite"] = json!(flag);
+    changes.push(json!({
+        "changeType": "itemAttrChanged",
+        "itemId": id,
+        "attributeName": "favorite",
+        "attributeValue": flag,
+    }));
+    true
 }
 
 fn set_favorites(profile: &mut Value, body: &Value, changes: &mut Vec<Value>) -> bool {
@@ -6904,5 +6948,45 @@ mod early_build_tests {
         assert_eq!(profile["stats"]["attributes"]["active_loadout_index"], 0);
         assert_eq!(profile["stats"]["attributes"]["last_applied_loadout"], "sandbox_loadout");
         assert!(!delete_cosmetic_loadout(&mut profile, &json!({ "index": 0 }), &mut changes), "cannot delete default slot 0");
+    }
+
+    #[test]
+    fn single_favorite_and_locker_variant_mirror_persist() {
+        let mut profile = json!({
+            "items": {
+                "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar": {
+                    "templateId": "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar",
+                    "attributes": {
+                        "favorite": false,
+                        "variants": [{ "channel": "Progressive", "active": "Stage1", "owned": ["Stage1", "Stage2"] }]
+                    },
+                    "quantity": 1
+                }
+            },
+            "stats": { "attributes": {} }
+        });
+        assert!(ensure_season_12_athena(&mut profile));
+        let mut changes = Vec::new();
+        assert!(set_single_favorite(&mut profile, &json!({
+            "targetItemId": "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar",
+            "bFavorite": true
+        }), &mut changes));
+        assert_eq!(profile["items"]["AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar"]["attributes"]["favorite"], true);
+
+        assert!(set_cosmetic_locker_slot(&mut profile, &json!({
+            "lockerItem": "sandbox_loadout",
+            "category": "Character",
+            "itemToSlot": "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar",
+            "slotIndex": 0,
+            "variantUpdates": [{ "channel": "Progressive", "active": "Stage2" }]
+        }), &mut changes));
+        assert_eq!(
+            profile["items"]["AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar"]["attributes"]["variants"][0]["active"],
+            "Stage2"
+        );
+        assert_eq!(
+            profile["items"]["sandbox_loadout"]["attributes"]["locker_slots_data"]["slots"]["Character"]["activeVariants"][0]["variants"][0]["active"],
+            "Stage2"
+        );
     }
 }

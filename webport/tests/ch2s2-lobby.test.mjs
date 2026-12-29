@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Ch2s2Locker, ch2s2LockerData } from "../ch2s2/locker.js";
+import { Auth as Ch2s2Auth, saveCh2s2Favorite } from "../ch2s2/account.js";
+import { CH2S2_SLOTS, Ch2s2Locker, ch2s2AgentVariants, ch2s2LockerData } from "../ch2s2/locker.js";
 import { APOLLO_MODES, loadApolloMode, modeStorageKey, saveApolloMode } from "../ch2s2/modes.js";
 import { Ch2s2Shop, ch2s2ShopCatalog, cosmeticIconUrl } from "../ch2s2/shop.js";
 
@@ -11,6 +12,50 @@ function memoryStorage() {
     setItem: (key, value) => map.set(key, String(value)),
   };
 }
+
+test("Ch2S2 account restores a profile and authorizes locker requests", async () => {
+  const previousLocal = globalThis.localStorage;
+  const previousSession = globalThis.sessionStorage;
+  const storage = memoryStorage();
+  storage.setItem("retrora.access", "saved-token");
+  globalThis.localStorage = storage;
+  globalThis.sessionStorage = memoryStorage();
+  try {
+    const requests = [];
+    const auth = new Ch2s2Auth("https://api.retrora.org");
+    auth.call = async (path, options) => {
+      requests.push({ path, options });
+      return path === "/api/v1/me" ? { username: "Agent", account_id: "account-1" } : { free: [], owned: [], loadout: {} };
+    };
+    assert.deepEqual(await auth.me(), { username: "Agent", account_id: "account-1" });
+    assert.deepEqual(await auth.authorized("/api/v1/cosmetics/locker?build=12.41"), { free: [], owned: [], loadout: {} });
+    assert.deepEqual(requests.map(request => request.path), ["/api/v1/me", "/api/v1/cosmetics/locker?build=12.41"]);
+    assert.equal(requests[1].options.headers.authorization, "Bearer saved-token");
+  } finally {
+    globalThis.localStorage = previousLocal;
+    globalThis.sessionStorage = previousSession;
+  }
+});
+
+test("Ch2S2 Favorite adapter handles an unavailable endpoint without changing the item", async () => {
+  const template = "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar";
+  const requests = [];
+  const auth = { authorized: async (url, options) => {
+    requests.push({ url, body: JSON.parse(options.body) });
+    throw Object.assign(new Error("Missing route"), { status: 404 });
+  } };
+  assert.deepEqual(await saveCh2s2Favorite(auth, template, true), { supported: false });
+  assert.deepEqual(requests, [{ url: "/api/v1/cosmetics/favorite?build=12.41", body: { template, favorite: true } }]);
+  const locker = Object.create(Ch2s2Locker.prototype);
+  locker.getAuth = () => auth;
+  locker.selected = { template, favorite: false };
+  locker.favoriteBtn = { disabled: false, textContent: "Favorite", setAttribute() {} };
+  locker.statusEl = { textContent: "" };
+  await locker.toggleFavorite();
+  assert.equal(locker.selected.favorite, false);
+  assert.equal(locker.favoriteBtn.disabled, false);
+  assert.match(locker.statusEl.textContent, /not available/);
+});
 
 test("Ch2S2 Apollo mode list excludes Zero Build and Ranked and persists per account", () => {
   assert.equal(APOLLO_MODES.length, 6);
@@ -180,6 +225,72 @@ test("Ch2S2 locker validator merges server free/owned arrays and normalizes slot
   assert.equal(parsed.items[1].kind, "emote");
   assert.equal(parsed.loadout.outfit, "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar");
   assert.equal(parsed.loadout.loadingscreen, "AthenaLoadingScreen:LSID_001");
+});
+
+test("Ch2S2 Agent styles use only owned MCP variant choices when provided", () => {
+  const variants = [{ channel: "Material", active: "Mat1", owned: ["Mat1", "Mat2"] }];
+  for (const id of [690, 691, 692, 693, 694, 695, 701, 705]) {
+    assert.deepEqual(ch2s2AgentVariants({ template: `AthenaCharacter:CID_${id}_Agent`, variants }), variants);
+    assert.deepEqual(ch2s2AgentVariants({ template: `AthenaCharacter:CID_${id}_Agent` }), []);
+  }
+  assert.deepEqual(ch2s2AgentVariants({ template: "AthenaCharacter:CID_800_Other", variants }), []);
+  assert.deepEqual(ch2s2AgentVariants({ template: "AthenaCharacter:CID_694_Agent", variants: [{ channel: "Material", active: "Locked", owned: ["Mat1", "Mat2"] }] }), variants);
+});
+
+test("Ch2S2 equip sends only canonical locker slots", async () => {
+  const canonical = ["outfit", "backpack", "pickaxe", "glider", "contrail", "emote", "wrap", "music", "loadingscreen"];
+  assert.deepEqual(CH2S2_SLOTS.map(slot => slot.id), canonical);
+  const requests = [];
+  const auth = { authorized: async (url, options) => {
+    assert.equal(url, "/api/v1/cosmetics/loadout?build=12.41");
+    requests.push(JSON.parse(options.body));
+    return {};
+  } };
+  const locker = Object.create(Ch2s2Locker.prototype);
+  locker.getAuth = () => auth;
+  locker.data = { items: [], loadout: {} };
+  locker.equipBtn = { disabled: false };
+  locker.statusEl = { textContent: "" };
+  locker.previewMeta = { textContent: "" };
+  locker.renderItems = () => {};
+  locker.saving = false;
+  for (const slot of [...canonical, "character", "dance", "loading", "unknown"]) {
+    locker.activeSlot = slot;
+    locker.selected = { template: `Test:${slot}` };
+    await locker.equipSelected();
+  }
+  assert.deepEqual(requests.map(request => request.slot), [...canonical, "outfit", "emote", "loadingscreen"]);
+  assert.equal(requests.some(request => ["character", "dance", "loading", "unknown"].includes(request.slot)), false);
+});
+
+test("Ch2S2 Agent styles require a confirmed variant response before reporting a save", async () => {
+  const requests = [];
+  let response = {};
+  const auth = { authorized: async (_url, options) => {
+    requests.push(JSON.parse(options.body));
+    return response;
+  } };
+  const locker = Object.create(Ch2s2Locker.prototype);
+  locker.getAuth = () => auth;
+  locker.activeSlot = "outfit";
+  locker.selected = { template: "AthenaCharacter:CID_694_Agent", name: "Midas", variants: [{ channel: "Material", active: "Mat1", owned: ["Mat1", "Mat2"] }] };
+  locker.variantChoices = new Map([["Material", "Mat2"]]);
+  locker.data = { items: [locker.selected], loadout: { outfit: locker.selected.template } };
+  locker.equipBtn = { disabled: false };
+  locker.statusEl = { textContent: "" };
+  locker.previewMeta = { textContent: "" };
+  locker.renderItems = () => {};
+  locker.saving = false;
+  await locker.equipSelected();
+  assert.deepEqual(requests[0], { slot: "outfit", template: locker.selected.template, variants: [{ channel: "Material", active: "Mat2" }] });
+  assert.equal(locker.selected.variants[0].active, "Mat1");
+  assert.match(locker.statusEl.textContent, /not available/);
+  assert.equal(locker.equipBtn.disabled, false);
+  response = { variants: [{ channel: "Material", active: "Mat2" }] };
+  await locker.equipSelected();
+  assert.equal(locker.selected.variants[0].active, "Mat2");
+  assert.equal(locker.variantChoices.size, 0);
+  assert.equal(locker.statusEl.textContent, "Equipped Midas.");
 });
 
 test("Ch2S2 locker ignores an older account response", async () => {

@@ -31,7 +31,10 @@ function activeLayer() {
 export class MenuControls {
   constructor(onInput = () => {}) {
     this.onInput = onInput;
-    this.onInput(matchMedia("(pointer: coarse)").matches ? "touch" : "mouse");
+    const ua = globalThis.navigator?.userAgent || "";
+    const maxTouch = globalThis.navigator?.maxTouchPoints || 0;
+    const coarse = matchMedia("(pointer: coarse)").matches || (/Macintosh/.test(ua) && maxTouch > 1) || matchMedia("(hover: none)").matches;
+    this.onInput(coarse ? "touch" : "mouse");
     addEventListener("pointerdown", event => this.onInput(event.pointerType === "touch" ? "touch" : "mouse"));
     addEventListener("keydown", () => this.onInput("keyboard"));
     this.navigation = new MenuPad();
@@ -75,7 +78,7 @@ export class MenuControls {
     const pressed = down.map((value, index) => value && this.previous !== null && !this.previous[index]);
     this.previous = down;
     const axes = Array.from({ length: 4 }, (_, index) => Number.isFinite(pad.axes[index]) ? Math.max(-1, Math.min(1, pad.axes[index])) : 0);
-    const action = this.navigation.step(axes, down, pressed, now);
+    const action = this.navigation.step(axes, down, pressed, now / 1000);
     if (pressed.some(Boolean) || action.move) this.onInput("gamepad");
     const root = activeLayer();
     if (!root) return;

@@ -147,7 +147,7 @@ if (Test-Path -LiteralPath $winterfestSrc) {
         $parts += Join-Path $chapterOut "$($build.Folder)-creative/retrora_web_bg.wasm"
         $parts += Join-Path $chapterOut "$($build.Folder)-creative/retrora_web.js"
     }
-    $parts += @("startup.css", "social.css", "startup.js", "lobby.js", "character.js", "controls.js", "modes.js", "shop.js", "store.js", "account.js", "locker.js", "social.js", "replays.js", "world-view.js", "ui/shop/art.json", "ui/mode-thumbnail.png", "ui/battle-royale-mode.jpg", "ui/zero-build-mode.jpg", "ui/creative-mode.jpg") | ForEach-Object { Join-Path $winterfestSrc $_ }
+    $parts += @("startup.css", "social.css", "startup.js", "lobby.js", "character.js", "controls.js", "modes.js", "shop.js", "store.js", "account.js", "locker.js", "social.js", "replays.js", "world-view.js", "ui/shop/art.json", "ui/mode-thumbnail.png", "ui/battle-royale-mode.jpg", "ui/zero-build-mode.jpg", "ui/creative-mode.jpg", "ui/boxfight-mode.jpg") | ForEach-Object { Join-Path $winterfestSrc $_ }
 }
 if (Test-Path -LiteralPath $ch2s2Src) {
     $parts += @("modes.js", "ch2s2.css") | ForEach-Object { Join-Path $ch2s2Src $_ }

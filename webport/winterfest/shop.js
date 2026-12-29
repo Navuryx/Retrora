@@ -5,6 +5,7 @@ export function shopCatalog(value) {
   if (!value || !Array.isArray(value.storefronts) || value.storefronts.length > 32) throw new Error("The Item Shop returned an invalid catalog.");
   const ids = new Set();
   let total = 0;
+  const unresolved = /\{[A-Za-z][A-Za-z0-9_]*\}/;
   const owned = new Set(Array.isArray(value.owned_templates) ? value.owned_templates.filter(item => typeof item === "string") : []);
   return value.storefronts.map(front => {
     if (!front || typeof front.name !== "string" || front.name.length > 128 || /[\u0000-\u001f\u007f]/.test(front.name) || !Array.isArray(front.catalogEntries) || (total += front.catalogEntries.length) > 120) throw new Error("The Item Shop returned an invalid section.");
@@ -26,9 +27,9 @@ export function shopCatalog(value) {
           || typeof template !== "string" || template.length > 256 || !/^Athena[A-Za-z]+:[A-Za-z0-9_\-]+$/.test(template))
         throw new Error("The Item Shop returned an invalid offer.");
       ids.add(offer.offerId);
-      return { id: offer.offerId, title: offer.title, price, template, owned: owned.has(template) };
+      return { id: offer.offerId, title: unresolved.test(offer.title) ? "Cosmetic" : offer.title, price, template, owned: owned.has(template) };
     });
-    return { name: front.name === "BRWeeklyStorefront" ? "Featured" : front.name === "BRDailyStorefront" ? "Daily" : front.name, offers };
+    return { name: front.name === "BRWeeklyStorefront" ? "Featured" : front.name === "BRDailyStorefront" ? "Daily" : unresolved.test(front.name) ? "Item Shop" : front.name, offers };
   });
 }
 

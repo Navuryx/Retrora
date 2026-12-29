@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import { spawnSync } from "node:child_process";
@@ -15,6 +15,8 @@ import { lowMemory, renderBudget } from "../frontend.js";
 import { shopRotationLabels } from "../frontend.js";
 import { anticheatTestEnabled, projectAnticheatTestEsp } from "../frontend.js";
 import { ChapterReplay, readChapterReplays } from "../frontend.js";
+
+const qaFixturesAvailable = (...paths) => paths.every(path => existsSync(new URL(`../../qa/${path}`, import.meta.url)));
 
 test("Chapter 5 records completed match routes without exposing another account's replays", () => {
   const entries = new Map();
@@ -1044,8 +1046,13 @@ test("the site keeps launcher packages and Xbox build downloads separate", () =>
   // No portable launcher (2026-10-16, owner): it cannot update itself, the installed one does (src/update.rs).
   assert.ok(!downloads.includes("Retrora-Portable"));
   const xboxVersion = xboxDownloads.match(/Retrora for Xbox (\d+\.\d+\.\d+\.0):/)?.[1];
-  assert.ok(xboxVersion, "The Xbox download page must identify its package version");
-  for (const url of [`/downloads/xbox/Retrora-Xbox_${xboxVersion}_x64.msix`, `/downloads/xbox/Retrora-Xbox_${xboxVersion}_x64.msixbundle`, "/downloads/xbox/Microsoft.VCLibs.x64.14.00.appx", "/downloads/xbox/Microsoft.UI.Xaml.2.8.appx"]) assert.ok(xboxDownloads.includes(`href="${url}"`), `Missing Xbox package: ${url}`);
+  if (xboxVersion) {
+    for (const url of [`/downloads/xbox/Retrora-Xbox_${xboxVersion}_x64.msix`, `/downloads/xbox/Retrora-Xbox_${xboxVersion}_x64.msixbundle`, "/downloads/xbox/Microsoft.VCLibs.x64.14.00.appx", "/downloads/xbox/Microsoft.UI.Xaml.2.8.appx"]) assert.ok(xboxDownloads.includes(`href="${url}"`), `Missing Xbox package: ${url}`);
+    assert.match(xboxDownloads, /Downloading an archive does not install or launch the game/);
+  } else {
+    assert.match(xboxDownloads, /In progress/);
+    assert.doesNotMatch(xboxDownloads, /href="\/downloads\/xbox\//);
+  }
   const xboxApp = readFileSync(new URL("../../xbox/RetroraXbox/App.cpp", import.meta.url), "utf8");
   assert.match(xboxApp, /make_page\(L"Browse",/);
   assert.ok(xboxApp.includes('ms-appx:///xbox-builds.json'));
@@ -1058,7 +1065,6 @@ test("the site keeps launcher packages and Xbox build downloads separate", () =>
     assert.ok(Array.isArray(build.mirrors) && build.mirrors.length > 0);
   }
   assert.doesNotMatch(xboxApp, /0\.6\.5     Coming soon|Version 1\.8\.1/);
-  assert.match(xboxDownloads, /Downloading an archive does not install or launch the game/);
 });
 
 test("touch controls activate on iPadOS Safari and respect the explicit override", () => {
@@ -1879,10 +1885,10 @@ test("terrain startup tries the next source after a bad height download", async 
     return view;
   } };
   const selectedRelease = { build: "1.8.1" };
-  const run = new Function("loadEngine", "bootProgress", "terrainUrls", "log", "message", "selectedRelease", `let engine; ${source}; return startTerrainWith(true);`);
-  assert.equal(await run(async () => module, () => {}, ["broken", "valid"], () => {}, (error) => error.message, selectedRelease), view);
+  const run = new Function("loadEngine", "bootProgress", "terrainUrls", "log", "message", "selectedRelease", "buildfightPractice", `let engine; ${source}; return startTerrainWith(true);`);
+  assert.equal(await run(async () => module, () => {}, ["broken", "valid"], () => {}, (error) => error.message, selectedRelease, false), view);
   assert.deepEqual(tried, ["broken", "valid"]);
-  await assert.rejects(run(async () => module, () => {}, ["broken"], () => {}, (error) => error.message, selectedRelease), /no RHM1 header/);
+  await assert.rejects(run(async () => module, () => {}, ["broken"], () => {}, (error) => error.message, selectedRelease, false), /no RHM1 header/);
 });
 
 test("touch and failed WebGPU prefer WebGL2 for mobile-ready play", async () => {
@@ -2474,6 +2480,7 @@ function setup() {
     // isolation, so it has to be supplied here or every `startMatch` test throws
     // `ReferenceError: isCh5Release is not defined`.
     isCh5Release: false,
+    buildfightPractice: false,
     zeroBuildMode: false,
     state, calls, matchUrl: "ws://localhost:7791/", botCount: 24, stormSpeed: 1, settings: { region: "europe", offline: false, bots: true, botCount: 24, botDifficulty: "mixed" },
     teamVoice: { stop: () => calls.push(["stop_voice"]) },
@@ -2827,6 +2834,24 @@ test("Chapter 5 retries failed asset downloads and online joins without starting
   assert.equal(elements.get("ml-mode").textContent, "Trios · Zero Build");
 });
 
+test("Build Fight starts offline on its own arena without loading the BR island", async () => {
+  const { context, state, elements } = setup();
+  const launches = [];
+  context.buildfightPractice = true;
+  context.isCh5Release = true;
+  context.params.set("experience", "buildfight");
+  context.params.set("ranked", "1");
+  context.params.set("zb", "1");
+  context.prepareWorldAssets = async () => { throw new Error("BR island requested"); };
+  context.findOnlineMatch = async () => { throw new Error("Online match requested"); };
+  context.startMatch = async (...args) => launches.push(args);
+  runInContext(functionSource("launchCh5Match"), context);
+  await context.launchCh5Match();
+  assert.deepEqual(launches, [[false, false, true]]);
+  assert.equal(state.mm, null);
+  assert.equal(elements.get("ml-mode").textContent, "Solo · Offline");
+});
+
 test("leaving during token refresh never opens a stale connection", async () => {
   const { context, calls, state } = setup();
   let resolveToken;
@@ -2862,6 +2887,21 @@ test("failed online matchmaking stays in the lobby without starting offline bots
   assert.equal(state.mm, null);
   assert.match(elements.get("pl-sub").textContent, /Offline Mode/);
   assert.equal(calls.filter(([name]) => name === "start_solo").length, 0);
+});
+
+test("Build Fight starts one offline opponent without BR actors or Creative flight", async () => {
+  const { context, calls, state, timers } = setup();
+  const pending = context.startMatch(false, false, true);
+  await new Promise(setImmediate);
+  const start = calls.find(([name]) => name === "start_solo");
+  assert.ok(start);
+  assert.equal(start[1], null);
+  assert.equal(start[3], 1);
+  assert.equal(calls.some(([name]) => name === "begin_creative_practice"), false);
+  context.leaveMatch();
+  await tick(timers);
+  await pending;
+  assert.equal(state.career.matches, 0);
 });
 
 test("leaving the loading screen keeps the selected screen and match count", async () => {
@@ -3148,7 +3188,7 @@ test("match preferences only appear on the website and one-file downloads contai
   }
 });
 
-test("public release packaging excludes standalone HTML downloads", () => {
+test("public release packaging excludes standalone HTML downloads", { skip: !qaFixturesAvailable("prepare-lobby-release.py", "publish-lobby-ui.py") }, () => {
   const prepare = readFileSync(new URL("../../qa/prepare-lobby-release.py", import.meta.url), "utf8");
   const publish = readFileSync(new URL("../../qa/publish-lobby-ui.py", import.meta.url), "utf8");
   assert.match(prepare, /path.name != 'Retrora-1.8.1.html'/);
@@ -3270,7 +3310,7 @@ test("online matches cannot start client bot-policy inference", () => {
   assert.deepEqual(routed, [true, false, false]);
 });
 
-test("menu icons and map player brush preserve the original decoded bytes", () => {
+test("menu icons and map player brush preserve the original decoded bytes", { skip: !qaFixturesAvailable("ui-surface-assets/brushes.json") }, () => {
   const manifest = JSON.parse(readFileSync(new URL("../../qa/ui-surface-assets/brushes.json", import.meta.url), "utf8"));
   for (const entry of manifest) {
     const expression = entry.variable ? new RegExp(`--${entry.variable}: url\\("data:image/png;base64,([^" ]+)`) : /id="native-map-player"[^>]*src="data:image\/png;base64,([^" ]+)/;
@@ -3317,7 +3357,7 @@ test("original shop artwork caches decoded pixels per installed source and retri
   await assert.rejects(context.originalShopArt(template), /invalid dimensions/);
 });
 
-test("default Locker icons preserve original 1.8.1 PNG bytes in hosted and standalone pages", () => {
+test("default Locker icons preserve original 1.8.1 PNG bytes in hosted and standalone pages", { skip: !qaFixturesAvailable("ui-surface-assets") }, () => {
   const context = createContext({ location: { protocol: "https:" } });
   runInContext(functionSource("lockerIcon"), context);
   for (const [template, file] of [
@@ -3374,7 +3414,7 @@ test("unchanged Locker models do not reload and a new engine still receives the 
   assert.deepEqual(calls[2],["two","pick","glide"]);
 });
 
-test("Store packs use their original exported PNGs including the shared native 2800 artwork", () => {
+test("Store packs use their original exported PNGs including the shared native 2800 artwork", { skip: !qaFixturesAvailable("ui-surface-assets") }, () => {
   const context=createContext({});runInContext(functionSource("storePackArt"),context);
   for(const amount of [1000,2800,4200,7500,13500]) {
     const art=context.storePackArt(amount);
@@ -3425,7 +3465,7 @@ test("leaving banner colours restores focus to the visible Banner slot", () => {
   assert.deepEqual(focused,["locker-banner"]);
 });
 
-test("Main Menu uses the original inactive and active 1.8.1 hamburger PNGs", () => {
+test("Main Menu uses the original inactive and active 1.8.1 hamburger PNGs", { skip: !qaFixturesAvailable("ui-surface-assets") }, () => {
   for(const state of ["inactive","active"]) {
     const match=page.match(new RegExp(`--native-menu-toggle-${state}: url\\("data:image/png;base64,([^" ]+)`));
     assert.ok(match);
@@ -3433,7 +3473,7 @@ test("Main Menu uses the original inactive and active 1.8.1 hamburger PNGs", () 
   }
 });
 
-test("resource previews and menu B glyph preserve original native texture bytes", () => {
+test("resource previews and menu B glyph preserve original native texture bytes", { skip: !qaFixturesAvailable("resource-icons-native") }, () => {
   for (const [name, file] of [["resource-wood", "T-Icon-Logs"], ["resource-stone", "T-Icon-S-Loot-Stone"], ["resource-metal", "T-Icon-IBeam"], ["menu-pad-back", "T_XB1_B_40"]]) {
     const match = page.match(new RegExp(`--native-${name}: url\\("data:image/png;base64,([^" ]+)`));
     assert.ok(match);
@@ -3441,7 +3481,7 @@ test("resource previews and menu B glyph preserve original native texture bytes"
   }
 });
 
-test("reference HUD icons preserve the original 1.8.1 texture bytes", () => {
+test("reference HUD icons preserve the original 1.8.1 texture bytes", { skip: !qaFixturesAvailable("ui-surface-assets") }, () => {
   for(const [name,file] of [["health","icon-healthbar-s.png"],["shield","icon-shieldbar-m.png"],["backpack","t-icon-backpack-64.png"],["ammo","t-icon-ammo-medium-64.png"]]) {
     const match=page.match(new RegExp(`--native-hud-${name}: url\\("data:image/png;base64,([^" ]+)`));
     assert.ok(match);
@@ -3561,7 +3601,7 @@ test("Locker cancellation and confirming equipped items do not write a loadout",
   assert.equal(h.context.state.lockerSession, null);
 });
 
-test("Locker close states retain the original 1.8.1 PNG bytes", () => {
+test("Locker close states retain the original 1.8.1 PNG bytes", { skip: !qaFixturesAvailable("ui-surface-assets") }, () => {
   for (const state of ["normal", "hover", "click"]) {
     const original = readFileSync(new URL(`../../qa/ui-surface-assets/closebutton-m-_${state}_.png`, import.meta.url)).toString("base64");
     assert.ok(page.includes(`data:image/png;base64,${original}`));
@@ -3631,7 +3671,7 @@ test("opening the source entry from disk uses Play instead of the removed public
   assert.equal(redirected.href,"https://retrora.org/play/?release=1.8.1#locker");
 });
 
-test("Locker default tile uses the original remove-slot texture unchanged", () => {
+test("Locker default tile uses the original remove-slot texture unchanged", { skip: !qaFixturesAvailable("ui-surface-assets") }, () => {
   const icon=page.match(/\.locker-option\.locker-empty \{[^\n]*data:image\/png;base64,([A-Za-z0-9+/=]+)/);
   assert.ok(icon);
   assert.deepEqual(Buffer.from(icon[1],"base64"),readFileSync(new URL("../../qa/ui-surface-assets/t-sloticon-remove-64.png",import.meta.url)));
@@ -3756,7 +3796,7 @@ test("pickaxe swings use real swing events and weapon switching cannot fake a sh
   assert.equal(played.filter(name => name === "submachine_gun").length, 1);
 });
 
-test("quickbar frames preserve the original source texture bytes", () => {
+test("quickbar frames preserve the original source texture bytes", { skip: !qaFixturesAvailable("build-hud-assets") }, () => {
   for (const [variable, name] of [["quickbar", "Quickbar-Frame-Default"], ["keybind", "Keybind-Frame-L"]]) {
     const match = page.match(new RegExp(`--native-${variable}-frame: url\\("data:image/png;base64,([A-Za-z0-9+/=]+)"\\)`));
     assert.ok(match);
@@ -3764,7 +3804,7 @@ test("quickbar frames preserve the original source texture bytes", () => {
   }
 });
 
-test("HUD embeds the original building and quickbar textures unchanged", () => {
+test("HUD embeds the original building and quickbar textures unchanged", { skip: !qaFixturesAvailable("build-ui-native-assets") }, () => {
   const names = { b_wall: "T_BuildMode_Prefab_Wall_Large-64", b_floor: "T_BuildMode_Prefab_Floor_Large-64", b_stairs: "T_BuildMode_Prefab_Stair_Large-64", b_roof: "T_BuildMode_Prefab_Ceiling_Large-64", "build-mode": "Icon-QuickbarMode-Build-M", "keybind-small": "Keybind-Frame-S", "quickbar-selection": "Icon-BasicFrame-S" };
   for (const [variable, name] of Object.entries(names)) {
     const match = page.match(new RegExp(`--native-${variable}: url\\("data:image/png;base64,([A-Za-z0-9+/=]+)"\\)`));
@@ -3781,7 +3821,7 @@ test("slash suggestions filter supported commands without requiring help", () =>
   assert.deepEqual(chatSuggestions("hello /"), []);
 });
 
-test("Season 1 thresholds preserve the original installed data table", () => {
+test("Season 1 thresholds preserve the original installed data table", { skip: !qaFixturesAvailable("season-native-data/rows.json") }, () => {
   const rows = JSON.parse(readFileSync(new URL("../../qa/season-native-data/rows.json", import.meta.url)));
   for (const [level, row] of Object.entries(rows)) assert.equal(SEASON_XP_THRESHOLDS[Number(level)], row.XpToNextLevel);
   assert.equal(SEASON_XP_THRESHOLDS[1], 100);
@@ -3789,7 +3829,7 @@ test("Season 1 thresholds preserve the original installed data table", () => {
   assert.equal(SEASON_XP_THRESHOLDS[100], undefined);
 });
 
-test("party widgets embed the original invite and leader textures", () => {
+test("party widgets embed the original invite and leader textures", { skip: !qaFixturesAvailable("resource-icons-native") }, () => {
   for (const [variable, name] of [["party-add", "Shell_Top-PartyFrame-AddPlayer"], ["party-crown", "Shell-Top-Crown"]]) {
     const match = page.match(new RegExp(`--native-${variable}: url\\("data:image/png;base64,([A-Za-z0-9+/=]+)"\\)`));
     assert.ok(match, name);

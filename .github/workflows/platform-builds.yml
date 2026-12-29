@@ -15,7 +15,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Build
-        run: cargo build --release --locked -p retrora
+        run: |
+          cargo build --release --locked -p retrora
+          cargo build --release --locked -p retrora-server
+      # The in-game helper is a Windows DLL the game loads through Proton or Wine, so it is built for the
+      # Windows target here; tools\build-linux-zig.ps1 builds it natively instead. Without it a Linux
+      # player gets no purchases, cosmetics or Chapter 2 redirect.
+      - name: Build the in-game helper
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64
+          rustup target add x86_64-pc-windows-gnu
+          cargo build --release --locked -p retrora-helper --target x86_64-pc-windows-gnu
       - name: Package
         run: |
           set -e
@@ -23,6 +34,9 @@ jobs:
           mkdir -p "$dir"
           install -m 755 target/release/retrora "$dir/retrora"
           strip "$dir/retrora"
+          install -m 755 target/release/retrora-server "$dir/retrora-server"
+          strip "$dir/retrora-server"
+          install -m 644 target/x86_64-pc-windows-gnu/release/xinput1_3.dll "$dir/retrora-helper.dll"
           install -m 644 deploy/site/icon-512.png "$dir/retrora.png"
           install -m 644 packaging/linux/retrora.desktop "$dir/retrora.desktop"
           install -m 755 packaging/linux/install.sh "$dir/install.sh"
@@ -47,15 +61,23 @@ jobs:
         run: |
           cargo build --release --locked -p retrora --target aarch64-apple-darwin
           cargo build --release --locked -p retrora --target x86_64-apple-darwin
+          cargo build --release --locked -p retrora-server --target aarch64-apple-darwin
+          cargo build --release --locked -p retrora-server --target x86_64-apple-darwin
       - name: Bundle
         run: |
           set -e
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
           app=dist/Retrora.app
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           lipo -create -output "$app/Contents/MacOS/retrora" \
             target/aarch64-apple-darwin/release/retrora \
             target/x86_64-apple-darwin/release/retrora
+          lipo -create -output "$app/Contents/MacOS/retrora-server" \
+            target/aarch64-apple-darwin/release/retrora-server \
+            target/x86_64-apple-darwin/release/retrora-server
           cp packaging/macos/Info.plist "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$app/Contents/Info.plist"
           mkdir retrora.iconset
           for size in 16 32 128 256 512; do
             sips -z $size $size assets/logo-official-1024.png --out "retrora.iconset/icon_${size}x${size}.png"

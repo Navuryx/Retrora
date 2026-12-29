@@ -786,6 +786,7 @@ function playWinterfest(mode, party = null) {
   if (mode.zeroBuild) target.searchParams.set("zb", "1");
   if (mode.ranked) target.searchParams.set("ranked", "1");
   if (mode.creativePractice) target.searchParams.set("experience", "creative");
+  if (mode.buildfight) target.searchParams.set("experience", "buildfight");
   if (party) target.searchParams.set("party", party);
   for (const key of ["auth", "match", "api", "anticheat_test", "bots", "data", "files", "gl", "touch"]) {
     const value = params.get(key);
@@ -834,6 +835,10 @@ for (const button of element("discover").querySelectorAll("[data-experience]")) 
     const experience = button.dataset.experience;
     if (experience === "creative") {
       playWinterfest({ size: "solo", fill: false, creativePractice: true });
+      return;
+    }
+    if (experience === "buildfight") {
+      playWinterfest({ size: "solo", fill: false, buildfight: true });
       return;
     }
     modePanel.selectExperience(experience === "zero" || experience === "ranked-zero", experience.startsWith("ranked"));
