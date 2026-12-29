@@ -1,0 +1,128 @@
+# Builds Retrora.ipa (unsigned, for sideloading), screenshots every page in the iOS Simulator, and runs the IPA
+# patcher on the archive's real Fortnite 3.3 IPA. Copied to .github/workflows/ by tools/build-ios.ps1 into a temporary
+# private repository, which is deleted once the results are downloaded.
+name: ios
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Season 1's engine (ios/engine over xbox/engine over webport) as a library
+        run: |
+          set -o pipefail
+          rustup update stable >/dev/null && rustup target add aarch64-apple-ios
+          # tools/build-ios.ps1 put webport, xbox/engine and data/ under _src/ as in the repository; ios/engine joins them there.
+          mkdir -p _src/ios && cp -R engine _src/ios/engine
+          ( cd _src/ios/engine && cargo build --release --lib --target aarch64-apple-ios ) > engine.log 2>&1 || {
+            grep -E -A10 '^error' engine.log | head -150; tail -20 engine.log; exit 1; }
+          LIB=$PWD/_src/ios/engine/target/aarch64-apple-ios/release/libretrora_ios_engine.a
+          ls -la "$LIB"
+          echo "REMAKE_LIB=$LIB" >> $GITHUB_ENV
+      - name: XcodeGen
+        run: brew install xcodegen && xcodegen generate
+      - name: Build for devices
+        run: |
+          set -o pipefail
+          # The remake is linked whole (-force_load: Swift finds the retrora_* calls at run time) with the system frameworks it uses.
+          KEEP="-Xlinker -u -Xlinker _retrora_ios_start -Xlinker -u -Xlinker _retrora_engine_resize -Xlinker -u -Xlinker _retrora_engine_frame -Xlinker -u -Xlinker _retrora_engine_query -Xlinker -u -Xlinker _retrora_engine_command -Xlinker -u -Xlinker _retrora_engine_stop -Xlinker -u -Xlinker _retrora_ios_stick -Xlinker -u -Xlinker _retrora_ios_look -Xlinker -u -Xlinker _retrora_ios_key -Xlinker -u -Xlinker _retrora_ios_fire -Xlinker -u -Xlinker _retrora_ios_aim -Xlinker -u -Xlinker _retrora_ios_lift"
+          LINK="-force_load $REMAKE_LIB -framework Metal -framework QuartzCore -framework AudioToolbox -framework CoreAudio -framework AVFoundation -framework GameController -framework CoreHaptics -framework Security -framework CoreFoundation -framework Foundation -framework UIKit -lc++ $KEEP"
+          xcodebuild -project Retrora.xcodeproj -scheme Retrora -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build "OTHER_LDFLAGS=\$(inherited) $LINK" \
+            DEAD_CODE_STRIPPING=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > build.log 2>&1 || {
+              grep -E "error:" build.log | sort -u | head -80; tail -30 build.log; exit 1; }
+          # The app's own program, not just its resources (a failed compile still leaves a .app with resources in it).
+          test -f build/Build/Products/Release-iphoneos/Retrora.app/Retrora
+          # Season 1 is in: verify ALL 12 entry points Swift looks up via dlsym are exported.
+          SYMS=$(nm -gU build/Build/Products/Release-iphoneos/Retrora.app/Retrora)
+          for s in retrora_ios_start retrora_engine_resize retrora_engine_frame retrora_engine_query retrora_engine_command retrora_engine_stop retrora_ios_stick retrora_ios_look retrora_ios_key retrora_ios_fire retrora_ios_aim retrora_ios_lift; do
+            echo "$SYMS" | grep -q "_$s" || { echo "MISSING EXPORTED SYMBOL: $s"; exit 1; }
+          done
+          echo "All 12 retrora_* symbols verified exported."
+      - name: Package
+        run: |
+          mkdir -p Payload out
+          cp -R build/Build/Products/Release-iphoneos/Retrora.app Payload/
+          zip -qry out/Retrora.ipa Payload
+          ls -la out/Retrora.ipa
+      - name: Screenshots in the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project Retrora.xcodeproj -scheme Retrora -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild CODE_SIGNING_ALLOWED=NO build > sim.log 2>&1 || {
+              grep -E "error:" sim.log | sort -u | head -40; exit 1; }
+          APP=simbuild/Build/Products/Debug-iphonesimulator/Retrora.app
+          shoot() {
+            local name="$1" kind="$2"
+            local id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r in sorted(d, reverse=True) if 'iOS' in r for x in d[r] if x['name'].startswith('$kind')))")
+            xcrun simctl boot "$id" || true
+            xcrun simctl bootstatus "$id" -b
+            xcrun simctl install "$id" "$APP"
+            for page in "My builds" "Browse" "Account" "Settings"; do
+              for tab in 0 1 2; do
+                [ "$page" != "Settings" ] && [ "$tab" != 0 ] && continue
+                xcrun simctl terminate "$id" org.retrora.launcher 2>/dev/null || true
+                xcrun simctl launch "$id" org.retrora.launcher -page "$page" -settings "$tab" > /dev/null
+                sleep 6
+                xcrun simctl io "$id" screenshot "out/$name-${page// /_}-$tab.png"
+              done
+            done
+            # The first-run setup, step by step.
+            for step in 0 1 2; do
+              xcrun simctl terminate "$id" org.retrora.launcher 2>/dev/null || true
+              xcrun simctl launch "$id" org.retrora.launcher -setup "$step" > /dev/null
+              sleep 5
+              xcrun simctl io "$id" screenshot "out/$name-setup-$step.png"
+            done
+            xcrun simctl shutdown "$id" || true
+          }
+          shoot iphone "iPhone 16 Pro Max"
+          shoot ipad "iPad Pro 13"
+          ls out
+      - name: Patch the real Fortnite 3.3 IPA
+        run: |
+          curl -sL -o fn33.ipa "https://drive.usercontent.google.com/download?id=1-BruW_XYYzyZZFmAz94ufDo_XW-dBunC&export=download&confirm=t"
+          ls -la fn33.ipa
+          swiftc -O Retrora/IPAPatcher.swift ci/patchtest/main.swift -o patchtest
+          ./patchtest fn33.ipa patched.ipa | tee out/patch.txt
+          python3 ci/check_patched.py fn33.ipa patched.ipa | tee -a out/patch.txt
+      - name: Build the full 13.40 game with its content (Chapter 2)
+        run: |
+          set -e
+          # fortforge's 13.40 IPA (CL-14050091) and its "iOS Build Files": the small IPA waits for an ~8 GB download from Epic
+          # that is gone, so the app adds the content itself (IPAPatcher.patch content:). Downloads resume when cut off.
+          # fortforge's link redirects to a short-lived token address. That address resumes (206); a resume sent to the link
+          # itself is refused ("does not support byte ranges"), so each try resolves a fresh token first and resumes against it.
+          get() {
+            for try in 1 2 3 4 5 6 7 8; do
+              url=$(curl -s -A "Mozilla/5.0" -o /dev/null -w '%{redirect_url}' "https://fortforge.co.uk/download/$1/build")
+              curl -sS -A "Mozilla/5.0" -C - -o "$2" "$url" && return 0
+              echo "download try $try stopped at $(stat -f%z "$2" 2>/dev/null) bytes; resuming"; sleep 10
+            done
+            return 1
+          }
+          get 84899c41-5abc-42ae-bfa0-dd7ab54d0a83 fn1340.ipa
+          get def43f9b-80b2-440d-8df4-7b13132c0970 fn1340-content.zip
+          ls -la fn1340.ipa fn1340-content.zip
+          ./patchtest fn1340.ipa full1340.ipa fn1340-content.zip | tee out/full1340.txt
+          rm -f fn1340-content.zip
+          python3 - <<'EOF' | tee -a out/full1340.txt
+          import zipfile
+          z = zipfile.ZipFile("full1340.ipa")
+          names = z.namelist()
+          assert len(names) == len(set(names)), "duplicate entries"
+          bad = z.testzip()
+          assert bad is None, f"damaged entry {bad}"
+          cooked = [n for n in names if "/cookeddata/" in n]
+          game = z.read("Payload/Kairos.app/Frameworks/FortniteClient.framework/FortniteClient")
+          assert game.count("eu.retrora.org".encode("utf-16-le")) > 50, "hosts not pointed at Retrora"
+          assert game.count(".ol.epicgames.com".encode("utf-16-le")) < 5
+          line = z.read("Payload/Kairos.app/ue4commandline.txt").decode()
+          assert "-AUTH_LOGIN=CiTester@retrora.local" in line
+          print(f"full 13.40: {len(names)} entries, {len(cooked)} in cookeddata, every CRC good, {z.fp.seek(0, 2) / 2**30:.2f} GB")
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Retrora-ipa
+          path: out/

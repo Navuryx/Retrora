@@ -4366,7 +4366,7 @@ function leaveMatch() {
 // The in-match HUD.
 
 function lockPointer(failed = () => {}) {
-  if (touch) return false;
+  if (touch || state.touchWired) return false;
   try {
     const request = $("view").requestPointerLock();
     if (request && request.catch) request.catch(failed);
@@ -4607,8 +4607,8 @@ function toggleMap() {
   if (opening) {
     state.resetTouch?.();
     if (document.pointerLockElement) { state.unlocking = true; document.exitPointerLock(); }
-    $(touch ? "map-close" : "minimap").focus();
-  } else if (touch) $("minimap").focus({ preventScroll: true });
+    $((touch || state.touchWired) ? "map-close" : "minimap").focus();
+  } else if (touch || state.touchWired) $("minimap").focus({ preventScroll: true });
   else lockPointer();
 }
 
@@ -4752,7 +4752,7 @@ function renderTeamRoster(h) {
 
 function renderSlots(h) {
   const b = h.building;
-  $("touch-build-pieces").classList.toggle("on", Boolean(touch && b && !h.editing && !state.menu));
+  $("touch-build-pieces").classList.toggle("on", Boolean((touch || state.touchWired) && b && !h.editing && !state.menu));
   for (const button of $("touch-build-pieces").querySelectorAll("[data-build-key^='F']")) {
     const selected = Object.keys(PIECE_ART).indexOf(b?.piece) === Number(button.dataset.buildKey.slice(1)) - 1;
     button.classList.toggle("on", selected);
@@ -4866,7 +4866,7 @@ function renderPrompt(h) {
   if (!text) return;
   const pad = state.input === "pad";
   const key = h.prompt ? (pad ? "Hold X" : "E") : (pad ? "A" : "Space");
-  prompt.replaceChildren(...(touch ? [text] : [element("kbd", key), text]));
+  prompt.replaceChildren(...((touch || state.touchWired) ? [text] : [element("kbd", key), text]));
 }
 
 function triggerKey(code) {
@@ -4876,7 +4876,7 @@ function triggerKey(code) {
 
 function renderEditTools(h) {
   const active = ["ground", "warmup"].includes(h.phase) && !state.menu && !state.ended && !state.spectating && !h.zero_build;
-  $("edit-tools").classList.toggle("hidden", touch || !active || !h.editing);
+  $("edit-tools").classList.toggle("hidden", (touch || state.touchWired) || !active || !h.editing);
   $("edit-actions").classList.toggle("hidden", true);
   for (const [id, resting, editing] of [["t-build", "Build", "Cancel"], ["t-edit", "Edit", "Confirm"], ["t-aim", "Aim", "Reset"]]) {
     const button = $(id);
@@ -4956,7 +4956,7 @@ function renderHud(now) {
     $("practice-flight").classList.toggle("hidden", !showFlight);
     $("practice-flight-toggle").setAttribute("aria-pressed", String(Boolean(h.practice_flying)));
     $("practice-flight-help").classList.toggle("hidden", !h.practice_flying);
-    $("practice-flight-descend").classList.toggle("hidden", !touch || !h.practice_flying);
+    $("practice-flight-descend").classList.toggle("hidden", !(touch || state.touchWired) || !h.practice_flying);
   }
   document.body.classList.toggle("zero-build", Boolean(h.zero_build));
   renderInventory(h);
@@ -5705,7 +5705,7 @@ function pollPad(now) {
   const gp = document.hidden || !document.hasFocus() ? null : fe.connectedGamepad();
   if (!gp) {
     if (state.padIdentity !== null) resetPad();
-    if (state.input === "pad") setInput(touch ? "touch" : "kbm");
+    if (state.input === "pad") setInput((touch || state.touchWired) ? "touch" : "kbm");
     return;
   }
   const identity = `${gp.index}:${gp.id}`;
@@ -5950,6 +5950,8 @@ function wireMouseFallback(view) {
 }
 
 function wireTouch(view) {
+  if (state.touchWired || !view) return;
+  state.touchWired = true;
   document.body.classList.add("touch");
   const stick = $("stick"), knob = $("knob");
   const RANGE = 60;
@@ -6074,7 +6076,7 @@ function watchBridge(view) {
 
 $("boot-tip").textContent = tip();
 function updatePhoneOrientation() {
-  const blocked = touch && state.screen === "match" && (!state.ended || state.spectating) && !state.menu && !state.adminOpen && !state.inventoryOpen
+  const blocked = (touch || state.touchWired) && state.screen === "match" && (!state.ended || state.spectating) && !state.menu && !state.adminOpen && !state.inventoryOpen
     && window.innerWidth <= 600 && window.innerHeight > window.innerWidth;
   if (blocked === Boolean(state.orientationBlocked)) return;
   state.orientationBlocked = blocked;
@@ -6157,6 +6159,14 @@ try {
   applySettings(state.view);
   wireMouseFallback(state.view);
   if (touch) wireTouch(state.view);
+  else if (params.get("touch") !== "0") {
+    const onFirstTouch = (e) => {
+      if (e.pointerType !== "touch") return;
+      window.removeEventListener("pointerdown", onFirstTouch, true);
+      wireTouch(state.view);
+    };
+    window.addEventListener("pointerdown", onFirstTouch, { capture: true, passive: true });
+  }
   setInterval(showMetrics, 500);
 } catch (e) {
   fail("Could not start the game in this browser: " + message(e));

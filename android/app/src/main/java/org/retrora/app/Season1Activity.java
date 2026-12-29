@@ -9,10 +9,14 @@ import android.graphics.RectF;
 import android.os.Bundle;
 import android.view.Choreographer;
 import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -34,9 +38,24 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
     private ProgressBar progress;
     private LinearLayout lobby;
     private TextView notice;
+    private LinearLayout loadingOverlay;
+    private TextView loadingText;
+    private FrameLayout hudOverlay;
+    private TextView hudStats;
+    private TextView hudPrompt;
+    private TextView hudWeapon;
+    private ProgressBar hudShield;
+    private ProgressBar hudHealth;
+    private LinearLayout endOverlay;
+    private TextView endTitle;
+    private TextView endDetail;
     private TouchOverlay touch;
     private boolean started;
     private boolean running;
+    private boolean inMatch;
+    private float hudClock;
+    private final float[] padAxes = new float[4];
+    private final float[] padButtons = new float[17];
     private long lastFrameNanos;
     private String playerName = "Player";
     private String token = "";
@@ -46,9 +65,12 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
         super.onCreate(saved);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        hideSystemBars();
         if (getIntent() != null) {
-            if (getIntent().hasExtra("name")) playerName = getIntent().getStringExtra("name");
-            if (getIntent().hasExtra("token")) token = getIntent().getStringExtra("token");
+            String n = getIntent().getStringExtra("name");
+            if (n != null && !n.isEmpty()) playerName = n;
+            String t = getIntent().getStringExtra("token");
+            if (t != null) token = t;
         }
 
         root = new FrameLayout(this);
@@ -158,6 +180,223 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
         touch = new TouchOverlay(this);
         touch.setVisibility(View.GONE);
         root.addView(touch, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        buildMatchOverlays();
+    }
+
+    private void buildMatchOverlays() {
+        loadingOverlay = new LinearLayout(this);
+        loadingOverlay.setOrientation(LinearLayout.VERTICAL);
+        loadingOverlay.setGravity(Gravity.CENTER);
+        loadingOverlay.setVisibility(View.GONE);
+        loadingOverlay.addView(new ProgressBar(this));
+        loadingText = new TextView(this);
+        loadingText.setTextColor(Color.WHITE);
+        loadingText.setTextSize(15);
+        loadingText.setPadding(0, dp(10), 0, 0);
+        loadingOverlay.addView(loadingText);
+        root.addView(loadingOverlay, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        hudOverlay = new FrameLayout(this);
+        hudOverlay.setVisibility(View.GONE);
+        Button leaveMatch = new Button(this);
+        leaveMatch.setText("LEAVE");
+        leaveMatch.setOnClickListener(v -> Season1Engine.nativeCommand("{\"cmd\":\"leave\"}"));
+        FrameLayout.LayoutParams leaveLp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
+        leaveLp.leftMargin = dp(16);
+        leaveLp.topMargin = dp(12);
+        hudOverlay.addView(leaveMatch, leaveLp);
+
+        LinearLayout topRight = new LinearLayout(this);
+        topRight.setOrientation(LinearLayout.VERTICAL);
+        topRight.setGravity(Gravity.END);
+        hudStats = new TextView(this);
+        hudStats.setTextColor(Color.WHITE);
+        hudStats.setTextSize(15);
+        hudStats.setShadowLayer(4f, 0f, 1f, Color.BLACK);
+        topRight.addView(hudStats);
+        hudPrompt = new TextView(this);
+        hudPrompt.setTextColor(Color.rgb(255, 224, 102));
+        hudPrompt.setTextSize(13);
+        hudPrompt.setShadowLayer(4f, 0f, 1f, Color.BLACK);
+        topRight.addView(hudPrompt);
+        FrameLayout.LayoutParams trLp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        trLp.rightMargin = dp(18);
+        trLp.topMargin = dp(14);
+        hudOverlay.addView(topRight, trLp);
+
+        LinearLayout bars = new LinearLayout(this);
+        bars.setOrientation(LinearLayout.VERTICAL);
+        hudShield = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        hudShield.setMax(100);
+        hudShield.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.rgb(56, 189, 248)));
+        hudHealth = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        hudHealth.setMax(100);
+        hudHealth.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.rgb(74, 222, 128)));
+        bars.addView(hudShield, new LinearLayout.LayoutParams(dp(180), dp(12)));
+        LinearLayout.LayoutParams hpLp = new LinearLayout.LayoutParams(dp(180), dp(14));
+        hpLp.topMargin = dp(4);
+        bars.addView(hudHealth, hpLp);
+        FrameLayout.LayoutParams barsLp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
+        barsLp.leftMargin = dp(18);
+        barsLp.bottomMargin = dp(18);
+        hudOverlay.addView(bars, barsLp);
+
+        hudWeapon = new TextView(this);
+        hudWeapon.setTextColor(Color.WHITE);
+        hudWeapon.setTextSize(14);
+        hudWeapon.setShadowLayer(4f, 0f, 1f, Color.BLACK);
+        FrameLayout.LayoutParams wLp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
+        wLp.rightMargin = dp(18);
+        wLp.bottomMargin = dp(18);
+        hudOverlay.addView(hudWeapon, wLp);
+
+        endOverlay = new LinearLayout(this);
+        endOverlay.setOrientation(LinearLayout.VERTICAL);
+        endOverlay.setGravity(Gravity.CENTER);
+        endOverlay.setBackgroundColor(Color.argb(190, 8, 12, 24));
+        endOverlay.setVisibility(View.GONE);
+        endTitle = new TextView(this);
+        endTitle.setTextColor(Color.WHITE);
+        endTitle.setTextSize(28);
+        endTitle.setGravity(Gravity.CENTER);
+        endOverlay.addView(endTitle);
+        endDetail = new TextView(this);
+        endDetail.setTextColor(Color.rgb(210, 220, 240));
+        endDetail.setTextSize(16);
+        endDetail.setGravity(Gravity.CENTER);
+        endDetail.setPadding(0, dp(8), 0, dp(16));
+        endOverlay.addView(endDetail);
+        Button backLobby = new Button(this);
+        backLobby.setText("Back to the lobby");
+        backLobby.setOnClickListener(v -> Season1Engine.nativeCommand("{\"cmd\":\"leave\"}"));
+        endOverlay.addView(backLobby);
+        root.addView(hudOverlay, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        root.addView(endOverlay, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private void hideSystemBars() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                c.hide(WindowInsets.Type.systemBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            //noinspection deprecation
+            getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideSystemBars();
+    }
+
+    private void clearGamepad() {
+        java.util.Arrays.fill(padAxes, 0f);
+        java.util.Arrays.fill(padButtons, 0f);
+    }
+
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent e) {
+        if ((e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK && e.getAction() == MotionEvent.ACTION_MOVE) {
+            padAxes[0] = e.getAxisValue(MotionEvent.AXIS_X);
+            padAxes[1] = e.getAxisValue(MotionEvent.AXIS_Y);
+            float rx = e.getAxisValue(MotionEvent.AXIS_Z);
+            if (rx == 0f) rx = e.getAxisValue(MotionEvent.AXIS_RX);
+            float ry = e.getAxisValue(MotionEvent.AXIS_RZ);
+            if (ry == 0f) ry = e.getAxisValue(MotionEvent.AXIS_RY);
+            padAxes[2] = rx;
+            padAxes[3] = ry;
+            padButtons[6] = Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE));
+            padButtons[7] = Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS));
+            float hx = e.getAxisValue(MotionEvent.AXIS_HAT_X), hy = e.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            padButtons[12] = hy < -0.5f ? 1f : 0f;
+            padButtons[13] = hy > 0.5f ? 1f : 0f;
+            padButtons[14] = hx < -0.5f ? 1f : 0f;
+            padButtons[15] = hx > 0.5f ? 1f : 0f;
+            if (inMatch) return true;
+        }
+        return super.onGenericMotionEvent(e);
+    }
+
+    private static int padButtonIndex(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BUTTON_A: return 0;
+            case KeyEvent.KEYCODE_BUTTON_B: return 1;
+            case KeyEvent.KEYCODE_BUTTON_X: return 2;
+            case KeyEvent.KEYCODE_BUTTON_Y: return 3;
+            case KeyEvent.KEYCODE_BUTTON_L1: return 4;
+            case KeyEvent.KEYCODE_BUTTON_R1: return 5;
+            case KeyEvent.KEYCODE_BUTTON_L2: return 6;
+            case KeyEvent.KEYCODE_BUTTON_R2: return 7;
+            case KeyEvent.KEYCODE_BUTTON_SELECT: return 8;
+            case KeyEvent.KEYCODE_BUTTON_START: return 9;
+            case KeyEvent.KEYCODE_BUTTON_THUMBL: return 10;
+            case KeyEvent.KEYCODE_BUTTON_THUMBR: return 11;
+            case KeyEvent.KEYCODE_DPAD_UP: return 12;
+            case KeyEvent.KEYCODE_DPAD_DOWN: return 13;
+            case KeyEvent.KEYCODE_DPAD_LEFT: return 14;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return 15;
+            case KeyEvent.KEYCODE_BUTTON_MODE: return 16;
+            default: return -1;
+        }
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent e) {
+        if ((e.getSource() & (InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_DPAD | InputDevice.SOURCE_JOYSTICK)) != 0) {
+            int idx = padButtonIndex(keyCode);
+            if (idx >= 0) {
+                padButtons[idx] = 1f;
+                if (inMatch) return true;
+            }
+        }
+        return super.onKeyDown(keyCode, e);
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, KeyEvent e) {
+        if ((e.getSource() & (InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_DPAD | InputDevice.SOURCE_JOYSTICK)) != 0) {
+            int idx = padButtonIndex(keyCode);
+            if (idx >= 0) {
+                padButtons[idx] = 0f;
+                if (inMatch) return true;
+            }
+        }
+        return super.onKeyUp(keyCode, e);
+    }
+
+    private void updateHud() {
+        try {
+            String raw = Season1Engine.nativeQuery("hud");
+            if (raw == null || raw.isEmpty()) return;
+            JSONObject hud = new JSONObject(raw);
+            hudStats.setText(hud.optInt("players_left", 0) + " LEFT   " + hud.optInt("kills", 0) + " KILLS");
+            hudPrompt.setText(hud.optString("prompt", ""));
+            hudShield.setMax(Math.max(1, hud.optInt("max_shield", 100)));
+            hudShield.setProgress(Math.max(0, hud.optInt("shield", 0)));
+            hudHealth.setMax(Math.max(1, hud.optInt("max_health", 100)));
+            hudHealth.setProgress(Math.max(0, hud.optInt("health", 100)));
+            String weapon = hud.optString("weapon", "");
+            if (weapon.isEmpty()) {
+                hudWeapon.setText("");
+            } else {
+                hudWeapon.setText(weapon + "  " + hud.optInt("loaded", 0) + " / " + hud.optInt("reserve", 0));
+            }
+            JSONObject ended = hud.optJSONObject("ended");
+            if (ended != null) {
+                boolean won = ended.optBoolean("won", false);
+                endTitle.setText(won ? "#1 VICTORY ROYALE" : "ELIMINATED");
+                endDetail.setText("Place " + ended.optInt("place", 0) + " · " + ended.optInt("kills", 0) + " kills");
+                endOverlay.setVisibility(View.VISIBLE);
+            } else {
+                endOverlay.setVisibility(View.GONE);
+            }
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -167,7 +406,7 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         if (width <= 0 || height <= 0) return;
         if (!started) {
-            String settings = "{\"name\":" + jsonString(playerName) + ",\"sensitivity\":1.0,\"view_distance\":50000}";
+            String settings = "{\"name\":" + jsonString(playerName) + ",\"content_build\":\"1.8.1\",\"sensitivity\":1.0,\"view_distance\":50000}";
             String err = Season1Engine.nativeStart(holder.getSurface(), width, height, downloader.paksDirectory().getAbsolutePath(), settings);
             if (err != null) {
                 status = new TextView(this);
@@ -201,25 +440,45 @@ public final class Season1Activity extends Activity implements SurfaceHolder.Cal
         if (!running) return;
         float dt = lastFrameNanos == 0 ? 1f / 60f : Math.min(0.25f, (frameTimeNanos - lastFrameNanos) / 1_000_000_000f);
         lastFrameNanos = frameTimeNanos;
-        int state = Season1Engine.nativeFrame(dt);
+        int state = Season1Engine.nativeFrame(dt, padAxes, padButtons);
+        inMatch = state == 2;
         if (state == 1) {
+            clearGamepad();
+            loadingOverlay.setVisibility(View.GONE);
             lobby.setVisibility(View.VISIBLE);
             touch.setVisibility(View.GONE);
+            hudOverlay.setVisibility(View.GONE);
+            endOverlay.setVisibility(View.GONE);
         } else if (state == 2) {
+            loadingOverlay.setVisibility(View.GONE);
             lobby.setVisibility(View.GONE);
             touch.setVisibility(View.VISIBLE);
+            hudOverlay.setVisibility(View.VISIBLE);
+            hudClock += dt;
+            if (hudClock >= 0.1f) {
+                hudClock = 0f;
+                updateHud();
+            }
         } else if (state < 0) {
             running = false;
+            clearGamepad();
+            loadingOverlay.setVisibility(View.GONE);
+            hudOverlay.setVisibility(View.GONE);
+            endOverlay.setVisibility(View.GONE);
             String why = Season1Engine.nativeQuery("error");
             notice.setText(why.isEmpty() ? "The game stopped." : why);
             lobby.setVisibility(View.VISIBLE);
             touch.setVisibility(View.GONE);
             return;
         } else {
+            clearGamepad();
             lobby.setVisibility(View.GONE);
             touch.setVisibility(View.GONE);
+            hudOverlay.setVisibility(View.GONE);
+            endOverlay.setVisibility(View.GONE);
+            loadingOverlay.setVisibility(View.VISIBLE);
             String loading = Season1Engine.nativeQuery("loading");
-            if (notice != null && loading != null) notice.setText(loading);
+            loadingText.setText(loading == null || loading.isEmpty() ? "Loading Season 1..." : loading);
         }
         Choreographer.getInstance().postFrameCallback(this);
     }

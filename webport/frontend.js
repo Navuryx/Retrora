@@ -745,6 +745,8 @@ export class GameAudio {
     this.ambience = null;
     this.musicLevel = 1;
     this.effectsLevel = 1;
+    const probe = globalThis.document?.createElement?.("audio");
+    this.ext = typeof probe?.canPlayType === "function" && !probe.canPlayType('audio/ogg; codecs="vorbis"') ? ".m4a" : ".ogg";
   }
 
   unlock() {
@@ -757,7 +759,7 @@ export class GameAudio {
 
   play(name, loop = false, volume = 0.45) {
     if (typeof globalThis.Audio !== "function") return false;
-    const source = new globalThis.Audio(name === "lobby" && this.lobbyTrack ? this.lobbyTrack : this.base + name + ".ogg");
+    const source = new globalThis.Audio(name === "lobby" && this.lobbyTrack ? this.lobbyTrack : this.base + name + this.ext);
     const level = name === "lobby" ? this.musicLevel : this.effectsLevel;
     source.volume = Math.min(1, Math.max(0, volume * level));
     source.loop = loop;
@@ -788,7 +790,7 @@ export class GameAudio {
     if (!count || typeof globalThis.Audio !== "function") return false;
     this.socialAudio?.pause();
     const variant = String(1 + Math.floor(Math.random() * count)).padStart(2, "0");
-    const source = new globalThis.Audio(`${this.base}friend_${event}_${variant}.ogg`);
+    const source = new globalThis.Audio(`${this.base}friend_${event}_${variant}${this.ext}`);
     source.volume = 0.65 * this.effectsLevel;
     source.preload = "auto";
     source.play().catch(() => {});
@@ -845,7 +847,7 @@ export class GameAudio {
       if (elapsed < at || this.emoteEvents.has(index)) continue;
       this.emoteEvents.add(index);
       if (elapsed - at >= duration || typeof globalThis.Audio !== "function") continue;
-      const source = new globalThis.Audio(this.base + sound + (kind === "hoppindih" ? ".mp3" : ".ogg"));
+      const source = new globalThis.Audio(this.base + sound + (kind === "hoppindih" ? ".mp3" : this.ext));
       source.loop = false;
       source.volume = 0.45 * this.effectsLevel;
       source.currentTime = elapsed - at;

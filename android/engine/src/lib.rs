@@ -120,7 +120,7 @@ pub extern "C" fn retrora_android_lift(v: f32) {
 #[cfg(target_os = "android")]
 mod jni_bridge {
     use super::*;
-    use jni::objects::{JClass, JObject, JString};
+    use jni::objects::{JClass, JFloatArray, JObject, JString};
     use jni::sys::{jboolean, jfloat, jint, jstring};
     use jni::JNIEnv;
     use ndk::native_window::NativeWindow;
@@ -171,8 +171,26 @@ mod jni_bridge {
     }
 
     #[no_mangle]
-    pub extern "system" fn Java_org_retrora_app_Season1Engine_nativeFrame(_env: JNIEnv, _class: JClass, dt: jfloat) -> jint {
-        retrora_engine_frame(dt as f64, std::ptr::null(), std::ptr::null())
+    pub extern "system" fn Java_org_retrora_app_Season1Engine_nativeFrame(
+        env: JNIEnv,
+        _class: JClass,
+        dt: jfloat,
+        axes: JFloatArray,
+        buttons: JFloatArray,
+    ) -> jint {
+        let mut ax = [0.0f32; 4];
+        let mut btn = [0.0f32; 17];
+        let ax_ptr = if !axes.is_null() && env.get_float_array_region(&axes, 0, &mut ax).is_ok() {
+            ax.as_ptr()
+        } else {
+            std::ptr::null()
+        };
+        let btn_ptr = if !buttons.is_null() && env.get_float_array_region(&buttons, 0, &mut btn).is_ok() {
+            btn.as_ptr()
+        } else {
+            std::ptr::null()
+        };
+        retrora_engine_frame(dt as f64, ax_ptr, btn_ptr)
     }
 
     #[no_mangle]

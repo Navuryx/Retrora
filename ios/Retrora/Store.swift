@@ -324,7 +324,11 @@ final class Store: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func remove(_ build: Build) {
-        try? FileManager.default.removeItem(at: build.file)
+        if build.endpoint == "remake" {
+            try? FileManager.default.removeItem(at: paksDirectory())
+        } else {
+            try? FileManager.default.removeItem(at: build.file)
+        }
         builds.removeAll { $0.id == build.id }
         saveLibrary()
         status = "Removed \(build.label)"

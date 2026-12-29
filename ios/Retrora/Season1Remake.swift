@@ -180,24 +180,44 @@ final class PakDownloader: ObservableObject {
         guard header.u32(0) == 0x04034b50 else { throw DownloadError.badDirectory }
         let dataStart = entry.localHeaderOffset + 30 + UInt64(header.u16(26)) + UInt64(header.u16(28))
         let partial = file.appendingPathExtension("part")
-        FileManager.default.createFile(atPath: partial.path, contents: nil)
+        var pos: UInt64 = 0
+        if entry.method == 0,
+           let existing = (try? FileManager.default.attributesOfItem(atPath: partial.path)[.size] as? UInt64),
+           existing > 0, existing < entry.compressedSize {
+            pos = existing
+            received += existing
+        } else {
+            FileManager.default.createFile(atPath: partial.path, contents: nil)
+        }
         let out = try FileHandle(forWritingTo: partial)
+        if pos > 0 { try out.seek(toOffset: pos) }
         defer { try? out.close() }
 
         // 32 MB ranged pieces: plain requests (each retried), memory stays small, progress moves steadily.
         let inflater = entry.method == 8 ? try Inflater() : nil
         let piece: UInt64 = 32 << 20
-        var pos: UInt64 = 0
         while pos < entry.compressedSize {
+            try Task.checkCancellation()
             let end = min(pos + piece, entry.compressedSize) - 1
-            var data: Data?
+            let expected = Int(end - pos + 1)
+            var fetched: Data?
             for attempt in 0..<8 {
-                do { data = try await range(dataStart + pos, dataStart + end); break }
-                catch { if attempt == 7 { throw error }; try await Task.sleep(nanoseconds: 2_000_000_000) }
+                do {
+                    let chunk = try await range(dataStart + pos, dataStart + end)
+                    guard chunk.count == expected else { throw DownloadError.http(206) }
+                    fetched = chunk
+                    break
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    if attempt == 7 { throw error }
+                    try await Task.sleep(nanoseconds: 2_000_000_000)
+                }
             }
+            guard let chunk = fetched else { throw DownloadError.http(0) }
             let isLast = end + 1 == entry.compressedSize
-            try out.write(contentsOf: inflater.map { try $0.feed(data!, final: isLast) } ?? data!)
-            received += UInt64(data!.count); publish()
+            try out.write(contentsOf: inflater.map { try $0.feed(chunk, final: isLast) } ?? chunk)
+            received += UInt64(chunk.count); publish()
             pos = end + 1
         }
         try out.close()

@@ -19296,3 +19296,23 @@ Please wire, test, and deploy those endpoints under server ownership, then publi
   - Transcode `webport/audio/*.ogg` to `.m4a`/`.mp3` fallback + `canPlayType` probe in `webport/frontend.js:760` so iOS/iPadOS Safari gets full audio.
   - Wire an Android WebView→native token/name bridge in `MainActivity.java` -> `Season1Activity.java` so Android Season 1 `"Play Online"` can authenticate.
   - Run interactive browser smoke test of `/play/?release=28.01&experience=buildfight` full round + live `28.01` Creative / Voice Reporting / `AthenaMarkerComponent+0x4a0` checks.
+## 2026-12-29 Antigravity (batch 9, 3 Neon subagents) — Native `1.8.1` showstoppers fixed for iOS & Android (zero webport fallback) + Safari AAC `.m4a` audio live (`0784073b0802`)
+
+- **Explicit owner rule honored:** `1.8.1` on iOS, Android, macOS, Linux/Steam Deck, and Xbox runs strictly on native engines (`ios/engine`, `android/engine`, `xbox/engine`, CrossOver/Wine/Proton) — **zero webport fallback**.
+- **Native `1.8.1` Showstopper Fixes (verified with `cargo check` on both `xbox/engine` and `android/engine`):**
+  - **Backend selection (`webport/src/gpu.rs::start_native`):** replaced hardcoded `wgpu::Backends::DX12` with `METAL` (`#[cfg(target_vendor = "apple")]`), `VULKAN | GL` (`#[cfg(target_os = "android")]`), and `DX12` (Windows) — previously iOS & Android compiled cleanly and failed immediately at launch looking for DX12.
+  - **Mobile memory & `1.8.1` loot actors (`xbox/engine/src/lib.rs`):** lowered `STREAM_BUDGET_MB` to `256.0` on iOS/Android (prevents Jetsam/OOM kills) and embedded `data/map-actors-1.8.1.json` (838 KB) alongside `28.01` so chests/ammo boxes/floor loot/warmup spawns populate natively.
+  - **iOS (`ios/Retrora/Season1View.swift`, `Season1Remake.swift`, `Store.swift`, `RetroraApp.swift`, `ios/ci/ios.yml`):**
+    - Fixed `ZStack` order (`MatchHUD` above `TouchControls` so `LEAVE`, `Quickbar`, and Victory buttons are clickable) + added center crosshair.
+    - Added `query("online")` -> `{"cmd":"lobby","on":false}` handshake (fixes Online mode stuck in 3D lobby room), `"content_build":"1.8.1"`, `CADisplayLink` pause when `scenePhase != .active` (prevents iOS Metal background kill), `GCController.controllers().first` fallback, `store.running` preservation during Season 1, and `Store.remove` deleting `Paks/` (~8.3 GB).
+    - `PakDownloader`: added short-read `206` length verification, immediate `CancellationError` exit (no 8x retry wait), and intra-pak resume for Stored (`method == 0`) entries.
+    - `ios/ci/ios.yml`: added `DEAD_CODE_STRIPPING=NO`, `-Xlinker -u` for **all 12** `_retrora_*` symbols, and a strict `nm -gU` loop verifying all 12 exports.
+  - **Android (`MainActivity.java`, `Season1Engine.java`, `android/engine/src/lib.rs`, `Season1Activity.java`):**
+    - Added `openSeason1()` reading WebView `localStorage` (`retrora.access`, `retrora.user`) into Intent extras `"token"`/`"name"` so native Season 1 **Play Online** can authenticate.
+    - Wired `nativeFrame(dt, axes, buttons)` (`4` axes, `17` buttons) via `JFloatArray` into `retrora_engine_frame` + `onGenericMotionEvent`/`onKeyDown`/`onKeyUp` gamepad mapping.
+    - Added `"content_build":"1.8.1"`, immersive fullscreen bars, loading spinner overlay, and 10 Hz `hud` poll (`LEAVE`, alive/kills/prompt, Shield/Health bars, weapon/ammo readout, Victory/Eliminated modal).
+- **Webport Safari Audio & Lazy Touch (`0784073b0802`) — LIVE on `retrora.org` & `retrora.lol`:**
+  - Transcoded all **48 `.ogg` files** in `webport/audio/` to AAC `.m4a` (`2.99 MB`, `0` failures).
+  - Updated `webport/frontend.js::GameAudio` with safe `document.createElement("audio").canPlayType('audio/ogg; codecs="vorbis"')` probe -> `.m4a` fallback for iOS/iPadOS/macOS Safari (keeps `.ogg` in Chrome/Firefox/Android/Node tests).
+  - Added `state.touchWired` idempotency guard + lazy first-touch capture listener in `webport/index.html` (fixes iPad + Magic Keyboard / hybrid laptops).
+  - Full `webport/build.ps1 -ReuseEngines` passed (`85` pass / `0` fail / `9` skipped + `frontend.test.mjs`), deployed live (`M4A_COUNT=48`, all 6 URLs `200`, `ZERO __BUILD__`).

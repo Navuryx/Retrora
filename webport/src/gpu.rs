@@ -2389,7 +2389,13 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
 pub unsafe fn start_native(target: wgpu::SurfaceTargetUnsafe, width: u32, height: u32, heights: &[u8]) -> Result<TerrainView, String> {
     let map = HeightMap::parse(heights).map_err(|e| format!("heights-1.8.1.bin: {e}"))?;
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    descriptor.backends = wgpu::Backends::DX12;
+    #[cfg(target_vendor = "apple")]
+    let (backends, backend_name, no_adapter) = (wgpu::Backends::METAL, "metal", "no Metal graphics adapter");
+    #[cfg(target_os = "android")]
+    let (backends, backend_name, no_adapter) = (wgpu::Backends::VULKAN | wgpu::Backends::GL, "vulkan", "no Vulkan/GLES graphics adapter");
+    #[cfg(not(any(target_vendor = "apple", target_os = "android")))]
+    let (backends, backend_name, no_adapter) = (wgpu::Backends::DX12, "dx12", "no DirectX 12 graphics adapter");
+    descriptor.backends = backends;
     let instance = wgpu::Instance::new(descriptor);
     let surface = unsafe { instance.create_surface_unsafe(target) }.map_err(|e| format!("the display surface could not be made: {e}"))?;
     let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -2398,8 +2404,8 @@ pub unsafe fn start_native(target: wgpu::SurfaceTargetUnsafe, width: u32, height
         force_fallback_adapter: false,
         apply_limit_buckets: false,
     }))
-    .map_err(|e| format!("no DirectX 12 graphics adapter: {e}"))?;
-    let renderer = block_on(Renderer::with_surface(surface, adapter, width.max(1), height.max(1), &map, "dx12"))?;
+    .map_err(|e| format!("{no_adapter}: {e}"))?;
+    let renderer = block_on(Renderer::with_surface(surface, adapter, width.max(1), height.max(1), &map, backend_name))?;
     Ok(TerrainView { app: Rc::new(RefCell::new(App::new(renderer, map))), controls: Rc::new(RefCell::new(Controls::default())) })
 }
 
