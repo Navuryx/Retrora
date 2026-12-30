@@ -3812,6 +3812,74 @@ fn ensure_creative_island_platform(gs: usize, pc: usize) {
         "modern build: Creative Hub island built (floors={floors}/169, walls={walls}/7, ramps={ramps}/2, rifts={rifts}/1, buttons={buttons}/2, pads={pads}/4 at z={cz:.0}, cls={})",
         super::object_name(floor_cls)
     ));
+    probe_creative_portals_once(gs, pc);
+}
+
+fn probe_creative_portals_once(gs: usize, pc: usize) {
+    static PROBED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if PROBED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let portal_cls = static_load_ue5_object_once("/Script/FortniteGame.FortAthenaCreativePortal");
+    let mgr_cls = static_load_ue5_object_once("/Script/FortniteGame.FortCreativePortalManager");
+    let vol_cls = static_load_ue5_object_once("/Script/FortniteGame.FortVolume");
+    let plot_cls = static_load_ue5_object_once("/Script/FortniteGame.FortCreativeRealEstatePlotItemDefinition");
+    let objects = UE5_GUOBJECT_ARRAY_OBJECTS.load(Ordering::Relaxed);
+    let count = if ue5_canonical_ptr(objects) { super::read_u64(objects + 0x14) as u32 as usize } else { 0 };
+    let chunks = if count > 0 { super::read_u64(objects) } else { 0 };
+    let mut portals = 0usize;
+    let mut mgrs = 0usize;
+    let mut vols = 0usize;
+    let mut plots = Vec::new();
+    let mut portal_samples = Vec::new();
+    let mut vol_samples = Vec::new();
+    if ue5_canonical_ptr(chunks) {
+        let mut cursor = 0usize;
+        while cursor < count {
+            let (range, _) = next_scan_range(cursor, count, ZIPLINE_SCAN_STEP);
+            cursor = range.end;
+            let chunk = super::read_u64(chunks + (range.start >> 16) * 8);
+            if !ue5_canonical_ptr(chunk) {
+                continue;
+            }
+            let items = super::read_bytes(chunk + (range.start & 0xffff) * 24, range.len() * 24);
+            for item in items.chunks_exact(24) {
+                let obj = usize::from_le_bytes(item[..8].try_into().unwrap_or_default());
+                let flags = u32::from_le_bytes(item[8..12].try_into().unwrap_or_default());
+                if !ue5_canonical_ptr(obj) || flags & (UE5_FLAG_GARBAGE | UE5_FLAGS_UNREACHABLE) != 0 {
+                    continue;
+                }
+                let obj_flags = super::read_u64(obj + 0x08) as u32;
+                if obj_flags & UE5_TEMPLATE_FLAGS != 0 {
+                    continue;
+                }
+                if portal_cls > 0x10000 && ue5_is_a(obj, portal_cls) {
+                    portals += 1;
+                    if portal_samples.len() < 4 {
+                        let open = super::read_bytes(obj + 0xf93, 1).first().copied().unwrap_or(0);
+                        let loc = ue5_actor_location(obj);
+                        portal_samples.push(format!("{obj:#x}(open={open},loc={loc:?})"));
+                    }
+                } else if mgr_cls > 0x10000 && ue5_is_a(obj, mgr_cls) {
+                    mgrs += 1;
+                } else if vol_cls > 0x10000 && ue5_is_a(obj, vol_cls) {
+                    vols += 1;
+                    if vol_samples.len() < 4 {
+                        let state = super::read_bytes(obj + 0x528, 1).first().copied().unwrap_or(0);
+                        let loc = ue5_actor_location(obj);
+                        vol_samples.push(format!("{obj:#x}(state={state},loc={loc:?})"));
+                    }
+                } else if plot_cls > 0x10000 && ue5_is_a(obj, plot_cls) && plots.len() < 8 {
+                    plots.push(super::object_name(obj));
+                }
+            }
+        }
+    }
+    let linked_vol = super::read_u64(pc + 0x4638) as usize;
+    let pc_3079 = super::read_bytes(pc + 0x3079, 1).first().copied().unwrap_or(0);
+    super::log(&format!(
+        "modern build: Creative portal probe gs={gs:#x} pc={pc:#x} pc_3079={pc_3079:#x} linked_vol={linked_vol:#x} portal_mgrs={mgrs} portals={portals} {portal_samples:?} vols={vols} {vol_samples:?} plots={plots:?}"
+    ));
 }
 
 fn creative_weapon_wall_arsenal() -> Vec<LootDrop> {

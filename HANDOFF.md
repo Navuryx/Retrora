@@ -19489,3 +19489,15 @@ Correction to the 288-file breakdown above: it also contains four HDR files.
 - Research from `https://github.com/vibin-launcher/potassium-V4` (`FortAthenaCreativePortal.cpp`, `FortMinigame.cpp`, `EndgameLoadout.cpp`):
   - Verified exact `28.01` Creative bitfield offsets on `AFortPlayerControllerAthena`: `bIsCreativeModeEnabled` = `[pc+0x3079] & 0x01`, `bIsCreativeQuickbarEnabled` = `0x02`, `bIsCreativeQuickmenuEnabled` = `0x08`; `OnRep_IsCreativeQuickbarEnabled` = `rva 0x25ec60c`; `ClientCreativePhoneCreated` = `pc vt[+0x2070]`; `CreativePlotLinkedVolume` = `pc + 0x4638`.
   - **Important live finding (`PID=16752`)**: `0x3079` is already `0x1e` on entry (bits `0x02` and `0x08` already set!). Forcing bit `0x01` (`bIsCreativeModeEnabled`) *without* a linked `AFortVolume` (`CreativePlotLinkedVolume`) hides primary quickbar slots 1..5 in both Creative Hub and `1v1 Build Fight`. Reverted immediately in `helper/src/modern.rs`, rebuilt release `xinput1_3.dll`, and synced all 9 paths. Full `AFortAthenaCreativePortal` -> `LinkedVolume` -> `LoadPlayset` wiring is the next step for full native My Island / Phone editing.
+
+### 2026-12-30: `28.01` `Creative_NoApollo_Terrain` live portal probe breakthrough
+
+- Verified restored `Creative Phone` (`WID_CreativeTool`) in slot `1` and held in hand (`retrora-pr-hub-phone.png`), plus `1v1 Build Fight` Rift warp (`retrora-pr-1v1-hotbar.png`: slots `1..=5` are intentionally empty for picking weapons from the `28/28` spawn racks, and `1v1 Build Fight opponent` builds defensive wood walls).
+- Added `probe_creative_portals_once` (`helper/src/modern.rs`, `xinput1_3.dll` `2,688,000 B`, SHA-256 `44F258220871`, synced to all 9 paths).
+- Live `28.01` probe output (`PID=27436`):
+  - `pc_3079 = 0x1e` (bits `0x02` Quickbar & `0x08` Quickmenu already set; bit `0x01` Mode unset), `linked_vol = 0x0`
+  - **`portal_mgrs = 1`** (`AFortCreativePortalManager` exists!)
+  - **`portals = 8`** (`AFortAthenaCreativePortal`, all `open=0`, located around `(0, 0, -751)` e.g. `[1535, 293, -751]`, `[-1215, -856, -751]`, `[905, 926, -751]`, `[-275, -1236, -751]`)
+  - **`vols = 9`** (`AFortVolume`: 1 Hub volume `state=3` at `[222, -318, 1779]` + 8 player island volumes `state=0` at `[-222208, -216064, -4224]`, `[-222208, 4608, -4224]`, `[-222208, 224768, -4224]`, etc.)
+  - **`plots = 8+`** (`UFortCreativeRealEstatePlotItemDefinition` assets already loaded in memory)
+- Next step for full native **My Island** & Creative Phone editing: open portal `[0]` (`bPortalOpen (+0xf93) = 1`, `bIsPublishedPortal (+0xf48) = 0`, `OnRep_PortalOpen` `rva 0x8433a10`), link an `AFortVolume` (`VolumeState (+0x528) = 3`, `OnRep_VolumeState` `rva 0x898ed70`), assign `CreativePlotLinkedVolume (+0x4638)`, set `LevelSaveComponent` / `LevelStreamComponent->SetPlayset`, then call `LoadPlayset`.
