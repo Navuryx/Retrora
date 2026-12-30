@@ -8,22 +8,46 @@
 <link rel="stylesheet" href="./ch2s2.css?v=__BUILD__">
 </head>
 <body data-page="startup">
-<div id="backdrop" aria-hidden="true"></div>
+<div id="backdrop" aria-hidden="true">
+  <div class="bg-grid"></div>
+  <div class="bg-beam"></div>
+  <div class="bg-vignette"></div>
+</div>
 
-<section id="startup" aria-label="Chapter 2 Season 2 sign-in">
-  <div class="agency-card">
-    <p class="agency-kicker">TOP SECRET // APOLLO</p>
-    <h1>RETRORA <span>12.00</span></h1>
-    <p class="agency-sub">Chapter 2 Season 2 — Spy HQ Lobby</p>
-    <p id="startup-status" role="status">Checking session…</p>
-    <div class="agency-actions">
-      <a id="signin-link" class="btn-gold" href="/portal/" hidden>Sign in on Retrora</a>
-      <button id="retry-btn" class="btn-ghost" type="button" hidden>Retry</button>
-      <a class="btn-ghost" href="/play/">Back to Play</a>
+<!-- Authentic Chapter 2 Season 2 (v12.00) Top Secret Loading Screen / Sign-in -->
+<section id="startup" aria-label="Chapter 2 Season 2 loading screen">
+  <div class="loading-frame">
+    <div class="corner tl" aria-hidden="true"></div>
+    <div class="corner tr" aria-hidden="true"></div>
+    <div class="corner bl" aria-hidden="true"></div>
+    <div class="corner br" aria-hidden="true"></div>
+
+    <div class="loading-top">
+      <span class="season-pill">CHAPTER 2 · SEASON 2</span>
+      <span class="clearance-tag">TOP SECRET // APOLLO</span>
+    </div>
+
+    <div class="loading-hero">
+      <p class="agency-kicker">THE AGENCY BRIEFING · v12.00</p>
+      <h1 class="loading-title">RETRORA <span>12.00</span></h1>
+      <p class="agency-sub">Activate your faction. Drop onto Apollo. Take over The Agency, The Shark, The Grotto, The Rig, and The Yacht.</p>
+    </div>
+
+    <div class="loading-footer">
+      <div class="loading-bar" aria-hidden="true"><div class="loading-bar-fill"></div></div>
+      <div class="loading-status-row">
+        <p id="startup-status" role="status">Checking Retrora session…</p>
+        <div class="agency-actions">
+          <a id="signin-link" class="btn-gold skew" href="/portal/" hidden><span>Sign in on Retrora</span></a>
+          <button id="retry-btn" class="btn-ghost skew" type="button" hidden><span>Retry</span></button>
+          <a class="btn-ghost skew" href="/play/"><span>Back to Play</span></a>
+        </div>
+      </div>
     </div>
   </div>
 </section>
 
+<!-- Full-bleed Chapter 2 Season 2 Spy HQ Lobby -->
 <div id="lobby" hidden>
   <header class="topbar">
     <div class="brand">
@@ -32,6 +56,7 @@
     </div>
     <nav class="tabs" role="tablist" aria-label="Lobby navigation">
       <button role="tab" type="button" data-tab="play" aria-selected="true">PLAY</button>
+      <button role="tab" type="button" data-tab="agents" aria-selected="false">AGENTS</button>
       <button role="tab" type="button" data-tab="locker" aria-selected="false">LOCKER</button>
       <button role="tab" type="button" data-tab="shop" aria-selected="false">ITEM SHOP</button>
     </nav>
@@ -43,18 +68,99 @@
   </header>
 
   <main>
-    <section id="panel-play" class="panel" data-panel="play" role="tabpanel">
-      <div class="hero">
-        <p class="agency-kicker">OPERATION: APOLLO</p>
-        <h2 id="selected-mode-title">Battle Royale — Solo</h2>
-        <p id="selected-mode-sub" class="muted">Classic Apollo island · 100 Agents · No Zero Build · No Ranked</p>
-        <div class="play-controls">
-          <button id="play-btn" class="btn-gold large" type="button">Play</button>
-          <button id="open-modes-btn" class="btn-ghost large" type="button">Change Mode</button>
+    <section id="panel-play" class="panel play-stage" data-panel="play" role="tabpanel">
+      <div class="stage-visual" aria-hidden="true">
+        <div class="stage-ring ring-outer"></div>
+        <div class="stage-ring ring-mid"></div>
+        <div class="stage-ring ring-inner"></div>
+        <div class="stage-pedestal"></div>
+        <div class="stage-silhouette">
+          <div class="agent-tag">TOP SECRET</div>
+          <div class="agent-emblem">II</div>
         </div>
-        <p id="play-status" class="status-line" role="status"></p>
+        <div class="faction-marks">
+          <span class="faction-chip ghost">GHOST</span>
+          <span class="faction-chip shadow">SHADOW</span>
+        </div>
       </div>
-      <div id="mode-grid" class="mode-grid" aria-label="Apollo playlists"></div>
+
+      <div class="stage-hud">
+        <aside class="dossier-card">
+          <p class="agency-kicker">OPERATION: APOLLO · LIVE 3D</p>
+          <h2>TOP SECRET</h2>
+          <p class="dossier-copy">509×509 Apollo Island heightfield with 1,007 placed actors, classic Chapter 2 building, Battle Bus flight, storm phases, and bots.</p>
+          <div class="poi-strip" aria-label="Featured POIs">
+            <span>The Agency</span>
+            <span>The Shark</span>
+            <span>The Grotto</span>
+            <span>The Rig</span>
+            <span>The Yacht</span>
+          </div>
+        </aside>
+
+        <div class="play-stack">
+          <div class="mode-summary">
+            <div class="mode-summary-copy">
+              <span class="mode-label">SELECTED MODE</span>
+              <strong id="selected-mode-title">Battle Royale — Solo</strong>
+              <p id="selected-mode-sub" class="muted">Classic Apollo island · 100 Agents</p>
+            </div>
+            <button id="open-modes-btn" class="btn-ghost skew" type="button"><span>CHANGE</span></button>
+          </div>
+          <button id="play-btn" class="btn-gold play-cta skew" type="button"><span>Play</span></button>
+          <p id="play-status" class="status-line" role="status"></p>
+        </div>
+      </div>
+
+      <div id="mode-drawer" class="mode-drawer" aria-label="Choose Apollo mode">
+        <div class="mode-drawer-head">
+          <span class="agency-kicker">APOLLO PLAYLISTS</span>
+          <span class="mode-drawer-note">Select a playlist, then press PLAY to drop in.</span>
+        </div>
+        <div id="mode-grid" class="mode-grid" aria-label="Apollo playlists"></div>
+      </div>
+    </section>
+
+    <section id="panel-agents" class="panel" data-panel="agents" role="tabpanel" hidden>
+      <div class="panel-head">
+        <div>
+          <p class="agency-kicker">BATTLE PASS HEADQUARTERS</p>
+          <h2>AGENTS ROSTER</h2>
+        </div>
+        <p class="status-line">Choose Ghost or Shadow once 12.00 paks finish extracting.</p>
+      </div>
+      <div class="agents-grid">
+        <article class="agent-card">
+          <span class="agent-role">TIER 1 · BASE</span>
+          <h3>GEAR SPECIALIST MAYA</h3>
+          <p>Forged custom operative at The Agency. Select hair, tattoos, vest, boots, and helmet styles.</p>
+        </article>
+        <article class="agent-card">
+          <span class="agent-role">TIER 20 · THE GROTTO</span>
+          <h3>BRUTUS</h3>
+          <p>Heavy-armored enforcer guarding the Grotto vault and Mythic Minigun.</p>
+        </article>
+        <article class="agent-card">
+          <span class="agent-role">TIER 40 · THE RIG</span>
+          <h3>TNTINA</h3>
+          <p>Demolitions specialist commanding The Rig and the Ka-Boom Bow.</p>
+        </article>
+        <article class="agent-card">
+          <span class="agent-role">TIER 60 · THE YACHT</span>
+          <h3>MEOWSCLES</h3>
+          <p>Feline enforcer patrolling The Yacht with his heavy Pew Pew Rifle.</p>
+        </article>
+        <article class="agent-card">
+          <span class="agent-role">TIER 80 · THE SHARK</span>
+          <h3>SKYE</h3>
+          <p>Adventurer based at The Shark with Ollie, Assault Rifle, and Grappler.</p>
+        </article>
+        <article class="agent-card gold-card">
+          <span class="agent-role">TIER 100 · THE AGENCY</span>
+          <h3>MIDAS</h3>
+          <p>Mastermind of The Agency. Turns everything he touches to solid gold.</p>
+        </article>
+      </div>
     </section>
 
     <section id="panel-locker" class="panel" data-panel="locker" role="tabpanel" hidden>

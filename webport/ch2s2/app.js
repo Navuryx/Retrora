@@ -49,7 +49,7 @@ function renderModes() {
 }
 
 function selectTab(tab) {
-  if (!["play", "locker", "shop"].includes(tab)) return;
+  if (!["play", "agents", "locker", "shop"].includes(tab)) return;
   activeTab = tab;
   document.body.dataset.page = tab;
   document.querySelectorAll(".tabs [data-tab]").forEach(btn => {
@@ -109,7 +109,7 @@ function pollMenuPad(nowMs) {
     const scope = lobbyEl.hidden ? startupEl : document.querySelector(`[data-panel="${activeTab}"]`) || lobbyEl;
     if (step.move) moveFocus(scope, step.move[0], step.move[1]);
     if (step.tab && !lobbyEl.hidden) {
-      const tabs = ["play", "locker", "shop"];
+      const tabs = ["play", "agents", "locker", "shop"];
       const next = (tabs.indexOf(activeTab) + step.tab + tabs.length) % tabs.length;
       selectTab(tabs[next]);
     }

@@ -410,5 +410,5 @@ test("Ch2S2 Play button routes directly into the 3D Apollo WASM match", async ()
   assert.match(appSrc, /searchParams\.set\("play", "1"\)/);
   assert.match(appSrc, /if \(id === "Playlist_PlaygroundV2"\) target\.searchParams\.set\("bots", "0"\)/);
   assert.doesNotMatch(appSrc, /browser matches are not available yet/);
-  assert.match(htmlSrc, /id="play-btn"[^>]*>Play<\/button>/);
+  assert.match(htmlSrc, /id="play-btn"[^>]*>(?:<span>)?Play(?:<\/span>)?<\/button>/);
 });
