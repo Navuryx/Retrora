@@ -19392,3 +19392,22 @@ Private source commit `3dab1890` is pushed. `webport/src/solo.rs::warmup_positio
 - **`12.41` TLS conclusive proof (`150s` live watch):**
   - With the full `80,922 B` `C:\Retrora\ca.pem` (`Retrora Local CA` + all 57 Windows `ROOT` CAs, verified `0 (ok)` by `openssl` on both `8443` & `8451`) and `winsock` routing `datarouter -> 8451` and `account-public-service-prod -> 8443`, `12.41` still logged `libcurl error: 60` (`SSL certificate problem: certificate not trusted`) on both hosts.
   - Confirms `12.41` rejects via UE4's baked `PinnedPublicKeys` / custom OpenSSL verify callback rather than a missing CA root. Next path for Ch2S2 Windows login: data-only `bVerifyPeer` override on `FCurlHttpManager` or `SSL_get_verify_result` / `X509_verify_cert` hook (when returning to Ch2S2).
+
+
+## 2026-12-29 Antigravity (batch 15) — Fixed live `/play/12.41/` crash (`add497f821fe`), deployed `retrora-server-20261229a`, guarded `tls.rs` test writes, passed `28.01` live gate
+
+- **Live `/play/12.41/` crash fixed & verified (`add497f821fe`):**
+  - Browser smoke test caught `Uncaught TypeError: (intermediate value).start is not a function` at `webport/ch2s2/app.js:87` (`MenuPad` in `frontend.js` takes no constructor options and has `.step(...)`, not `.start()`, and `moveFocus` expects `(root, dx, dy)`). That halted `/play/12.41/` on `"Checking session..."` for every user.
+  - Replaced with a real `requestAnimationFrame` loop calling `menuPad.step(...)`, `moveFocus(scope, step.move[0], step.move[1])`, and Safari-safe `Array.from(navigator.getGamepads?.() || []).find(Boolean)`.
+  - Added regression test in `webport/tests/ch2s2-lobby.test.mjs`; `webport/build.ps1 -ReuseEngines` passed **`86` pass / `0` fail / `9` skipped** (build `add497f821fe`).
+  - Deployed to VPS (`retrora.org` & `retrora.lol`): all 7 URLs HTTP `200`, live browser re-check confirmed **zero console errors**, **zero 4xx/5xx**, and clean transition to `"Sign in to enter Chapter 2 Season 2 (12.41)."`.
+  - Confirmed `tools/build-ios.ps1` and `tools/build-android.ps1` both copy `webport\audio` (48 `.m4a` files) for native `1.8.1` CI builds.
+- **`retrora-server-20261229a` LIVE on `retrora-og` (`dc6895f8...`):**
+  - `114,005,768 B`, SHA-256 `dc6895f80bb4f26bbe9e9facdb80a392800396556ea123568041f4b0412b8cc6` (rollback kept at `retrora-server-20261228p` & `99-y-shop.conf.bak-20261229a`).
+  - Ships `server/src/main.rs` (`*.fortnite.com` SNI), `server/src/mcp.rs` (`SetItemFavoriteStatus` + variant mirroring), `server/src/tls.rs` (expanded `CHAT_NAMES` SANs + `#[cfg(not(test))]` guard so `cargo test` stops clobbering `C:\Retrora\ca.pem` / `E:\Retrora\ca.pem` with a throwaway test CA — restored real `og-eu-ca.crt` `02:23:31:A9:...`), and the verified working-tree `voice.rs`, `native_2801_room.rs`, and `mfa_factor_storage.rs` edits (`82/82` targeted server tests pass).
+  - Kept VPS `og-ca.crt` unchanged (`CA_FP=02:23:31:A9:94:67:AD:9F:69:0B:A8:E6:38:82:5E:35:FF:D7:03:8D`) because `helper/src/lib.rs:3426` embeds `deploy/vps/og-eu-ca.crt`. All 4 systemd services (`retrora-og`, `retrora-api`, `retrora-bot`, `retrora-account-link-sidecar`) are `active`; `lightswitch` returns `UP`.
+- **Live `28.01` gate passed:**
+  - `RETRORA_TEST_BUILD=28.01` (`launch::tests::launch_and_report_the_login`, DPAPI): `aborted login: false`, `signed in: true`, `lobby map loaded: true`, `RAC: online session bound to Retrora Anti-Cheat (RAC2)`, `retrora settings tab: registered RetroraCollection ... children=5` (`simple_edit=true, simple_build=true`), `FOnlineSupervisedSettingsServiceMcp::DownloadSettings` succeeded in ~0.49s.
+- **Note for next session:**
+  - Capture an interactive `28.01` Settings -> Audio -> Voice Reporting screenshot (to visually confirm `"Off When Possible"` text renders after `20261228p`/`20261229a`), plus Creative <-> `1v1 Build Fight` Rift warp + map ping `AthenaMarkerComponent+0x4a0` log.
+  - `12.41` `libcurl error: 60` root cause confirmed past CA bundle (`deploy/vps/og-eu-ca.crt` verifies `0 (ok)` over TLS 1.3 with hostname check on both `8443` & `8451`; `LogConfig` confirms packaged `n.VerifyPeer:1`). Needs data-only `bVerifyPeer` override or OpenSSL verify callback hook (when returning to Ch2S2).

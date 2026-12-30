@@ -391,3 +391,12 @@ test("Ch2S2 shop purchase sends { build, offer_id, purchase_id } matching server
   assert.equal(/request_id|expected_price/.test(shopSrc), false);
   assert.equal(/request_id|expected_price/.test(acctSrc), false);
 });
+
+test("Ch2S2 app wires MenuPad.step and moveFocus(scope, dx, dy) without crashing", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("../ch2s2/app.js", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /new MenuPad\([\s\S]*?\)\.start\(/);
+  assert.match(src, /menuPad\.step\(/);
+  assert.match(src, /moveFocus\(scope,\s*step\.move\[0\],\s*step\.move\[1\]\)/);
+  assert.match(src, /Array\.from\(navigator\.getGamepads\?\.\(\) \|\| \[\]\)/);
+});

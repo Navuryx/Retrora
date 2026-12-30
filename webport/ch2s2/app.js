@@ -1,4 +1,4 @@
-import { MenuPad, activate, focusables, moveFocus } from "../frontend.js?v=__BUILD__";
+import { MenuPad, activate, moveFocus } from "../frontend.js?v=__BUILD__";
 import { Auth, accountHome, apiBase, forget } from "./account.js?v=__BUILD__";
 import { Ch2s2Locker } from "./locker.js?v=__BUILD__";
 import { APOLLO_MODES, loadApolloMode, saveApolloMode } from "./modes.js?v=__BUILD__";
@@ -77,14 +77,31 @@ document.getElementById("signout-btn").addEventListener("click", () => {
 });
 retryBtn.addEventListener("click", () => void boot());
 
-new MenuPad({
-  onMove: dir => {
+const menuPad = new MenuPad();
+let prevButtons = [];
+function pollMenuPad(nowMs) {
+  const pad = Array.from(navigator.getGamepads?.() || []).find(Boolean);
+  if (pad) {
+    const down = pad.buttons.map(button => Boolean(button?.pressed || button?.value > 0.5));
+    const pressed = down.map((isDown, index) => isDown && !prevButtons[index]);
+    prevButtons = down;
+    const step = menuPad.step(pad.axes || [], down, pressed, nowMs / 1000);
     const scope = lobbyEl.hidden ? startupEl : document.querySelector(`[data-panel="${activeTab}"]`) || lobbyEl;
-    moveFocus(focusables(scope), dir);
-  },
-  onAccept: () => activate(document.activeElement),
-  onBack: () => { if (activeTab !== "play") selectTab("play"); },
-}).start();
+    if (step.move) moveFocus(scope, step.move[0], step.move[1]);
+    if (step.tab && !lobbyEl.hidden) {
+      const tabs = ["play", "locker", "shop"];
+      const next = (tabs.indexOf(activeTab) + step.tab + tabs.length) % tabs.length;
+      selectTab(tabs[next]);
+    }
+    if (step.accept) activate(document.activeElement);
+    if (step.back && activeTab !== "play") selectTab("play");
+  } else if (prevButtons.length) {
+    prevButtons = [];
+    menuPad.reset();
+  }
+  requestAnimationFrame(pollMenuPad);
+}
+requestAnimationFrame(pollMenuPad);
 
 async function boot() {
   signinLink.hidden = true;

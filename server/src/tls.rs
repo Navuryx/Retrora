@@ -74,10 +74,14 @@ impl Certificate {
         std::fs::write(&key_path, &cert.key_pem).map_err(|e| format!("Couldn't write the key: {e}"))?;
         std::fs::write(&ca_path, &cert.ca_pem).map_err(|e| format!("Couldn't write the CA: {e}"))?;
         // Short path the Chapter 2 helper patches into OpenSSL's baked `C:\Windows/cert.pem` slot.
-        let _ = std::fs::create_dir_all(r"C:\Retrora");
-        let _ = std::fs::write(r"C:\Retrora\ca.pem", &cert.ca_pem);
-        let _ = std::fs::create_dir_all(r"E:\Retrora");
-        let _ = std::fs::write(r"E:\Retrora\ca.pem", &cert.ca_pem);
+        // Skip during unit tests so `cargo test` never overwrites the live CA bundle.
+        #[cfg(not(test))]
+        {
+            let _ = std::fs::create_dir_all(r"C:\Retrora");
+            let _ = std::fs::write(r"C:\Retrora\ca.pem", &cert.ca_pem);
+            let _ = std::fs::create_dir_all(r"E:\Retrora");
+            let _ = std::fs::write(r"E:\Retrora\ca.pem", &cert.ca_pem);
+        }
         Ok(cert)
     }
 
