@@ -164,6 +164,12 @@ if (Test-Path $layout) { Remove-BuildDirectory $layout }
 New-Item -ItemType Directory -Force $layout | Out-Null
 Copy-Item $exe, $engineDll, (Join-Path $project "xbox-builds.json") $layout
 Copy-Item (Join-Path $project "Assets") $layout -Recurse
+$audioSrc = Join-Path (Split-Path -Parent $PSScriptRoot) "webport\audio"
+if (Test-Path -LiteralPath $audioSrc) {
+    $audioDst = Join-Path $layout "Assets\Audio"
+    New-Item -ItemType Directory -Force -Path $audioDst | Out-Null
+    Copy-Item -Force (Join-Path $audioSrc "*.m4a") $audioDst
+}
 $manifest = Get-Content (Join-Path $project "Package.appxmanifest") -Raw
 $manifest = $manifest -replace '(<Identity [^>]*Version=")[^"]+(")', "`${1}$Version`${2}"
 if (-not $NoRemoteUpdates) {
