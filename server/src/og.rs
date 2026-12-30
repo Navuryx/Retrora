@@ -4846,13 +4846,17 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
         };
         set_mode_image(&mut metadata, image);
         if *code == "playlist_playgroundv2" {
+            let origin = mode_image_origin();
+            let banner_url = format!("{origin}/content/images/creative-mode.jpg");
             metadata["tagline"] = json!("Create, play, and practice in Fortnite Creative.");
             metadata["creator_name"] = json!("Epic");
+            metadata["banner_url"] = json!(banner_url);
+            metadata["lobby_background_image_urls"] = json!({ "url": banner_url });
         } else if *code == "playlist_retrora_boxfight" {
             let origin = mode_image_origin();
             let badge_url = format!("{origin}/content/images/retrora-badge.jpg");
             let banner_url = format!("{origin}/content/images/retrora-banner.jpg");
-            metadata["tagline"] = json!("Classic 1v1 build fight arena with opposing metal ramps and full materials.");
+            metadata["tagline"] = json!("Classic 1v1 build fight arena with opposing build-fight ramps, weapon wall, and full materials.");
             metadata["creator_name"] = json!("Retrora");
             metadata["badge_url"] = json!(badge_url);
             metadata["creator_badge_url"] = json!(badge_url);
@@ -4863,9 +4867,9 @@ fn link_entry(mnemonic: &str) -> Option<Value> {
             metadata["matchmakingV2"] = json!({
                 "isRanked": false,
                 "MaxTeamSize": 1,
-                "MaxSocialPartySize": 1,
-                "MaxPlayers": 2,
-                "MaxTeamCount": 2,
+                "MaxSocialPartySize": 16,
+                "MaxPlayers": 16,
+                "MaxTeamCount": 16,
                 "AllowSquadFillOption": false,
             });
         } else if *code == "playlist_retrora_shatterpoint" || *code == "playlist_retrora_shatterpoint_zb" {

@@ -19474,3 +19474,18 @@ Correction to the 288-file breakdown above: it also contains four HDR files.
   - `retrora-helper.log`: `AthenaMarkerComponent Role==3 guards patched=5/5 skipped=[]`, `player_id=258`, and `AthenaMarkerComponent+0x4a0 called this=0x2ce92c3e4a0 owner=0x2ce9a375560 a1=0xe25457c980 a2=0xe25457ca30 a3=0x1`.
   - Visually verified real white map marker placed + bottom-right prompt switched from `PLACE MARKER` to `REMOVE MARKER` (`retrora-p-map-after-lclick.png`), middle-click marker placed (`retrora-p-map-after-mclick.png`), and real pin icon rendered on the in-match minimap (`retrora-p-world-ping.png`).
 - Next minor UI polish spotted on the full-screen map left panel: `{PLAYERS (SQUADS) LEFT}` literal template string.
+
+### 2026-12-30: `28.01` Creative lobby artwork, `1v1 Build Fight` 16-player cap, & `vibin-launcher/potassium-V4` Creative findings
+
+- `server/src/og.rs` (deployed live as **`retrora-server-20261230a`**, `33,121,800 B`, SHA-256 `ee2926ecced4cad0b9e7b074f89d8ed1ac4ecd23254381be76cca226ebe961ee`, rollback `99-y-shop.conf.bak-20261230a`):
+  - Added `banner_url` + `lobby_background_image_urls` for `playlist_playgroundv2` (`creative-mode.jpg`). Visually verified full-screen **CREATIVE** lobby background live (`retrora-cp-queue.png`).
+  - Raised `playlist_retrora_boxfight` (`1v1 Build Fight`) `MaxPlayers`, `MaxTeamCount`, and `MaxSocialPartySize` from `2` -> `16`.
+  - Unit tests: `all_2801_modes_appear_in_discovery_and_matchmaking` + `winterfest_discovery_links_point_to_served_mode_images` passed (`2/2`).
+- Live `28.01` **Creative Hub** & **Rift -> 1v1 Build Fight** verification (`PID=29060` / `PID=16752`):
+  - Creative Hub built cleanly: `floors=169/169, walls=7/7, ramps=2/2, rifts=1/1, buttons=2/2, pads=4/4 at z=1024`, `Creative Vault weapon wall spawned 19/19 Mythic & Legendary pickups (missed=0)`, `999/999/999` mats, no BR loot (`retrora-c2-hub.png`).
+  - `WID_CreativeTool` (Creative Phone) equipped cleanly on key `1` (`ServerExecuteInventoryItem(guid=28010009)`, `retrora-c2-phone-key1.png`).
+  - Double-tap `Space` toggled Creative flight cleanly (`1 -> 0 -> 1`, `retrora-c2-after-rift.png`).
+  - Walking straight into the Hub Rift portal warped seamlessly (zero loading screen!) into **`1v1 Build Fight`**: `floors=121/121, ramps=2/2, barriers=14/14`, `1v1 Creative props spawned (rifts=2/2, buttons=2/2, vaults=1/1, launchpads=2/2, lights=6/6, spawnpads=2/2)`, `28/28` weapon/heal pickups, `1v1 Build Fight opponent spawned on opposing ramp (200 HP, Builder)` actively building wood walls (`retrora-cp-rift.png`).
+- Research from `https://github.com/vibin-launcher/potassium-V4` (`FortAthenaCreativePortal.cpp`, `FortMinigame.cpp`, `EndgameLoadout.cpp`):
+  - Verified exact `28.01` Creative bitfield offsets on `AFortPlayerControllerAthena`: `bIsCreativeModeEnabled` = `[pc+0x3079] & 0x01`, `bIsCreativeQuickbarEnabled` = `0x02`, `bIsCreativeQuickmenuEnabled` = `0x08`; `OnRep_IsCreativeQuickbarEnabled` = `rva 0x25ec60c`; `ClientCreativePhoneCreated` = `pc vt[+0x2070]`; `CreativePlotLinkedVolume` = `pc + 0x4638`.
+  - **Important live finding (`PID=16752`)**: `0x3079` is already `0x1e` on entry (bits `0x02` and `0x08` already set!). Forcing bit `0x01` (`bIsCreativeModeEnabled`) *without* a linked `AFortVolume` (`CreativePlotLinkedVolume`) hides primary quickbar slots 1..5 in both Creative Hub and `1v1 Build Fight`. Reverted immediately in `helper/src/modern.rs`, rebuilt release `xinput1_3.dll`, and synced all 9 paths. Full `AFortAthenaCreativePortal` -> `LinkedVolume` -> `LoadPlayset` wiring is the next step for full native My Island / Phone editing.

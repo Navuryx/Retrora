@@ -14227,6 +14227,15 @@ fn apply_helios_player_setup(gm: usize, gs: usize, pc: usize, pawn: usize) {
     ue5_preload_loot_assets();
 }
 
+/// NOTE: do NOT set `bIsCreativeModeEnabled` (`pc + 0x3079 |= 0x01`) or fire
+/// `OnRep_IsCreativeQuickbarEnabled` without a linked `AFortVolume` (`CreativePlotLinkedVolume`
+/// at `pc + 0x4638`); live `28.01` verification (`PID=16752`, `0x3079: 0x1e -> 0x1f`) proved doing
+/// so hides primary quickbar slots 1..5 in both Creative Hub (`WID_CreativeTool`) and `1v1 Build
+/// Fight` after Rift warp. `bIsCreativeQuickbarEnabled` (`0x02`) and `bIsCreativeQuickmenuEnabled`
+/// (`0x08`) are already set on entry (`old_flags = 0x1e`).
+#[allow(dead_code)]
+fn ue5_creative_mode_offsets_note() {}
+
 fn seed_helios_inventory(pc: usize, pawn: usize, cosmetic_pickaxe: usize) {
     let world_inv = super::read_u64(pc + 0x1cc0);
     // 3. Populate WorldInventory (pickaxe, building tools, materials, ammo, consumables, weapons) and equip pickaxe!
