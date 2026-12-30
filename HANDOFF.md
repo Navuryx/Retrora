@@ -19382,3 +19382,13 @@ Private source commit `3dab1890` is pushed. `webport/src/solo.rs::warmup_positio
 - **`12.41` CA bundle live-verified:**
   - `retrora-helper.log` confirmed `modern build: staged Retrora CA + Windows ROOT bundle (80922 bytes) -> C:\Retrora\ca.pem` and `OpenSSL CA paths patched (cert.pem hits=1 -> C:\Retrora\ca.pem, certs dir hits=1 -> C:\Retrora\certs)`.
   - Follow-up: run `RETRORA_TEST_BUILD=12.41` with `RETRORA_TEST_WATCH_SECONDS=150` (75s exited at frame `[0]` before `oauth/token`).
+## 2026-12-29 Antigravity (batch 14) — Webport `07372118e3b8` LIVE with ChatGPT's Apollo `12.41` terrain & actors (`3dab1890`), and definitive `12.41` TLS finding
+
+- **Apollo `12.41` synced, verified & LIVE (`07372118e3b8`):**
+  - Synced all 7 files from ChatGPT's `e5b33840`..`3dab1890` (`data/heights-12.41.bin` `16,532,380 B`, `data/map-actors-12.41.json` `757,965 B`, `tools/modern-cosmetics/{ApolloWorld.cs,ModernCosmetics.csproj,Program.cs}`, `webport/build.ps1`, `webport/src/solo.rs`).
+  - `cargo test --manifest-path webport\Cargo.toml --lib apollo_source_terrain_and_actors_load_together`: **`1` pass / `0` fail** (`2033x2033`, `100` warmup starts, `135` chests, `1` ammo box, `617` pickups).
+  - Full `webport/build.ps1` (without `-ReuseEngines`) succeeded with zero warnings in both `pkg` & `pkg-gl` WASMs (**`85` pass / `0` fail / `9` skipped** + `frontend.test.mjs`).
+  - Deployed **`07372118e3b8`** to VPS (`retrora.org` & `retrora.lol`): all 7 URLs HTTP **`200`** (`/play/`, `/play/28.01/`, `/play/12.41/`, `map-actors-12.41.json`, both `.wasm` engines), `HEIGHTS_1241_BYTES=16532380`, `ZERO __BUILD__`.
+- **`12.41` TLS conclusive proof (`150s` live watch):**
+  - With the full `80,922 B` `C:\Retrora\ca.pem` (`Retrora Local CA` + all 57 Windows `ROOT` CAs, verified `0 (ok)` by `openssl` on both `8443` & `8451`) and `winsock` routing `datarouter -> 8451` and `account-public-service-prod -> 8443`, `12.41` still logged `libcurl error: 60` (`SSL certificate problem: certificate not trusted`) on both hosts.
+  - Confirms `12.41` rejects via UE4's baked `PinnedPublicKeys` / custom OpenSSL verify callback rather than a missing CA root. Next path for Ch2S2 Windows login: data-only `bVerifyPeer` override on `FCurlHttpManager` or `SSL_get_verify_result` / `X509_verify_cert` hook (when returning to Ch2S2).

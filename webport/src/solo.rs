@@ -262,7 +262,8 @@ fn actor_positions(json: &serde_json::Value) -> Vec<(ItemKind, [f32; 3])> {
 
 fn warmup_positions(json: &serde_json::Value) -> Vec<[f32; 3]> {
     json["actors"].as_array().into_iter().flatten()
-        .filter(|a| a["class"].as_str() == Some("FortPlayerStartWarmup") && matches!(a["world"].as_str(), Some("Athena_POI_Lobby_001" | "Helios_Terrain")))
+        .filter(|a| matches!(a["class"].as_str(), Some("FortPlayerStartWarmup" | "UScriptClass'FortPlayerStartWarmup'"))
+            && matches!(a["world"].as_str(), Some("Athena_POI_Lobby_001" | "Helios_Terrain" | "Apollo_POI_LobbyIsland_b")))
         .filter_map(|a| {
             let values = a["world_location"].as_array().filter(|v| v.len() == 3)?;
             Some([values[0].as_f64()? as f32, values[1].as_f64()? as f32, values[2].as_f64()? as f32])
@@ -2450,6 +2451,23 @@ mod tests {
         assert_eq!(count(ItemKind::Pickup), 1022);
         assert!(s.items.iter().any(|item| item.kind == ItemKind::Chest && item.pos == [69376.0, 11072.0, 101.0]));
         assert!(s.items.iter().any(|item| item.kind == ItemKind::Pickup && item.pos == [-7151.9, 31248.1, 1940.0]));
+    }
+
+    #[test]
+    fn apollo_source_terrain_and_actors_load_together() {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data");
+        let raw = std::fs::read(data.join("heights-12.41.bin")).unwrap();
+        let actors = std::fs::read_to_string(data.join("map-actors-12.41.json")).unwrap();
+        let map = HeightMap::parse(&raw).unwrap();
+        assert_eq!((map.nx, map.ny, map.step), (2033, 2033, 128.0));
+        assert!(map.ground_at(5632.0, 5120.0).is_some());
+        let json: serde_json::Value = serde_json::from_str(&actors).unwrap();
+        assert_eq!(warmup_positions(&json).len(), 100);
+        let positions = actor_positions(&json);
+        let count = |kind| positions.iter().filter(|(item, _)| *item == kind).count();
+        assert_eq!(count(ItemKind::Chest), 135);
+        assert_eq!(count(ItemKind::AmmoBox), 1);
+        assert_eq!(count(ItemKind::Pickup), 617);
     }
 
     #[test]

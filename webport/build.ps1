@@ -130,6 +130,8 @@ if (Test-Path -LiteralPath $ch2s2Src) {
     $ch2s2Out = Join-Path $Out "12.41"
     New-Item -ItemType Directory -Force -Path $ch2s2Out | Out-Null
     Copy-Item -Force -Recurse (Join-Path $ch2s2Src "*") $ch2s2Out
+    Copy-Item -Force (Join-Path $repo "data\heights-12.41.bin") (Join-Path $ch2s2Out "heights-12.41.bin")
+    Copy-Item -Force (Join-Path $repo "data\map-actors-12.41.json") (Join-Path $ch2s2Out "map-actors-12.41.json")
     foreach ($cFile in @("index.html", "app.js", "account.js", "locker.js", "shop.js")) {
         $stamped += @{ Src = "ch2s2/$cFile"; Dst = "12.41/$cFile" }
     }
@@ -151,6 +153,7 @@ if (Test-Path -LiteralPath $winterfestSrc) {
 }
 if (Test-Path -LiteralPath $ch2s2Src) {
     $parts += @("modes.js", "ch2s2.css") | ForEach-Object { Join-Path $ch2s2Src $_ }
+    $parts += @("heights-12.41.bin", "map-actors-12.41.json") | ForEach-Object { Join-Path $repo "data\$_" }
 }
 $parts += Get-ChildItem (Join-Path $webport "textures") -File | Sort-Object Name | ForEach-Object { $_.FullName }
 if (Test-Path (Join-Path $webport "fonts")) { $parts += Get-ChildItem (Join-Path $webport "fonts") -File | Sort-Object Name | ForEach-Object { $_.FullName } }
