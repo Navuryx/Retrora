@@ -5681,7 +5681,7 @@ const ADULT_SUPERVISED: &[(&str, &str, &str)] = &[
     ("chat", "voice", "everybody"),
     ("chat", "text", "everybody"),
     ("chat", "filter-out-mature-language", "false"),
-    ("chat", "enhanced-voice-reporting", "false"),
+    ("chat", "enhanced-voice-reporting", "prefer-not-recording"),
     ("party", "party-joinability", "open"),
     ("profile", "player-surveys", "true"),
     ("profile", "allow-non-squad-users-to-see-my-username", "true"),
@@ -5730,19 +5730,16 @@ fn supervised_option_entry(value: &str, label: &str) -> Value {
 }
 
 fn supervised_setting(namespace: &str, name: &str, value: &str) -> Value {
-    let bool_opts = if namespace == "chat" && name == "enhanced-voice-reporting" {
-        json!([
-            supervised_option_entry("false", "Off When Possible"),
-            supervised_option_entry("true", "Always On"),
-        ])
-    } else {
-        Value::Null
-    };
     let (typed, str_val, value_type, restrictive_order, options) = match value {
-        "true" => (json!(true), "true", "boolean", "falseRestrictive", bool_opts),
-        "false" => (json!(false), "false", "boolean", "falsePermissive", bool_opts),
+        "true" => (json!(true), "true", "boolean", "falseRestrictive", Value::Null),
+        "false" => (json!(false), "false", "boolean", "falsePermissive", Value::Null),
         other => {
-            let opts = if namespace == "party" && name == "party-joinability" {
+            let opts = if namespace == "chat" && name == "enhanced-voice-reporting" {
+                json!([
+                    supervised_option_entry("prefer-not-recording", "Off When Possible"),
+                    supervised_option_entry("recording", "Always On"),
+                ])
+            } else if namespace == "party" && name == "party-joinability" {
                 json!([
                     supervised_option_entry("open", "Public"),
                     supervised_option_entry("friends", "Friends Only"),
@@ -20362,10 +20359,12 @@ mod tests {
         let voice_rep = body["response"]["settings"].as_array().and_then(|list| {
             list.iter().find(|s| s["namespace"] == "chat" && s["settingName"] == "enhanced-voice-reporting")
         }).expect("chat|enhanced-voice-reporting missing");
-        assert_eq!(voice_rep["definition"]["valueType"], json!("boolean"));
-        assert_eq!(voice_rep["definition"]["options"][0]["value"], json!("false"));
+        assert_eq!(voice_rep["effectiveValue"], json!("prefer-not-recording"));
+        assert_eq!(voice_rep["definition"]["valueType"], json!("option"));
+        assert_eq!(voice_rep["definition"]["restrictiveOrder"], json!("firstPermissive"));
+        assert_eq!(voice_rep["definition"]["options"][0]["value"], json!("prefer-not-recording"));
         assert_eq!(voice_rep["definition"]["options"][0]["translations"]["label"], json!("Off When Possible"));
-        assert_eq!(voice_rep["definition"]["options"][1]["value"], json!("true"));
+        assert_eq!(voice_rep["definition"]["options"][1]["value"], json!("recording"));
         assert_eq!(voice_rep["definition"]["options"][1]["translations"]["label"], json!("Always On"));
         let (priv_status, priv_body) = send(&app, "GET", "/profile/privacy_settings").await;
         assert_eq!(priv_status, StatusCode::OK);
