@@ -95,6 +95,10 @@ export function selectedWebRelease(params) {
     const directMatch = (params.get("play") === "1" || params.get("fly") === "1" || params.get("experience") === "buildfight");
     return { requested, available: directMatch, build: "28.01", entry: "winterfest", match: "28.01" };
   }
+  if (requested === "12.00" || requested === "12.0.0" || requested === "ch2s2") {
+    const directMatch = params.get("play") === "1" || params.get("fly") === "1";
+    return { requested, available: directMatch, build: "12.00", entry: "ch2s2", match: "12.00" };
+  }
   const available = requested === "1.8.1" || /^[a-f0-9]{12}$/i.test(requested);
   return { requested, available, build: available ? "1.8.1" : null };
 }
@@ -254,7 +258,8 @@ export function pakFilesBase(params, pageLocation = location) {
   const asked = params.get("files");
   if (asked) return asked;
   const rawBuild = selectedWebRelease(params).build || "1.8.1";
-  const inMatch = rawBuild === "28.01" && (params.get("play") === "1" || params.get("fly") === "1" || params.get("experience") === "buildfight");
+  const inMatch = (rawBuild === "28.01" && (params.get("play") === "1" || params.get("fly") === "1" || params.get("experience") === "buildfight"))
+    || (rawBuild === "12.00" && (params.get("play") === "1" || params.get("fly") === "1"));
   const build = inMatch ? "1.8.1" : rawBuild;
   const localPage = pageLocation.protocol === "file:" || pageLocation.hostname === "localhost" || pageLocation.hostname === "127.0.0.1";
   return localPage ? `https://retrora.org/gamefiles/${build}/` : `/gamefiles/${build}/`;
@@ -265,11 +270,12 @@ export function terrainDataUrls(params, files, build, pageLocation = location) {
   if (override) return [override];
   const release = selectedWebRelease(params).build || "1.8.1";
   const direct2801 = release === "28.01" && (params.get("play") === "1" || params.get("fly") === "1" || params.get("experience") === "buildfight");
+  const direct1200 = release === "12.00" && (params.get("play") === "1" || params.get("fly") === "1");
   const heightFile = `heights-${release}.bin`;
-  const terrainFiles = release === "28.01" ? files.replace(/\/gamefiles\/1\.8\.1\/?$/, "/gamefiles/28.01/") : files;
+  const terrainFiles = (release === "28.01" || release === "12.00") ? files.replace(/\/gamefiles\/1\.8\.1\/?$/, `/gamefiles/${release}/`) : files;
   const hosted = new URL(heightFile, new URL(terrainFiles, pageLocation.href));
   hosted.searchParams.set("v", build);
-  if (pageLocation.protocol === "file:" || (release !== "1.8.1" && !direct2801)) return [hosted.href];
+  if (pageLocation.protocol === "file:" || (release !== "1.8.1" && !direct2801 && !direct1200)) return [hosted.href];
   const bundled = new URL(`./${heightFile}`, pageLocation.href);
   bundled.searchParams.set("v", build);
   return [...new Set([bundled.href, hosted.href])];

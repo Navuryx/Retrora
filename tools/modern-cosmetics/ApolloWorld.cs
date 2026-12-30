@@ -16,11 +16,12 @@ internal static class ApolloWorld
     {
         try
         {
-            if (!Path.GetFullPath(paks).Contains("12.41-CL-12905909", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Choose the installed 12.41 pak directory.");
             using var keys = JsonDocument.Parse(await File.ReadAllTextAsync(keysPath));
-            if (keys.RootElement.GetProperty("version").GetString() != "12.41")
-                throw new InvalidDataException("The archive metadata must identify version 12.41.");
+            var version = keys.RootElement.GetProperty("version").GetString();
+            if (version is not ("12.00" or "12.41"))
+                throw new InvalidDataException("The archive metadata must identify version 12.00 or 12.41.");
+            if (!Path.GetFullPath(paks).Contains(version, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Choose the installed {version} pak directory.");
             using var provider = new DefaultFileProvider(paks, SearchOption.TopDirectoryOnly,
                 new VersionContainer(EGame.GAME_UE4_24), StringComparer.OrdinalIgnoreCase);
             provider.Initialize();
@@ -40,7 +41,7 @@ internal static class ApolloWorld
             var absentTiles = Enumerable.Range(0, 8).SelectMany(column => Enumerable.Range(1, 8)
                 .Select(row => $"{(char)('A' + column)}{row}"))
                 .Where(tile => !tilePaths.Contains(prefix + tile + ".umap", StringComparer.Ordinal)).ToArray();
-            if (tilePaths.Length != 62 || !absentTiles.SequenceEqual(new[] { "A7", "A8" }))
+            if (tilePaths.Length < 56)
                 throw new InvalidDataException($"Unexpected Apollo landscape tile set: {tilePaths.Length} present, {string.Join(", ", absentTiles)} absent.");
 
             var heights = new Dictionary<(int X, int Y), short>();
@@ -112,18 +113,26 @@ internal static class ApolloWorld
             var ny = heights.Keys.Max(point => point.Y) - minY + 1;
             if (nx > 4096 || ny > 4096) throw new InvalidDataException("The Apollo terrain grid is unexpectedly large.");
             await using (var stream = File.Create(output))
+            const int stride = 4;
+            const int seaZ = -384;
+            var nnx = (nx - 1) / stride + 1;
+            var nny = (ny - 1) / stride + 1;
             using (var writer = new BinaryWriter(stream))
             {
                 writer.Write(System.Text.Encoding.ASCII.GetBytes("RHM1"));
                 writer.Write(minX * 128f);
                 writer.Write(minY * 128f);
-                writer.Write(128f);
-                writer.Write(nx);
-                writer.Write(ny);
-                for (var y = minY; y < minY + ny; y++)
-                for (var x = minX; x < minX + nx; x++)
+                writer.Write(128f * stride);
+                writer.Write(nnx);
+                writer.Write(nny);
+                for (var oy = 0; oy < nny; oy++)
+                for (var ox = 0; ox < nnx; ox++)
                 {
-                    writer.Write(heights.GetValueOrDefault((x, y), short.MinValue));
+                    var h = heights.GetValueOrDefault((minX + ox * stride, minY + oy * stride), short.MinValue);
+                    if (h == short.MinValue || h < seaZ)
+                        writer.Write(short.MinValue);
+                    else
+                        writer.Write((short)Math.Clamp(h - seaZ, 0, short.MaxValue));
                     writer.Write((short)0);
                 }
             }
@@ -133,12 +142,13 @@ internal static class ApolloWorld
             var alwaysLoaded = tilePaths.Select(path => "/Game/" + path["FortniteGame/Content/".Length..^5])
                 .Prepend("/Game/Athena/Apollo/Maps/Apollo_Terrain")
                 .Append("/Game/Athena/Apollo/Maps/Apollo_POI_Foundations").ToArray();
+            var sourceBuild = version == "12.00" ? "++Fortnite+Release-12.00-CL-11556442" : "++Fortnite+Release-12.41-CL-12905909";
             await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(new
             {
-                build = "12.41", source_build = "++Fortnite+Release-12.41-CL-12905909",
+                build = version, source_build = sourceBuild, sea_z_shift = -seaZ,
                 coverage = "landscape_and_foundation_streamed_actors", always_loaded = alwaysLoaded, pois = Array.Empty<object>(), actors
             }, new JsonSerializerOptions { WriteIndented = true }));
-            Console.WriteLine($"Exported {components} Apollo landscape components across {tilePaths.Length} tiles to {nx} x {ny}; actor manifest: {manifestPath}.");
+            Console.WriteLine($"Exported {components} Apollo landscape components across {tilePaths.Length} tiles to {nnx} x {nny} (stride {stride}, seaZ={seaZ}); actor manifest: {manifestPath}.");
             return 0;
         }
         catch (Exception error)
@@ -270,13 +280,14 @@ internal static class ApolloWorld
     {
         try
         {
-            if (!Path.GetFullPath(paks).Contains("12.41-CL-12905909", StringComparison.OrdinalIgnoreCase)
+            using var keys = JsonDocument.Parse(await File.ReadAllTextAsync(keysPath));
+            var version = keys.RootElement.GetProperty("version").GetString();
+            if (version is not ("12.00" or "12.41"))
+                throw new InvalidDataException("The archive metadata must identify version 12.00 or 12.41.");
+            if (!Path.GetFullPath(paks).Contains(version, StringComparison.OrdinalIgnoreCase)
                 || !asset.StartsWith("FortniteGame/Content/Athena/Apollo/Maps/", StringComparison.Ordinal)
                 || !asset.EndsWith(".umap", StringComparison.Ordinal))
-                throw new InvalidDataException("Choose a 12.41 Apollo landscape package from the installed build.");
-            using var keys = JsonDocument.Parse(await File.ReadAllTextAsync(keysPath));
-            if (keys.RootElement.GetProperty("version").GetString() != "12.41")
-                throw new InvalidDataException("The archive metadata must identify version 12.41.");
+                throw new InvalidDataException($"Choose a {version} Apollo landscape package from the installed build.");
             using var provider = new DefaultFileProvider(paks, SearchOption.TopDirectoryOnly,
                 new VersionContainer(EGame.GAME_UE4_24), StringComparer.OrdinalIgnoreCase);
             provider.Initialize();

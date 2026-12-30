@@ -1,6 +1,6 @@
 import { Auth as BaseAuth, accountHome, apiBase as frontendApiBase, forget, readKey } from "../frontend.js?v=__BUILD__";
 
-export const CH2S2_BUILD = "12.41";
+export const CH2S2_BUILD = "12.00";
 export const CH2S2_PURCHASE_PREFIX = "c2s2-";
 
 export { accountHome, forget, readKey };

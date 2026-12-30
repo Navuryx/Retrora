@@ -56,16 +56,18 @@ test("the versioned 1.8.1 entry selects Season 1 and preserves its options", () 
   assert.equal(new URL("./pkg-gl/retrora_web.js", location).pathname, "/play/pkg-gl/retrora_web.js");
 });
 
-test("12.41 release links enter the Apollo lobby on either Retrora domain", () => {
+test("12.00 release links enter the Apollo lobby on either Retrora domain", () => {
   for (const host of ["retrora.org", "retrora.lol"]) {
-    const result = new URL(destination(`https://${host}/play/?release=12.41&gl=1#agents`));
+    const result = new URL(destination(`https://${host}/play/?release=12.00&gl=1#agents`));
     assert.equal(result.origin, `https://${host}`);
-    assert.equal(result.pathname, "/play/12.41/");
-    assert.equal(result.searchParams.get("release"), "12.41");
+    assert.equal(result.pathname, "/play/12.00/");
+    assert.equal(result.searchParams.get("release"), "12.00");
     assert.equal(result.searchParams.get("gl"), "1");
     assert.equal(result.hash, "#agents");
   }
   assert.equal(destination("https://retrora.org/play/?release=1.8.1"), null);
+  assert.equal(destination("https://retrora.org/play/?release=12.00&play=1"), null);
+  assert.equal(destination("https://retrora.lol/play/?release=12.00&fly=1"), null);
 });
 
 test("Winterfest Build Fight card opens the dedicated offline arena", () => {

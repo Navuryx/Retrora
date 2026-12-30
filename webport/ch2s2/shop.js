@@ -92,7 +92,7 @@ export class Ch2s2Shop {
       card.className = "shop-tile";
       const placeholder = document.createElement("div");
       placeholder.className = "tile-placeholder";
-      placeholder.textContent = offer.isToken ? "Battle Pass" : "12.41 Item";
+      placeholder.textContent = offer.isToken ? "Battle Pass" : "12.00 Item";
       const iconUrl = cosmeticIconUrl(offer.template);
       if (iconUrl && !offer.isToken) {
         const img = document.createElement("img");

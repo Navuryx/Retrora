@@ -83,8 +83,8 @@ try
         var version = metadata.RootElement.GetProperty("version").GetString();
         if (string.IsNullOrWhiteSpace(version) || !Path.GetFullPath(args[0]).Contains(version, StringComparison.Ordinal))
             throw new InvalidDataException("Key metadata must match the archive build directory.");
-        if (args.Length == 6 && args[5] == "--legacy" && version != "12.41")
-            throw new InvalidDataException("Legacy cosmetic export is verified only for 12.41.");
+        if (args.Length == 6 && args[5] == "--legacy" && version is not ("12.00" or "12.41"))
+            throw new InvalidDataException("Legacy cosmetic export is supported only for 12.00 / 12.41.");
         provider.SubmitKey(new FGuid(), new FAesKey(metadata.RootElement.GetProperty("mainKey").GetString()!));
         foreach (var entry in metadata.RootElement.GetProperty("dynamicKeys").EnumerateArray())
             provider.SubmitKey(new FGuid(entry.GetProperty("guid").GetString()!), new FAesKey(entry.GetProperty("key").GetString()!));

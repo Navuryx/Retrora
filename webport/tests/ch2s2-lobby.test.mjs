@@ -28,8 +28,8 @@ test("Ch2S2 account restores a profile and authorizes locker requests", async ()
       return path === "/api/v1/me" ? { username: "Agent", account_id: "account-1" } : { free: [], owned: [], loadout: {} };
     };
     assert.deepEqual(await auth.me(), { username: "Agent", account_id: "account-1" });
-    assert.deepEqual(await auth.authorized("/api/v1/cosmetics/locker?build=12.41"), { free: [], owned: [], loadout: {} });
-    assert.deepEqual(requests.map(request => request.path), ["/api/v1/me", "/api/v1/cosmetics/locker?build=12.41"]);
+    assert.deepEqual(await auth.authorized("/api/v1/cosmetics/locker?build=12.00"), { free: [], owned: [], loadout: {} });
+    assert.deepEqual(requests.map(request => request.path), ["/api/v1/me", "/api/v1/cosmetics/locker?build=12.00"]);
     assert.equal(requests[1].options.headers.authorization, "Bearer saved-token");
   } finally {
     globalThis.localStorage = previousLocal;
@@ -45,7 +45,7 @@ test("Ch2S2 Favorite adapter handles an unavailable endpoint without changing th
     throw Object.assign(new Error("Missing route"), { status: 404 });
   } };
   assert.deepEqual(await saveCh2s2Favorite(auth, template, true), { supported: false });
-  assert.deepEqual(requests, [{ url: "/api/v1/cosmetics/favorite?build=12.41", body: { template, favorite: true } }]);
+  assert.deepEqual(requests, [{ url: "/api/v1/cosmetics/favorite?build=12.00", body: { template, favorite: true } }]);
   const locker = Object.create(Ch2s2Locker.prototype);
   locker.getAuth = () => auth;
   locker.selected = { template, favorite: false };
@@ -132,7 +132,7 @@ test("Ch2S2 purchase retries reuse the receipt ID after an uncertain response", 
   assert.equal(requests.length, 2);
   assert.equal(requests[0].url, "/api/v1/game/item-shop/purchase");
   assert.deepEqual(requests[0].body, requests[1].body);
-  assert.equal(requests[0].body.build, "12.41");
+  assert.equal(requests[0].body.build, "12.00");
   assert.equal(requests[0].body.offer_id, offer.id);
   assert.match(requests[0].body.purchase_id, /^c2s2-/);
   assert.equal(shop.pendingPurchases.size, 0);
@@ -165,7 +165,7 @@ test("Ch2S2 purchase completion cannot update a different account's shop", async
   assert.equal(shop.statusEl.textContent, "");
 });
 
-test("Ch2S2 shop exposes 12.41 catalog failures with a retry action", async () => {
+test("Ch2S2 shop exposes 12.00 catalog failures with a retry action", async () => {
   const requests = [];
   const auth = { authorized: async url => {
     requests.push(url);
@@ -177,7 +177,7 @@ test("Ch2S2 shop exposes 12.41 catalog failures with a retry action", async () =
   shop.retryBtn = { hidden: true };
   shop.sectionsEl = { replaceChildren: (...children) => { shop.children = children; } };
   await shop.load();
-  assert.deepEqual(requests, ["/api/v1/game/item-shop?build=12.41"]);
+  assert.deepEqual(requests, ["/api/v1/game/item-shop?build=12.00"]);
   assert.equal(shop.statusEl.textContent, "Catalog unavailable.");
   assert.equal(shop.retryBtn.hidden, false);
   assert.deepEqual(shop.children, []);
@@ -186,7 +186,7 @@ test("Ch2S2 shop exposes 12.41 catalog failures with a retry action", async () =
 test("Ch2S2 shop ignores a stale catalog response after a newer load", async () => {
   const requests = [];
   const auth = { authorized: url => {
-    assert.equal(url, "/api/v1/game/item-shop?build=12.41");
+    assert.equal(url, "/api/v1/game/item-shop?build=12.00");
     return new Promise((resolve, reject) => requests.push({ resolve, reject }));
   } };
   const shop = Object.create(Ch2s2Shop.prototype);
@@ -242,7 +242,7 @@ test("Ch2S2 equip sends only canonical locker slots", async () => {
   assert.deepEqual(CH2S2_SLOTS.map(slot => slot.id), canonical);
   const requests = [];
   const auth = { authorized: async (url, options) => {
-    assert.equal(url, "/api/v1/cosmetics/loadout?build=12.41");
+    assert.equal(url, "/api/v1/cosmetics/loadout?build=12.00");
     requests.push(JSON.parse(options.body));
     return {};
   } };
@@ -297,11 +297,11 @@ test("Ch2S2 locker ignores an older account response", async () => {
   let resolveOld;
   let resolveNew;
   const oldAuth = { authorized: url => {
-    assert.equal(url, "/api/v1/cosmetics/locker?build=12.41");
+    assert.equal(url, "/api/v1/cosmetics/locker?build=12.00");
     return new Promise(resolve => { resolveOld = resolve; });
   } };
   const newAuth = { authorized: url => {
-    assert.equal(url, "/api/v1/cosmetics/locker?build=12.41");
+    assert.equal(url, "/api/v1/cosmetics/locker?build=12.00");
     return new Promise(resolve => { resolveNew = resolve; });
   } };
   let auth = oldAuth;
@@ -319,7 +319,7 @@ test("Ch2S2 locker ignores an older account response", async () => {
   resolveOld({ owned: [{ kind: "outfit", template: "AthenaCharacter:CID_Old" }], free: [], loadout: {} });
   await older;
   assert.equal(locker.data.items[0].template, "AthenaCharacter:CID_New");
-  assert.equal(locker.statusEl.textContent, "1 items available for 12.41.");
+  assert.equal(locker.statusEl.textContent, "1 items available for 12.00.");
 });
 
 test("Ch2S2 equip saves the original selection when the user changes categories", async () => {
@@ -344,7 +344,7 @@ test("Ch2S2 equip saves the original selection when the user changes categories"
   locker.selected = { template: "AthenaPickaxe:Pickaxe_ID_001", name: "Pickaxe" };
   complete({});
   await saving;
-  assert.equal(request.url, "/api/v1/cosmetics/loadout?build=12.41");
+  assert.equal(request.url, "/api/v1/cosmetics/loadout?build=12.00");
   assert.deepEqual(JSON.parse(request.options.body), { slot: "outfit", template: "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar" });
   assert.equal(locker.data.loadout.outfit, "AthenaCharacter:CID_694_Athena_Commando_M_CatBurglar");
   assert.equal(locker.data.loadout.pickaxe, undefined);
@@ -399,4 +399,16 @@ test("Ch2S2 app wires MenuPad.step and moveFocus(scope, dx, dy) without crashing
   assert.match(src, /menuPad\.step\(/);
   assert.match(src, /moveFocus\(scope,\s*step\.move\[0\],\s*step\.move\[1\]\)/);
   assert.match(src, /Array\.from\(navigator\.getGamepads\?\.\(\) \|\| \[\]\)/);
+});
+
+test("Ch2S2 Play button routes directly into the 3D Apollo WASM match", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const appSrc = await readFile(new URL("../ch2s2/app.js", import.meta.url), "utf8");
+  const htmlSrc = await readFile(new URL("../ch2s2/index.html", import.meta.url), "utf8");
+  assert.match(appSrc, /export function apolloMatchUrl\(/);
+  assert.match(appSrc, /searchParams\.set\("release", "12\.00"\)/);
+  assert.match(appSrc, /searchParams\.set\("play", "1"\)/);
+  assert.match(appSrc, /if \(id === "Playlist_PlaygroundV2"\) target\.searchParams\.set\("bots", "0"\)/);
+  assert.doesNotMatch(appSrc, /browser matches are not available yet/);
+  assert.match(htmlSrc, /id="play-btn"[^>]*>Play<\/button>/);
 });

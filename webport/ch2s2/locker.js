@@ -84,17 +84,17 @@ export class Ch2s2Locker {
     const auth = this.getAuth();
     if (!auth) return;
     const generation = this.loadGeneration = (this.loadGeneration || 0) + 1;
-    this.statusEl.textContent = "Loading 12.41 locker…";
+    this.statusEl.textContent = "Loading 12.00 locker…";
     try {
       const data = ch2s2LockerData(await fetchCh2s2Locker(auth));
       if (generation !== this.loadGeneration || auth !== this.getAuth()) return;
       this.data = data;
       this.renderSlots();
       this.renderItems();
-      this.statusEl.textContent = `${this.data.items.length} items available for 12.41.`;
+      this.statusEl.textContent = `${this.data.items.length} items available for 12.00.`;
     } catch (error) {
       if (generation !== this.loadGeneration || auth !== this.getAuth()) return;
-      this.statusEl.textContent = error.message || "Could not load 12.41 locker.";
+      this.statusEl.textContent = error.message || "Could not load 12.00 locker.";
     }
   }
 
@@ -150,7 +150,7 @@ export class Ch2s2Locker {
       tile.addEventListener("click", () => {
         this.selected = item;
         this.previewName.textContent = item.name || item.template;
-        this.previewMeta.textContent = equipped === item.template ? "Currently equipped for 12.41." : "Ready to equip for 12.41.";
+        this.previewMeta.textContent = equipped === item.template ? "Currently equipped for 12.00." : "Ready to equip for 12.00.";
         this.equipBtn.disabled = this.saving || equipped === item.template;
         this.favoriteBtn.disabled = false;
         this.favoriteBtn.textContent = item.favorite === true ? "Unfavorite" : "Favorite";
@@ -205,7 +205,7 @@ export class Ch2s2Locker {
     const variants = [...(this.variantChoices || new Map())].map(([channel, active]) => ({ channel, active }));
     this.saving = true;
     this.equipBtn.disabled = true;
-    this.statusEl.textContent = "Saving 12.41 loadout…";
+    this.statusEl.textContent = "Saving 12.00 loadout…";
     try {
       const response = await saveCh2s2Loadout(auth, slot, selected.template, variants);
       if (auth !== this.getAuth()) return;
@@ -219,7 +219,7 @@ export class Ch2s2Locker {
         if (this.selected === selected) this.variantChoices?.clear();
       }
       if (this.activeSlot === slot && this.selected?.template === selected.template) {
-        this.previewMeta.textContent = "Currently equipped for 12.41.";
+        this.previewMeta.textContent = "Currently equipped for 12.00.";
       }
       this.statusEl.textContent = stylesSaved ? `Equipped ${selected.name || selected.template}.` : "Item equipped. Agent style saving is not available yet.";
       this.renderItems();

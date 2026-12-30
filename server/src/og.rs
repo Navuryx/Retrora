@@ -8584,7 +8584,7 @@ pub fn browser_shop_catalog(db: &crate::db::Db, gameplay: &crate::gameplay::Game
 
 pub fn browser_shop_catalog_for(db: &crate::db::Db, gameplay: &crate::gameplay::Gameplay, build: Option<&str>) -> Value {
     let day = now() / 86_400;
-    let mut fronts = if build == Some("12.41") {
+    let mut fronts = if matches!(build, Some("12.00" | "12.41")) {
         let mut s12 = Vec::new();
         if let Some((weekly, daily)) = candidate_seasons().get(&12) {
             let entry = |(id, kind, name, price, _grant, _, _): &Item| catalog_entry(id, &template_for(kind, id), name, *price);
@@ -9916,6 +9916,7 @@ const BUILD_BY_CL: &[(u32, &str)] = &[
     (10899158, "11.50"),
     (11039906, "11.40"),
     (11265652, "11.50"),
+    (11556442, "12.00"),
     (11586896, "12.00"),
     (11883027, "12.10"),
     (12170032, "12.20"),

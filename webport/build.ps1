@@ -66,6 +66,8 @@ foreach ($build in $builds) {
 }
 Copy-Item -Force (Join-Path $repo "data\map-actors-1.8.1.json") (Join-Path $Out "map-actors-1.8.1.json")
 Copy-Item -Force (Join-Path $repo "data\heights-1.8.1.bin") (Join-Path $Out "heights-1.8.1.bin")
+Copy-Item -Force (Join-Path $repo "data\map-actors-12.00.json") (Join-Path $Out "map-actors-12.00.json")
+Copy-Item -Force (Join-Path $repo "data\heights-12.00.bin") (Join-Path $Out "heights-12.00.bin")
 Copy-Item -Force (Join-Path $repo "data\map-actors-28.01.json") (Join-Path $Out "map-actors-28.01.json")
 Copy-Item -Force (Join-Path $repo "data\heights-28.01.bin") (Join-Path $Out "heights-28.01.bin")
 Copy-Item -Force (Join-Path $webport "boot-1.8.1.png") (Join-Path $Out "boot-1.8.1.png")
@@ -127,13 +129,13 @@ if (Test-Path -LiteralPath $winterfestSrc) {
 }
 $ch2s2Src = Join-Path $webport "ch2s2"
 if (Test-Path -LiteralPath $ch2s2Src) {
-    $ch2s2Out = Join-Path $Out "12.41"
+    $ch2s2Out = Join-Path $Out "12.00"
     New-Item -ItemType Directory -Force -Path $ch2s2Out | Out-Null
     Copy-Item -Force -Recurse (Join-Path $ch2s2Src "*") $ch2s2Out
-    Copy-Item -Force (Join-Path $repo "data\heights-12.41.bin") (Join-Path $ch2s2Out "heights-12.41.bin")
-    Copy-Item -Force (Join-Path $repo "data\map-actors-12.41.json") (Join-Path $ch2s2Out "map-actors-12.41.json")
+    Copy-Item -Force (Join-Path $repo "data\heights-12.00.bin") (Join-Path $ch2s2Out "heights-12.00.bin")
+    Copy-Item -Force (Join-Path $repo "data\map-actors-12.00.json") (Join-Path $ch2s2Out "map-actors-12.00.json")
     foreach ($cFile in @("index.html", "app.js", "account.js", "locker.js", "shop.js")) {
-        $stamped += @{ Src = "ch2s2/$cFile"; Dst = "12.41/$cFile" }
+        $stamped += @{ Src = "ch2s2/$cFile"; Dst = "12.00/$cFile" }
     }
 }
 $parts = @((Join-Path $Out "pkg\retrora_web_bg.wasm"), (Join-Path $Out "pkg-gl\retrora_web_bg.wasm"), (Join-Path $Out "pkg\retrora_web.js"), (Join-Path $Out "pkg-gl\retrora_web.js"), (Join-Path $repo "data\map-actors-1.8.1.json"), (Join-Path $repo "data\map-actors-28.01.json"), (Join-Path $webport "boot-1.8.1.png")) + ($stamped | ForEach-Object { Join-Path $webport $_.Src }) + (Get-ChildItem (Join-Path $webport "audio") -File | Sort-Object Name | ForEach-Object { $_.FullName }) + (Get-ChildItem (Join-Path $webport "cosmetics") -File | Sort-Object Name | ForEach-Object { $_.FullName })
@@ -153,7 +155,7 @@ if (Test-Path -LiteralPath $winterfestSrc) {
 }
 if (Test-Path -LiteralPath $ch2s2Src) {
     $parts += @("modes.js", "ch2s2.css") | ForEach-Object { Join-Path $ch2s2Src $_ }
-    $parts += @("heights-12.41.bin", "map-actors-12.41.json") | ForEach-Object { Join-Path $repo "data\$_" }
+    $parts += @("heights-12.00.bin", "map-actors-12.00.json") | ForEach-Object { Join-Path $repo "data\$_" }
 }
 $parts += Get-ChildItem (Join-Path $webport "textures") -File | Sort-Object Name | ForEach-Object { $_.FullName }
 if (Test-Path (Join-Path $webport "fonts")) { $parts += Get-ChildItem (Join-Path $webport "fonts") -File | Sort-Object Name | ForEach-Object { $_.FullName } }

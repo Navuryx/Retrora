@@ -1579,17 +1579,17 @@ impl TerrainView {
         if !(budget_mb >= 64.0) || !(radius >= 1_000.0) {
             return Err(js_error("the budget must be at least 64 MB and the radius at least 1000 units"));
         }
-        let is_helios = self.app.borrow().release_build == "28.01";
+        let non_athena = self.app.borrow().release_build != "1.8.1";
         let config = Config { budget: (budget_mb * MIB) as u64, radius };
         let mut live = Live::new(source.state.clone(), config, world::now());
-        if is_helios {
+        if non_athena {
             live.streamer.set_map_levels(&[]);
         }
         live.streamer.set_lobby_only(true);
         live.streamer.set_texture_limit(self.app.borrow().renderer.device.limits().max_texture_dimension_2d);
         live.streamer.set_block_compression(self.app.borrow().renderer.device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC));
         let live = Rc::new(RefCell::new(live));
-        if !is_helios {
+        if !non_athena {
             live.borrow_mut().streamer.add_map_level(crate::lobby::LEVEL, crate::lobby::level_place());
         }
         for path in [bridge::BODY, bridge::HEAD, crate::lobby::PAD, crate::lobby::PAD_LIGHT] {
@@ -1601,20 +1601,28 @@ impl TerrainView {
 
     pub fn set_match_rules(&self, release: &str, zero_build: bool, actors_json: Option<String>) {
         let mut app = self.app.borrow_mut();
-        app.release_build = if app.buildfight || release.trim() == "28.01" { "28.01".into() } else { "1.8.1".into() };
-        app.zero_build = zero_build && !app.buildfight;
+        app.release_build = if app.buildfight || release.trim() == "28.01" {
+            "28.01".into()
+        } else if matches!(release.trim(), "12.00" | "12.0.0" | "ch2s2") {
+            "12.00".into()
+        } else {
+            "1.8.1".into()
+        };
         let ch5 = app.release_build == "28.01";
-        if ch5 && !app.buildfight && !app.helios_scenery_installed {
+        let non_athena = app.release_build != "1.8.1";
+        let zb = zero_build && ch5 && !app.buildfight;
+        app.zero_build = zb;
+        if non_athena && !app.buildfight && !app.helios_scenery_installed {
             if let Some(live) = app.live.clone() {
                 live.borrow_mut().streamer.install_helios_scenery(&app.map, actors_json.as_deref());
                 app.helios_scenery_installed = true;
             }
         }
         if let Some(game) = app.game.as_mut() {
-            game.set_rules(ch5, zero_build);
+            game.set_rules(ch5, zb);
         }
         if let Some(online) = app.online.as_mut() {
-            online.set_rules(ch5, zero_build);
+            online.set_rules(ch5, zb);
         }
     }
 
@@ -1622,9 +1630,9 @@ impl TerrainView {
         let app = self.app.borrow();
         let Some(live) = &app.live else { return };
         let center = app.map.center();
-        let is_helios = app.release_build == "28.01";
+        let non_athena = app.release_build != "1.8.1";
         let mut live = live.borrow_mut();
-        if is_helios {
+        if non_athena {
             live.streamer.set_map_levels(&[]);
         }
         live.streamer.set_lobby_only(false);
@@ -1909,8 +1917,9 @@ impl TerrainView {
         let name: String = name.chars().filter(|c| !c.is_control()).take(24).collect();
         let mut app = self.app.borrow_mut();
         let ch5 = app.release_build == "28.01";
+        let non_athena = app.release_build != "1.8.1";
         let zero_build = app.zero_build;
-        if ch5 && !buildfight && !app.helios_scenery_installed {
+        if non_athena && !buildfight && !app.helios_scenery_installed {
             let map = app.map.clone();
             if let Some(live) = &app.live {
                 live.borrow_mut().streamer.install_helios_scenery(&map, actors_json.as_deref());

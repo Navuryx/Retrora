@@ -2479,7 +2479,7 @@ function setup() {
     // `startMatch` reads this module-level const from `index.html`; the harness evals functions in
     // isolation, so it has to be supplied here or every `startMatch` test throws
     // `ReferenceError: isCh5Release is not defined`.
-    isCh5Release: false,
+    isCh5Release: false, isCh2Release: false, isCustomIsland: false,
     buildfightPractice: false,
     zeroBuildMode: false,
     state, calls, matchUrl: "ws://localhost:7791/", botCount: 24, stormSpeed: 1, settings: { region: "europe", offline: false, bots: true, botCount: 24, botDifficulty: "mixed" },
@@ -2839,6 +2839,7 @@ test("Build Fight starts offline on its own arena without loading the BR island"
   const launches = [];
   context.buildfightPractice = true;
   context.isCh5Release = true;
+  context.isCustomIsland = true;
   context.params.set("experience", "buildfight");
   context.params.set("ranked", "1");
   context.params.set("zb", "1");
@@ -2964,7 +2965,7 @@ test("landscape paint loads verified levels and releases its builder after failu
   const calls = [];
   const context = createContext({
     settings: { quality: "low" }, Array,
-    isCh5Release: false, zeroBuildMode: false,
+    isCh5Release: false, isCh2Release: false, isCustomIsland: false, zeroBuildMode: false,
     engine: { LandscapePaint: class {
       add_level(header) { calls.push(["add", header[0]]); return 3; }
       bake(side) { calls.push(["bake", side]); return new Uint8Array([7]); }
@@ -3715,7 +3716,7 @@ test("Battle Royale opens the lobby before background preparation finishes", asy
   const screens = [];
   const state = {};
   const context = createContext({ state, partyQueueAllowed: true, leaveMatch() {}, closeMenu() {},
-    isCh5Release: false, zeroBuildMode: false,
+    isCh5Release: false, isCh2Release: false, isCustomIsland: false, zeroBuildMode: false,
     $: () => ({ classList: { add() {} } }), lobbyTab() {}, show: name => screens.push(name),
     preparePartyLobby: () => preparing, connectGlobalChat() {}, refreshWallet() {}, refreshSeasonProfile() {} });
   runInContext(functionSource("toLobby"), context);

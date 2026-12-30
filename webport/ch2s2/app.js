@@ -68,8 +68,28 @@ document.querySelectorAll(".tabs [data-tab]").forEach(btn => {
 document.getElementById("open-modes-btn").addEventListener("click", () => {
   modeGrid.scrollIntoView({ behavior: "smooth", block: "center" });
 });
+export function apolloMatchUrl(mode, pageLocation = globalThis.location || { protocol: "https:", hostname: "retrora.org", href: "https://retrora.org/play/12.00/", search: "" }) {
+  const hosted = /^(?:www\.)?retrora\.(?:lol|org)$/i.test(pageLocation.hostname || "");
+  const base = pageLocation.protocol === "file:" ? "https://retrora.org/play/" : hosted ? "/play/" : "../index.html";
+  const target = new URL(base, pageLocation.href);
+  const id = mode?.id || "Playlist_DefaultSolo";
+  const size = id === "Playlist_DefaultDuo" ? "duo" : id === "Playlist_Trios" ? "trio" : (id === "Playlist_DefaultSquad" || id === "Playlist_Respawn_24") ? "squad" : "solo";
+  target.searchParams.set("release", "12.00");
+  target.searchParams.set("play", "1");
+  target.searchParams.set("mode", size);
+  target.searchParams.set("playlist", id);
+  if (id === "Playlist_PlaygroundV2") target.searchParams.set("bots", "0");
+  const current = new URLSearchParams(pageLocation.search || "");
+  for (const key of ["auth", "api", "match", "bots", "data", "files", "gl", "touch", "anticheat_test"]) {
+    const val = current.get(key);
+    if (val !== null && !target.searchParams.has(key)) target.searchParams.set(key, val);
+  }
+  return target;
+}
+
 document.getElementById("play-btn").addEventListener("click", () => {
-  playStatus.textContent = `${selectedMode.title} browser matches are not available yet.`;
+  playStatus.textContent = `Launching ${selectedMode.title} on Apollo Island…`;
+  location.assign(apolloMatchUrl(selectedMode));
 });
 document.getElementById("signout-btn").addEventListener("click", () => {
   forget();
@@ -117,11 +137,11 @@ async function boot() {
     startupEl.hidden = true;
     lobbyEl.hidden = false;
     selectTab("play");
-    void auth.authorized("/api/v1/game/item-shop?build=12.41").then(data => {
+    void auth.authorized("/api/v1/game/item-shop?build=12.00").then(data => {
       if (Number.isSafeInteger(data?.balance) && data.balance >= 0) walletEl.textContent = `${data.balance.toLocaleString()} V`;
     }).catch(() => {});
   } catch {
-    statusEl.textContent = "Sign in to enter Chapter 2 Season 2 (12.41).";
+    statusEl.textContent = "Sign in to enter Chapter 2 Season 2 (12.00).";
     signinLink.href = accountHome();
     signinLink.hidden = false;
     retryBtn.hidden = false;

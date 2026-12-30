@@ -32,6 +32,7 @@ html, body {
     radial-gradient(circle at 18% 82%, rgba(44, 114, 186, 0.18), transparent 46%),
     linear-gradient(135deg, #090c11 0%, #111824 55%, #0c1017 100%);
 }
+[hidden] { display: none !important; }
 #startup, #lobby { position: relative; z-index: 1; }
 #startup {
   min-height: 100vh;

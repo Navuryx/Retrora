@@ -851,7 +851,7 @@ impl LoadoutQuery {
     fn release(&self) -> Result<Option<&str>, Response> {
         match self.build.as_deref() {
             None => Ok(None),
-            Some(build @ ("1.8.1" | "12.41" | "28.01")) => Ok(Some(build)),
+            Some(build @ ("1.8.1" | "12.00" | "12.41" | "28.01")) => Ok(Some(build)),
             Some(_) => Err(problem(StatusCode::BAD_REQUEST, "build", "That build does not support locker sync.")),
         }
     }

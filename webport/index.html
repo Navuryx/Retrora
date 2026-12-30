@@ -17,16 +17,19 @@ function browserReleaseParams(page) {
 }
 const bootParams = browserReleaseParams(location);
 const playRelease = (bootParams.get("release") || "").trim();
+function apolloLobbyUrl(page) {
+  if (page.protocol === "file:") return new URL("https://retrora.org/play/12.00/");
+  if (/^(?:www\.)?retrora\.(?:lol|org)$/i.test(page.hostname)) return new URL("/play/12.00/", page.href);
+  return new URL("./12.00/", page.href);
+}
 if (playRelease === "28.01" && bootParams.get("play") !== "1" && bootParams.get("fly") !== "1" && bootParams.get("experience") !== "buildfight") {
   const winterfestEntry = winterfestLobbyUrl(location);
   winterfestEntry.search = location.search;
   winterfestEntry.hash = location.hash;
   if (["127.0.0.1", "localhost"].includes(location.hostname) && !winterfestEntry.searchParams.has("auth")) winterfestEntry.searchParams.set("auth", "0");
   location.replace(winterfestEntry);
-} else if (playRelease === "12.41") {
-  const apolloEntry = location.protocol === "file:" ? new URL("https://retrora.org/play/12.41/")
-    : /^(?:www\.)?retrora\.(?:lol|org)$/i.test(location.hostname) ? new URL("/play/12.41/", location.href)
-    : new URL("./12.41/", location.href);
+} else if ((playRelease === "12.00" || playRelease === "12.0.0" || playRelease === "ch2s2") && bootParams.get("play") !== "1" && bootParams.get("fly") !== "1") {
+  const apolloEntry = apolloLobbyUrl(location);
   apolloEntry.search = location.search;
   apolloEntry.hash = location.hash;
   location.replace(apolloEntry);
@@ -1511,6 +1514,15 @@ import * as fe from "./frontend.js?v=__BUILD__";
 
 const BUILD = "__BUILD__";
 const HELIOS_MAP = { xTop: 129952, yLeft: -130048, size: 260000 };
+const APOLLO_MAP = { xTop: 129952, yLeft: -130048, size: 260000 };
+const APOLLO_POIS = [
+  ["The Agency", 0, 0], ["The Shark", 92000, -90000], ["The Grotto", 4000, 100000],
+  ["The Rig", -72000, -82000], ["The Yacht", 102000, 82000], ["Pleasant Park", 56000, -32000],
+  ["Salty Springs", 12000, -28000], ["Lazy Lake", -42000, 38000], ["Retail Row", -28000, 86000],
+  ["Sweaty Sands", 48000, -86000], ["Misty Meadows", -78000, 32000], ["Holly Hedges", 6000, -82000],
+  ["Frenzy Farm", 42000, 36000], ["Slurpy Swamp", -60000, -36000], ["Steamy Stacks", 88000, 62000],
+  ["Craggy Cliffs", 102000, 12000], ["Weeping Woods", -18000, -48000], ["Dirty Docks", 18000, 96000],
+];
 const HELIOS_POIS = [
   ["Lavish Lair", 66000, 10000], ["Classy Courts", 84000, 62000], ["Rebel's Roost", 88000, -45000],
   ["Ship It! Express", 111500, -43000], ["Ritzy Riviera", 34000, -82000], ["Reckless Railways", 18000, 34000],
@@ -1573,8 +1585,20 @@ const bundledMatchSettings = null;
 if (standalone && !params.has("release")) params.set("release", "1.8.1");
 const selectedRelease = fe.selectedWebRelease(params);
 const isCh5Release = selectedRelease.build === "28.01";
+const isCh2Release = selectedRelease.build === "12.00";
+const isCustomIsland = isCh5Release || isCh2Release;
 let zeroBuildMode = isCh5Release && (params.get("zb") === "1" || params.get("zb") === "true");
-if (isCh5Release) {
+if (isCh2Release) {
+  MAP = APOLLO_MAP;
+  POIS = APOLLO_POIS;
+  TIPS = [
+    "Drop into The Agency, The Shark, The Grotto, The Rig, or The Yacht to battle for classic Chapter 2 Season 2 loot.",
+    "Apollo keeps classic Chapter 2 building — wood, brick, and metal cover win late-game fights!",
+    "Use the minimap and storm circles to rotate cleanly across Apollo's rivers and coastline.",
+    "Watch out for the moving storm phases and stock Bandages, Med Kits, and Shield Potions.",
+    "In Creative mode, bots are off so you can build and explore Apollo freely.",
+  ];
+} else if (isCh5Release) {
   MAP = HELIOS_MAP;
   POIS = HELIOS_POIS;
   GIVE = [["Striker AR", "striker"], ["Hammer Pump", "hammer"], ["Ranger Pistol", "ranger"], ["Thunder Burst SMG", "thunder"], ["Enforcer AR", "enforcer"], ["Frenzy Auto", "frenzy"], ["Bandages", "bandage"], ["Med kit", "medkit"], ["Shield potion", "shield"]];
@@ -1937,7 +1961,7 @@ function loadHeliosMinimap(view) {
       const slope = Math.hypot(Number.isFinite(zx) ? zx : 0, Number.isFinite(zy) ? zy : 0);
       const shade = Math.max(0.68, Math.min(1.24, 1.0 + ((Number.isFinite(zx) ? -zx : 0) + (Number.isFinite(zy) ? -zy : 0)) / 950));
       let r = 86, g = 134, b = 68;
-      const snowBlend = Math.max(0, Math.min(1, (wy - 22000) / 26000, 1)) * 0.85 + Math.max(0, Math.min(1, (z - 7500) / 4500));
+      const snowBlend = isCh2Release ? 0 : Math.max(0, Math.min(1, (wy - 22000) / 26000, 1)) * 0.85 + Math.max(0, Math.min(1, (z - 7500) / 4500));
       if (z < 380) {
         r = 198; g = 184; b = 140;
       } else if (snowBlend > 0.45) {
@@ -1970,12 +1994,12 @@ function loadHeliosMinimap(view) {
   off.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(overlay), side, side), 0, 0);
   const ctx = thumb.getContext("2d");
   ctx.drawImage(off, 0, 0, 512, 512);
-  state.firstAsset = { path: "helios-28.01", width: 512, height: 512, totalFetched: 0, hosted: 0 };
-  log("minimap 512 x 512 baked from Helios 28.01 heightmap", "ok");
+  state.firstAsset = { path: isCh2Release ? "apollo-12.00" : "helios-28.01", width: 512, height: 512, totalFetched: 0, hosted: 0 };
+  log(`minimap 512 x 512 baked from ${isCh2Release ? "Apollo 12.00" : "Helios 28.01"} heightmap`, "ok");
 }
 
 async function loadMinimap(view, source) {
-  if (isCh5Release) { loadHeliosMinimap(view); return; }
+  if (isCustomIsland) { loadHeliosMinimap(view); return; }
   const [header, uexp, ubulk] = await source.package(MINIMAP);
   if (!header.length) throw new Error(`${MINIMAP} is not in the hosted paks`);
   const texture = engine.texture_rgba_max(header, uexp, ubulk, 2048);
@@ -2022,7 +2046,7 @@ async function loadLandscapeSurfaces(view, source) {
 }
 
 async function loadLandscapePaint(view, source) {
-  if (isCh5Release) return;
+  if (isCustomIsland) return;
   const paths = Array.from(source.maps("/game/athena/maps/landscape/")).filter(path => /\/athena_terrain_ls_\d+$/i.test(path)).sort();
   if (!paths.length || paths.length > 64) throw new Error("The original landscape paint levels are unavailable.");
   const paint = new engine.LandscapePaint();
@@ -2237,6 +2261,16 @@ function wireFrontEnd() {
   $("lobby-menu").addEventListener("click", () => openMenu());
 }
 
+function returnToApolloLobby() {
+  const lobbyUrl = apolloLobbyUrl(location);
+  lobbyUrl.searchParams.set("release", "12.00");
+  for (const key of ["auth", "api", "match", "bots", "data", "files", "gl", "touch"]) {
+    const v = params.get(key);
+    if (v != null && v !== "") lobbyUrl.searchParams.set(key, v);
+  }
+  location.replace(lobbyUrl);
+}
+
 function returnToWinterfestLobby() {
   const lobbyUrl = winterfestLobbyUrl(location);
   lobbyUrl.searchParams.set("release", "28.01");
@@ -2270,6 +2304,12 @@ function signedIn() {
   $("modes-user").textContent = `Signed in as: ${auth.user}`;
   $("lobby-name").textContent = auth.user;
   $("admin-who").textContent = `${auth.user} (admin)`;
+  if (isCh2Release && params.get("play") === "1") {
+    void loadLocker();
+    void refreshWallet();
+    void launchApolloMatch();
+    return;
+  }
   if (isCh5Release && (params.get("play") === "1" || buildfightPractice)) {
     void loadLocker();
     void refreshWallet();
@@ -2295,12 +2335,14 @@ function signOut() {
   closeMenu();
   auth.signOut();
   if (!fe.isLocal() && location.protocol !== "file:") { location.replace(fe.accountHome()); return; }
+  if (isCh2Release) { returnToApolloLobby(); return; }
   if (isCh5Release) { returnToWinterfestLobby(); return; }
   $("l-user").value = "";
   show("login");
 }
 
 function toModes() {
+  if (isCh2Release) { leaveMatch(); closeMenu(); returnToApolloLobby(); return; }
   if (isCh5Release) { leaveMatch(); closeMenu(); returnToWinterfestLobby(); return; }
   state.lobbyLoadGeneration = (state.lobbyLoadGeneration || 0) + 1;
   state.lobbyEntering = null;
@@ -2311,6 +2353,10 @@ function toModes() {
 }
 
 $("lobby-load-retry").addEventListener("click", async () => {
+  if (isCh2Release) {
+    await launchApolloMatch();
+    return;
+  }
   if (isCh5Release) {
     await launchCh5Match();
     return;
@@ -2321,6 +2367,13 @@ $("lobby-load-retry").addEventListener("click", async () => {
 $("lobby-load-back").addEventListener("click", toModes);
 
 async function toLobby() {
+  if (isCh2Release) {
+    leaveMatch();
+    closeMenu();
+    $("end").classList.add("hidden");
+    returnToApolloLobby();
+    return;
+  }
   if (isCh5Release) {
     leaveMatch();
     closeMenu();
@@ -4209,6 +4262,30 @@ function showMatchLoadError(message) {
   $("lobby-loading-actions").classList.remove("hidden");
 }
 
+async function launchApolloMatch() {
+  if (state.mm) return;
+  const creative = params.get("playlist") === "Playlist_PlaygroundV2" || params.get("bots") === "0";
+  const requestedMode = (params.get("mode") || "solo").toLowerCase();
+  if (["solo", "duo", "trio", "squad"].includes(requestedMode)) $("match-type").value = requestedMode;
+  $("squad-fill").value = params.get("fill") === "1" || params.get("fill") === "on" ? "on" : "off";
+  zeroBuildMode = false;
+  state.view?.set_match_rules?.("12.00", false, state.actors);
+  void prepareMatchArt();
+  const mm = { cancelled: false, ranked: false };
+  state.mm = mm;
+  $("lobby-loading-actions").classList.add("hidden");
+  show("matchload");
+  $("ml-tip").textContent = creative ? "Build and explore Apollo freely." : tip();
+  const modeLabel = $("match-type").value === "duo" ? "Duos" : $("match-type").value === "trio" ? "Trios" : $("match-type").value === "squad" ? "Squads" : "Solo";
+  $("ml-mode").textContent = `${modeLabel} · Apollo`;
+  const titleNode = document.querySelector("#matchload .ml-title");
+  if (titleNode) titleNode.textContent = creative ? "Creative — Apollo" : "Chapter 2 Season 2";
+  progress("ml-fill", "ml-text", 0.12, "Preparing Apollo island");
+  state.mm = null;
+  matchmaking(null);
+  await startMatch(false, creative, false);
+}
+
 async function launchCh5Match() {
   if (state.mm) return;
   const creative = params.get("experience") === "creative";
@@ -4276,7 +4353,7 @@ async function startMatch(online, creative = false, buildfight = false) {
   state.online = online;
   if (!online) {
     const seed = Math.floor(Math.random() * 1e9) + 1;
-    const matchBots = isCh5Release ? (settings.bots !== false ? (fe.isLocal() && params.has("bots") ? botCount : settings.botCount) : 0) : (settings.offline && settings.bots ? (fe.isLocal() && params.has("bots") ? botCount : settings.botCount) : 0);
+    const matchBots = isCustomIsland ? (settings.bots !== false ? (params.has("bots") ? botCount : settings.botCount) : 0) : (settings.offline && settings.bots ? (fe.isLocal() && params.has("bots") ? botCount : settings.botCount) : 0);
     const matchDifficulty = settings.botDifficulty;
     await Promise.resolve();
     if (state.loading !== loading) return;
@@ -5462,6 +5539,7 @@ function wireMenus() {
   for (const back of $("menu").querySelectorAll("[data-back]")) back.addEventListener("click", () => showPanel("menu-main"));
   $("e-again").addEventListener("click", () => {
     $("end").classList.add("hidden");
+    if (isCh2Release) { leaveMatch(); void launchApolloMatch(); return; }
     if (isCh5Release) {
       if (params.has("party")) void toLobby();
       else { leaveMatch(); void launchCh5Match(); }
@@ -6136,7 +6214,7 @@ wireViewport();
 if (!selectedRelease.available) {
   location.replace(location.protocol === "file:" ? "https://retrora.org/portal/" : "/portal/");
 } else {
-document.title = isCh5Release ? "Retrora | Fortnite 28.01 Chapter 5 Season 1" : "Retrora | Fortnite 1.8.1 in your browser";
+document.title = isCh2Release ? "Retrora | Fortnite 12.00 Chapter 2 Season 2" : isCh5Release ? "Retrora | Fortnite 28.01 Chapter 5 Season 1" : "Retrora | Fortnite 1.8.1 in your browser";
 $("boot").classList.remove("hidden");
 bootProgress(0.05, "Starting");
 wireFrontEnd();
@@ -6148,13 +6226,16 @@ const restored = session.restored;
 if (session.redirect) {
   location.replace(session.redirect);
 } else {
-const actorsText = isCh5Release ? Promise.resolve(null) : fetch(`./map-actors-1.8.1.json?v=${BUILD}`).then((r) => (r.ok ? r.text() : null)).catch(() => null);
-const heliosActorsText = isCh5Release ? fetch(`./map-actors-28.01.json?v=${BUILD}`).then((r) => (r.ok ? r.text() : null)).catch(() => null) : null;
+const actorsText = isCustomIsland ? Promise.resolve(null) : fetch(`./map-actors-1.8.1.json?v=${BUILD}`).then((r) => (r.ok ? r.text() : null)).catch(() => null);
+const customActorsText = isCh2Release
+  ? fetch(`./map-actors-12.00.json?v=${BUILD}`).then((r) => (r.ok ? r.text() : null)).catch(() => null)
+  : isCh5Release ? fetch(`./map-actors-28.01.json?v=${BUILD}`).then((r) => (r.ok ? r.text() : null)).catch(() => null) : null;
 bootProgress(0.15, "Loading the engine");
 try {
   state.view = await startTerrain();
   state.view.set_render_visible(false);
-  state.view.set_lobby(!flyMode && !isCh5Release);
+  state.view.set_lobby(!flyMode && !isCustomIsland);
+  if (isCh2Release) state.view.set_match_rules?.("12.00", false, null);
   loadGroundTexture(state.view).catch(error => console.warn("Ground detail unavailable:", message(error)));
   applySettings(state.view);
   wireMouseFallback(state.view);
@@ -6185,8 +6266,9 @@ if (state.view) {
     fail("Could not load the game assets: " + state.error + ". Reload the page to retry.");
   } else {
   bootProgress(0.9, "Signing in");
-  state.actors = await (heliosActorsText || actorsText);
-  if (isCh5Release) state.view.set_match_rules?.("28.01", zeroBuildMode, state.actors);
+  state.actors = await (customActorsText || actorsText);
+  if (isCh2Release) state.view.set_match_rules?.("12.00", false, state.actors);
+  else if (isCh5Release) state.view.set_match_rules?.("28.01", zeroBuildMode, state.actors);
   const ok = restored;
   bootProgress(1, "Ready");
   requestAnimationFrame(frameLoop);

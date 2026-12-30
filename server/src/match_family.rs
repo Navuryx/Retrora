@@ -112,8 +112,9 @@ pub const MODE_1_8_1: &str = "/Script/FortniteGame.FortGameModeAthena";
 pub const MAP_28_01: &str = "/Game/Athena/Helios/Maps/Helios_Terrain";
 pub const MODE_28_01: &str = "/Script/FortniteGame.FortGameModeAthena";
 
-/// Chapter 2 Season 2 (`12.41`) Athena Apollo map path.
-pub const MAP_12_41: &str = "/Game/Athena/Apollo/Maps/Apollo_Terrain";
+/// Chapter 2 Season 2 (`12.00` primary, `12.41` fallback) Athena Apollo map path.
+pub const MAP_12_00: &str = "/Game/Athena/Apollo/Maps/Apollo_Terrain";
+pub const MAP_12_41: &str = MAP_12_00;
 
 /// Playlist name both 1.8.1 and 28.01 still carry as `Playlist_DefaultSolo`.
 pub const PLAYLIST_DEFAULT_SOLO: &str = "Playlist_DefaultSolo";
@@ -122,7 +123,7 @@ pub const PLAYLIST_DEFAULT_SOLO: &str = "Playlist_DefaultSolo";
 pub enum MatchFamily {
     /// UE 4.16 Season 1 (1.7.x / 1.8.1): full gameserver path.
     Season1,
-    /// UE 4.25 Chapter 2 Season 2 (12.41): Apollo map; dedicated match server TBD.
+    /// UE 4.24/4.25 Chapter 2 Season 2 (`12.00` primary, `12.41` fallback): Apollo map; dedicated match server TBD.
     Chapter2S2,
     /// UE5 Winterfest 2023 (28.01): Welcome Helios; Join spawn not implemented.
     Winterfest28,
@@ -134,7 +135,7 @@ impl MatchFamily {
     pub fn label(self) -> &'static str {
         match self {
             Self::Season1 => "season1-ue416",
-            Self::Chapter2S2 => "ch2s2-12.41-ue425",
+            Self::Chapter2S2 => "ch2s2-12.00-ue424",
             Self::Winterfest28 => "winterfest-28.01-ue5",
             Self::UnknownModern => "modern-unknown",
         }
@@ -143,7 +144,7 @@ impl MatchFamily {
     pub fn shared_release(self) -> Option<&'static str> {
         match self {
             Self::Season1 => Some("1.8.1"),
-            Self::Chapter2S2 => Some("12.41"),
+            Self::Chapter2S2 => Some("12.00"),
             Self::Winterfest28 => Some("28.01"),
             Self::UnknownModern => None,
         }
@@ -188,7 +189,7 @@ pub fn from_build_text(text: &str) -> MatchFamily {
     if t.starts_with("28.") || t.contains("Release-28.") || t.contains("-28.01") {
         return MatchFamily::Winterfest28;
     }
-    if t.starts_with("12.") || t.contains("Release-12.") || t.contains("-12.41") {
+    if t.starts_with("12.") || t.contains("Release-12.") || t.contains("-12.00") || t.contains("-12.41") {
         return MatchFamily::Chapter2S2;
     }
     if let Some((maj, rest)) = t.split_once('.') {
@@ -217,7 +218,7 @@ pub fn from_env_or_active_build() -> MatchFamily {
     if let Ok(raw) = std::env::var("RETRORA_GS_FAMILY") {
         return match raw.trim().to_ascii_lowercase().as_str() {
             "1.8.1" | "181" | "s1" | "season1" | "ue416" => MatchFamily::Season1,
-            "12.41" | "1241" | "ch2s2" | "s12" | "season12" | "ue425" => MatchFamily::Chapter2S2,
+            "12.00" | "1200" | "12.0.0" | "12.41" | "1241" | "ch2s2" | "s12" | "season12" | "ue424" | "ue425" => MatchFamily::Chapter2S2,
             "28.01" | "2801" | "winterfest" | "ue5" | "s28" => MatchFamily::Winterfest28,
             "modern" => MatchFamily::UnknownModern,
             other => from_build_text(other),
