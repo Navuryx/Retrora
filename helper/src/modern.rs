@@ -13672,8 +13672,65 @@ fn hook_marker_component_vtable_once(cdo_vt: usize) {
     ));
 }
 
+const MARKER_ROLE_GUARDS: &[(&str, usize, [u8; 13])] = &[
+    // `cmp byte ptr [reg + 0x14c], 3 ; je rel32` — client prediction exits early on Helios
+    // because the local player controller runs with `Role == ROLE_Authority (3)`.
+    ("AddOrUpdateMarker", 0x86aa84d, [0x80, 0xbd, 0x4c, 0x01, 0x00, 0x00, 0x03, 0x0f, 0x84, 0x18, 0x01, 0x00, 0x00]),
+    ("MarkActorOnClient", 0x86b06fa, [0x80, 0xbf, 0x4c, 0x01, 0x00, 0x00, 0x03, 0x0f, 0x84, 0xaa, 0x00, 0x00, 0x00]),
+    ("WorldPing", 0x86a9216, [0x80, 0xbf, 0x4c, 0x01, 0x00, 0x00, 0x03, 0x0f, 0x84, 0xaf, 0x07, 0x00, 0x00]),
+    ("RemoveMarkerInstance", 0x8699fee, [0x80, 0xbb, 0x4c, 0x01, 0x00, 0x00, 0x03, 0x0f, 0x84, 0x9f, 0x00, 0x00, 0x00]),
+    ("MarkerCleanup", 0x869a2ce, [0x80, 0xbd, 0x4c, 0x01, 0x00, 0x00, 0x03, 0x0f, 0x84, 0x98, 0x00, 0x00, 0x00]),
+];
+static MARKER_ROLE_GUARDS_PATCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn patch_marker_role_guards_once(game: usize) {
+    if game <= 0x10000 || MARKER_ROLE_GUARDS_PATCHED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let mut patched = 0usize;
+    let mut skipped = Vec::new();
+    for &(name, rva, expected) in MARKER_ROLE_GUARDS {
+        let site = game + rva;
+        let actual = super::read_bytes(site, expected.len());
+        if actual == expected {
+            if write_code_patch(site + 7, &[0x90; 6]) {
+                patched += 1;
+            } else {
+                skipped.push(format!("{name}(wp)"));
+            }
+        } else if actual.len() == expected.len() && actual[7..] == [0x90; 6] {
+            patched += 1;
+        } else {
+            skipped.push(format!("{name}(sig)"));
+        }
+    }
+    super::log(&format!(
+        "modern build: AthenaMarkerComponent Role==3 guards patched={patched}/{} skipped={skipped:?}",
+        MARKER_ROLE_GUARDS.len()
+    ));
+}
+
+fn ue5_ensure_marker_player_id(pc: usize) -> i32 {
+    let ps = super::read_u64(pc + 0x298) as usize;
+    if !ue5_canonical_ptr(ps) {
+        return 0;
+    }
+    let cur = unsafe { std::ptr::read_volatile((ps + 0x294) as *const i32) };
+    if cur == 0 {
+        unsafe { std::ptr::write_volatile((ps + 0x294) as *mut i32, 1); }
+        super::log(&format!("modern build: PlayerState->PlayerId (+0x294) was 0 on ps={ps:#x}; set to 1 for map pings"));
+        1
+    } else {
+        cur
+    }
+}
+
 fn ue5_probe_marker_component_once(pc: usize) {
-    if !ue5_canonical_ptr(pc) || UE5_MARKER_DIAG_FOR_PC.swap(pc, Ordering::Relaxed) == pc {
+    if !ue5_canonical_ptr(pc) {
+        return;
+    }
+    let _player_id = ue5_ensure_marker_player_id(pc);
+    if UE5_MARKER_DIAG_FOR_PC.swap(pc, Ordering::Relaxed) == pc {
         return;
     }
     let cls = static_load_ue5_object_once("/Script/FortniteGame.AthenaMarkerComponent");
@@ -13688,6 +13745,7 @@ fn ue5_probe_marker_component_once(pc: usize) {
         }
     }
     let game = GAME.load(Ordering::Relaxed);
+    patch_marker_role_guards_once(game);
     let cdo_vt = if ue5_canonical_ptr(cdo) { super::read_u64(cdo) } else { 0 };
     let cdo_vt_rva = cdo_vt.checked_sub(game).filter(|&r| r < 0x1200_0000).unwrap_or(0);
     let (comp, pc_off) = ue5_find_marker_component_on_pc(pc, cls);
@@ -13707,7 +13765,7 @@ fn ue5_probe_marker_component_once(pc: usize) {
     };
     let pc_off_str = pc_off.map_or_else(|| "none".to_string(), |o| format!("+{o:#x}"));
     super::log(&format!(
-        "modern build: AthenaMarkerComponent probe pc={pc:#x} pc_role={pc_role} cls={cls:#x} cdo={cdo:#x} cdo_vt={cdo_vt:#x} (rva={cdo_vt_rva:#x}) exists={} comp={comp:#x} class={comp_cls_name} pc_off={pc_off_str} inst_vt={inst_vt:#x} outer={outer:#x} owner={owner:#x} owner_role={owner_role}",
+        "modern build: AthenaMarkerComponent probe pc={pc:#x} pc_role={pc_role} player_id={_player_id} cls={cls:#x} cdo={cdo:#x} cdo_vt={cdo_vt:#x} (rva={cdo_vt_rva:#x}) exists={} comp={comp:#x} class={comp_cls_name} pc_off={pc_off_str} inst_vt={inst_vt:#x} outer={outer:#x} owner={owner:#x} owner_role={owner_role}",
         comp != 0
     ));
     hook_marker_component_vtable_once(cdo_vt as usize);
